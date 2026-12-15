@@ -138,8 +138,6 @@ const MAX_AREAS = 32 * 8;
 /// enough that a map without visibility data has a PVS row of reasonable
 /// size.
 const MAX_CLUSTERS = 1 << 20;
-/// Deepest node tree taken: the traces recurse along it.
-const MAX_TREE_DEPTH = 4096;
 
 const BOX_BRUSHES = 1;
 const BOX_SIDES = 6;
@@ -501,51 +499,20 @@ fn inRange(first: c_int, n: c_int, len: c_int) bool {
     return 0 <= first and @as(i64, first) + n <= len;
 }
 
-/// The node tree, from node 0 (where every walk starts), is a tree: no
-/// node is its own descendant or reached by two paths.  (Leaves may be
-/// shared.)
+/// The node tree, from node 0 (where every walk starts), is a tree.
 fn checkTree() void {
-    const n: usize = @intCast(cm.numNodes);
-    const gpa = std.heap.c_allocator;
-    // 0: unseen, 1: on the path, 2: done.
-    const state = gpa.alloc(u8, n) catch Com_Error(ERR_DROP, "CMod_LoadNodes: out of memory");
-    defer gpa.free(state);
-    @memset(state, 0);
-    const Frame = struct { node: u32, child: u2 };
-    var stack: std.ArrayList(Frame) = .empty;
-    defer stack.deinit(gpa);
-    const err: ?[*:0]const u8 = walk: {
-        stack.append(gpa, .{ .node = 0, .child = 0 }) catch break :walk "CMod_LoadNodes: out of memory";
-        state[0] = 1;
-        while (stack.items.len != 0) {
-            const top = &stack.items[stack.items.len - 1];
-            if (top.child == 2) {
-                state[top.node] = 2;
-                _ = stack.pop();
-                continue;
-            }
-            const c = cm.nodes.?[top.node].children[top.child];
-            top.child += 1;
-            if (c < 0) continue;
-            // A node reached twice would be walked once per path to it,
-            // and paths can double at every level.
-            switch (state[@intCast(c)]) {
-                1 => break :walk "CMod_LoadNodes: the node tree loops",
-                2 => break :walk "CMod_LoadNodes: a node has two parents",
-                else => {},
-            }
-            if (MAX_TREE_DEPTH <= stack.items.len) break :walk "CMod_LoadNodes: the node tree is too deep";
-            state[@intCast(c)] = 1;
-            stack.append(gpa, .{ .node = @intCast(c), .child = 0 }) catch break :walk "CMod_LoadNodes: out of memory";
+    const children = struct {
+        fn f(_: void, i: usize) [2]i32 {
+            return cm.nodes.?[i].children;
         }
-        break :walk null;
-    };
-    if (err) |e| {
-        // Free first: Com_Error does not return.
-        stack.deinit(gpa);
-        gpa.free(state);
-        Com_Error(ERR_DROP, "%s", e);
-    }
+    }.f;
+    const err = bsp.checkTree(@intCast(cm.numNodes), {}, children) orelse return;
+    Com_Error(ERR_DROP, "%s", @as([*:0]const u8, switch (err) {
+        .loops => "CMod_LoadNodes: the node tree loops",
+        .two_parents => "CMod_LoadNodes: a node has two parents",
+        .too_deep => "CMod_LoadNodes: the node tree is too deep",
+        .out_of_memory => "CMod_LoadNodes: out of memory",
+    }));
 }
 
 /// PlaneTypeForNormal: 0, 1, 2 for an axial normal, else 3.

@@ -102,15 +102,15 @@ const client_src = [_][]const u8{
 };
 
 const renderer_src = [_][]const u8{
-    "code/renderer/tr_animation.c", "code/renderer/tr_backend.c",    "code/renderer/tr_bsp.c",
+    "code/renderer/tr_animation.c", "code/renderer/tr_backend.c",    "code/renderer/tr_bsp_glue.c",
     "code/renderer/tr_cmds.c",      "code/renderer/tr_curve.c",      "code/renderer/tr_flares.c",
     "code/renderer/tr_font.c",      "code/renderer/tr_image.c",      "code/renderer/tr_init.c",
     "code/renderer/tr_light.c",     "code/renderer/tr_main.c",       "code/renderer/tr_marks.c",
     "code/renderer/tr_mesh.c",      "code/renderer/tr_model.c",      "code/renderer/tr_noise.c",
     "code/renderer/tr_scene.c",     "code/renderer/tr_shade.c",      "code/renderer/tr_rhi_gl.c",
     "code/renderer/tr_rhi_gpu.c",   "code/renderer/tr_shade_calc.c", "code/renderer/tr_shader.c",
-    "code/renderer/tr_shadows.c",   "code/renderer/tr_sky.c",        "code/renderer/tr_surface.c",
-    "code/renderer/tr_world.c",
+    "code/renderer/tr_shadows.c",   "code/renderer/tr_sky.c",        "code/renderer/tr_stitch.c",
+    "code/renderer/tr_surface.c",   "code/renderer/tr_world.c",
 };
 
 // The IJG JPEG library 6, replaced by src/image/jpeg.zig and kept as the
@@ -406,6 +406,36 @@ pub fn build(b: *std.Build) void {
     };
     test_step.dependOn(&cm_test_run.step);
 
+    // The renderer's world map loading (src/render/bsp.zig with
+    // tr_bsp_glue.c and tr_stitch.c) vs. tr_bsp.c, which stays in the tree
+    // as the reference (test/r_bsp_ref.c, over stubs of the rest of the
+    // renderer; GL from test/glstub).  BSP_CORPUS=dir also loads every map
+    // in dir/*.pk3 both ways; R_FUZZ=n runs n damaged maps (2,000).
+    const r_bsp_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/render/bsp_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "bsp", .module = bsp_mod },
+            .{ .name = "pk3", .module = pk3_mod },
+        },
+    });
+    r_bsp_test_mod.addIncludePath(b.path("test/glstub"));
+    // Without contraction, so the C's float sums round as the Zig's do.
+    r_bsp_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/r_bsp_ref.c",         "code/renderer/tr_bsp_glue.c", "code/renderer/tr_stitch.c",
+        "code/renderer/tr_curve.c", "code/qcommon/q_shared.c",     "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-Wno-self-assign" }) });
+    for (common_defines) |d| r_bsp_test_mod.addCMacro(d[0], d[1]);
+    r_bsp_test_mod.addCMacro("NDEBUG", "1");
+    const r_bsp_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_bsp_test_mod }));
+    inline for (.{ "BSP_CORPUS", "R_FUZZ" }) |name| if (b.graph.environ_map.get(name)) |v| {
+        r_bsp_test_run.setEnvironmentVariable(name, v);
+        r_bsp_test_run.has_side_effects = true;
+    };
+    test_step.dependOn(&r_bsp_test_run.step);
+
     const ts_mod = b.createModule(.{
         .root_source_file = b.path("src/net/timesync.zig"),
         .target = target,
@@ -453,6 +483,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "c", .module = platform_c.createModule() },
                 .{ .name = "gpu_options", .module = gpu_opts.createModule() },
                 .{ .name = "image", .module = image_mod },
+                .{ .name = "bsp", .module = bsp_mod },
             },
         }),
     });

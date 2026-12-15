@@ -363,7 +363,7 @@ test's reference), which builds the collision map (`cm`) from a `.bsp` for
 the traces, point and leaf queries, PVS and area portals of `cm_test.c` and
 `cm_trace.c` on the server and the client. `cm_patch.c` (patch collision
 facets), `cm_trace.c` and `cm_test.c` stay in C; the renderer's map loading
-(`tr_bsp.c`) is a later step.
+follows.
 * The same maps load into the same structures with the same checksum and
   the same errors. What `cm_load.c` took on trust is now checked, so a map
   cannot send the collision code, the PVS or the area bits out of bounds
@@ -413,6 +413,80 @@ facets), `cm_trace.c` and `cm_test.c` stay in C; the renderer's map loading
   screenshots match the old build's within noise, and demos play in
   both clients.
 
+World maps for the renderer (`src/render/bsp.zig`, through the same
+`src/bsp/bsp.zig`): replaces `code/renderer/tr_bsp.c` (now only built as
+the test's reference). `RE_LoadWorldMap` builds the renderer's world
+(`s_worldData`, `tr.world`) from a `.bsp`: shaders, lightmaps, planes, fogs,
+surfaces (faces, patches, triangle soups, flares), leaf surface lists, the
+node tree, inline models, visibility, the entity string and the light grid.
+What touches the rest of the renderer (`tr`, shaders, cvars, images, models,
+`ri`, the worldspawn's keys) is C in `code/renderer/tr_bsp_glue.c`; patch
+subdivision (`tr_curve.c`) and LoD crack stitching (now
+`code/renderer/tr_stitch.c`, moved out of `tr_bsp.c`) stay C.
+* The same maps give the same world, registering the same shaders, images
+  and models in the same order, with the same messages. What `tr_bsp.c`
+  took on trust is now checked, so a map cannot send the renderer out of
+  bounds:
+  * vertex and index ranges of faces and triangle soups, and face indexes;
+  * patch sizes (the control points go to a 32x32 array on the stack);
+  * leaf surface lists and their values, and node planes and children,
+    with the same tree check as the collision map (the parents are set
+    along it, and `R_SetParent` recursed);
+  * submodel surface ranges, and a model table that is full (`R_AllocModel`
+    returning NULL was only asserted);
+  * fog brushes and sides (an unsigned test let every side through when a
+    map had fewer than six);
+  * leaf clusters and areas, the visibility rows, and the light grid's
+    size (a `gridsize` of 0 or a grid larger than its lump);
+  * terminated shader names (an unterminated 64-byte name overran
+    `R_FindShader`'s `MAX_QPATH` copy) and the entity string (`strcpy` ran
+    past an unterminated one).
+
+  Such a map drops to the menu with a message. A surface's fog or lightmap
+  number out of range (a lightmap below `LIGHTMAP_2D` indexed
+  `tr.lightmaps` with it) or a fog's bad visible side is set to nothing
+  with a warning, as `tr_bsp.c` already did for faces of too many points.
+  The map file is now freed when a load fails.
+* `tr_stitch.c` gets two fixes (made in `tr_bsp.c` too, which stays as the
+  reference the tests load maps with):
+  * `R_TryStitchingPatch` kept a pointer to its patch across a stitch that
+    could replace and free it (a patch stitched to itself), then read the
+    freed grid, which `Z_Free` fills with `0xaa`.
+  * A stitch found walking an edge backwards inserts the vertex at `k-1`
+    but took the LoD error at `k+1`: the wrong vertex's, and for the first
+    one past the end of the array. There the zone keeps its trash marker
+    (`ZONEID`, about 3e-39 as a float) or a free block's padding. A row is
+    drawn while its error is under `r_lodCurveError` over the distance, so
+    with the marker the inserted row was drawn at any distance while the
+    vertex it matches on the other patch was dropped, a T-junction where
+    the crack was, unless `R_FixSharedVertexLodError` later copied the
+    other patch's error over it. It now has its own vertex's error.
+
+  The stock maps stitch the same number of cracks as before.
+* `zig build test` generates maps (faces, including ones of too many
+  points; patches in strips that share edges, so stitching runs; triangle
+  soups; flares; fogs; lightmaps; visibility; a light grid; `gridsize` and
+  `remapshader` keys) and loads them both ways under varied settings
+  (overbright shifts up and down, `r_vertexLight`, `r_lightmap 2`,
+  `r_fullbright`, `r_singleShader`, shared visibility, subdivision). The
+  worlds must match, pointers as indexes, and so must a log of what each
+  asked of the renderer (shaders, images and a hash of their pixels,
+  models, remaps, messages), the inline models and the entity tokens. Maps
+  `tr_bsp.c` refused must be refused with its message. The C is built
+  without floating-point contraction for this, so its sums round as the
+  Zig's do. The test's `ri.Malloc` follows each block with bytes that
+  change from call to call and `ri.Free` fills the block with `0xaa`, so a
+  read past the end of one or of a freed one shows as a difference (the
+  two fixes above were found so). Damaged maps go through the Zig loader alone: each one it
+  accepts must pass an invariant check of everything the renderer
+  follows. There are 2,000 randomly damaged maps (`R_FUZZ=n` runs n:
+  200,000 pass), and a map with every word set in turn to each boundary
+  value (108,000 loads). `BSP_CORPUS=dir` adds the 36 maps of UrT 4.3.4, which match
+  under the game's settings and under random ones. In the game,
+  screenshots of four maps (fog, the most curves, the most lightmaps) and
+  of `r_vertexLight 1` match the old build's within noise, with the same
+  messages and stitched cracks; bots play and demos play back.
+
 C sources and defines mirror the legacy Makefile (deliberate differences:
 no `-ffast-math`/`-funroll-loops` tuning flags; clang needs `-fgnu89-inline`). Engine modules are being
 ported to Zig one at a time under `src/`, each exporting the same C ABI as
@@ -430,6 +504,7 @@ the file it replaces and checked against it by a differential test:
 | `src/fs/pk3.zig` | `code/qcommon/unzip.c` (pk3 reading; `files.c` uses it through `code/qcommon/pk3.h`) |
 | `src/net/msg.zig`, `msg_c.zig` | `code/qcommon/msg.c`, `huffman.c` (network messages, Huffman coding, deltas) |
 | `src/cm/load.zig`, `src/bsp/bsp.zig` | `code/qcommon/cm_load.c` (collision map loading from BSP files) |
+| `src/render/bsp.zig` | `code/renderer/tr_bsp.c` (world map loading for the renderer; stitching moved to `tr_stitch.c`) |
 | `src/platform/video.zig` | `code/unix/sdl_glimp.c` (window, GL context) |
 | `src/platform/input.zig` | `code/unix/sdl_glimp.c` (keyboard, mouse, joystick) |
 | `src/platform/audio.zig` | `code/unix/sdl_snd.c` |

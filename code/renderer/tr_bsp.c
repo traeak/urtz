@@ -973,7 +973,7 @@ int R_StitchPatches( int grid1num, int grid2num ) {
 					if (m) row = grid2->height-1;
 					else row = 0;
 					grid2 = R_GridInsertColumn( grid2, l+1, row,
-										grid1->verts[k - 1 + offset1].xyz, grid1->widthLodError[k+1]);
+										grid1->verts[k - 1 + offset1].xyz, grid1->widthLodError[k-1]);
 					grid2->lodStitched = qfalse;
 					s_worldData.surfaces[grid2num].data = (void *) grid2;
 					return qtrue;
@@ -1017,7 +1017,7 @@ int R_StitchPatches( int grid1num, int grid2num ) {
 					if (m) column = grid2->width-1;
 					else column = 0;
 					grid2 = R_GridInsertRow( grid2, l+1, column,
-										grid1->verts[k - 1 + offset1].xyz, grid1->widthLodError[k+1]);
+										grid1->verts[k - 1 + offset1].xyz, grid1->widthLodError[k-1]);
 					if (!grid2)
 						break;
 					grid2->lodStitched = qfalse;
@@ -1072,7 +1072,7 @@ int R_StitchPatches( int grid1num, int grid2num ) {
 					if (m) row = grid2->height-1;
 					else row = 0;
 					grid2 = R_GridInsertColumn( grid2, l+1, row,
-										grid1->verts[grid1->width * (k - 1) + offset1].xyz, grid1->heightLodError[k+1]);
+										grid1->verts[grid1->width * (k - 1) + offset1].xyz, grid1->heightLodError[k-1]);
 					grid2->lodStitched = qfalse;
 					s_worldData.surfaces[grid2num].data = (void *) grid2;
 					return qtrue;
@@ -1116,7 +1116,7 @@ int R_StitchPatches( int grid1num, int grid2num ) {
 					if (m) column = grid2->width-1;
 					else column = 0;
 					grid2 = R_GridInsertRow( grid2, l+1, column,
-										grid1->verts[grid1->width * (k - 1) + offset1].xyz, grid1->heightLodError[k+1]);
+										grid1->verts[grid1->width * (k - 1) + offset1].xyz, grid1->heightLodError[k-1]);
 					grid2->lodStitched = qfalse;
 					s_worldData.surfaces[grid2num].data = (void *) grid2;
 					return qtrue;
@@ -1145,8 +1145,9 @@ int R_TryStitchingPatch( int grid1num ) {
 	srfGridMesh_t *grid1, *grid2;
 
 	numstitches = 0;
-	grid1 = (srfGridMesh_t *) s_worldData.surfaces[grid1num].data;
 	for ( j = 0; j < s_worldData.numsurfaces; j++ ) {
+		// (read again each time: see tr_stitch.c)
+		grid1 = (srfGridMesh_t *) s_worldData.surfaces[grid1num].data;
 		//
 		grid2 = (srfGridMesh_t *) s_worldData.surfaces[j].data;
 		// if this surface is not a grid

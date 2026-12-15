@@ -556,7 +556,7 @@ test "damaged maps: refused, or safe to use" {
                 const v = switch (r.uintLessThan(u8, 6)) {
                     0 => old +% 1,
                     1 => old -% 1,
-                    2 => -old -% 2,
+                    2 => 0 -% old -% 2,
                     3 => old +% r.intRangeAtMost(i32, -64, 64),
                     4 => r.int(i32),
                     else => ([_]i32{ 0, -1, std.math.maxInt(i32), std.math.minInt(i32), 1 << 20 })[r.uintLessThan(usize, 5)],

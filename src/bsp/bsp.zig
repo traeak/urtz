@@ -170,3 +170,50 @@ pub const File = struct {
         return f.data[ofs..][0..len];
     }
 };
+
+/// How deep a node tree may go: far deeper than q3map makes them (UrT's
+/// deepest is 66), shallow enough for the recursive walks of the collision
+/// code and the renderer.
+pub const max_tree_depth = 4096;
+
+pub const TreeError = enum { loops, two_parents, too_deep, out_of_memory };
+
+/// Whether the nodes, from node 0 (where every walk starts), form a tree:
+/// no node is its own descendant or is reached by two paths (a walk would
+/// take it once per path, and paths can double at every level), and the
+/// tree is at most max_tree_depth deep.  Leaves (negative children) may be
+/// shared.  `children(ctx, i)` gives node i's children, which must already
+/// be known to be in range.
+pub fn checkTree(n: usize, ctx: anytype, comptime children: fn (@TypeOf(ctx), usize) [2]i32) ?TreeError {
+    if (n == 0) return null;
+    const gpa = std.heap.c_allocator;
+    // 0: unseen, 1: on the path, 2: done.
+    const state = gpa.alloc(u8, n) catch return .out_of_memory;
+    defer gpa.free(state);
+    @memset(state, 0);
+    const Frame = struct { node: u32, child: u2 };
+    var stack: std.ArrayList(Frame) = .empty;
+    defer stack.deinit(gpa);
+    stack.append(gpa, .{ .node = 0, .child = 0 }) catch return .out_of_memory;
+    state[0] = 1;
+    while (stack.items.len != 0) {
+        const top = &stack.items[stack.items.len - 1];
+        if (top.child == 2) {
+            state[top.node] = 2;
+            _ = stack.pop();
+            continue;
+        }
+        const c = children(ctx, top.node)[top.child];
+        top.child += 1;
+        if (c < 0) continue;
+        switch (state[@intCast(c)]) {
+            1 => return .loops,
+            2 => return .two_parents,
+            else => {},
+        }
+        if (max_tree_depth <= stack.items.len) return .too_deep;
+        state[@intCast(c)] = 1;
+        stack.append(gpa, .{ .node = @intCast(c), .child = 0 }) catch return .out_of_memory;
+    }
+    return null;
+}

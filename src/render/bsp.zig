@@ -1,0 +1,964 @@
+//! The world map loader for the renderer: replaces code/renderer/tr_bsp.c
+//! (kept as the test's reference).  RE_LoadWorldMap reads a .bsp through
+//! src/bsp/bsp.zig into s_worldData, the renderer's world_t: shaders,
+//! lightmaps, planes, fogs, surfaces (faces, patches, triangle soups,
+//! flares), the leaf surface lists, the node tree, inline models,
+//! visibility, the entity string and the light grid.
+//!
+//! What touches the rest of the renderer (tr, shaders, cvars, images,
+//! models, ri) is C, in code/renderer/tr_bsp_glue.c, and so are patch
+//! subdivision (tr_curve.c) and LoD crack stitching (tr_stitch.c).
+//!
+//! The same maps give the same world, in the same order of shader, image and
+//! model registration, with the same messages.  What tr_bsp.c took on trust
+//! is checked: lumps lie within the file; vertex and index ranges, index
+//! values, patch sizes, leaf surface lists and values, node planes and
+//! children, submodel surface ranges, fog brushes and sides are in range;
+//! the node tree is a tree no deeper than bsp.max_tree_depth; leaf clusters
+//! and areas, the visibility rows and the light grid fit what reads them;
+//! shader names are terminated, and so is the entity string.  A map that
+//! fails drops (ERR_DROP) with a message.  Cosmetic numbers out of range (a
+//! surface's fog, a lightmap number below LIGHTMAP_2D, a fog's visible side)
+//! are set to nothing, with a warning, as tr_bsp.c did for faces of too
+//! many points.
+const std = @import("std");
+const bsp = @import("bsp");
+
+const vec3 = [3]f32;
+
+// ---- the renderer's world (tr_local.h); checked by the test's layout table --
+
+pub const Plane = extern struct { normal: vec3, dist: f32, type: u8, signbits: u8, pad: [2]u8 };
+pub const DrawVert = bsp.DrawVert;
+
+/// surfaceType_t (without RAVENMD4).
+pub const SF = struct {
+    pub const bad: c_int = 0;
+    pub const skip: c_int = 1;
+    pub const face: c_int = 2;
+    pub const grid: c_int = 3;
+    pub const triangles: c_int = 4;
+    pub const flare: c_int = 8;
+};
+
+pub const FogParms = extern struct { color: vec3, depthForOpaque: f32 };
+
+pub const Fog = extern struct {
+    originalBrushNumber: c_int,
+    bounds: [2]vec3,
+    colorInt: c_uint,
+    tcScale: f32,
+    parms: FogParms,
+    hasSurface: c_int,
+    surface: [4]f32,
+};
+
+pub const VERTEXSIZE = 8;
+
+pub const SurfaceFace = extern struct {
+    surfaceType: c_int,
+    plane: Plane,
+    dlightBits: [2]c_int,
+    numPoints: c_int,
+    numIndices: c_int,
+    ofsIndices: c_int,
+    points: [1][VERTEXSIZE]f32,
+};
+
+pub const Triangles = extern struct {
+    surfaceType: c_int,
+    dlightBits: [2]c_int,
+    bounds: [2]vec3,
+    localOrigin: vec3,
+    radius: f32,
+    numIndexes: c_int,
+    indexes: ?[*]c_int,
+    numVerts: c_int,
+    verts: ?[*]DrawVert,
+};
+
+pub const Flare = extern struct { surfaceType: c_int, origin: vec3, normal: vec3, color: vec3 };
+
+pub const GridMesh = extern struct {
+    surfaceType: c_int,
+    dlightBits: [2]c_int,
+    meshBounds: [2]vec3,
+    localOrigin: vec3,
+    meshRadius: f32,
+    lodOrigin: vec3,
+    lodRadius: f32,
+    lodFixed: c_int,
+    lodStitched: c_int,
+    width: c_int,
+    height: c_int,
+    widthLodError: ?[*]f32,
+    heightLodError: ?[*]f32,
+    verts: [1]DrawVert,
+};
+
+pub const Surface = extern struct {
+    viewCount: c_int,
+    shader: ?*anyopaque,
+    fogIndex: c_int,
+    data: ?*c_int,
+};
+
+pub const CONTENTS_NODE = -1;
+
+pub const Node = extern struct {
+    contents: c_int,
+    visframe: c_int,
+    mins: vec3,
+    maxs: vec3,
+    parent: ?*Node,
+    plane: ?*Plane,
+    children: [2]?*Node,
+    cluster: c_int,
+    area: c_int,
+    firstmarksurface: ?[*]?*Surface,
+    nummarksurfaces: c_int,
+};
+
+pub const BModel = extern struct { bounds: [2]vec3, firstSurface: ?[*]Surface, numSurfaces: c_int };
+
+pub const MAX_QPATH = 64;
+
+pub const World = extern struct {
+    name: [MAX_QPATH]u8,
+    baseName: [MAX_QPATH]u8,
+    dataSize: c_int,
+    numShaders: c_int,
+    shaders: ?[*]bsp.Shader,
+    bmodels: ?[*]BModel,
+    numplanes: c_int,
+    planes: ?[*]Plane,
+    numnodes: c_int,
+    numDecisionNodes: c_int,
+    nodes: ?[*]Node,
+    numsurfaces: c_int,
+    surfaces: ?[*]Surface,
+    nummarksurfaces: c_int,
+    marksurfaces: ?[*]?*Surface,
+    numfogs: c_int,
+    fogs: ?[*]Fog,
+    lightGridOrigin: vec3,
+    lightGridSize: vec3,
+    lightGridInverseSize: vec3,
+    lightGridBounds: [3]c_int,
+    lightGridData: ?[*]u8,
+    numClusters: c_int,
+    clusterBytes: c_int,
+    vis: ?[*]const u8,
+    novis: ?[*]u8,
+    entityString: ?[*:0]u8,
+    entityParsePoint: ?[*:0]u8,
+};
+
+/// The world; tr.world points here once a map has loaded.
+pub export var s_worldData: World = std.mem.zeroes(World);
+
+// ---- the rest of the renderer (code/renderer/tr_bsp_glue.c) -----------------
+
+const Settings = extern struct {
+    lightShift: c_int,
+    vertexLight: c_int,
+    lightmapMode: c_int,
+    externalVis: ?[*]const u8,
+};
+
+extern fn R_BspBegin(s: *Settings) void;
+extern fn R_BspSetWorld(w: ?*World) void;
+extern fn R_BspAlloc(size: c_int) ?[*]u8;
+extern fn R_BspReadFile(name: [*:0]const u8, buffer: *?[*]u8) c_int;
+extern fn R_BspFreeFile(buffer: ?[*]u8) void;
+extern fn R_BspError(msg: [*:0]const u8) noreturn;
+extern fn R_BspPrint(warning: c_int, msg: [*:0]const u8) void;
+extern fn R_BspSetNumLightmaps(n: c_int) void;
+extern fn R_BspLightmap(i: c_int, rgba: [*]const u8) void;
+extern fn R_BspShader(name: [*:0]const u8, lightmap_num: c_int) ?*anyopaque;
+extern fn R_BspDefaultShader() ?*anyopaque;
+extern fn R_BspFog(name: [*:0]const u8, out: *Fog) void;
+extern fn R_BspSubmodel(i: c_int, bmodel: *BModel) c_int;
+extern fn R_BspWorldspawn(p: [*:0]u8, light_grid_size: *vec3) void;
+extern fn R_SubdividePatchToGrid(width: c_int, height: c_int, points: [*]DrawVert) *GridMesh;
+extern fn R_StitchAllPatches() void;
+extern fn R_FixSharedVertexLodError() void;
+extern fn R_MovePatchSurfacesToHunk() void;
+extern fn COM_SkipPath(path: [*:0]u8) [*:0]u8;
+extern fn COM_StripExtension(in: [*:0]const u8, out: [*]u8) void;
+
+const LIGHTMAP_2D = -4;
+const LIGHTMAP_BY_VERTEX = -3;
+const LIGHTMAP_NONE = -1;
+const LIGHTMAP_SIZE = 128;
+const MAX_LIGHTMAPS = 256;
+const MAX_FACE_POINTS = 64;
+const MAX_PATCH_SIZE = 32;
+const MAX_GRID_SIZE = 65;
+const SURF_NODRAW = 0x80;
+/// As the collision map: areas whose bits fit a snapshot's area mask, and
+/// clusters few enough for a PVS row of reasonable size.
+const MAX_AREAS = 256;
+const MAX_CLUSTERS = 1 << 20;
+
+const BSP_VERSION = 46;
+
+// ---- loading -----------------------------------------------------------------
+
+/// The map file, freed before a refusal (ri.Error does not return).
+var file_buffer: ?[*]u8 = null;
+
+fn fail(comptime fmt: []const u8, args: anytype) noreturn {
+    var buf: [1024]u8 = undefined;
+    const msg = std.fmt.bufPrintSentinel(&buf, fmt, args, 0) catch buf[0 .. buf.len - 1 :0];
+    if (file_buffer) |b| R_BspFreeFile(b);
+    file_buffer = null;
+    R_BspError(msg.ptr);
+}
+
+fn print(warning: bool, comptime fmt: []const u8, args: anytype) void {
+    var buf: [1024]u8 = undefined;
+    const msg = std.fmt.bufPrintSentinel(&buf, fmt, args, 0) catch buf[0 .. buf.len - 1 :0];
+    R_BspPrint(@intFromBool(warning), msg.ptr);
+}
+
+fn name() []const u8 {
+    return std.mem.sliceTo(&s_worldData.name, 0);
+}
+
+/// n zeroed T on the hunk (h_low).
+fn alloc(comptime T: type, n: i64) [*]T {
+    return @ptrCast(@alignCast(allocBytes(@sizeOf(T) * n)));
+}
+
+fn allocBytes(size: i64) [*]u8 {
+    if (std.math.maxInt(c_int) < size) fail("RE_LoadWorldMap: {s} is too large", .{name()});
+    return R_BspAlloc(@intCast(size)) orelse fail("RE_LoadWorldMap: out of memory", .{});
+}
+
+/// first ..< first + n lies within 0 ..< len.
+fn inRange(first: i64, n: i64, len: usize) bool {
+    return 0 <= first and 0 <= n and first + n <= @as(i64, @intCast(len));
+}
+
+fn count(n: usize) c_int {
+    return @intCast(n);
+}
+
+/// A shader name from the file, terminated (R_FindShader keeps 63
+/// characters of it in any case).
+fn shaderName(raw: [64]u8) [64:0]u8 {
+    var out: [64:0]u8 = @splat(0);
+    const len = std.mem.indexOfScalar(u8, &raw, 0) orelse 63;
+    @memcpy(out[0..len], raw[0..len]);
+    return out;
+}
+
+fn planeType(n: vec3) u8 {
+    if (n[0] == 1.0) return 0;
+    if (n[1] == 1.0) return 1;
+    if (n[2] == 1.0) return 2;
+    return 3;
+}
+
+fn signbits(n: vec3) u8 {
+    var bits: u8 = 0;
+    for (0..3) |j| {
+        if (n[j] < 0) bits |= @as(u8, 1) << @intCast(j);
+    }
+    return bits;
+}
+
+fn dot(a: vec3, b: vec3) f32 {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+const Loader = struct {
+    file: bsp.File,
+    settings: Settings,
+    /// Surfaces whose fog or lightmap number was out of range.
+    bad_fogs: u32 = 0,
+    bad_lightmaps: u32 = 0,
+
+    fn lump(l: *const Loader, which: bsp.Lump) []const u8 {
+        return l.file.lump(which) orelse
+            fail("RE_LoadWorldMap: {s} has a lump outside the file ({d})", .{ name(), @backingInt(which) });
+    }
+
+    /// The lump as records, or "funny lump size".
+    fn table(l: *const Loader, comptime T: type, which: bsp.Lump) bsp.Table(T) {
+        return bsp.Table(T).init(l.lump(which)) orelse fail("LoadMap: funny lump size in {s}", .{name()});
+    }
+
+    /// R_ColorShiftLightingBytes: the overbright shift, normalized by color
+    /// instead of saturating to white.
+    fn colorShift(l: *const Loader, in: [4]u8) [4]u8 {
+        const shift = l.settings.lightShift;
+        var c: [3]i64 = undefined;
+        for (0..3) |j| {
+            const v: i64 = in[j];
+            c[j] = if (0 <= shift) v << @intCast(@min(shift, 31)) else if (shift < -31) 0 else v >> @intCast(-shift);
+        }
+        if (255 < (c[0] | c[1] | c[2])) {
+            const max = @max(c[0], c[1], c[2]);
+            for (&c) |*v| v.* = @divTrunc(v.* * 255, max);
+        }
+        return .{ @truncate(@as(u64, @bitCast(c[0]))), @truncate(@as(u64, @bitCast(c[1]))), @truncate(@as(u64, @bitCast(c[2]))), in[3] };
+    }
+
+    fn shaders(l: *Loader) void {
+        const t = l.table(bsp.Shader, .shaders);
+        const out = alloc(bsp.Shader, @intCast(t.len()));
+        for (0..t.len()) |i| out[i] = t.get(i);
+        s_worldData.shaders = out;
+        s_worldData.numShaders = count(t.len());
+    }
+
+    fn lightmaps(l: *Loader) void {
+        const buf = l.lump(.lightmaps);
+        if (buf.len == 0) return;
+        const size = LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3;
+        var n: c_int = count(buf.len / size);
+        if (n == 1) {
+            //FIXME: HACK: maps with only one lightmap turn up fullbright for some reason.
+            //this avoids this, but isn't the correct solution.
+            n += 1;
+        } else if (MAX_LIGHTMAPS <= n) {
+            print(true, "WARNING: number of lightmaps > MAX_LIGHTMAPS\n", .{});
+            n = MAX_LIGHTMAPS;
+        }
+        R_BspSetNumLightmaps(n);
+
+        // if we are in r_vertexLight mode, we don't need the lightmaps at all
+        if (l.settings.vertexLight != 0) return;
+
+        var image: [LIGHTMAP_SIZE * LIGHTMAP_SIZE * 4]u8 = undefined;
+        var max_intensity: f32 = 0;
+        const start = @intFromPtr(buf.ptr) - @intFromPtr(l.file.data.ptr);
+        for (0..@intCast(n)) |i| {
+            // The second lightmap of the hack lies past the lump: what
+            // follows it in the file, and zeros past the file's end.
+            var src: [size]u8 = @splat(0);
+            const from = @min(start + i * size, l.file.data.len);
+            const avail = l.file.data[from..][0..@min(size, l.file.data.len - from)];
+            @memcpy(src[0..avail.len], avail);
+            for (0..LIGHTMAP_SIZE * LIGHTMAP_SIZE) |j| {
+                const px = src[j * 3 ..][0..3];
+                if (l.settings.lightmapMode == 2) {
+                    // color code by intensity as development tool (FIXME: check range)
+                    var intensity = 0.33 * @as(f32, @floatFromInt(px[0])) + 0.685 * @as(f32, @floatFromInt(px[1])) + 0.063 * @as(f32, @floatFromInt(px[2]));
+                    if (255 < intensity) intensity = 1.0 else intensity /= 255.0;
+                    if (max_intensity < intensity) max_intensity = intensity;
+                    const rgb = hsvToRgb(intensity, 1.0, 0.5);
+                    for (0..3) |k| image[j * 4 + k] = @intFromFloat(rgb[k] * 255);
+                } else {
+                    const c = l.colorShift(.{ px[0], px[1], px[2], 0 });
+                    image[j * 4 ..][0..3].* = c[0..3].*;
+                }
+                image[j * 4 + 3] = 255;
+            }
+            R_BspLightmap(@intCast(i), &image);
+        }
+        if (l.settings.lightmapMode == 2) {
+            print(false, "Brightest lightmap value: {d}\n", .{@as(c_int, @intFromFloat(max_intensity * 255))});
+        }
+    }
+
+    fn planes(l: *Loader) void {
+        const t = l.table(bsp.Plane, .planes);
+        // (twice as many, as tr_bsp.c allocated)
+        const out = alloc(Plane, 2 * @as(i64, @intCast(t.len())));
+        for (0..t.len()) |i| {
+            const in = t.get(i);
+            out[i] = .{ .normal = in.normal, .dist = in.dist, .type = planeType(in.normal), .signbits = signbits(in.normal), .pad = .{ 0, 0 } };
+        }
+        s_worldData.planes = out;
+        s_worldData.numplanes = count(t.len());
+    }
+
+    fn plane(n: i32) *Plane {
+        return &s_worldData.planes.?[@intCast(n)];
+    }
+
+    fn validPlane(n: i32) bool {
+        return 0 <= n and n < s_worldData.numplanes;
+    }
+
+    fn fogs(l: *Loader) void {
+        const t = l.table(bsp.Fog, .fogs);
+        const n = t.len();
+        // create fog strucutres for them
+        s_worldData.numfogs = count(n + 1);
+        s_worldData.fogs = alloc(Fog, @intCast(n + 1));
+        if (n == 0) return;
+
+        const brushes = l.table(bsp.Brush, .brushes);
+        const sides = l.table(bsp.BrushSide, .brush_sides);
+        for (0..n) |i| {
+            const in = t.get(i);
+            const out = &s_worldData.fogs.?[i + 1];
+            out.originalBrushNumber = in.brush_num;
+            if (in.brush_num < 0 or brushes.len() <= @as(usize, @intCast(in.brush_num))) fail("fog brushNumber out of range", .{});
+            const first_side: i64 = brushes.get(@intCast(in.brush_num)).first_side;
+            // (tr_bsp.c's unsigned test let every side through when the
+            // map had fewer than six)
+            if (first_side < 0 or @as(i64, @intCast(sides.len())) - 6 < first_side) fail("fog brush sideNumber out of range", .{});
+            const first: usize = @intCast(first_side);
+
+            // brushes are always sorted with the axial sides first
+            for (0..6) |k| {
+                const p = sides.get(first + k).plane_num;
+                if (!validPlane(p)) fail("LoadMap: fog {d} has a bad plane: {d}", .{ i, p });
+                const d = plane(p).dist;
+                if (k % 2 == 0) out.bounds[0][k / 2] = -d else out.bounds[1][k / 2] = d;
+            }
+
+            // get information from the shader for fog parameters
+            const fog_shader = shaderName(in.shader);
+            R_BspFog(&fog_shader, out);
+
+            // set the gradient vector
+            const side = in.visible_side;
+            out.hasSurface = 0;
+            if (side != -1) {
+                const at = first_side + side;
+                const p = if (0 <= side and at < @as(i64, @intCast(sides.len()))) sides.get(@intCast(at)).plane_num else -1;
+                if (validPlane(p)) {
+                    out.hasSurface = 1;
+                    const pl = plane(p);
+                    // (0 - n, as VectorSubtract from vec3_origin: +0.0 for 0)
+                    out.surface = .{ 0 - pl.normal[0], 0 - pl.normal[1], 0 - pl.normal[2], -pl.dist };
+                } else {
+                    print(true, "WARNING: fog {d} has a bad visible side: {d}\n", .{ i, side });
+                }
+            }
+        }
+    }
+
+    /// The surface's fog, with nothing for one out of range.
+    fn fogIndex(l: *Loader, ds: bsp.Surface) c_int {
+        if (ds.fog_num < -1 or s_worldData.numfogs - 1 <= ds.fog_num) {
+            l.bad_fogs += 1;
+            return 0;
+        }
+        return ds.fog_num + 1;
+    }
+
+    /// ShaderForShaderNum (and r_singleShader, in the glue).
+    fn shader(l: *Loader, shader_num: i32, lightmap_num: i32) ?*anyopaque {
+        if (shader_num < 0 or s_worldData.numShaders <= shader_num) fail("ShaderForShaderNum: bad num {d}", .{shader_num});
+        var lm = lightmap_num;
+        // (R_FindShader takes a lightmap past the last as by vertex, but
+        // indexes tr.lightmaps with any other)
+        if (lm < LIGHTMAP_2D) {
+            l.bad_lightmaps += 1;
+            lm = LIGHTMAP_BY_VERTEX;
+        }
+        const n = shaderName(s_worldData.shaders.?[@intCast(shader_num)].shader);
+        return R_BspShader(&n, lm);
+    }
+
+    fn face(l: *Loader, i: usize, ds: bsp.Surface, verts: bsp.Table(DrawVert), indexes: bsp.Table(i32), surf: *Surface) void {
+        // get fog volume
+        surf.fogIndex = l.fogIndex(ds);
+        // get shader value
+        surf.shader = l.shader(ds.shader_num, ds.lightmap_num);
+
+        var num_points = ds.num_verts;
+        var clamped = false;
+        if (MAX_FACE_POINTS < num_points) {
+            print(true, "WARNING: MAX_FACE_POINTS exceeded: {d}\n", .{num_points});
+            num_points = MAX_FACE_POINTS;
+            surf.shader = R_BspDefaultShader();
+            clamped = true;
+        }
+        const num_indexes = ds.num_indexes;
+        if (!inRange(ds.first_vert, num_points, verts.len())) fail("LoadMap: surface {d} has bad vertexes", .{i});
+        if (!inRange(ds.first_index, num_indexes, indexes.len())) fail("LoadMap: surface {d} has bad indexes", .{i});
+
+        // create the srfSurfaceFace_t
+        const ofs_indexes = @offsetOf(SurfaceFace, "points") + @as(i64, num_points) * @sizeOf([VERTEXSIZE]f32);
+        const bytes = allocBytes(ofs_indexes + @as(i64, num_indexes) * 4);
+        const cv: *SurfaceFace = @ptrCast(@alignCast(bytes));
+        cv.surfaceType = SF.face;
+        cv.numPoints = num_points;
+        cv.numIndices = num_indexes;
+        cv.ofsIndices = @intCast(ofs_indexes);
+
+        const points: [*][VERTEXSIZE]f32 = @ptrCast(&cv.points);
+        const first_vert: usize = @intCast(ds.first_vert);
+        for (0..@intCast(num_points)) |k| {
+            const v = verts.get(first_vert + k);
+            points[k][0..3].* = v.xyz;
+            points[k][3..5].* = v.st;
+            points[k][5..7].* = v.lightmap;
+            @as(*[4]u8, @ptrCast(&points[k][7])).* = l.colorShift(v.color);
+        }
+
+        const out: [*]c_int = @ptrCast(@alignCast(bytes + @as(usize, @intCast(ofs_indexes))));
+        const first_index: usize = @intCast(ds.first_index);
+        var bad = false;
+        for (0..@intCast(num_indexes)) |k| {
+            const x = indexes.get(first_index + k);
+            if (x < 0 or num_points <= x) bad = true;
+            out[k] = x;
+        }
+        if (bad) {
+            // A face clamped to MAX_FACE_POINTS (drawn with the default
+            // shader) is left out; any other is a damaged map.
+            if (!clamped) fail("LoadMap: surface {d} has a bad index", .{i});
+            cv.numIndices = 0;
+        }
+
+        // take the plane information from the lightmap vector
+        cv.plane.normal = ds.lightmap_vecs[2];
+        cv.plane.dist = if (0 < num_points) dot(points[0][0..3].*, cv.plane.normal) else 0;
+        cv.plane.signbits = signbits(cv.plane.normal);
+        cv.plane.type = planeType(cv.plane.normal);
+
+        surf.data = &cv.surfaceType;
+    }
+
+    /// Where nodraw patches point (they are kept for movement clipping).
+    var skip_data: c_int = SF.skip;
+
+    fn mesh(l: *Loader, i: usize, ds: bsp.Surface, verts: bsp.Table(DrawVert), surf: *Surface) void {
+        // get fog volume
+        surf.fogIndex = l.fogIndex(ds);
+        // get shader value
+        surf.shader = l.shader(ds.shader_num, ds.lightmap_num);
+
+        // we may have a nodraw surface, because they might still need to
+        // be around for movement clipping
+        if (s_worldData.shaders.?[@intCast(ds.shader_num)].surface_flags & SURF_NODRAW != 0) {
+            surf.data = &skip_data;
+            return;
+        }
+
+        const width = ds.patch_width;
+        const height = ds.patch_height;
+        const num_points = @as(i64, width) * height;
+        // (the points go to a MAX_PATCH_SIZE squared array, then a grid of
+        // MAX_GRID_SIZE on a side)
+        if (width < 1 or height < 1 or MAX_GRID_SIZE < width or MAX_GRID_SIZE < height or MAX_PATCH_SIZE * MAX_PATCH_SIZE < num_points) {
+            fail("LoadMap: surface {d} has a bad patch size: {d} x {d}", .{ i, width, height });
+        }
+        if (!inRange(ds.first_vert, num_points, verts.len())) fail("LoadMap: surface {d} has bad vertexes", .{i});
+        var points: [MAX_PATCH_SIZE * MAX_PATCH_SIZE]DrawVert = undefined;
+        const first_vert: usize = @intCast(ds.first_vert);
+        for (0..@intCast(num_points)) |k| {
+            var v = verts.get(first_vert + k);
+            v.color = l.colorShift(v.color);
+            points[k] = v;
+        }
+
+        // pre-tesseleate
+        const grid = R_SubdividePatchToGrid(width, height, &points);
+        surf.data = &grid.surfaceType;
+
+        // copy the level of detail origin, which is the center
+        // of the group of all curves that must subdivide the same
+        // to avoid cracking
+        const b0 = ds.lightmap_vecs[0];
+        const b1 = ds.lightmap_vecs[1];
+        var r: vec3 = undefined;
+        for (0..3) |k| {
+            grid.lodOrigin[k] = (b0[k] + b1[k]) * 0.5;
+            r[k] = b0[k] - grid.lodOrigin[k];
+        }
+        grid.lodRadius = @sqrt(dot(r, r));
+    }
+
+    fn triangles(l: *Loader, i: usize, ds: bsp.Surface, verts: bsp.Table(DrawVert), indexes: bsp.Table(i32), surf: *Surface) void {
+        // get fog volume
+        surf.fogIndex = l.fogIndex(ds);
+        // get shader
+        surf.shader = l.shader(ds.shader_num, LIGHTMAP_BY_VERTEX);
+
+        const num_verts = ds.num_verts;
+        const num_indexes = ds.num_indexes;
+        if (!inRange(ds.first_vert, num_verts, verts.len())) fail("LoadMap: surface {d} has bad vertexes", .{i});
+        if (!inRange(ds.first_index, num_indexes, indexes.len())) fail("LoadMap: surface {d} has bad indexes", .{i});
+
+        const bytes = allocBytes(@sizeOf(Triangles) + @as(i64, num_verts) * @sizeOf(DrawVert) + @as(i64, num_indexes) * 4);
+        const tri: *Triangles = @ptrCast(@alignCast(bytes));
+        tri.surfaceType = SF.triangles;
+        tri.numVerts = num_verts;
+        tri.numIndexes = num_indexes;
+        const tv: [*]DrawVert = @ptrCast(@alignCast(bytes + @sizeOf(Triangles)));
+        const ti: [*]c_int = @ptrCast(@alignCast(bytes + @sizeOf(Triangles) + @as(usize, @intCast(num_verts)) * @sizeOf(DrawVert)));
+        tri.verts = tv;
+        tri.indexes = ti;
+
+        surf.data = &tri.surfaceType;
+
+        // copy vertexes
+        tri.bounds = .{ @splat(99999), @splat(-99999) };
+        const first_vert: usize = @intCast(ds.first_vert);
+        for (0..@intCast(num_verts)) |k| {
+            var v = verts.get(first_vert + k);
+            for (0..3) |j| {
+                if (v.xyz[j] < tri.bounds[0][j]) tri.bounds[0][j] = v.xyz[j];
+                if (tri.bounds[1][j] < v.xyz[j]) tri.bounds[1][j] = v.xyz[j];
+            }
+            v.color = l.colorShift(v.color);
+            tv[k] = v;
+        }
+
+        // copy indexes
+        const first_index: usize = @intCast(ds.first_index);
+        for (0..@intCast(num_indexes)) |k| {
+            ti[k] = indexes.get(first_index + k);
+            if (ti[k] < 0 or num_verts <= ti[k]) fail("Bad index in triangle surface", .{});
+        }
+    }
+
+    fn flare(l: *Loader, ds: bsp.Surface, surf: *Surface) void {
+        // get fog volume
+        surf.fogIndex = l.fogIndex(ds);
+        // get shader
+        surf.shader = l.shader(ds.shader_num, LIGHTMAP_BY_VERTEX);
+
+        const f = alloc(Flare, 1);
+        f[0] = .{ .surfaceType = SF.flare, .origin = ds.lightmap_origin, .color = ds.lightmap_vecs[0], .normal = ds.lightmap_vecs[2] };
+        surf.data = &f[0].surfaceType;
+    }
+
+    fn surfaces(l: *Loader) void {
+        const t = l.table(bsp.Surface, .surfaces);
+        const verts = l.table(DrawVert, .draw_verts);
+        const indexes = l.table(i32, .draw_indexes);
+        const n = t.len();
+        const out = alloc(Surface, @intCast(n));
+        s_worldData.surfaces = out;
+        s_worldData.numsurfaces = count(n);
+
+        var faces: c_int = 0;
+        var meshes: c_int = 0;
+        var tris: c_int = 0;
+        var flares: c_int = 0;
+        for (0..n) |i| {
+            const ds = t.get(i);
+            switch (ds.surface_type) {
+                .patch => {
+                    l.mesh(i, ds, verts, &out[i]);
+                    meshes += 1;
+                },
+                .triangle_soup => {
+                    l.triangles(i, ds, verts, indexes, &out[i]);
+                    tris += 1;
+                },
+                .planar => {
+                    l.face(i, ds, verts, indexes, &out[i]);
+                    faces += 1;
+                },
+                .flare => {
+                    l.flare(ds, &out[i]);
+                    flares += 1;
+                },
+                else => fail("Bad surfaceType", .{}),
+            }
+        }
+
+        R_StitchAllPatches();
+        R_FixSharedVertexLodError();
+        R_MovePatchSurfacesToHunk();
+
+        print(false, "...loaded {d} faces, {d} meshes, {d} trisurfs, {d} flares\n", .{ faces, meshes, tris, flares });
+        if (l.bad_fogs != 0) print(true, "WARNING: {d} surfaces with bad fog numbers\n", .{l.bad_fogs});
+        if (l.bad_lightmaps != 0) print(true, "WARNING: {d} surfaces with bad lightmap numbers\n", .{l.bad_lightmaps});
+    }
+
+    fn marksurfaces(l: *Loader) void {
+        const t = l.table(i32, .leaf_surfaces);
+        const out = alloc(?*Surface, @intCast(t.len()));
+        s_worldData.marksurfaces = out;
+        s_worldData.nummarksurfaces = count(t.len());
+        for (0..t.len()) |i| {
+            const j = t.get(i);
+            if (j < 0 or s_worldData.numsurfaces <= j) fail("LoadMap: bad leaf surface: {d}", .{j});
+            out[i] = &s_worldData.surfaces.?[@intCast(j)];
+        }
+    }
+
+    fn nodesAndLeafs(l: *Loader) void {
+        const nodes_in = bsp.Table(bsp.Node).init(l.lump(.nodes));
+        const leafs_in = bsp.Table(bsp.Leaf).init(l.lump(.leafs));
+        if (nodes_in == null or leafs_in == null) fail("LoadMap: funny lump size in {s}", .{name()});
+        const nodes = nodes_in.?;
+        const leafs = leafs_in.?;
+        const num_nodes = nodes.len();
+        const num_leafs = leafs.len();
+        // (the walks start at the first)
+        if (num_nodes + num_leafs == 0) fail("LoadMap: {s} has no nodes", .{name()});
+
+        const out = alloc(Node, @intCast(num_nodes + num_leafs));
+        s_worldData.nodes = out;
+        s_worldData.numnodes = count(num_nodes + num_leafs);
+        s_worldData.numDecisionNodes = count(num_nodes);
+
+        // load nodes
+        for (0..num_nodes) |i| {
+            const in = nodes.get(i);
+            const o = &out[i];
+            for (0..3) |j| {
+                o.mins[j] = @floatFromInt(in.mins[j]);
+                o.maxs[j] = @floatFromInt(in.maxs[j]);
+            }
+            if (!validPlane(in.plane_num)) fail("LoadMap: node {d} has a bad plane: {d}", .{ i, in.plane_num });
+            o.plane = plane(in.plane_num);
+            o.contents = CONTENTS_NODE; // differentiate from leafs
+            for (0..2) |j| {
+                const p = in.children[j];
+                const at: i64 = if (0 <= p) p else @as(i64, @intCast(num_nodes)) + (-1 - @as(i64, p));
+                if (if (0 <= p) num_nodes <= p else num_leafs <= -1 - @as(i64, p)) fail("LoadMap: node {d} has a bad child: {d}", .{ i, p });
+                o.children[j] = &out[@intCast(at)];
+            }
+        }
+
+        // load leafs
+        for (0..num_leafs) |i| {
+            const in = leafs.get(i);
+            const o = &out[num_nodes + i];
+            for (0..3) |j| {
+                o.mins[j] = @floatFromInt(in.mins[j]);
+                o.maxs[j] = @floatFromInt(in.maxs[j]);
+            }
+            if (in.cluster < -1 or MAX_CLUSTERS <= in.cluster) fail("LoadMap: leaf {d} has a bad cluster: {d}", .{ i, in.cluster });
+            if (in.area < -1 or MAX_AREAS <= in.area) fail("LoadMap: leaf {d} has a bad area: {d}", .{ i, in.area });
+            o.cluster = in.cluster;
+            o.area = in.area;
+            if (s_worldData.numClusters <= o.cluster) s_worldData.numClusters = o.cluster + 1;
+
+            if (in.num_leaf_surfaces < 0 or (0 < in.num_leaf_surfaces and !inRange(in.first_leaf_surface, in.num_leaf_surfaces, @intCast(s_worldData.nummarksurfaces)))) {
+                fail("LoadMap: leaf {d} has bad surfaces", .{i});
+            }
+            o.firstmarksurface = s_worldData.marksurfaces.? + firstOf(in.first_leaf_surface, s_worldData.nummarksurfaces);
+            o.nummarksurfaces = in.num_leaf_surfaces;
+        }
+
+        // chain decendants (R_SetParent's recursion, on a tree)
+        const children = struct {
+            fn f(t: bsp.Table(bsp.Node), i: usize) [2]i32 {
+                return t.get(i).children;
+            }
+        }.f;
+        if (bsp.checkTree(num_nodes, nodes, children)) |err| fail("LoadMap: {s}", .{switch (err) {
+            .loops => "the node tree loops",
+            .two_parents => "a node has two parents",
+            .too_deep => "the node tree is too deep",
+            .out_of_memory => "out of memory",
+        }});
+        setParents(out);
+    }
+
+    fn submodels(l: *Loader) void {
+        const t = l.table(bsp.Model, .models);
+        // (the light grid spans the world, model 0)
+        if (t.len() == 0) fail("LoadMap: {s} has no models", .{name()});
+        const out = alloc(BModel, @intCast(t.len()));
+        s_worldData.bmodels = out;
+        for (0..t.len()) |i| {
+            const in = t.get(i);
+            if (R_BspSubmodel(@intCast(i), &out[i]) == 0) fail("R_LoadSubmodels: too many models", .{});
+            out[i].bounds = .{ in.mins, in.maxs };
+            if (in.num_surfaces < 0 or (0 < in.num_surfaces and !inRange(in.first_surface, in.num_surfaces, @intCast(s_worldData.numsurfaces)))) {
+                fail("LoadMap: model {d} has bad surfaces", .{i});
+            }
+            out[i].firstSurface = s_worldData.surfaces.? + firstOf(in.first_surface, s_worldData.numsurfaces);
+            out[i].numSurfaces = in.num_surfaces;
+        }
+    }
+
+    fn visibility(l: *Loader) void {
+        const buf = l.lump(.visibility);
+        var clusters: i64 = s_worldData.numClusters;
+        var bytes: i64 = 0;
+        if (buf.len != 0) {
+            if (buf.len < 8) fail("LoadMap: {s} has a short visibility lump", .{name()});
+            clusters = std.mem.readInt(i32, buf[0..4], .little);
+            bytes = std.mem.readInt(i32, buf[4..8], .little);
+            // Every row as long as the clusters need, and within the lump.
+            if (clusters < 0 or bytes < @divFloor(clusters + 7, 8) or @as(i64, @intCast(buf.len - 8)) < clusters * bytes) {
+                fail("LoadMap: {s} has bad visibility data: {d} clusters of {d} bytes", .{ name(), clusters, bytes });
+            }
+        }
+        // All visible, for as many clusters as the leaves or the rows have
+        // (R_MarkLeaves reads a bit of it for each of the latter).
+        const len = @max((@as(i64, s_worldData.numClusters) + 63) & ~@as(i64, 63), @divFloor(clusters + 7, 8));
+        s_worldData.novis = allocBytes(len);
+        @memset(s_worldData.novis.?[0..@intCast(len)], 0xff);
+        if (buf.len == 0) return;
+
+        s_worldData.numClusters = @intCast(clusters);
+        s_worldData.clusterBytes = @intCast(bytes);
+
+        // CM_Load should have given us the vis data to share, so
+        // we don't need to allocate another copy
+        if (l.settings.externalVis) |v| {
+            s_worldData.vis = v;
+        } else {
+            const dest = allocBytes(@intCast(buf.len - 8));
+            @memcpy(dest[0 .. buf.len - 8], buf[8..]);
+            s_worldData.vis = dest;
+        }
+    }
+
+    fn entities(l: *Loader) void {
+        const w = &s_worldData;
+        w.lightGridSize = .{ 64, 64, 128 };
+        const p = l.lump(.entities);
+        // store for reference by the cgame (up to its terminator, which a
+        // damaged map may leave out)
+        const s = allocBytes(@as(i64, @intCast(p.len)) + 1);
+        const end = std.mem.indexOfScalar(u8, p, 0) orelse p.len;
+        @memcpy(s[0..end], p[0..end]);
+        w.entityString = @ptrCast(s);
+        w.entityParsePoint = w.entityString;
+        R_BspWorldspawn(@ptrCast(s), &w.lightGridSize);
+    }
+
+    fn lightGrid(l: *Loader) void {
+        const w = &s_worldData;
+        const data = l.lump(.light_grid);
+        var points: i64 = 1;
+        var ok = true;
+        for (0..3) |i| {
+            const size = w.lightGridSize[i];
+            w.lightGridInverseSize[i] = 1.0 / size;
+            const mins = w.bmodels.?[0].bounds[0][i];
+            const maxs_w = w.bmodels.?[0].bounds[1][i];
+            w.lightGridOrigin[i] = size * @ceil(mins / size);
+            const maxs = size * @floor(maxs_w / size);
+            const b = (maxs - w.lightGridOrigin[i]) / size + 1;
+            // (a grid size of 0 or not a number, from the worldspawn, or
+            // bounds of no points: nothing a lookup could take)
+            if (!(1 <= b and b < 1 << 30)) {
+                ok = false;
+                w.lightGridBounds[i] = 0;
+                continue;
+            }
+            w.lightGridBounds[i] = @intFromFloat(b);
+            // (more points than the lump could hold: a mismatch, before the
+            // product overflows)
+            if (@as(i64, @intCast(data.len)) < points * w.lightGridBounds[i] * 8) {
+                ok = false;
+                continue;
+            }
+            points *= w.lightGridBounds[i];
+        }
+        if (!ok or points * 8 != data.len) {
+            print(true, "WARNING: light grid mismatch\n", .{});
+            w.lightGridData = null;
+            return;
+        }
+        const out = allocBytes(@intCast(data.len));
+        @memcpy(out[0..data.len], data);
+        w.lightGridData = out;
+
+        // deal with overbright bits
+        for (0..@intCast(points)) |i| {
+            out[i * 8 ..][0..4].* = l.colorShift(out[i * 8 ..][0..4].*);
+            out[i * 8 + 3 ..][0..4].* = l.colorShift(out[i * 8 + 3 ..][0..4].*);
+        }
+    }
+};
+
+/// A list's first index, as the file has it when it lies within the
+/// array (an empty list may say anything: then the start).
+fn firstOf(first: i32, len: c_int) usize {
+    return if (0 <= first and first <= len) @intCast(first) else 0;
+}
+
+/// R_SetParent: the parents along a walk from the root, children[0] first,
+/// on a tree known to be one (so at most one sibling waits per level).
+fn setParents(nodes: [*]Node) void {
+    const Item = struct { node: *Node, parent: ?*Node };
+    var stack: [bsp.max_tree_depth + 8]Item = undefined;
+    var n: usize = 1;
+    stack[0] = .{ .node = &nodes[0], .parent = null };
+    while (n != 0) {
+        n -= 1;
+        const it = stack[n];
+        it.node.parent = it.parent;
+        if (it.node.contents != CONTENTS_NODE) continue;
+        stack[n] = .{ .node = it.node.children[1].?, .parent = it.node };
+        stack[n + 1] = .{ .node = it.node.children[0].?, .parent = it.node };
+        n += 2;
+    }
+}
+
+fn hsvToRgb(h_in: f32, s: f32, v: f32) vec3 {
+    const h = h_in * 5;
+    const i: i32 = @intFromFloat(@floor(h));
+    const f = h - @as(f32, @floatFromInt(i));
+    const p = v * (1 - s);
+    const q = v * (1 - s * f);
+    const t = v * (1 - s * (1 - f));
+    return switch (i) {
+        0 => .{ v, t, p },
+        1 => .{ q, v, p },
+        2 => .{ p, v, t },
+        3 => .{ p, q, v },
+        4 => .{ t, p, v },
+        5 => .{ v, p, q },
+        else => .{ 0, 0, 0 },
+    };
+}
+
+/// Called directly from cgame.
+export fn RE_LoadWorldMap(map_name: [*:0]const u8) void {
+    var l: Loader = .{ .file = undefined, .settings = undefined };
+    R_BspBegin(&l.settings);
+
+    // load it
+    var buffer: ?[*]u8 = null;
+    const len = R_BspReadFile(map_name, &buffer);
+    const buf = buffer orelse {
+        var msg: [MAX_QPATH + 64]u8 = undefined;
+        const m: [*:0]const u8 = if (std.fmt.bufPrintSentinel(&msg, "RE_LoadWorldMap: {s} not found", .{std.mem.span(map_name)}, 0)) |x| x.ptr else |_| "RE_LoadWorldMap: not found";
+        R_BspError(m);
+    };
+    file_buffer = buf;
+
+    // clear tr.world so if the level fails to load, the next
+    // try will not look at the partially loaded version
+    R_BspSetWorld(null);
+
+    s_worldData = std.mem.zeroes(World);
+    const n = std.mem.span(map_name);
+    const nl = @min(n.len, MAX_QPATH - 1);
+    @memcpy(s_worldData.name[0..nl], n[0..nl]);
+    const base = std.mem.span(COM_SkipPath(@ptrCast(&s_worldData.name)));
+    @memcpy(s_worldData.baseName[0..base.len], base);
+    COM_StripExtension(@ptrCast(&s_worldData.baseName), &s_worldData.baseName);
+
+    const start = R_BspAlloc(0);
+
+    l.file = bsp.File.init(buf[0..@intCast(@max(len, 0))]) orelse fail("RE_LoadWorldMap: {s} is too short to be a map", .{n});
+    const version = l.file.header.version;
+    if (version != BSP_VERSION) {
+        fail("RE_LoadWorldMap: {s} has wrong version number ({d} should be {d})", .{ n, version, BSP_VERSION });
+    }
+
+    // load into heap
+    l.shaders();
+    l.lightmaps();
+    l.planes();
+    l.fogs();
+    l.surfaces();
+    l.marksurfaces();
+    l.nodesAndLeafs();
+    l.submodels();
+    l.visibility();
+    l.entities();
+    l.lightGrid();
+
+    s_worldData.dataSize = @intCast(@intFromPtr(R_BspAlloc(0)) - @intFromPtr(start));
+
+    // only set tr.world now that we know the entire level has loaded properly
+    R_BspSetWorld(&s_worldData);
+
+    file_buffer = null;
+    R_BspFreeFile(buf);
+}
