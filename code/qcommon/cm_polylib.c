@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // this is only used for visualization tools in cm_ debug functions
 
 
+#include <stddef.h>
 #include "cm_local.h"
 
 
@@ -276,7 +277,8 @@ winding_t	*CopyWinding (winding_t *w)
 	winding_t	*c;
 
 	c = AllocWinding (w->numpoints);
-	size = (long)((winding_t *)0)->p[w->numpoints];
+	// was (long)((winding_t *)0)->p[n]: truncates the pointer on LLP64 (Win64)
+	size = offsetof( winding_t, p ) + w->numpoints * sizeof( w->p[0] );
 	Com_Memcpy (c, w, size);
 	return c;
 }

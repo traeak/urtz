@@ -162,6 +162,11 @@ fuzzyseperator_t *ReadFuzzySeperators_r(source_t *source)
 	if (!PC_ExpectTokenString(source, "(")) return NULL;
 	if (!PC_ExpectTokenType(source, TT_NUMBER, TT_INTEGER, &token)) return NULL;
 	index = token.intvalue;
+	if (index < 0 || index >= MAX_WEIGHT_INVENTORY)
+	{
+		SourceError(source, "switch index %d out of range\n", index);
+		return NULL;
+	} //end if
 	if (!PC_ExpectTokenString(source, ")")) return NULL;
 	if (!PC_ExpectTokenString(source, "{")) return NULL;
 	if (!PC_ExpectAnyToken(source, &token)) return NULL;

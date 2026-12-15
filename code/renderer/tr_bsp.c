@@ -103,10 +103,19 @@ static	void R_ColorShiftLightingBytes( byte in[4], byte out[4] ) {
 	// shift the color data based on overbright range
 	shift = r_mapOverBrightBits->integer - tr.overbrightBits;
 
-	// shift the data based on overbright range
-	r = in[0] << shift;
-	g = in[1] << shift;
-	b = in[2] << shift;
+	// shift the data based on overbright range.  UrT ships
+	// r_mapOverBrightBits 0, so overbright lighting makes the shift
+	// negative: scale down instead (a negative << is undefined and turned
+	// all map lighting black).
+	if ( shift >= 0 ) {
+		r = in[0] << shift;
+		g = in[1] << shift;
+		b = in[2] << shift;
+	} else {
+		r = in[0] >> -shift;
+		g = in[1] >> -shift;
+		b = in[2] >> -shift;
+	}
 	
 	// normalize by color instead of saturating to white
 	if ( ( r | g | b ) > 255 ) {

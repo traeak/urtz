@@ -47,7 +47,6 @@ to the new value before sending out any replies.
 */
 
 
-#define	MAX_PACKETLEN			1400		// max size of a network packet
 
 #define	FRAGMENT_SIZE			(MAX_PACKETLEN - 100)
 #define	PACKET_HEADER			10			// two ints and a short
@@ -595,61 +594,32 @@ void NET_SendLoopPacket (netsrc_t sock, int length, const void *data, netadr_t t
 
 //=============================================================================
 
-typedef struct packetQueue_s {
-        struct packetQueue_s *next;
-        int length;
-        byte *data;
-        netadr_t to;
-        int release;
-} packetQueue_t;
-
-packetQueue_t *packetQueue = NULL;
-
-static void NET_QueuePacket( int length, const void *data, netadr_t to,
-	int offset )
-{
-	packetQueue_t *new, *next = packetQueue;
-
-	if(offset > 999)
-		offset = 999;
-
-	new = S_Malloc(sizeof(packetQueue_t));
-	new->data = S_Malloc(length);
-	Com_Memcpy(new->data, data, length);
-	new->length = length;
-	new->to = to;
-	new->release = Sys_Milliseconds() + offset;	
-	new->next = NULL;
-
-	if(!packetQueue) {
-		packetQueue = new;
-		return;
-	}
-	while(next) {
-		if(!next->next) {
-			next->next = new;
-			return;
-		}
-		next = next->next;
-	}
-}
+/* Delayed/jittered send queue: src/net/netsim.zig */
+void NetSim_Queue( int length, const void *data, const netadr_t *to, int delayMs, int jitterMs );
+void NetSim_Flush( void );
 
 void NET_FlushPacketQueue(void)
 {
-	packetQueue_t *last;
-	int now;
+	NetSim_Flush();
+}
 
-	while(packetQueue) {
-		now = Sys_Milliseconds();
-		if(packetQueue->release >= now)
-			break;
-		Sys_SendPacket(packetQueue->length, packetQueue->data,
-			packetQueue->to);
-		last = packetQueue;
-		packetQueue = packetQueue->next;
-		Z_Free(last->data);
-		Z_Free(last);
+/*
+=============
+NET_VMSendPacket
+
+A game or ui module's NET_SENDPACKET (sock, length, data, destination):
+the loopback path copies into a MAX_PACKETLEN buffer, and net_showpackets
+reads the first 4 bytes.
+=============
+*/
+void NET_VMSendPacket( intptr_t *args ) {
+	netadr_t	addr;
+
+	if ( ( args[1] != NS_CLIENT && args[1] != NS_SERVER ) || args[2] < 0 || args[2] > MAX_PACKETLEN ) {
+		Com_Error( ERR_DROP, "NET_SENDPACKET: bad socket %d or length %d", (int) args[1], (int) args[2] );
 	}
+	NET_StringToAdr( VMS(4), &addr );
+	NET_SendPacket( args[1], args[2], VMB(3, args[2] < 4 ? 4 : args[2]), addr );
 }
 
 void NET_SendPacket( netsrc_t sock, int length, const void *data, netadr_t to ) {
@@ -670,11 +640,11 @@ void NET_SendPacket( netsrc_t sock, int length, const void *data, netadr_t to ) 
 		return;
 	}
 
-	if ( sock == NS_CLIENT && cl_packetdelay->integer > 0 ) {
-		NET_QueuePacket( length, data, to, cl_packetdelay->integer );
+	if ( sock == NS_CLIENT && ( cl_packetdelay->integer > 0 || cl_packetjitter->integer > 0 ) ) {
+		NetSim_Queue( length, data, &to, cl_packetdelay->integer, cl_packetjitter->integer );
 	}
-	else if ( sock == NS_SERVER && sv_packetdelay->integer > 0 ) {
-		NET_QueuePacket( length, data, to, sv_packetdelay->integer );
+	else if ( sock == NS_SERVER && ( sv_packetdelay->integer > 0 || sv_packetjitter->integer > 0 ) ) {
+		NetSim_Queue( length, data, &to, sv_packetdelay->integer, sv_packetjitter->integer );
 	}
 	else {
 		Sys_SendPacket( length, data, to );

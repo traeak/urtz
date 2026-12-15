@@ -756,7 +756,7 @@ void SV_SpawnServer(char *server, qboolean killBots) {
             }
 
             // connect the client again
-            denied = VM_ExplicitArgPtr(gvm, VM_Call(gvm, GAME_CLIENT_CONNECT, i, qfalse, isBot));
+            denied = VM_ExplicitArgString(gvm, VM_Call(gvm, GAME_CLIENT_CONNECT, i, qfalse, isBot));
             if (denied) {
             
                 // this generally shouldn't happen, because the client
@@ -942,6 +942,7 @@ void SV_Init(void) {
     sv_rconAllowedSpamIP = Cvar_Get("rconAllowedSpamIP", "", CVAR_INIT);
     sv_privatePassword = Cvar_Get("sv_privatePassword", "", CVAR_TEMP);
     sv_fps = Cvar_Get("sv_fps", "20", CVAR_TEMP);
+    sv_netstats = Cvar_Get("sv_netstats", "0", 0);
     sv_timeout = Cvar_Get("sv_timeout", "200", CVAR_TEMP);
     sv_zombietime = Cvar_Get("sv_zombietime", "2", CVAR_TEMP);
     Cvar_Get("nextmap", "", CVAR_TEMP);

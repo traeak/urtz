@@ -29,6 +29,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  *
  *****************************************************************************/
 
+// the game's inventory, which fuzzy weights index: int[MAX_ITEMS]
+#define MAX_WEIGHT_INVENTORY	256
 #define WT_BALANCE			1
 #define MAX_WEIGHTS			128
 

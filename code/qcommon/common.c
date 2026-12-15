@@ -79,6 +79,8 @@ cvar_t	*cl_paused;
 cvar_t	*sv_paused;
 cvar_t  *cl_packetdelay;
 cvar_t  *sv_packetdelay;
+cvar_t  *cl_packetjitter;
+cvar_t  *sv_packetjitter;
 cvar_t	*com_cameraMode;
 cvar_t 	*com_logfileName;
 #if defined(_WIN32) && defined(_DEBUG)
@@ -2249,7 +2251,7 @@ A way to force a bus error for development reasons
 =================
 */
 static void Com_Crash_f( void ) {
-	* ( int * ) 0 = 0x12345678;
+	__builtin_trap(); /* was: *(int*)0 = 0x12345678, which clang deletes under optimization */
 }
 
 // TTimo: centralizing the cl_cdkey stuff after I discovered a buffer overflow problem with the dedicated server version
@@ -2483,6 +2485,8 @@ void Com_Init( char *commandLine ) {
 	sv_paused = Cvar_Get ("sv_paused", "0", CVAR_ROM);
 	cl_packetdelay = Cvar_Get ("cl_packetdelay", "0", CVAR_CHEAT);
 	sv_packetdelay = Cvar_Get ("sv_packetdelay", "0", CVAR_CHEAT);
+	cl_packetjitter = Cvar_Get ("cl_packetjitter", "0", CVAR_CHEAT);
+	sv_packetjitter = Cvar_Get ("sv_packetjitter", "0", CVAR_CHEAT);
 	com_sv_running = Cvar_Get ("sv_running", "0", CVAR_ROM);
 	com_cl_running = Cvar_Get ("cl_running", "0", CVAR_ROM);
 	com_buildScript = Cvar_Get( "com_buildScript", "0", 0 );

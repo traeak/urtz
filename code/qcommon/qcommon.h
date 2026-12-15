@@ -159,6 +159,7 @@ void		NET_Restart( void );
 void		NET_Config( qboolean enableNetworking );
 void		NET_FlushPacketQueue(void);
 void		NET_SendPacket (netsrc_t sock, int length, const void *data, netadr_t to);
+void		NET_VMSendPacket( intptr_t *args );	// checked NET_SENDPACKET system call
 void		QDECL NET_OutOfBandPrint( netsrc_t net_socket, netadr_t adr, const char *format, ...) __attribute__ ((format (printf, 3, 4)));
 void		QDECL NET_OutOfBandData( netsrc_t sock, netadr_t adr, byte *format, int len );
 
@@ -171,6 +172,7 @@ qboolean	NET_GetLoopPacket (netsrc_t sock, netadr_t *net_from, msg_t *net_messag
 void		NET_Sleep(int msec);
 
 
+#define	MAX_PACKETLEN			1400		// max size of a network packet
 #define	MAX_MSGLEN				16384		// max length of a message, which may
 											// be fragmented into multiple packets
 
@@ -341,7 +343,22 @@ void	VM_Debug( int level );
 void	*VM_ArgPtr( intptr_t intValue );
 void	*VM_ExplicitArgPtr( vm_t *vm, intptr_t intValue );
 
-#define	VMA(x) VM_ArgPtr(args[x])
+// Checked pointer arguments for the system-call handlers (src/vm/args.zig):
+// a QVM's pointer, and how far the engine will read or write from it, must
+// lie inside its data segment, or ERR_DROP.  0 is NULL.  A native module's
+// pointers are passed through.  The first argument is the call number.
+void	*VM_ArgBlock( intptr_t call, intptr_t addr, intptr_t len );
+void	*VM_ArgArray( intptr_t call, intptr_t addr, intptr_t count, intptr_t size );
+char	*VM_ArgString( intptr_t call, intptr_t addr );
+char	*VM_ArgStringN( intptr_t call, intptr_t addr, intptr_t n );	// strncpy's source
+int		VM_ArgRoom( intptr_t call, intptr_t addr );	// bytes from addr to the segment's end
+char	*VM_ExplicitArgString( vm_t *vm, intptr_t addr );	// a string returned by vmMain
+
+#define	VMB(x, len)	VM_ArgBlock(args[0], args[x], (len))	// len bytes
+#define	VMT(x, type)	VM_ArgBlock(args[0], args[x], sizeof(type))	// one type
+#define	VMV(x)		VMT(x, vec3_t)
+#define	VMN(x, count, type)	VM_ArgArray(args[0], args[x], (count), sizeof(type))	// count types
+#define	VMS(x)		VM_ArgString(args[0], args[x])	// NUL-terminated string
 static ID_INLINE float _vmf(intptr_t x)
 {
 	union {
@@ -709,12 +726,15 @@ MISC
 // TTimo
 // vsnprintf is ISO/IEC 9899:1999
 // abstracting this to make it portable
-#ifdef WIN32
+// Old MSVC only: its _vsnprintf doesn't NUL-terminate on overflow, but it
+// had nothing else.  MinGW and MSVC 2015+ have C99 vsnprintf.
+#if defined( _MSC_VER ) && _MSC_VER < 1900
 #define Q_vsnprintf _vsnprintf
 #define Q_snprintf _snprintf
 #else
-// TODO: do we need Mac define?
+#ifndef Q_vsnprintf
 #define Q_vsnprintf vsnprintf
+#endif
 #define Q_snprintf snprintf
 #endif
 
@@ -787,6 +807,8 @@ extern	cvar_t	*sv_paused;
 
 extern	cvar_t	*cl_packetdelay;
 extern	cvar_t	*sv_packetdelay;
+extern	cvar_t	*cl_packetjitter;
+extern	cvar_t	*sv_packetjitter;
 
 // com_speeds times
 extern	int		time_game;
@@ -1081,54 +1103,9 @@ qboolean Sys_DetectAltivec( void );
 
 void Sys_SetEnv(const char *name, const char *value);
 
-/* This is based on the Adaptive Huffman algorithm described in Sayood's Data
- * Compression book.  The ranks are not actually stored, but implicitly defined
- * by the location of a node within a doubly-linked list */
-
-#define NYT HMAX					/* NYT = Not Yet Transmitted */
-#define INTERNAL_NODE (HMAX+1)
-
-typedef struct nodetype {
-	struct	nodetype *left, *right, *parent; /* tree structure */
-	struct	nodetype *next, *prev; /* doubly-linked list */
-	struct	nodetype **head; /* highest ranked node in block */
-	int		weight;
-	int		symbol;
-} node_t;
-
-#define HMAX 256 /* Maximum symbol */
-
-typedef struct {
-	int			blocNode;
-	int			blocPtrs;
-
-	node_t*		tree;
-	node_t*		lhead;
-	node_t*		ltail;
-	node_t*		loc[HMAX+1];
-	node_t**	freelist;
-
-	node_t		nodeList[768];
-	node_t*		nodePtrs[768];
-} huff_t;
-
-typedef struct {
-	huff_t		compressor;
-	huff_t		decompressor;
-} huffman_t;
-
+// Adaptive Huffman coding of a message from `offset` on (src/net/msg.zig).
 void	Huff_Compress(msg_t *buf, int offset);
 void	Huff_Decompress(msg_t *buf, int offset);
-void	Huff_Init(huffman_t *huff);
-void	Huff_addRef(huff_t* huff, byte ch);
-int		Huff_Receive (node_t *node, int *ch, byte *fin);
-void	Huff_transmit (huff_t *huff, int ch, byte *fout);
-void	Huff_offsetReceive (node_t *node, int *ch, byte *fin, int *offset);
-void	Huff_offsetTransmit (huff_t *huff, int ch, byte *fout, int *offset);
-void	Huff_putBit( int bit, byte *fout, int *offset);
-int		Huff_getBit( byte *fout, int *offset);
-
-extern huffman_t clientHuffTables;
 
 #define	SV_ENCODE_START		4
 #define SV_DECODE_START		12

@@ -46,8 +46,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 //#include <GL/glx.h> // bk010216 - FIXME: all of the above redundant? renderer/qgl.h
 
 #if defined(USE_SDL_VIDEO)
-#include "../SDL12/include/SDL.h"
-#include "../SDL12/include/SDL_loadso.h"
+/* Implemented by the Zig SDL3 platform layer (src/platform/video.zig). */
+qboolean Plat_GL_LoadLibrary( const char *name );
+void     Plat_GL_UnloadLibrary( void );
+void    *Plat_GL_GetProcAddress( const char *name );
 #else
 #include <dlfcn.h>
 #endif
@@ -2676,7 +2678,7 @@ void QGL_Shutdown( void )
 			usleep( r_GLlibCoolDownMsec->integer * 1000 );
 
 		#if USE_SDL_VIDEO
-		SDL_QuitSubSystem(SDL_INIT_VIDEO);
+		Plat_GL_UnloadLibrary();
 		#else
 		dlclose ( glw_state.OpenGLLib );
 		#endif
@@ -3041,8 +3043,7 @@ void QGL_Shutdown( void )
 }
 
 #if USE_SDL_VIDEO
-#define GPA( a ) SDL_GL_GetProcAddress( a )
-qboolean GLimp_sdl_init_video(void);
+#define GPA( a ) Plat_GL_GetProcAddress( a )
 #else
 #define GPA( a ) dlsym( glw_state.OpenGLLib, a )
 #endif
@@ -3072,9 +3073,7 @@ qboolean QGL_Init( const char *dllname )
 	if (glw_state.OpenGLLib == 0)
 	{
 		#if USE_SDL_VIDEO
-		if (GLimp_sdl_init_video() == qfalse)
-			return qfalse;
-		glw_state.OpenGLLib = (void*)(long)((SDL_GL_LoadLibrary(dllname) == -1) ? 0 : 1);
+		glw_state.OpenGLLib = Plat_GL_LoadLibrary(dllname) ? (void*)1 : NULL;
 		#else
 		glw_state.OpenGLLib = dlopen( dllname, RTLD_LAZY|RTLD_GLOBAL );
 		#endif
@@ -3092,7 +3091,7 @@ qboolean QGL_Init( const char *dllname )
 			Q_strcat(fn, sizeof(fn), dllname);
 
 			#if USE_SDL_VIDEO
-			glw_state.OpenGLLib = (void*)(long)((SDL_GL_LoadLibrary(fn) == -1) ? 0 : 1);
+			glw_state.OpenGLLib = Plat_GL_LoadLibrary(fn) ? (void*)1 : NULL;
 			#else
 			glw_state.OpenGLLib = dlopen( fn, RTLD_LAZY );
 			#endif
@@ -4203,3 +4202,361 @@ void GLimp_LogNewFrame( void )
 }
 
 
+
+
+/*
+** QGL_InitNull
+**
+** r_renderer gpu: there is no GL context, but renderer code that is not
+** behind the rhi seam yet (sky, flares, shadows, debug drawing, the
+** glState cache helpers) still calls qgl*.  Point every entry at a stub
+** that does nothing and returns 0, so those paths draw nothing instead of
+** crashing.  Calling through a mismatched pointer type is fine on every
+** ABI we target (caller-cleaned C calling conventions).
+*/
+static long QGL_NullFunc( void ) {
+	return 0;
+}
+
+void QGL_InitNull( void )
+{
+	qglAccum = (void *)QGL_NullFunc;
+	qglAlphaFunc = (void *)QGL_NullFunc;
+	qglAreTexturesResident = (void *)QGL_NullFunc;
+	qglArrayElement = (void *)QGL_NullFunc;
+	qglBegin = (void *)QGL_NullFunc;
+	qglBindTexture = (void *)QGL_NullFunc;
+	qglBitmap = (void *)QGL_NullFunc;
+	qglBlendFunc = (void *)QGL_NullFunc;
+	qglCallList = (void *)QGL_NullFunc;
+	qglCallLists = (void *)QGL_NullFunc;
+	qglClear = (void *)QGL_NullFunc;
+	qglClearAccum = (void *)QGL_NullFunc;
+	qglClearColor = (void *)QGL_NullFunc;
+	qglClearDepth = (void *)QGL_NullFunc;
+	qglClearIndex = (void *)QGL_NullFunc;
+	qglClearStencil = (void *)QGL_NullFunc;
+	qglClipPlane = (void *)QGL_NullFunc;
+	qglColor3b = (void *)QGL_NullFunc;
+	qglColor3bv = (void *)QGL_NullFunc;
+	qglColor3d = (void *)QGL_NullFunc;
+	qglColor3dv = (void *)QGL_NullFunc;
+	qglColor3f = (void *)QGL_NullFunc;
+	qglColor3fv = (void *)QGL_NullFunc;
+	qglColor3i = (void *)QGL_NullFunc;
+	qglColor3iv = (void *)QGL_NullFunc;
+	qglColor3s = (void *)QGL_NullFunc;
+	qglColor3sv = (void *)QGL_NullFunc;
+	qglColor3ub = (void *)QGL_NullFunc;
+	qglColor3ubv = (void *)QGL_NullFunc;
+	qglColor3ui = (void *)QGL_NullFunc;
+	qglColor3uiv = (void *)QGL_NullFunc;
+	qglColor3us = (void *)QGL_NullFunc;
+	qglColor3usv = (void *)QGL_NullFunc;
+	qglColor4b = (void *)QGL_NullFunc;
+	qglColor4bv = (void *)QGL_NullFunc;
+	qglColor4d = (void *)QGL_NullFunc;
+	qglColor4dv = (void *)QGL_NullFunc;
+	qglColor4f = (void *)QGL_NullFunc;
+	qglColor4fv = (void *)QGL_NullFunc;
+	qglColor4i = (void *)QGL_NullFunc;
+	qglColor4iv = (void *)QGL_NullFunc;
+	qglColor4s = (void *)QGL_NullFunc;
+	qglColor4sv = (void *)QGL_NullFunc;
+	qglColor4ub = (void *)QGL_NullFunc;
+	qglColor4ubv = (void *)QGL_NullFunc;
+	qglColor4ui = (void *)QGL_NullFunc;
+	qglColor4uiv = (void *)QGL_NullFunc;
+	qglColor4us = (void *)QGL_NullFunc;
+	qglColor4usv = (void *)QGL_NullFunc;
+	qglColorMask = (void *)QGL_NullFunc;
+	qglColorMaterial = (void *)QGL_NullFunc;
+	qglColorPointer = (void *)QGL_NullFunc;
+	qglCopyPixels = (void *)QGL_NullFunc;
+	qglCopyTexImage1D = (void *)QGL_NullFunc;
+	qglCopyTexImage2D = (void *)QGL_NullFunc;
+	qglCopyTexSubImage1D = (void *)QGL_NullFunc;
+	qglCopyTexSubImage2D = (void *)QGL_NullFunc;
+	qglCullFace = (void *)QGL_NullFunc;
+	qglDeleteLists = (void *)QGL_NullFunc;
+	qglDeleteTextures = (void *)QGL_NullFunc;
+	qglDepthFunc = (void *)QGL_NullFunc;
+	qglDepthMask = (void *)QGL_NullFunc;
+	qglDepthRange = (void *)QGL_NullFunc;
+	qglDisable = (void *)QGL_NullFunc;
+	qglDisableClientState = (void *)QGL_NullFunc;
+	qglDrawArrays = (void *)QGL_NullFunc;
+	qglDrawBuffer = (void *)QGL_NullFunc;
+	qglDrawElements = (void *)QGL_NullFunc;
+	qglDrawPixels = (void *)QGL_NullFunc;
+	qglEdgeFlag = (void *)QGL_NullFunc;
+	qglEdgeFlagPointer = (void *)QGL_NullFunc;
+	qglEdgeFlagv = (void *)QGL_NullFunc;
+	qglEnable = (void *)QGL_NullFunc;
+	qglEnableClientState = (void *)QGL_NullFunc;
+	qglEnd = (void *)QGL_NullFunc;
+	qglEndList = (void *)QGL_NullFunc;
+	qglEvalCoord1d = (void *)QGL_NullFunc;
+	qglEvalCoord1dv = (void *)QGL_NullFunc;
+	qglEvalCoord1f = (void *)QGL_NullFunc;
+	qglEvalCoord1fv = (void *)QGL_NullFunc;
+	qglEvalCoord2d = (void *)QGL_NullFunc;
+	qglEvalCoord2dv = (void *)QGL_NullFunc;
+	qglEvalCoord2f = (void *)QGL_NullFunc;
+	qglEvalCoord2fv = (void *)QGL_NullFunc;
+	qglEvalMesh1 = (void *)QGL_NullFunc;
+	qglEvalMesh2 = (void *)QGL_NullFunc;
+	qglEvalPoint1 = (void *)QGL_NullFunc;
+	qglEvalPoint2 = (void *)QGL_NullFunc;
+	qglFeedbackBuffer = (void *)QGL_NullFunc;
+	qglFinish = (void *)QGL_NullFunc;
+	qglFlush = (void *)QGL_NullFunc;
+	qglFogf = (void *)QGL_NullFunc;
+	qglFogfv = (void *)QGL_NullFunc;
+	qglFogi = (void *)QGL_NullFunc;
+	qglFogiv = (void *)QGL_NullFunc;
+	qglFrontFace = (void *)QGL_NullFunc;
+	qglFrustum = (void *)QGL_NullFunc;
+	qglGenLists = (void *)QGL_NullFunc;
+	qglGenTextures = (void *)QGL_NullFunc;
+	qglGetBooleanv = (void *)QGL_NullFunc;
+	qglGetClipPlane = (void *)QGL_NullFunc;
+	qglGetDoublev = (void *)QGL_NullFunc;
+	qglGetError = (void *)QGL_NullFunc;
+	qglGetFloatv = (void *)QGL_NullFunc;
+	qglGetIntegerv = (void *)QGL_NullFunc;
+	qglGetLightfv = (void *)QGL_NullFunc;
+	qglGetLightiv = (void *)QGL_NullFunc;
+	qglGetMapdv = (void *)QGL_NullFunc;
+	qglGetMapfv = (void *)QGL_NullFunc;
+	qglGetMapiv = (void *)QGL_NullFunc;
+	qglGetMaterialfv = (void *)QGL_NullFunc;
+	qglGetMaterialiv = (void *)QGL_NullFunc;
+	qglGetPixelMapfv = (void *)QGL_NullFunc;
+	qglGetPixelMapuiv = (void *)QGL_NullFunc;
+	qglGetPixelMapusv = (void *)QGL_NullFunc;
+	qglGetPointerv = (void *)QGL_NullFunc;
+	qglGetPolygonStipple = (void *)QGL_NullFunc;
+	qglGetString = (void *)QGL_NullFunc;
+	qglGetTexEnvfv = (void *)QGL_NullFunc;
+	qglGetTexEnviv = (void *)QGL_NullFunc;
+	qglGetTexGendv = (void *)QGL_NullFunc;
+	qglGetTexGenfv = (void *)QGL_NullFunc;
+	qglGetTexGeniv = (void *)QGL_NullFunc;
+	qglGetTexImage = (void *)QGL_NullFunc;
+	qglGetTexParameterfv = (void *)QGL_NullFunc;
+	qglGetTexParameteriv = (void *)QGL_NullFunc;
+	qglHint = (void *)QGL_NullFunc;
+	qglIndexMask = (void *)QGL_NullFunc;
+	qglIndexPointer = (void *)QGL_NullFunc;
+	qglIndexd = (void *)QGL_NullFunc;
+	qglIndexdv = (void *)QGL_NullFunc;
+	qglIndexf = (void *)QGL_NullFunc;
+	qglIndexfv = (void *)QGL_NullFunc;
+	qglIndexi = (void *)QGL_NullFunc;
+	qglIndexiv = (void *)QGL_NullFunc;
+	qglIndexs = (void *)QGL_NullFunc;
+	qglIndexsv = (void *)QGL_NullFunc;
+	qglIndexub = (void *)QGL_NullFunc;
+	qglIndexubv = (void *)QGL_NullFunc;
+	qglInitNames = (void *)QGL_NullFunc;
+	qglInterleavedArrays = (void *)QGL_NullFunc;
+	qglIsEnabled = (void *)QGL_NullFunc;
+	qglIsList = (void *)QGL_NullFunc;
+	qglIsTexture = (void *)QGL_NullFunc;
+	qglLightModelf = (void *)QGL_NullFunc;
+	qglLightModelfv = (void *)QGL_NullFunc;
+	qglLightModeli = (void *)QGL_NullFunc;
+	qglLightModeliv = (void *)QGL_NullFunc;
+	qglLightf = (void *)QGL_NullFunc;
+	qglLightfv = (void *)QGL_NullFunc;
+	qglLighti = (void *)QGL_NullFunc;
+	qglLightiv = (void *)QGL_NullFunc;
+	qglLineStipple = (void *)QGL_NullFunc;
+	qglLineWidth = (void *)QGL_NullFunc;
+	qglListBase = (void *)QGL_NullFunc;
+	qglLoadIdentity = (void *)QGL_NullFunc;
+	qglLoadMatrixd = (void *)QGL_NullFunc;
+	qglLoadMatrixf = (void *)QGL_NullFunc;
+	qglLoadName = (void *)QGL_NullFunc;
+	qglLogicOp = (void *)QGL_NullFunc;
+	qglMap1d = (void *)QGL_NullFunc;
+	qglMap1f = (void *)QGL_NullFunc;
+	qglMap2d = (void *)QGL_NullFunc;
+	qglMap2f = (void *)QGL_NullFunc;
+	qglMapGrid1d = (void *)QGL_NullFunc;
+	qglMapGrid1f = (void *)QGL_NullFunc;
+	qglMapGrid2d = (void *)QGL_NullFunc;
+	qglMapGrid2f = (void *)QGL_NullFunc;
+	qglMaterialf = (void *)QGL_NullFunc;
+	qglMaterialfv = (void *)QGL_NullFunc;
+	qglMateriali = (void *)QGL_NullFunc;
+	qglMaterialiv = (void *)QGL_NullFunc;
+	qglMatrixMode = (void *)QGL_NullFunc;
+	qglMultMatrixd = (void *)QGL_NullFunc;
+	qglMultMatrixf = (void *)QGL_NullFunc;
+	qglNewList = (void *)QGL_NullFunc;
+	qglNormal3b = (void *)QGL_NullFunc;
+	qglNormal3bv = (void *)QGL_NullFunc;
+	qglNormal3d = (void *)QGL_NullFunc;
+	qglNormal3dv = (void *)QGL_NullFunc;
+	qglNormal3f = (void *)QGL_NullFunc;
+	qglNormal3fv = (void *)QGL_NullFunc;
+	qglNormal3i = (void *)QGL_NullFunc;
+	qglNormal3iv = (void *)QGL_NullFunc;
+	qglNormal3s = (void *)QGL_NullFunc;
+	qglNormal3sv = (void *)QGL_NullFunc;
+	qglNormalPointer = (void *)QGL_NullFunc;
+	qglOrtho = (void *)QGL_NullFunc;
+	qglPassThrough = (void *)QGL_NullFunc;
+	qglPixelMapfv = (void *)QGL_NullFunc;
+	qglPixelMapuiv = (void *)QGL_NullFunc;
+	qglPixelMapusv = (void *)QGL_NullFunc;
+	qglPixelStoref = (void *)QGL_NullFunc;
+	qglPixelStorei = (void *)QGL_NullFunc;
+	qglPixelTransferf = (void *)QGL_NullFunc;
+	qglPixelTransferi = (void *)QGL_NullFunc;
+	qglPixelZoom = (void *)QGL_NullFunc;
+	qglPointSize = (void *)QGL_NullFunc;
+	qglPolygonMode = (void *)QGL_NullFunc;
+	qglPolygonOffset = (void *)QGL_NullFunc;
+	qglPolygonStipple = (void *)QGL_NullFunc;
+	qglPopAttrib = (void *)QGL_NullFunc;
+	qglPopClientAttrib = (void *)QGL_NullFunc;
+	qglPopMatrix = (void *)QGL_NullFunc;
+	qglPopName = (void *)QGL_NullFunc;
+	qglPrioritizeTextures = (void *)QGL_NullFunc;
+	qglPushAttrib = (void *)QGL_NullFunc;
+	qglPushClientAttrib = (void *)QGL_NullFunc;
+	qglPushMatrix = (void *)QGL_NullFunc;
+	qglPushName = (void *)QGL_NullFunc;
+	qglRasterPos2d = (void *)QGL_NullFunc;
+	qglRasterPos2dv = (void *)QGL_NullFunc;
+	qglRasterPos2f = (void *)QGL_NullFunc;
+	qglRasterPos2fv = (void *)QGL_NullFunc;
+	qglRasterPos2i = (void *)QGL_NullFunc;
+	qglRasterPos2iv = (void *)QGL_NullFunc;
+	qglRasterPos2s = (void *)QGL_NullFunc;
+	qglRasterPos2sv = (void *)QGL_NullFunc;
+	qglRasterPos3d = (void *)QGL_NullFunc;
+	qglRasterPos3dv = (void *)QGL_NullFunc;
+	qglRasterPos3f = (void *)QGL_NullFunc;
+	qglRasterPos3fv = (void *)QGL_NullFunc;
+	qglRasterPos3i = (void *)QGL_NullFunc;
+	qglRasterPos3iv = (void *)QGL_NullFunc;
+	qglRasterPos3s = (void *)QGL_NullFunc;
+	qglRasterPos3sv = (void *)QGL_NullFunc;
+	qglRasterPos4d = (void *)QGL_NullFunc;
+	qglRasterPos4dv = (void *)QGL_NullFunc;
+	qglRasterPos4f = (void *)QGL_NullFunc;
+	qglRasterPos4fv = (void *)QGL_NullFunc;
+	qglRasterPos4i = (void *)QGL_NullFunc;
+	qglRasterPos4iv = (void *)QGL_NullFunc;
+	qglRasterPos4s = (void *)QGL_NullFunc;
+	qglRasterPos4sv = (void *)QGL_NullFunc;
+	qglReadBuffer = (void *)QGL_NullFunc;
+	qglReadPixels = (void *)QGL_NullFunc;
+	qglRectd = (void *)QGL_NullFunc;
+	qglRectdv = (void *)QGL_NullFunc;
+	qglRectf = (void *)QGL_NullFunc;
+	qglRectfv = (void *)QGL_NullFunc;
+	qglRecti = (void *)QGL_NullFunc;
+	qglRectiv = (void *)QGL_NullFunc;
+	qglRects = (void *)QGL_NullFunc;
+	qglRectsv = (void *)QGL_NullFunc;
+	qglRenderMode = (void *)QGL_NullFunc;
+	qglRotated = (void *)QGL_NullFunc;
+	qglRotatef = (void *)QGL_NullFunc;
+	qglScaled = (void *)QGL_NullFunc;
+	qglScalef = (void *)QGL_NullFunc;
+	qglScissor = (void *)QGL_NullFunc;
+	qglSelectBuffer = (void *)QGL_NullFunc;
+	qglShadeModel = (void *)QGL_NullFunc;
+	qglStencilFunc = (void *)QGL_NullFunc;
+	qglStencilMask = (void *)QGL_NullFunc;
+	qglStencilOp = (void *)QGL_NullFunc;
+	qglTexCoord1d = (void *)QGL_NullFunc;
+	qglTexCoord1dv = (void *)QGL_NullFunc;
+	qglTexCoord1f = (void *)QGL_NullFunc;
+	qglTexCoord1fv = (void *)QGL_NullFunc;
+	qglTexCoord1i = (void *)QGL_NullFunc;
+	qglTexCoord1iv = (void *)QGL_NullFunc;
+	qglTexCoord1s = (void *)QGL_NullFunc;
+	qglTexCoord1sv = (void *)QGL_NullFunc;
+	qglTexCoord2d = (void *)QGL_NullFunc;
+	qglTexCoord2dv = (void *)QGL_NullFunc;
+	qglTexCoord2f = (void *)QGL_NullFunc;
+	qglTexCoord2fv = (void *)QGL_NullFunc;
+	qglTexCoord2i = (void *)QGL_NullFunc;
+	qglTexCoord2iv = (void *)QGL_NullFunc;
+	qglTexCoord2s = (void *)QGL_NullFunc;
+	qglTexCoord2sv = (void *)QGL_NullFunc;
+	qglTexCoord3d = (void *)QGL_NullFunc;
+	qglTexCoord3dv = (void *)QGL_NullFunc;
+	qglTexCoord3f = (void *)QGL_NullFunc;
+	qglTexCoord3fv = (void *)QGL_NullFunc;
+	qglTexCoord3i = (void *)QGL_NullFunc;
+	qglTexCoord3iv = (void *)QGL_NullFunc;
+	qglTexCoord3s = (void *)QGL_NullFunc;
+	qglTexCoord3sv = (void *)QGL_NullFunc;
+	qglTexCoord4d = (void *)QGL_NullFunc;
+	qglTexCoord4dv = (void *)QGL_NullFunc;
+	qglTexCoord4f = (void *)QGL_NullFunc;
+	qglTexCoord4fv = (void *)QGL_NullFunc;
+	qglTexCoord4i = (void *)QGL_NullFunc;
+	qglTexCoord4iv = (void *)QGL_NullFunc;
+	qglTexCoord4s = (void *)QGL_NullFunc;
+	qglTexCoord4sv = (void *)QGL_NullFunc;
+	qglTexCoordPointer = (void *)QGL_NullFunc;
+	qglTexEnvf = (void *)QGL_NullFunc;
+	qglTexEnvfv = (void *)QGL_NullFunc;
+	qglTexEnvi = (void *)QGL_NullFunc;
+	qglTexEnviv = (void *)QGL_NullFunc;
+	qglTexGend = (void *)QGL_NullFunc;
+	qglTexGendv = (void *)QGL_NullFunc;
+	qglTexGenf = (void *)QGL_NullFunc;
+	qglTexGenfv = (void *)QGL_NullFunc;
+	qglTexGeni = (void *)QGL_NullFunc;
+	qglTexGeniv = (void *)QGL_NullFunc;
+	qglTexImage1D = (void *)QGL_NullFunc;
+	qglTexImage2D = (void *)QGL_NullFunc;
+	qglTexParameterf = (void *)QGL_NullFunc;
+	qglTexParameterfv = (void *)QGL_NullFunc;
+	qglTexParameteri = (void *)QGL_NullFunc;
+	qglTexParameteriv = (void *)QGL_NullFunc;
+	qglTexSubImage1D = (void *)QGL_NullFunc;
+	qglTexSubImage2D = (void *)QGL_NullFunc;
+	qglTranslated = (void *)QGL_NullFunc;
+	qglTranslatef = (void *)QGL_NullFunc;
+	qglVertex2d = (void *)QGL_NullFunc;
+	qglVertex2dv = (void *)QGL_NullFunc;
+	qglVertex2f = (void *)QGL_NullFunc;
+	qglVertex2fv = (void *)QGL_NullFunc;
+	qglVertex2i = (void *)QGL_NullFunc;
+	qglVertex2iv = (void *)QGL_NullFunc;
+	qglVertex2s = (void *)QGL_NullFunc;
+	qglVertex2sv = (void *)QGL_NullFunc;
+	qglVertex3d = (void *)QGL_NullFunc;
+	qglVertex3dv = (void *)QGL_NullFunc;
+	qglVertex3f = (void *)QGL_NullFunc;
+	qglVertex3fv = (void *)QGL_NullFunc;
+	qglVertex3i = (void *)QGL_NullFunc;
+	qglVertex3iv = (void *)QGL_NullFunc;
+	qglVertex3s = (void *)QGL_NullFunc;
+	qglVertex3sv = (void *)QGL_NullFunc;
+	qglVertex4d = (void *)QGL_NullFunc;
+	qglVertex4dv = (void *)QGL_NullFunc;
+	qglVertex4f = (void *)QGL_NullFunc;
+	qglVertex4fv = (void *)QGL_NullFunc;
+	qglVertex4i = (void *)QGL_NullFunc;
+	qglVertex4iv = (void *)QGL_NullFunc;
+	qglVertex4s = (void *)QGL_NullFunc;
+	qglVertex4sv = (void *)QGL_NullFunc;
+	qglVertexPointer = (void *)QGL_NullFunc;
+	qglViewport = (void *)QGL_NullFunc;
+	qglActiveTextureARB = (void *)QGL_NullFunc;
+	qglClientActiveTextureARB = (void *)QGL_NullFunc;
+	qglMultiTexCoord2fARB = (void *)QGL_NullFunc;
+	qglLockArraysEXT = (void *)QGL_NullFunc;
+	qglUnlockArraysEXT = (void *)QGL_NullFunc;
+}

@@ -153,7 +153,7 @@ void QDECL BotImport_Print(int type, char *fmt, ...) {
     va_list   ap;
 
     va_start(ap, fmt);
-    vsprintf(str, fmt, ap);
+    Q_vsnprintf(str, sizeof(str), fmt, ap);	// (botlib prints the game's strings)
     va_end(ap);
 
     switch(type) {
@@ -339,6 +339,10 @@ int BotImport_DebugPolygonCreate(int color, int numPoints, vec3_t *points) {
     int             i;
 
     if (!debugpolygons) {
+        return 0;
+    }
+
+    if (numPoints < 0 || numPoints > (int) (sizeof(debugpolygons[0].points) / sizeof(vec3_t))) {
         return 0;
     }
 

@@ -25,14 +25,6 @@ backEndData_t	*backEndData[SMP_FRAMES];
 backEndState_t	backEnd;
 
 
-static float	s_flipMatrix[16] = {
-	// convert from our coordinate system (looking down X)
-	// to OpenGL's coordinate system (looking down -Z)
-	0, 0, -1, 0,
-	-1, 0, 0, 0,
-	0, 1, 0, 0,
-	0, 0, 0, 1
-};
 
 
 /*
@@ -401,23 +393,22 @@ static void RB_Hyperspace( void ) {
 		// do initialization shit
 	}
 
+	float	color[4];
+
 	c = ( backEnd.refdef.time & 255 ) / 255.0f;
-	qglClearColor( c, c, c, 1 );
-	qglClear( GL_COLOR_BUFFER_BIT );
+	color[0] = color[1] = color[2] = c;
+	color[3] = 1;
+	rhi.Clear( GL_COLOR_BUFFER_BIT, color );
 
 	backEnd.isHyperspace = qtrue;
 }
 
 
 static void SetViewportAndScissor( void ) {
-	qglMatrixMode(GL_PROJECTION);
-	qglLoadMatrixf( backEnd.viewParms.projectionMatrix );
-	qglMatrixMode(GL_MODELVIEW);
+	rhi.SetProjection( backEnd.viewParms.projectionMatrix );
 
 	// set the window clipping
-	qglViewport( backEnd.viewParms.viewportX, backEnd.viewParms.viewportY, 
-		backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight );
-	qglScissor( backEnd.viewParms.viewportX, backEnd.viewParms.viewportY, 
+	rhi.SetViewport( backEnd.viewParms.viewportX, backEnd.viewParms.viewportY, 
 		backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight );
 }
 
@@ -431,10 +422,11 @@ to actually render the visible surfaces for this view
 */
 void RB_BeginDrawingView (void) {
 	int clearBits = 0;
+	float	clearColor[4] = { 0, 0, 0, 1 };
 
 	// sync with gl if needed
 	if ( r_finish->integer == 1 && !glState.finishCalled ) {
-		qglFinish ();
+		rhi.Finish ();
 		glState.finishCalled = qtrue;
 	}
 	if ( r_finish->integer == 0 ) {
@@ -463,12 +455,10 @@ void RB_BeginDrawingView (void) {
 	{
 		clearBits |= GL_COLOR_BUFFER_BIT;	// FIXME: only if sky shaders have been used
 #ifdef _DEBUG
-		qglClearColor( 0.8f, 0.7f, 0.4f, 1.0f );	// FIXME: get color of sky
-#else
-		qglClearColor( 0.0f, 0.0f, 0.0f, 1.0f );	// FIXME: get color of sky
+		clearColor[0] = 0.8f; clearColor[1] = 0.7f; clearColor[2] = 0.4f;	// FIXME: get color of sky
 #endif
 	}
-	qglClear( clearBits );
+	rhi.Clear( clearBits, clearColor );
 
 	if ( ( backEnd.refdef.rdflags & RDF_HYPERSPACE ) )
 	{
@@ -500,11 +490,9 @@ void RB_BeginDrawingView (void) {
 		plane2[2] = DotProduct (backEnd.viewParms.or.axis[2], plane);
 		plane2[3] = DotProduct (plane, backEnd.viewParms.or.origin) - plane[3];
 
-		qglLoadMatrixf( s_flipMatrix );
-		qglClipPlane (GL_CLIP_PLANE0, plane2);
-		qglEnable (GL_CLIP_PLANE0);
+		rhi.SetClipPlane( plane2 );
 	} else {
-		qglDisable (GL_CLIP_PLANE0);
+		rhi.SetClipPlane( NULL );
 	}
 }
 
@@ -604,16 +592,16 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 				R_TransformDlights( backEnd.refdef.num_dlights, backEnd.refdef.dlights, &backEnd.or );
 			}
 
-			qglLoadMatrixf( backEnd.or.modelMatrix );
+			rhi.SetModelView( backEnd.or.modelMatrix );
 
 			//
 			// change depthrange if needed
 			//
 			if ( oldDepthRange != depthRange ) {
 				if ( depthRange ) {
-					qglDepthRange (0, 0.3);
+					rhi.SetDepthRange (0, 0.3f);
 				} else {
-					qglDepthRange (0, 1);
+					rhi.SetDepthRange (0, 1);
 				}
 				oldDepthRange = depthRange;
 			}
@@ -633,9 +621,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	}
 
 	// go back to the world modelview matrix
-	qglLoadMatrixf( backEnd.viewParms.world.modelMatrix );
+	rhi.SetModelView( backEnd.viewParms.world.modelMatrix );
 	if ( depthRange ) {
-		qglDepthRange (0, 1);
+		rhi.SetDepthRange (0, 1);
 	}
 
 #if 0
@@ -667,26 +655,64 @@ void	RB_SetGL2D (void) {
 	backEnd.projection2D = qtrue;
 
 	// set 2D virtual screen size
-	qglViewport( 0, 0, glConfig.vidWidth, glConfig.vidHeight );
-	qglScissor( 0, 0, glConfig.vidWidth, glConfig.vidHeight );
-	qglMatrixMode(GL_PROJECTION);
-    qglLoadIdentity ();
-	qglOrtho (0, glConfig.vidWidth, glConfig.vidHeight, 0, 0, 1);
-	qglMatrixMode(GL_MODELVIEW);
-    qglLoadIdentity ();
+	float	ortho[16], identity[16];
+
+	backEnd.projection2D = qtrue;
+
+	// set 2D virtual screen size
+	rhi.SetViewport( 0, 0, glConfig.vidWidth, glConfig.vidHeight );
+	// glOrtho( 0, vidWidth, vidHeight, 0, 0, 1 )
+	Com_Memset( ortho, 0, sizeof( ortho ) );
+	ortho[0] = 2.0f / glConfig.vidWidth;
+	ortho[5] = -2.0f / glConfig.vidHeight;
+	ortho[10] = -2.0f;
+	ortho[12] = -1.0f;
+	ortho[13] = 1.0f;
+	ortho[14] = -1.0f;
+	ortho[15] = 1.0f;
+	rhi.SetProjection( ortho );
+	Com_Memset( identity, 0, sizeof( identity ) );
+	identity[0] = identity[5] = identity[10] = identity[15] = 1.0f;
+	rhi.SetModelView( identity );
 
 	GL_State( GLS_DEPTHTEST_DISABLE |
 			  GLS_SRCBLEND_SRC_ALPHA |
 			  GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA );
 
-	qglDisable( GL_CULL_FACE );
-	qglDisable( GL_CLIP_PLANE0 );
+	GL_Cull( CT_TWO_SIDED );
+	rhi.SetClipPlane( NULL );
 
 	// set time for 2D shaders
 	backEnd.refdef.time = ri.Milliseconds();
 	backEnd.refdef.floatTime = backEnd.refdef.time * 0.001f;
 }
 
+
+/*
+=============
+R_UploadScratchImage
+
+Cinematic frame upload.  The image stays bound on unit 0 for GL callers.
+=============
+*/
+static void R_UploadScratchImage( image_t *image, int cols, int rows, const byte *data, qboolean dirty ) {
+	rhi.ImageBegin( image );
+
+	// if the scratchImage isn't in the format we want, specify it as a new texture
+	if ( cols != image->width || rows != image->height ) {
+		image->width = image->uploadWidth = cols;
+		image->height = image->uploadHeight = rows;
+		rhi.ImageLevel( image, 0, GL_RGB8, cols, rows, data );
+		rhi.ImageFilter( image, GL_LINEAR, GL_LINEAR, 0 );
+		rhi.ImageWrap( image, GL_CLAMP );
+	} else {
+		if (dirty) {
+			// otherwise, just subimage upload it so that drivers can tell we are going to be changing
+			// it and don't try and do a texture compression
+			rhi.ImageSubLevel( image, cols, rows, data );
+		}
+	}
+}
 
 /*
 =============
@@ -707,7 +733,7 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
 	R_SyncRenderThread();
 
 	// we definately want to sync every frame for the cinematics
-	qglFinish();
+	rhi.Finish();
 
 	start = end = 0;
 	if ( r_speeds->integer ) {
@@ -723,24 +749,7 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
 		ri.Error (ERR_DROP, "Draw_StretchRaw: size not a power of 2: %i by %i", cols, rows);
 	}
 
-	GL_Bind( tr.scratchImage[client] );
-
-	// if the scratchImage isn't in the format we want, specify it as a new texture
-	if ( cols != tr.scratchImage[client]->width || rows != tr.scratchImage[client]->height ) {
-		tr.scratchImage[client]->width = tr.scratchImage[client]->uploadWidth = cols;
-		tr.scratchImage[client]->height = tr.scratchImage[client]->uploadHeight = rows;
-		qglTexImage2D( GL_TEXTURE_2D, 0, GL_RGB8, cols, rows, 0, GL_RGBA, GL_UNSIGNED_BYTE, data );
-		qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
-		qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
-		qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP );
-		qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP );	
-	} else {
-		if (dirty) {
-			// otherwise, just subimage upload it so that drivers can tell we are going to be changing
-			// it and don't try and do a texture compression
-			qglTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, cols, rows, GL_RGBA, GL_UNSIGNED_BYTE, data );
-		}
-	}
+	R_UploadScratchImage( tr.scratchImage[client], cols, rows, data, dirty );
 
 	if ( r_speeds->integer ) {
 		end = ri.Milliseconds();
@@ -749,40 +758,35 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
 
 	RB_SetGL2D();
 
-	qglColor3f( tr.identityLight, tr.identityLight, tr.identityLight );
+	{
+		static const glIndex_t	indexes[6] = { 0, 1, 2, 0, 2, 3 };
+		vec4_t		xyz[4] = { { x, y, 0, 0 }, { x+w, y, 0, 0 }, { x+w, y+h, 0, 0 }, { x, y+h, 0, 0 } };
+		vec2_t		st[4] = {
+			{ 0.5f / cols, 0.5f / rows }, { ( cols - 0.5f ) / cols, 0.5f / rows },
+			{ ( cols - 0.5f ) / cols, ( rows - 0.5f ) / rows }, { 0.5f / cols, ( rows - 0.5f ) / rows } };
+		rhiDraw_t	d;
 
-	qglBegin (GL_QUADS);
-	qglTexCoord2f ( 0.5f / cols,  0.5f / rows );
-	qglVertex2f (x, y);
-	qglTexCoord2f ( ( cols - 0.5f ) / cols ,  0.5f / rows );
-	qglVertex2f (x+w, y);
-	qglTexCoord2f ( ( cols - 0.5f ) / cols, ( rows - 0.5f ) / rows );
-	qglVertex2f (x+w, y+h);
-	qglTexCoord2f ( 0.5f / cols, ( rows - 0.5f ) / rows );
-	qglVertex2f (x, y+h);
-	qglEnd ();
+		Com_Memset( &d, 0, sizeof( d ) );
+		d.source = RHI_SRC_MISC;
+		d.stateBits = GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA;
+		d.cullType = CT_TWO_SIDED;
+		d.numVertexes = 4;
+		d.numIndexes = 6;
+		d.indexes = indexes;
+		d.xyz = xyz[0];
+		d.xyzStride = sizeof( xyz[0] );
+		d.color[0] = d.color[1] = d.color[2] = tr.identityLight;
+		d.color[3] = 1;
+		d.image[0] = tr.scratchImage[client];
+		d.st[0] = st[0];
+		d.stStride[0] = sizeof( st[0] );
+		rhi.Draw( &d );
+	}
 }
 
 void RE_UploadCinematic (int w, int h, int cols, int rows, const byte *data, int client, qboolean dirty) {
 
-	GL_Bind( tr.scratchImage[client] );
-
-	// if the scratchImage isn't in the format we want, specify it as a new texture
-	if ( cols != tr.scratchImage[client]->width || rows != tr.scratchImage[client]->height ) {
-		tr.scratchImage[client]->width = tr.scratchImage[client]->uploadWidth = cols;
-		tr.scratchImage[client]->height = tr.scratchImage[client]->uploadHeight = rows;
-		qglTexImage2D( GL_TEXTURE_2D, 0, GL_RGB8, cols, rows, 0, GL_RGBA, GL_UNSIGNED_BYTE, data );
-		qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
-		qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
-		qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP );
-		qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP );	
-	} else {
-		if (dirty) {
-			// otherwise, just subimage upload it so that drivers can tell we are going to be changing
-			// it and don't try and do a texture compression
-			qglTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, cols, rows, GL_RGBA, GL_UNSIGNED_BYTE, data );
-		}
-	}
+	R_UploadScratchImage( tr.scratchImage[client], cols, rows, data, dirty );
 }
 
 
@@ -921,8 +925,8 @@ const void	*RB_DrawBuffer( const void *data ) {
 
 	// clear screen for debugging
 	if ( r_clear->integer ) {
-		qglClearColor( 1, 0, 0.5, 1 );
-		qglClear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT );
+		static const float clearColor[4] = { 1, 0, 0.5, 1 };
+		rhi.Clear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, clearColor );
 	}
 
 	return (const void *)(cmd + 1);
@@ -1030,7 +1034,7 @@ const void	*RB_SwapBuffers( const void *data ) {
 
 
 	if ( !glState.finishCalled ) {
-		qglFinish();
+		rhi.Finish();
 	}
 
 	GLimp_LogComment( "***************** RB_SwapBuffers *****************\n\n\n" );

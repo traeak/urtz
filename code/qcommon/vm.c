@@ -420,11 +420,13 @@ vmHeader_t *VM_LoadQVM( vm_t *vm, qboolean alloc ) {
 
 	if( alloc ) {
 		// allocate zero filled space for initialized and uninitialized data
-		vm->dataBase = Hunk_Alloc( dataLength, h_high );
+		// +4: an unaligned 2/4-byte access at the last masked address
+		// stays inside the allocation (vm_interpreted.c)
+		vm->dataBase = Hunk_Alloc( dataLength + 4, h_high );
 		vm->dataMask = dataLength - 1;
 	} else {
 		// clear the data
-		Com_Memset( vm->dataBase, 0, dataLength );
+		Com_Memset( vm->dataBase, 0, dataLength + 4 );
 	}
 
 	// copy the intialized data

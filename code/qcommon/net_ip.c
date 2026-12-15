@@ -1025,13 +1025,21 @@ NET_Sleep
 Sleeps msec or until something happens on the network or stdin
 ====================
 */
+int NetSim_MsUntilNext( void ); /* src/net/netsim.zig */
+
 void NET_Sleep( int msec ) {
 	struct timeval timeout;
 	fd_set	fdset;
 	int highestfd = 0;
+	int pending;
 
 	if (!com_dedicated->integer)
 		return; // we're not a server, just run full speed
+
+	// don't oversleep a packet held back by sv_packetdelay/sv_packetjitter
+	pending = NetSim_MsUntilNext();
+	if ( pending >= 0 && ( msec < 0 || pending < msec ) )
+		msec = pending;
 
 	FD_ZERO(&fdset);
 

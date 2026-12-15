@@ -450,21 +450,41 @@ nextInstruction2:
 				Com_Error( ERR_DROP, "OP_LOAD4 misaligned" );
 			}
 #endif
-			r0 = *opStack = *(int *)&image[ r0&dataMask ];
+			{
+				int v;
+				Com_Memcpy( &v, &image[ r0&dataMask ], 4 );
+				r0 = *opStack = v;
+			}
 			goto nextInstruction2;
 		case OP_LOAD2:
-			r0 = *opStack = *(unsigned short *)&image[ r0&dataMask ];
+			{
+				unsigned short v;
+				Com_Memcpy( &v, &image[ r0&dataMask ], 2 );
+				r0 = *opStack = v;
+			}
 			goto nextInstruction2;
 		case OP_LOAD1:
 			r0 = *opStack = image[ r0&dataMask ];
 			goto nextInstruction2;
 
+		// UrT's QVMs make unaligned 2/4-byte accesses (the x86 JITs just do
+		// them).  The old interpreter rounded store addresses down, which
+		// corrupted neighbouring data (the UI crashed at startup); use the
+		// exact address, via memcpy so it is defined on strict-alignment
+		// rules too.  The data segment has a spare 4 bytes past dataMask
+		// (VM_LoadQVM) for an access straddling the end.
 		case OP_STORE4:
-			*(int *)&image[ r1&(dataMask & ~3) ] = r0;
+			{
+				int v = r0;
+				Com_Memcpy( &image[ r1&dataMask ], &v, 4 );
+			}
 			opStack -= 2;
 			goto nextInstruction;
 		case OP_STORE2:
-			*(short *)&image[ r1&(dataMask & ~1) ] = r0;
+			{
+				short v = r0;
+				Com_Memcpy( &image[ r1&dataMask ], &v, 2 );
+			}
 			opStack -= 2;
 			goto nextInstruction;
 		case OP_STORE1:
@@ -481,8 +501,7 @@ nextInstruction2:
 
 		case OP_BLOCK_COPY:
 			{
-				int		*src, *dest;
-				int		i, count, srci, desti;
+				int		count, srci, desti;
 
 				count = r2;
 				// MrE: copy range check
@@ -491,15 +510,11 @@ nextInstruction2:
 				count = ((srci + count) & dataMask) - srci;
 				count = ((desti + count) & dataMask) - desti;
 
-				src = (int *)&image[ r0&dataMask ];
-				dest = (int *)&image[ r1&dataMask ];
-				if ( ( (intptr_t)src | (intptr_t)dest | count ) & 3 ) {
-					// happens in westernq3
-					Com_Printf( S_COLOR_YELLOW "Warning: OP_BLOCK_COPY not dword aligned\n");
-				}
-				count >>= 2;
-				for ( i = count-1 ; i>= 0 ; i-- ) {
-					dest[i] = src[i];
+				// Exact bytes, like the x86-64 JIT's memcpy: UrT's QVMs copy
+				// unaligned/odd-sized blocks, which the old word loop
+				// truncated.  memmove keeps the old loop's overlap safety.
+				if ( count > 0 ) {
+					memmove( &image[ desti ], &image[ srci ], count );
 				}
 				programCounter += 4;
 				opStack -= 2;
@@ -534,18 +549,16 @@ nextInstruction2:
 
 //VM_LogSyscalls( (int *)&image[ programStack + 4 ] );
 				{
-					intptr_t* argptr = (intptr_t *)&image[ programStack + 4 ];
-				#if __WORDSIZE == 64
-				// the vm has ints on the stack, we expect
-				// longs so we have to convert it
+				// The VM has 32-bit ints on its stack; system calls take
+				// intptr_t, so widen them.  Done unconditionally: the old
+				// `#if __WORDSIZE == 64` test used a glibc-internal macro that
+				// macOS doesn't define.
 					intptr_t argarr[16];
 					int i;
 					for (i = 0; i < 16; ++i) {
 						argarr[i] = *(int*)&image[ programStack + 4 + 4*i ];
 					}
-					argptr = argarr;
-				#endif
-					r = vm->systemCall( argptr );
+					r = vm->systemCall( argarr );
 				}
 
 #ifdef DEBUG_VM

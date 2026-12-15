@@ -322,18 +322,39 @@ void RB_SurfaceBeam( void )
 		VectorAdd( start_points[i], direction, end_points[i] );
 	}
 
-	GL_Bind( tr.whiteImage );
+	{
+		// the old GL_TRIANGLE_STRIP around the beam, as a triangle list
+		vec4_t		xyz[NUM_BEAM_SEGS * 2 + 2];
+		glIndex_t	indexes[NUM_BEAM_SEGS * 6];
+		rhiDraw_t	d;
+		int			n = 0;
 
-	GL_State( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE );
+		for ( i = 0; i <= NUM_BEAM_SEGS; i++ ) {
+			VectorCopy( start_points[ i % NUM_BEAM_SEGS ], xyz[i * 2] );
+			VectorCopy( end_points[ i % NUM_BEAM_SEGS ], xyz[i * 2 + 1] );
+			xyz[i * 2][3] = xyz[i * 2 + 1][3] = 0;
+		}
+		for ( i = 0; i < NUM_BEAM_SEGS * 2; i++ ) {
+			if ( i & 1 ) {
+				indexes[n++] = i + 1; indexes[n++] = i; indexes[n++] = i + 2;
+			} else {
+				indexes[n++] = i; indexes[n++] = i + 1; indexes[n++] = i + 2;
+			}
+		}
 
-	qglColor3f( 1, 0, 0 );
-
-	qglBegin( GL_TRIANGLE_STRIP );
-	for ( i = 0; i <= NUM_BEAM_SEGS; i++ ) {
-		qglVertex3fv( start_points[ i % NUM_BEAM_SEGS] );
-		qglVertex3fv( end_points[ i % NUM_BEAM_SEGS] );
+		Com_Memset( &d, 0, sizeof( d ) );
+		d.source = RHI_SRC_MISC;
+		d.stateBits = GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE;
+		d.cullType = CT_TWO_SIDED;
+		d.numVertexes = NUM_BEAM_SEGS * 2 + 2;
+		d.numIndexes = n;
+		d.indexes = indexes;
+		d.xyz = xyz[0];
+		d.xyzStride = sizeof( xyz[0] );
+		d.color[0] = 1; d.color[3] = 1;
+		d.image[0] = tr.whiteImage;
+		rhi.Draw( &d );
 	}
-	qglEnd();
 }
 
 //================================================================================

@@ -1,0 +1,319 @@
+//! QVM bytecode interpreter: Zig replacement for code/qcommon/vm_interpreted.c.
+//!
+//! Exports VM_PrepareInterpreter / VM_CallInterpreted with the C ABI and the
+//! same observable behaviour as the C version (code/qcommon/vm_interpreted.c is
+//! the differential reference), with these deliberate differences, none of
+//! which a valid QVM can see:
+//!   * every data access is masked into the data segment, including the
+//!     programStack-relative ones (frame, OP_ARG, syscall args) the C left
+//!     unchecked, and the operand stack is a 256-slot ring (cgame/ui QVMs
+//!     come from servers).  Not everything a hostile QVM could do is
+//!     checked: code that runs off the end of its code segment, and the
+//!     engine's system calls themselves (pointer + length arguments);
+//!   * branch, OP_JUMP and OP_CALL targets are checked against the
+//!     instruction count (the C checked OP_CALL against the byte length),
+//!     as is the return address reloaded after a system call;
+//!   * integer division by zero and INT_MIN / -1 raise ERR_DROP instead of
+//!     SIGFPE; OP_CVFI of NaN / out-of-range gives INT_MIN like x86;
+//!     shift counts use their low 5 bits like x86.
+//! Engine errors (Com_Error) longjmp out of here, so nothing on this path
+//! uses `defer` or holds resources.
+const std = @import("std");
+const t = @import("types.zig");
+const Vm = t.Vm;
+const Op = t.Op;
+
+extern var vm_debugLevel: c_int;
+
+/// Translate the bytecode into one i32 per code byte: the opcode at each
+/// instruction start, its operand in the next slot, branch operands turned
+/// into code offsets.  Instruction numbers -> code offsets go to
+/// vm.instructionPointers.
+export fn VM_PrepareInterpreter(vm: *Vm, header: *t.Header) void {
+    const code_len: usize = @intCast(header.codeLength);
+    const count: usize = @intCast(header.instructionCount);
+    const code: [*]const u8 = @as([*]const u8, @ptrCast(header)) + @as(usize, @intCast(header.codeOffset));
+    const out: [*]i32 = @ptrCast(@alignCast(t.Hunk_Alloc(vm.codeLength * 4, t.h_high).?));
+    vm.codeBase = @ptrCast(out);
+    const ips = vm.instructionPointers.?;
+
+    var pc: usize = 0;
+    for (0..count) |n| {
+        if (pc >= code_len) t.Com_Error(t.ERR_FATAL, "VM_PrepareInterpreter: pc > header->codeLength");
+        ips[n] = @intCast(pc);
+        const op: Op = @fromBackingInt(@intCast(code[pc]));
+        out[pc] = code[pc];
+        pc += 1;
+        switch (op.operandSize()) {
+            4 => {
+                if (pc + 4 > code_len) t.Com_Error(t.ERR_FATAL, "VM_PrepareInterpreter: pc > header->codeLength");
+                out[pc] = std.mem.readInt(i32, code[pc..][0..4], .little);
+                pc += 4;
+            },
+            1 => {
+                if (pc + 1 > code_len) t.Com_Error(t.ERR_FATAL, "VM_PrepareInterpreter: pc > header->codeLength");
+                out[pc] = code[pc];
+                pc += 1;
+            },
+            else => {},
+        }
+    }
+
+    pc = 0;
+    for (0..count) |_| {
+        const op: Op = @fromBackingInt(@intCast(code[pc]));
+        pc += 1;
+        if (op.isBranch()) {
+            const target = out[pc];
+            if (target < 0 or target >= count) t.Com_Error(t.ERR_DROP, "VM_PrepareInterpreter: branch target out of range");
+            out[pc] = ips[@intCast(target)];
+        }
+        pc += op.operandSize();
+    }
+}
+
+const MAX_STACK = 256;
+
+inline fn ld32(image: [*]u8, mask: u32, addr: i32) i32 {
+    const p: *align(1) const i32 = @ptrCast(image + (@as(u32, @bitCast(addr)) & mask));
+    return p.*;
+}
+inline fn st32(image: [*]u8, mask: u32, addr: i32, v: i32) void {
+    const p: *align(1) i32 = @ptrCast(image + (@as(u32, @bitCast(addr)) & mask));
+    p.* = v;
+}
+inline fn fetch(code: [*]const i32, pc: *u32) Op {
+    const op: Op = @fromBackingInt(@intCast(@as(u8, @truncate(@as(u32, @bitCast(code[pc.*]))))));
+    pc.* += 1;
+    return op;
+}
+inline fn f(v: i32) f32 {
+    return @bitCast(v);
+}
+inline fn i(v: f32) i32 {
+    return @bitCast(v);
+}
+inline fn u(v: i32) u32 {
+    return @bitCast(v);
+}
+inline fn sh(v: i32) u5 {
+    return @truncate(@as(u32, @bitCast(v)));
+}
+
+/// Run vmMain(args[0], args[1..10]) and return its result.  May be entered
+/// recursively through a system call.
+export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
+    vm.currentlyInterpreting = 1;
+
+    const stack_on_entry = vm.programStack;
+    var ps: i32 = stack_on_entry;
+
+    const image = vm.dataBase.?;
+    const mask: u32 = @bitCast(vm.dataMask);
+    const code: [*]const i32 = @ptrCast(@alignCast(vm.codeBase.?));
+    const code_len: u32 = @intCast(vm.codeLength);
+    const ips = vm.instructionPointers.?;
+    const n_instr: u32 = @intCast(@divTrunc(vm.instructionPointersLength, 4));
+
+    // Operand stack: a ring indexed by u8, so stray pushes/pops can only
+    // scramble values, never memory.  `sp` is the top; C's &stack[1] on exit
+    // is sp == 1.
+    var stack: [MAX_STACK]i32 = @splat(0);
+    var sp: u8 = 0;
+
+    ps -%= 48;
+    var k: i32 = 9;
+    while (k >= 0) : (k -= 1) st32(image, mask, ps +% 8 +% k * 4, args[@intCast(k)]);
+    st32(image, mask, ps +% 4, 0); // return stack
+    st32(image, mask, ps, -1); // terminates the loop on return
+
+    vm.callLevel = 0;
+    vm_debugLevel = 0; // VM_Debug(0)
+
+    // Threaded dispatch: `inline else` gives every opcode its own copy of
+    // the loop tail, so each ends in its own indirect jump to the next.
+    var pc: u32 = 0;
+    sw: switch (fetch(code, &pc)) {
+        // OP_UNDEF, OP_IGNORE and unknown opcodes are no-ops, as in the C
+        _ => continue :sw fetch(code, &pc),
+        inline else => |op| {
+            const r0 = stack[sp];
+            const r1 = stack[sp -% 1];
+            switch (op) {
+                .@"break" => vm.breakCount += 1,
+                .@"const" => {
+                    sp +%= 1;
+                    stack[sp] = code[pc];
+                    pc += 4;
+                },
+                .local => {
+                    sp +%= 1;
+                    stack[sp] = code[pc] +% ps;
+                    pc += 4;
+                },
+                .load4 => stack[sp] = ld32(image, mask, r0),
+                .load2 => {
+                    const p: *align(1) const u16 = @ptrCast(image + (u(r0) & mask));
+                    stack[sp] = p.*;
+                },
+                .load1 => stack[sp] = image[u(r0) & mask],
+                // UrT's QVMs make unaligned 2/4-byte accesses; the data segment
+                // has 4 spare bytes past dataMask for one straddling the end.
+                .store4 => {
+                    st32(image, mask, r1, r0);
+                    sp -%= 2;
+                },
+                .store2 => {
+                    const p: *align(1) u16 = @ptrCast(image + (u(r1) & mask));
+                    p.* = @truncate(u(r0));
+                    sp -%= 2;
+                },
+                .store1 => {
+                    image[u(r1) & mask] = @truncate(u(r0));
+                    sp -%= 2;
+                },
+                .arg => {
+                    // single byte offset from programStack
+                    st32(image, mask, code[pc] +% ps, r0);
+                    sp -%= 1;
+                    pc += 1;
+                },
+                .block_copy => {
+                    const m: i32 = vm.dataMask;
+                    const srci: i32 = r0 & m;
+                    const desti: i32 = r1 & m;
+                    var n: i32 = code[pc];
+                    n = ((srci +% n) & m) - srci;
+                    n = ((desti +% n) & m) - desti;
+                    if (n > 0) {
+                        const len: usize = @intCast(n);
+                        const s: usize = @intCast(srci);
+                        const d: usize = @intCast(desti);
+                        @memmove(image[d..][0..len], image[s..][0..len]);
+                    }
+                    pc += 4;
+                    sp -%= 2;
+                },
+                .call => {
+                    // save current program counter
+                    st32(image, mask, ps, @intCast(pc));
+                    sp -%= 1;
+                    if (r0 < 0) {
+                        // system call: save the stack to allow recursive VM entry
+                        const saved_level = vm.callLevel;
+                        vm.programStack = ps -% 4;
+                        st32(image, mask, ps +% 4, -1 - r0);
+                        // the VM's stack holds 32-bit ints; system calls take intptr_t
+                        var argarr: [16]isize = undefined;
+                        for (&argarr, 0..) |*a, j| a.* = ld32(image, mask, ps +% 4 +% @as(i32, @intCast(j)) * 4);
+                        const r: i32 = @truncate(vm.systemCall.?(&argarr));
+                        sp +%= 1;
+                        stack[sp] = r;
+                        const ret = ld32(image, mask, ps);
+                        if (u(ret) >= code_len) t.Com_Error(t.ERR_DROP, "VM program counter out of range after system call");
+                        pc = @intCast(ret);
+                        vm.callLevel = saved_level;
+                    } else if (u(r0) >= code_len or u(r0) >= n_instr) {
+                        t.Com_Error(t.ERR_DROP, "VM program counter out of range in OP_CALL");
+                    } else {
+                        pc = @intCast(ips[@intCast(r0)]);
+                    }
+                },
+                // push and pop are only needed for discarded or bad function return values
+                .push => sp +%= 1,
+                .pop => sp -%= 1,
+                .enter => {
+                    ps -%= code[pc];
+                    pc += 4;
+                },
+                .leave => {
+                    ps +%= code[pc];
+                    const ret = ld32(image, mask, ps);
+                    if (ret == -1) break :sw; // leaving the VM
+                    if (u(ret) >= code_len) t.Com_Error(t.ERR_DROP, "VM program counter out of range in OP_LEAVE");
+                    pc = @intCast(ret);
+                },
+
+                .jump => {
+                    if (u(r0) >= n_instr) t.Com_Error(t.ERR_DROP, "VM program counter out of range in OP_JUMP");
+                    pc = @intCast(ips[@intCast(r0)]);
+                    sp -%= 1;
+                },
+                inline .eq, .ne, .lti, .lei, .gti, .gei, .ltu, .leu, .gtu, .geu, .eqf, .nef, .ltf, .lef, .gtf, .gef => |o| {
+                    sp -%= 2;
+                    const taken = switch (o) {
+                        .eq => r1 == r0,
+                        .ne => r1 != r0,
+                        .lti => r1 < r0,
+                        .lei => r1 <= r0,
+                        .gti => r1 > r0,
+                        .gei => r1 >= r0,
+                        .ltu => u(r1) < u(r0),
+                        .leu => u(r1) <= u(r0),
+                        .gtu => u(r1) > u(r0),
+                        .geu => u(r1) >= u(r0),
+                        .eqf => f(r1) == f(r0),
+                        .nef => f(r1) != f(r0),
+                        .ltf => f(r1) < f(r0),
+                        .lef => f(r1) <= f(r0),
+                        .gtf => f(r1) > f(r0),
+                        .gef => f(r1) >= f(r0),
+                        else => unreachable,
+                    };
+                    // targets were translated to code offsets (and checked) in Prepare
+                    pc = if (taken) @intCast(code[pc]) else pc + 4;
+                },
+
+                .negi => stack[sp] = 0 -% r0,
+                inline .add, .sub, .muli, .mulu, .band, .bor, .bxor, .lsh, .rshi, .rshu, .addf, .subf, .divf, .mulf => |o| {
+                    sp -%= 1;
+                    stack[sp] = switch (o) {
+                        .add => r1 +% r0,
+                        .sub => r1 -% r0,
+                        .muli, .mulu => r1 *% r0,
+                        .band => r1 & r0,
+                        .bor => r1 | r0,
+                        .bxor => r1 ^ r0,
+                        .lsh => r1 << sh(r0),
+                        .rshi => r1 >> sh(r0),
+                        .rshu => @bitCast(u(r1) >> sh(r0)),
+                        .addf => i(f(r1) + f(r0)),
+                        .subf => i(f(r1) - f(r0)),
+                        .divf => i(f(r1) / f(r0)),
+                        .mulf => i(f(r1) * f(r0)),
+                        else => unreachable,
+                    };
+                },
+                inline .divi, .modi => |o| {
+                    if (r0 == 0 or (r0 == -1 and r1 == std.math.minInt(i32)))
+                        t.Com_Error(t.ERR_DROP, "VM integer division error");
+                    sp -%= 1;
+                    stack[sp] = if (o == .divi) @divTrunc(r1, r0) else @rem(r1, r0);
+                },
+                inline .divu, .modu => |o| {
+                    if (r0 == 0) t.Com_Error(t.ERR_DROP, "VM integer division error");
+                    sp -%= 1;
+                    stack[sp] = @bitCast(if (o == .divu) u(r1) / u(r0) else u(r1) % u(r0));
+                },
+                .bcom => stack[sp] = ~r0,
+                .negf => stack[sp] = i(-f(r0)),
+                .cvif => stack[sp] = i(@floatFromInt(r0)),
+                .cvfi => {
+                    const x = f(r0);
+                    // x86 cvttss2si: NaN and out-of-range give INT_MIN
+                    stack[sp] = if (x >= -2147483648.0 and x < 2147483648.0) @intFromFloat(x) else std.math.minInt(i32);
+                },
+                .sex8 => stack[sp] = @as(i8, @truncate(r0)),
+                .sex16 => stack[sp] = @as(i16, @truncate(r0)),
+                .undef, .ignore => {},
+                _ => unreachable, // handled by the outer prong
+            }
+            continue :sw fetch(code, &pc);
+        },
+    }
+
+    vm.currentlyInterpreting = 0;
+    if (sp != 1) t.Com_Error(t.ERR_DROP, "Interpreter error: opStack = %ld", @as(c_long, sp));
+    vm.programStack = stack_on_entry;
+    return stack[sp];
+}

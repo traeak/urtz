@@ -26,7 +26,7 @@ cvar_t *cl_cURLLib;
 
 #if USE_CURL_DLOPEN
 
-#if USE_SDL_VIDEO
+#if USE_SDL_LOADSO /* legacy SDL 1.2 loader; dlopen is used instead */
 #include "../SDL12/include/SDL.h"
 #include "../SDL12/include/SDL_loadso.h"
 #define OBJTYPE void *

@@ -29,6 +29,7 @@ server_t        sv;                         // local server
 vm_t            *gvm = NULL;                // game virtual machine
 
 cvar_t    *sv_fps;                          // time rate for running non-clients
+cvar_t    *sv_netstats;                     // print server tick timing every 5s
 cvar_t    *sv_timeout;                      // seconds without any message
 cvar_t    *sv_zombietime;                   // seconds to sink messages after disconnect
 cvar_t    *sv_rconPassword;                 // password for remote server commands
@@ -92,7 +93,7 @@ void SV_BroadcastMessageToClient(client_t *cl, const char *fmt, ...) {
     va_list ap;
     
     va_start(ap, fmt);
-    vsprintf(str, fmt, ap);
+    Q_vsnprintf(str, sizeof(str), fmt, ap);
     va_end(ap);
     
     SV_SendServerCommand(cl, "print \"%s\n\"", str);
@@ -141,7 +142,7 @@ void QDECL SV_LogPrintf(const char *fmt, ...) {
 
     // get the arguments
     va_start(argptr, fmt);
-    vsprintf(buffer + 7, fmt, argptr);
+    Q_vsnprintf(buffer + 7, sizeof(buffer) - 7, fmt, argptr);
     va_end(argptr);
     
     // write in the log file
@@ -1382,6 +1383,8 @@ void SV_CheckDemoRecording(void) {
 // Description : Player movement occurs as a result of packet events, 
 //               which happen before SV_Frame is called
 /////////////////////////////////////////////////////////////////////
+void NetStats_ServerTick(int enabled); /* src/net/netstats.zig */
+
 void SV_Frame(int msec) {
     
     int frameMsec;
@@ -1434,6 +1437,8 @@ void SV_Frame(int msec) {
         NET_Sleep(frameMsec - sv.timeResidual);
         return;
     }
+
+    NetStats_ServerTick(sv_netstats->integer);
 
     // if time is about to hit the 32nd bit, kick all clients
     // and clear sv.time, rather

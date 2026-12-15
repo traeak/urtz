@@ -439,7 +439,7 @@ gotnewcl:
     denied = VM_Call(gvm, GAME_CLIENT_CONNECT, clientNum, qtrue, qfalse);
     if (denied) {
         // we can't just use VM_ArgPtr, because that is only valid inside a VM_Call
-        char *str = VM_ExplicitArgPtr(gvm, denied);
+        char *str = VM_ExplicitArgString(gvm, denied);
         NET_OutOfBandPrint(NS_SERVER, from, "print\n%s\n", str);
         Com_DPrintf("Game rejected a connection: %s.\n", str);
         return;

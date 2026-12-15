@@ -1,0 +1,85 @@
+/*
+===========================================================================
+tr_gpu.h -- C side of the SDL3 GPU backend (src/render/gpu.zig)
+
+Plain C types only: this header is also translated for Zig (via
+src/c/platform.h), so it must not include any renderer headers.
+tr_rhi_gpu.c converts the renderer's rhiDraw_t / image_t into these.
+===========================================================================
+*/
+#ifndef TR_GPU_H
+#define TR_GPU_H
+
+/* blend factors (GL names) */
+enum {
+	GPU_BF_ZERO, GPU_BF_ONE, GPU_BF_SRC_COLOR, GPU_BF_ONE_MINUS_SRC_COLOR,
+	GPU_BF_SRC_ALPHA, GPU_BF_ONE_MINUS_SRC_ALPHA, GPU_BF_DST_COLOR,
+	GPU_BF_ONE_MINUS_DST_COLOR, GPU_BF_DST_ALPHA, GPU_BF_ONE_MINUS_DST_ALPHA,
+	GPU_BF_SRC_ALPHA_SATURATE
+};
+
+/* texture combine for the second texture (first is always modulated by the
+   vertex colour, as GL_MODULATE on unit 0) */
+enum { GPU_ENV_NONE, GPU_ENV_MODULATE, GPU_ENV_ADD, GPU_ENV_REPLACE, GPU_ENV_DECAL };
+
+/* alpha test */
+enum { GPU_ATEST_NONE, GPU_ATEST_GT_0, GPU_ATEST_LT_80, GPU_ATEST_GE_80 };
+
+/* face culling, already resolved for mirror views (GL glCullFace names) */
+enum { GPU_CULL_NONE, GPU_CULL_FRONT, GPU_CULL_BACK };
+
+/* clear bits */
+enum { GPU_CLEAR_COLOR = 1, GPU_CLEAR_DEPTH = 2, GPU_CLEAR_STENCIL = 4 };
+
+typedef struct {
+	/* pipeline state */
+	unsigned char	blend;			/* 0 = off */
+	unsigned char	srcBlend, dstBlend;
+	unsigned char	depthTest, depthWrite, depthEqual;
+	unsigned char	lineMode;
+	unsigned char	cull;
+	unsigned char	polygonOffset;
+	/* shader state */
+	unsigned char	texEnv;
+	unsigned char	alphaTest;
+
+	int				numVertexes;
+	int				numIndexes;
+	const unsigned int	*indexes;
+
+	const float		*xyz;
+	int				xyzStride;
+	const unsigned char	*colors;	/* NULL: use color */
+	float			color[4];
+
+	int				tex[2];			/* texnum; tex[1] == 0 when single textured */
+	const float		*st[2];
+	int				stStride[2];
+} gpuDraw_t;
+
+/* filled by tr_rhi_gpu.c from r_offsetFactor / r_offsetUnits */
+typedef struct {
+	float	offsetFactor;
+	float	offsetUnits;
+} gpuConfig_t;
+
+/* implemented in Zig (src/render/gpu.zig) */
+int		UrtGpu_Active( void );
+void	UrtGpu_Configure( const gpuConfig_t *cfg );
+void	UrtGpu_SetViewport( int x, int y, int w, int h );
+void	UrtGpu_SetProjection( const float *m );
+void	UrtGpu_SetModelView( const float *m );
+void	UrtGpu_SetDepthRange( float zNear, float zFar );
+void	UrtGpu_SetClipPlane( const double *plane );	/* NULL disables */
+void	UrtGpu_Clear( int bits, const float *color );
+void	UrtGpu_ReadPixels( int x, int y, int w, int h, int components, unsigned char *out );
+void	UrtGpu_Draw( const gpuDraw_t *d );
+void	UrtGpu_ImageLevel( int texnum, int mipmapped, int level, int rgbOnly, int w, int h, const unsigned char *rgba );
+void	UrtGpu_ImageSubLevel( int texnum, int rgbOnly, int w, int h, const unsigned char *rgba );
+void	UrtGpu_ImageFilter( int texnum, int minFilter, int magFilter, int anisotropy );
+void	UrtGpu_ImageWrap( int texnum, int clamp );
+void	UrtGpu_DeleteAllImages( void );
+const char *UrtGpu_DriverName( void );
+int		UrtGpu_MaxTextureSize( void );
+
+#endif

@@ -227,7 +227,7 @@ bot_character_t *BotLoadCharacterFromFile(char *charfile, int skill)
 	} //end if
 	ch = (bot_character_t *) GetClearedMemory(sizeof(bot_character_t) +
 					MAX_CHARACTERISTICS * sizeof(bot_characteristic_t));
-	strcpy(ch->filename, charfile);
+	Q_strncpyz(ch->filename, charfile, sizeof(ch->filename));
 	while(PC_ReadToken(source, &token))
 	{
 		if (!strcmp(token.string, "skill"))

@@ -342,7 +342,7 @@ void BotQueueConsoleMessage(int chatstate, int type, char *message)
 	m->handle = cs->handle;
 	m->time = AAS_Time();
 	m->type = type;
-	strncpy(m->message, message, MAX_MESSAGE_SIZE);
+	Q_strncpyz(m->message, message, MAX_MESSAGE_SIZE);
 	m->next = NULL;
 	if (cs->lastmessage)
 	{
@@ -547,7 +547,13 @@ char *StringContainsWord(char *str1, char *str2, int casesensitive)
 // Returns:					-
 // Changes Globals:		-
 //===========================================================================
-void StringReplaceWords(char *string, char *synonym, char *replacement)
+// does replacing synonym in string by replacement still fit in size bytes?
+static qboolean ReplacementFits(const char *string, int size, const char *synonym, const char *replacement)
+{
+	return strlen(string) - strlen(synonym) + strlen(replacement) < (size_t) size;
+} //end of the function ReplacementFits
+
+void StringReplaceWords(char *string, int size, char *synonym, char *replacement)
 {
 	char *str, *str2;
 
@@ -564,7 +570,7 @@ void StringReplaceWords(char *string, char *synonym, char *replacement)
 			if (str2 <= str && str < str2 + strlen(replacement)) break;
 			str2 = StringContainsWord(str2+1, replacement, qfalse);
 		} //end while
-		if (!str2)
+		if (!str2 && ReplacementFits(string, size, synonym, replacement))
 		{
 			memmove(str + strlen(replacement), str+strlen(synonym), strlen(str+strlen(synonym))+1);
 			//append the synonum replacement
@@ -774,7 +780,7 @@ bot_synonymlist_t *BotLoadSynonyms(char *filename)
 // Returns:					-
 // Changes Globals:		-
 //===========================================================================
-void BotReplaceSynonyms(char *string, unsigned long int context)
+void BotReplaceSynonyms(char *string, int size, unsigned long int context)
 {
 	bot_synonymlist_t *syn;
 	bot_synonym_t *synonym;
@@ -784,7 +790,7 @@ void BotReplaceSynonyms(char *string, unsigned long int context)
 		if (!(syn->context & context)) continue;
 		for (synonym = syn->firstsynonym->next; synonym; synonym = synonym->next)
 		{
-			StringReplaceWords(string, synonym->string, syn->firstsynonym->string);
+			StringReplaceWords(string, size, synonym->string, syn->firstsynonym->string);
 		} //end for
 	} //end for
 } //end of the function BotReplaceSynonyms
@@ -794,7 +800,7 @@ void BotReplaceSynonyms(char *string, unsigned long int context)
 // Returns:					-
 // Changes Globals:		-
 //===========================================================================
-void BotReplaceWeightedSynonyms(char *string, unsigned long int context)
+void BotReplaceWeightedSynonyms(char *string, int size, unsigned long int context)
 {
 	bot_synonymlist_t *syn;
 	bot_synonym_t *synonym, *replacement;
@@ -817,7 +823,7 @@ void BotReplaceWeightedSynonyms(char *string, unsigned long int context)
 		for (synonym = syn->firstsynonym; synonym; synonym = synonym->next)
 		{
 			if (synonym == replacement) continue;
-			StringReplaceWords(string, synonym->string, replacement->string);
+			StringReplaceWords(string, size, synonym->string, replacement->string);
 		} //end for
 	} //end for
 } //end of the function BotReplaceWeightedSynonyms
@@ -827,7 +833,7 @@ void BotReplaceWeightedSynonyms(char *string, unsigned long int context)
 // Returns:					-
 // Changes Globals:		-
 //===========================================================================
-void BotReplaceReplySynonyms(char *string, unsigned long int context)
+void BotReplaceReplySynonyms(char *string, int size, unsigned long int context)
 {
 	char *str1, *str2, *replacement;
 	bot_synonymlist_t *syn;
@@ -853,6 +859,7 @@ void BotReplaceReplySynonyms(char *string, unsigned long int context)
 				//if the replacement IS in front of the string continue
 				str2 = StringContainsWord(str1, replacement, qfalse);
 				if (str2 && str2 == str1) continue;
+				if (!ReplacementFits(string, size, synonym->string, replacement)) continue;
 				//
 				memmove(str1 + strlen(replacement), str1+strlen(synonym->string),
 							strlen(str1+strlen(synonym->string)) + 1);
@@ -1458,7 +1465,7 @@ int BotFindMatch(char *str, bot_match_t *match, unsigned long int context)
 	int i;
 	bot_matchtemplate_t *ms;
 
-	strncpy(match->string, str, MAX_MESSAGE_SIZE);
+	Q_strncpyz(match->string, str, MAX_MESSAGE_SIZE);
 	//remove any trailing enters
 	while(strlen(match->string) &&
 			match->string[strlen(match->string)-1] == '\n')
@@ -1489,6 +1496,7 @@ int BotFindMatch(char *str, bot_match_t *match, unsigned long int context)
 //===========================================================================
 void BotMatchVariable(bot_match_t *match, int variable, char *buf, int size)
 {
+	if (size <= 0) return;
 	if (variable < 0 || variable >= MAX_MATCHVARIABLES)
 	{
 		botimport.Print(PRT_FATAL, "BotMatchVariable: variable out of range\n");
@@ -1500,6 +1508,9 @@ void BotMatchVariable(bot_match_t *match, int variable, char *buf, int size)
 	{
 		if (match->variables[variable].length < size)
 			size = match->variables[variable].length+1;
+		//(the match may come from the game: read inside its string)
+		if (size > MAX_MESSAGE_SIZE - match->variables[variable].offset)
+			size = MAX_MESSAGE_SIZE - match->variables[variable].offset;
 		assert( match->variables[variable].offset >= 0 );
 		strncpy(buf, &match->string[ (int) match->variables[variable].offset], size-1);
 		buf[size-1] = '\0';
@@ -2327,12 +2338,12 @@ int BotExpandChatMessage(char *outmessage, char *message, unsigned long mcontext
 						if (reply)
 						{
 							//replace the reply synonyms in the variables
-							BotReplaceReplySynonyms(temp, vcontext);
+							BotReplaceReplySynonyms(temp, sizeof(temp), vcontext);
 						} //end if
 						else 
 						{
 							//replace synonyms in the variable context
-							BotReplaceSynonyms(temp, vcontext);
+							BotReplaceSynonyms(temp, sizeof(temp), vcontext);
 						} //end else
 						//
 						if (len + strlen(temp) >= MAX_MESSAGE_SIZE)
@@ -2391,7 +2402,7 @@ int BotExpandChatMessage(char *outmessage, char *message, unsigned long mcontext
 	} //end while
 	outputbuf[len] = '\0';
 	//replace synonyms weighted in the message context
-	BotReplaceWeightedSynonyms(outputbuf, mcontext);
+	BotReplaceWeightedSynonyms(outputbuf, MAX_MESSAGE_SIZE, mcontext);
 	//return true if a random was expanded
 	return expansion;
 } //end of the function BotExpandChatMessage
@@ -2514,6 +2525,16 @@ int BotNumInitialChats(int chatstate, char *type)
 // Returns:					-
 // Changes Globals:		-
 //===========================================================================
+// appends a chat variable (from the game) to the match string, cut at
+// MAX_MESSAGE_SIZE; returns the new length
+static int BotAppendMatchVariable(bot_match_t *match, int variable, int index, const char *var)
+{
+	Q_strcat(match->string, MAX_MESSAGE_SIZE, var);
+	match->variables[variable].offset = index;
+	match->variables[variable].length = strlen(match->string) - index;
+	return strlen(match->string);
+} //end of the function BotAppendMatchVariable
+
 void BotInitialChat(int chatstate, char *type, int mcontext, char *var0, char *var1, char *var2, char *var3, char *var4, char *var5, char *var6, char *var7)
 {
 	char *message;
@@ -2539,52 +2560,28 @@ void BotInitialChat(int chatstate, char *type, int mcontext, char *var0, char *v
 	Com_Memset(&match, 0, sizeof(match));
 	index = 0;
 	if( var0 ) {
-		strcat(match.string, var0);
-		match.variables[0].offset = index;
-		match.variables[0].length = strlen(var0);
-		index += strlen(var0);
+		index = BotAppendMatchVariable(&match, 0, index, var0);
 	}
 	if( var1 ) {
-		strcat(match.string, var1);
-		match.variables[1].offset = index;
-		match.variables[1].length = strlen(var1);
-		index += strlen(var1);
+		index = BotAppendMatchVariable(&match, 1, index, var1);
 	}
 	if( var2 ) {
-		strcat(match.string, var2);
-		match.variables[2].offset = index;
-		match.variables[2].length = strlen(var2);
-		index += strlen(var2);
+		index = BotAppendMatchVariable(&match, 2, index, var2);
 	}
 	if( var3 ) {
-		strcat(match.string, var3);
-		match.variables[3].offset = index;
-		match.variables[3].length = strlen(var3);
-		index += strlen(var3);
+		index = BotAppendMatchVariable(&match, 3, index, var3);
 	}
 	if( var4 ) {
-		strcat(match.string, var4);
-		match.variables[4].offset = index;
-		match.variables[4].length = strlen(var4);
-		index += strlen(var4);
+		index = BotAppendMatchVariable(&match, 4, index, var4);
 	}
 	if( var5 ) {
-		strcat(match.string, var5);
-		match.variables[5].offset = index;
-		match.variables[5].length = strlen(var5);
-		index += strlen(var5);
+		index = BotAppendMatchVariable(&match, 5, index, var5);
 	}
 	if( var6 ) {
-		strcat(match.string, var6);
-		match.variables[6].offset = index;
-		match.variables[6].length = strlen(var6);
-		index += strlen(var6);
+		index = BotAppendMatchVariable(&match, 6, index, var6);
 	}
 	if( var7 ) {
-		strcat(match.string, var7);
-		match.variables[7].offset = index;
-		match.variables[7].length = strlen(var7);
-		index += strlen(var7);
+		index = BotAppendMatchVariable(&match, 7, index, var7);
 	}
  	//
 	BotConstructChatMessage(cs, message, mcontext, &match, 0, qfalse);
@@ -2648,7 +2645,7 @@ int BotReplyChat(int chatstate, char *message, int mcontext, int vcontext, char 
 	cs = BotChatStateFromHandle(chatstate);
 	if (!cs) return qfalse;
 	Com_Memset(&match, 0, sizeof(bot_match_t));
-	strcpy(match.string, message);
+	Q_strncpyz(match.string, message, MAX_MESSAGE_SIZE);
 	bestpriority = -1;
 	bestchatmessage = NULL;
 	bestrchat = NULL;
@@ -2722,52 +2719,28 @@ int BotReplyChat(int chatstate, char *message, int mcontext, int vcontext, char 
 	{
 		index = strlen(bestmatch.string);
 		if( var0 ) {
-			strcat(bestmatch.string, var0);
-			bestmatch.variables[0].offset = index;
-			bestmatch.variables[0].length = strlen(var0);
-			index += strlen(var0);
+			index = BotAppendMatchVariable(&bestmatch, 0, index, var0);
 		}
 		if( var1 ) {
-			strcat(bestmatch.string, var1);
-			bestmatch.variables[1].offset = index;
-			bestmatch.variables[1].length = strlen(var1);
-			index += strlen(var1);
+			index = BotAppendMatchVariable(&bestmatch, 1, index, var1);
 		}
 		if( var2 ) {
-			strcat(bestmatch.string, var2);
-			bestmatch.variables[2].offset = index;
-			bestmatch.variables[2].length = strlen(var2);
-			index += strlen(var2);
+			index = BotAppendMatchVariable(&bestmatch, 2, index, var2);
 		}
 		if( var3 ) {
-			strcat(bestmatch.string, var3);
-			bestmatch.variables[3].offset = index;
-			bestmatch.variables[3].length = strlen(var3);
-			index += strlen(var3);
+			index = BotAppendMatchVariable(&bestmatch, 3, index, var3);
 		}
 		if( var4 ) {
-			strcat(bestmatch.string, var4);
-			bestmatch.variables[4].offset = index;
-			bestmatch.variables[4].length = strlen(var4);
-			index += strlen(var4);
+			index = BotAppendMatchVariable(&bestmatch, 4, index, var4);
 		}
 		if( var5 ) {
-			strcat(bestmatch.string, var5);
-			bestmatch.variables[5].offset = index;
-			bestmatch.variables[5].length = strlen(var5);
-			index += strlen(var5);
+			index = BotAppendMatchVariable(&bestmatch, 5, index, var5);
 		}
 		if( var6 ) {
-			strcat(bestmatch.string, var6);
-			bestmatch.variables[6].offset = index;
-			bestmatch.variables[6].length = strlen(var6);
-			index += strlen(var6);
+			index = BotAppendMatchVariable(&bestmatch, 6, index, var6);
 		}
 		if( var7 ) {
-			strcat(bestmatch.string, var7);
-			bestmatch.variables[7].offset = index;
-			bestmatch.variables[7].length = strlen(var7);
-			index += strlen(var7);
+			index = BotAppendMatchVariable(&bestmatch, 7, index, var7);
 		}
 		if (LibVarGetValue("bot_testrchat"))
 		{

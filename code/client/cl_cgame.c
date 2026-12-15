@@ -514,47 +514,64 @@ CL_CgameSystemCalls
 The cgame module is making a system call
 ====================
 */
+/*
+ * PC_SourceFileAndLine writes a name of unknown length: write it here, and
+ * copy it out checked.  (cgame and ui)
+ */
+intptr_t CL_PC_SourceFileAndLine(intptr_t *args) {
+    char name[1024];
+    int  line;
+
+    if (!botlib_export->PC_SourceFileAndLine(args[1], name, &line)) {
+        return qfalse;
+    }
+    strcpy(VMB(2, strlen(name) + 1), name);
+    *(int *) VMT(3, int) = line;
+    return qtrue;
+}
+
 intptr_t CL_CgameSystemCalls(intptr_t *args) {
     switch(args[0]) {
         case CG_PRINT:
-            Com_Printf("%s", (const char*)VMA(1));
+            Com_Printf("%s", VMS(1));
             return 0;
         case CG_ERROR:
-            Com_Error(ERR_DROP, "%s", (const char*)VMA(1));
+            Com_Error(ERR_DROP, "%s", VMS(1));
             return 0;
         case CG_MILLISECONDS:
             return Sys_Milliseconds();
         case CG_CVAR_REGISTER:
-            Cvar_Register(VMA(1), VMA(2), VMA(3), args[4]); 
+            Cvar_Register(VMT(1, vmCvar_t), VMS(2), VMS(3), args[4]); 
             return 0;
         case CG_CVAR_UPDATE:
-            Cvar_Update(VMA(1));
+            Cvar_Update(VMT(1, vmCvar_t));
             return 0;
         case CG_CVAR_SET:
                     // exclude some game module cvars
-                    if (!Q_stricmp((char *)VMA(1), "snaps")) {
+                    if (!Q_stricmp(VMS(1), "snaps")) {
                         return 0;
                     }
-            Cvar_Set(VMA(1), VMA(2));
+            Cvar_Set(VMS(1), VMS(2));
             return 0;
         case CG_CVAR_VARIABLESTRINGBUFFER:
-            Cvar_VariableStringBuffer(VMA(1), VMA(2), args[3]);
+            Cvar_VariableStringBuffer(VMS(1), VMB(2, args[3]), args[3]);
             return 0;
         case CG_ARGC:
             return Cmd_Argc();
         case CG_ARGV:
-            Cmd_ArgvBuffer(args[1], VMA(2), args[3]);
+            Cmd_ArgvBuffer(args[1], VMB(2, args[3]), args[3]);
             return 0;
         case CG_ARGS:
-            Cmd_ArgsBuffer(VMA(1), args[2]);
+            Cmd_ArgsBuffer(VMB(1, args[2]), args[2]);
             return 0;
         case CG_FS_FOPENFILE:
-            return FS_FOpenFileByMode(VMA(1), VMA(2), args[3]);
+            return FS_FOpenFileByMode(VMS(1), VMT(2, fileHandle_t), args[3]);
         case CG_FS_READ:
-            FS_Read2(VMA(1), args[2], args[3]);
+            // (no file, nothing read)
+            FS_Read2(args[3] ? VMB(1, args[2]) : NULL, args[2], args[3]);
             return 0;
         case CG_FS_WRITE:
-            FS_Write(VMA(1), args[2], args[3]);
+            FS_Write(args[3] ? VMB(1, args[2]) : NULL, args[2], args[3]);
             return 0;
         case CG_FS_FCLOSEFILE:
             FS_FCloseFile(args[1]);
@@ -562,16 +579,16 @@ intptr_t CL_CgameSystemCalls(intptr_t *args) {
         case CG_FS_SEEK:
             return FS_Seek(args[1], args[2], args[3]);
         case CG_SENDCONSOLECOMMAND:
-            Cbuf_AddText(VMA(1));
+            Cbuf_AddText(VMS(1));
             return 0;
         case CG_ADDCOMMAND:
-            CL_AddCgameCommand(VMA(1));
+            CL_AddCgameCommand(VMS(1));
             return 0;
         case CG_REMOVECOMMAND:
-            Cmd_RemoveCommand(VMA(1));
+            Cmd_RemoveCommand(VMS(1));
             return 0;
         case CG_SENDCLIENTCOMMAND:
-            CL_AddReliableCommand(VMA(1));
+            CL_AddReliableCommand(VMS(1));
             return 0;
         case CG_UPDATESCREEN:
             // this is used during lengthy level loading, so pump message loop
@@ -582,36 +599,38 @@ intptr_t CL_CgameSystemCalls(intptr_t *args) {
             SCR_UpdateScreen();
             return 0;
         case CG_CM_LOADMAP:
-            CL_CM_LoadMap(VMA(1));
+            CL_CM_LoadMap(VMS(1));
             return 0;
         case CG_CM_NUMINLINEMODELS:
             return CM_NumInlineModels();
         case CG_CM_INLINEMODEL:
             return CM_InlineModel(args[1]);
         case CG_CM_TEMPBOXMODEL:
-            return CM_TempBoxModel(VMA(1), VMA(2), /*int capsule*/ qfalse);
+            return CM_TempBoxModel(VMV(1), VMV(2), /*int capsule*/ qfalse);
         case CG_CM_TEMPCAPSULEMODEL:
-            return CM_TempBoxModel(VMA(1), VMA(2), /*int capsule*/ qtrue);
+            return CM_TempBoxModel(VMV(1), VMV(2), /*int capsule*/ qtrue);
         case CG_CM_POINTCONTENTS:
-            return CM_PointContents(VMA(1), args[2]);
+            return CM_PointContents(VMV(1), args[2]);
         case CG_CM_TRANSFORMEDPOINTCONTENTS:
-            return CM_TransformedPointContents(VMA(1), args[2], VMA(3), VMA(4));
+            return CM_TransformedPointContents(VMV(1), args[2], VMV(3), VMV(4));
         case CG_CM_BOXTRACE:
-            CM_BoxTrace(VMA(1), VMA(2), VMA(3), VMA(4), VMA(5), args[6], args[7], /*int capsule*/ qfalse);
+            CM_BoxTrace(VMT(1, trace_t), VMV(2), VMV(3), VMV(4), VMV(5), args[6], args[7], /*int capsule*/ qfalse);
             return 0;
         case CG_CM_CAPSULETRACE:
-            CM_BoxTrace(VMA(1), VMA(2), VMA(3), VMA(4), VMA(5), args[6], args[7], /*int capsule*/ qtrue);
+            CM_BoxTrace(VMT(1, trace_t), VMV(2), VMV(3), VMV(4), VMV(5), args[6], args[7], /*int capsule*/ qtrue);
             return 0;
         case CG_CM_TRANSFORMEDBOXTRACE:
-            CM_TransformedBoxTrace(VMA(1), VMA(2), VMA(3), VMA(4), VMA(5), args[6], args[7], VMA(8), VMA(9), /*int capsule*/ qfalse);
+            CM_TransformedBoxTrace(VMT(1, trace_t), VMV(2), VMV(3), VMV(4), VMV(5), args[6], args[7], VMV(8), VMV(9), /*int capsule*/ qfalse);
             return 0;
         case CG_CM_TRANSFORMEDCAPSULETRACE:
-            CM_TransformedBoxTrace(VMA(1), VMA(2), VMA(3), VMA(4), VMA(5), args[6], args[7], VMA(8), VMA(9), /*int capsule*/ qtrue);
+            CM_TransformedBoxTrace(VMT(1, trace_t), VMV(2), VMV(3), VMV(4), VMV(5), args[6], args[7], VMV(8), VMV(9), /*int capsule*/ qtrue);
             return 0;
         case CG_CM_MARKFRAGMENTS:
-            return re.MarkFragments(args[1], VMA(2), VMA(3), args[4], VMA(5), args[6], VMA(7));
+            // (points[0] is read even for no points)
+            return re.MarkFragments(args[1], VMN(2, args[1] < 1 ? 1 : args[1], vec3_t), VMV(3),
+                                    args[4], VMN(5, args[4], vec3_t), args[6], VMN(7, args[6], markFragment_t));
         case CG_S_STARTSOUND:
-            S_StartSound(VMA(1), args[2], args[3], args[4]);
+            S_StartSound(VMV(1), args[2], args[3], args[4]);
             return 0;
         case CG_S_STARTLOCALSOUND:
             S_StartLocalSound(args[1], args[2]);
@@ -620,90 +639,93 @@ intptr_t CL_CgameSystemCalls(intptr_t *args) {
             S_ClearLoopingSounds(args[1]);
             return 0;
         case CG_S_ADDLOOPINGSOUND:
-            S_AddLoopingSound(args[1], VMA(2), VMA(3), args[4]);
+            S_AddLoopingSound(args[1], VMV(2), VMV(3), args[4]);
             return 0;
         case CG_S_ADDREALLOOPINGSOUND:
-            S_AddRealLoopingSound(args[1], VMA(2), VMA(3), args[4]);
+            S_AddRealLoopingSound(args[1], VMV(2), VMV(3), args[4]);
             return 0;
         case CG_S_STOPLOOPINGSOUND:
             S_StopLoopingSound(args[1]);
             return 0;
         case CG_S_UPDATEENTITYPOSITION:
-            S_UpdateEntityPosition(args[1], VMA(2));
+            S_UpdateEntityPosition(args[1], VMV(2));
             return 0;
         case CG_S_RESPATIALIZE:
-            S_Respatialize(args[1], VMA(2), VMA(3), args[4]);
+            S_Respatialize(args[1], VMV(2), VMB(3, sizeof(vec3_t[3])), args[4]);
             return 0;
         case CG_S_REGISTERSOUND:
-            return S_RegisterSound(VMA(1), args[2]);
+            return S_RegisterSound(VMS(1), args[2]);
         case CG_S_STARTBACKGROUNDTRACK:
-            S_StartBackgroundTrack(VMA(1), VMA(2));
+            S_StartBackgroundTrack(VMS(1), VMS(2));
             return 0;
         case CG_R_LOADWORLDMAP:
-            re.LoadWorld(VMA(1));
+            re.LoadWorld(VMS(1));
             return 0; 
         case CG_R_REGISTERMODEL:
-            return re.RegisterModel(VMA(1));
+            return re.RegisterModel(VMS(1));
         case CG_R_REGISTERSKIN:
-            return re.RegisterSkin(VMA(1));
+            return re.RegisterSkin(VMS(1));
         case CG_R_REGISTERSHADER:
-            return re.RegisterShader(VMA(1));
+            return re.RegisterShader(VMS(1));
         case CG_R_REGISTERSHADERNOMIP:
-            return re.RegisterShaderNoMip(VMA(1));
+            return re.RegisterShaderNoMip(VMS(1));
         case CG_R_REGISTERFONT:
-            re.RegisterFont(VMA(1), args[2], VMA(3));
+            re.RegisterFont(VMS(1), args[2], VMT(3, fontInfo_t));
             return 0;
         case CG_R_CLEARSCENE:
             re.ClearScene();
             return 0;
         case CG_R_ADDREFENTITYTOSCENE:
-            re.AddRefEntityToScene(VMA(1));
+            re.AddRefEntityToScene(VMT(1, refEntity_t));
             return 0;
         case CG_R_ADDPOLYTOSCENE:
-            re.AddPolyToScene(args[1], args[2], VMA(3), 1);
+            re.AddPolyToScene(args[1], args[2], VMN(3, args[2], polyVert_t), 1);
             return 0;
         case CG_R_ADDPOLYSTOSCENE:
-            re.AddPolyToScene(args[1], args[2], VMA(3), args[4]);
+            if (args[4] < 0 || args[4] > INT_MAX / (int) sizeof(polyVert_t)) {
+                Com_Error(ERR_DROP, "CG_R_ADDPOLYSTOSCENE: %d polys", (int) args[4]);
+            }
+            re.AddPolyToScene(args[1], args[2], VM_ArgArray(args[0], args[3], args[2], args[4] * sizeof(polyVert_t)), args[4]);
             return 0;
         case CG_R_LIGHTFORPOINT:
-            return re.LightForPoint(VMA(1), VMA(2), VMA(3), VMA(4));
+            return re.LightForPoint(VMV(1), VMV(2), VMV(3), VMV(4));
         case CG_R_ADDLIGHTTOSCENE:
-            re.AddLightToScene(VMA(1), VMF(2), VMF(3), VMF(4), VMF(5));
+            re.AddLightToScene(VMV(1), VMF(2), VMF(3), VMF(4), VMF(5));
             return 0;
         case CG_R_ADDADDITIVELIGHTTOSCENE:
-            re.AddAdditiveLightToScene(VMA(1), VMF(2), VMF(3), VMF(4), VMF(5));
+            re.AddAdditiveLightToScene(VMV(1), VMF(2), VMF(3), VMF(4), VMF(5));
             return 0;
         case CG_R_RENDERSCENE:
-            re.RenderScene(VMA(1));
+            re.RenderScene(VMT(1, refdef_t));
             return 0;
         case CG_R_SETCOLOR:
-            re.SetColor(VMA(1));
+            re.SetColor(VMB(1, sizeof(float[4])));
             return 0;
         case CG_R_DRAWSTRETCHPIC:
             re.DrawStretchPic(VMF(1), VMF(2), VMF(3), VMF(4), VMF(5), VMF(6), VMF(7), VMF(8), args[9]);
             return 0;
         case CG_R_MODELBOUNDS:
-            re.ModelBounds(args[1], VMA(2), VMA(3));
+            re.ModelBounds(args[1], VMV(2), VMV(3));
             return 0;
         case CG_R_LERPTAG:
-            return re.LerpTag(VMA(1), args[2], args[3], args[4], VMF(5), VMA(6));
+            return re.LerpTag(VMT(1, orientation_t), args[2], args[3], args[4], VMF(5), VMS(6));
         case CG_GETGLCONFIG:
-            CL_GetGlconfig(VMA(1));
+            CL_GetGlconfig(VMT(1, glconfig_t));
             return 0;
         case CG_GETGAMESTATE:
-            CL_GetGameState(VMA(1));
+            CL_GetGameState(VMT(1, gameState_t));
             return 0;
         case CG_GETCURRENTSNAPSHOTNUMBER:
-            CL_GetCurrentSnapshotNumber(VMA(1), VMA(2));
+            CL_GetCurrentSnapshotNumber(VMT(1, int), VMT(2, int));
             return 0;
         case CG_GETSNAPSHOT:
-            return CL_GetSnapshot(args[1], VMA(2));
+            return CL_GetSnapshot(args[1], VMT(2, snapshot_t));
         case CG_GETSERVERCOMMAND:
             return CL_GetServerCommand(args[1]);
         case CG_GETCURRENTCMDNUMBER:
             return CL_GetCurrentCmdNumber();
         case CG_GETUSERCMD:
-            return CL_GetUserCmd(args[1], VMA(2));
+            return CL_GetUserCmd(args[1], VMT(2, usercmd_t));
         case CG_SETUSERCMDVALUE:
             CL_SetUserCmdValue(args[1], VMF(2));
             return 0;
@@ -717,16 +739,16 @@ intptr_t CL_CgameSystemCalls(intptr_t *args) {
             Key_SetCatcher(args[1]);
             return 0;
         case CG_KEY_GETKEY:
-            return Key_GetKey(VMA(1));
+            return Key_GetKey(VMS(1));
 
         case CG_MEMSET:
-            Com_Memset(VMA(1), args[2], args[3]);
+            Com_Memset(VMB(1, args[3]), args[2], args[3]);
             return 0;
         case CG_MEMCPY:
-            Com_Memcpy(VMA(1), VMA(2), args[3]);
+            Com_Memcpy(VMB(1, args[3]), VMB(2, args[3]), args[3]);
             return 0;
         case CG_STRNCPY:
-            strncpy(VMA(1), VMA(2), args[3]);
+            strncpy(VMB(1, args[3]), VM_ArgStringN(args[0], args[2], args[3]), args[3]);
             return args[1];
         case CG_SIN:
             return FloatAsInt(sin(VMF(1)));
@@ -744,28 +766,28 @@ intptr_t CL_CgameSystemCalls(intptr_t *args) {
             return FloatAsInt(Q_acos(VMF(1)));
 
         case CG_PC_ADD_GLOBAL_DEFINE:
-            return botlib_export->PC_AddGlobalDefine(VMA(1));
+            return botlib_export->PC_AddGlobalDefine(VMS(1));
         case CG_PC_LOAD_SOURCE:
-            return botlib_export->PC_LoadSourceHandle(VMA(1));
+            return botlib_export->PC_LoadSourceHandle(VMS(1));
         case CG_PC_FREE_SOURCE:
             return botlib_export->PC_FreeSourceHandle(args[1]);
         case CG_PC_READ_TOKEN:
-            return botlib_export->PC_ReadTokenHandle(args[1], VMA(2));
+            return botlib_export->PC_ReadTokenHandle(args[1], VMT(2, pc_token_t));
         case CG_PC_SOURCE_FILE_AND_LINE:
-            return botlib_export->PC_SourceFileAndLine(args[1], VMA(2), VMA(3));
+            return CL_PC_SourceFileAndLine(args);
 
         case CG_S_STOPBACKGROUNDTRACK:
             S_StopBackgroundTrack();
             return 0;
 
         case CG_REAL_TIME:
-            return Com_RealTime(VMA(1));
+            return Com_RealTime(VMT(1, qtime_t));
         case CG_SNAPVECTOR:
-            Sys_SnapVector(VMA(1));
+            Sys_SnapVector(VMV(1));
             return 0;
 
         case CG_CIN_PLAYCINEMATIC:
-          return CIN_PlayCinematic(VMA(1), args[2], args[3], args[4], args[5], args[6]);
+          return CIN_PlayCinematic(VMS(1), args[2], args[3], args[4], args[5], args[6]);
 
         case CG_CIN_STOPCINEMATIC:
           return CIN_StopCinematic(args[1]);
@@ -782,7 +804,7 @@ intptr_t CL_CgameSystemCalls(intptr_t *args) {
           return 0;
 
         case CG_R_REMAP_SHADER:
-            re.RemapShader(VMA(1), VMA(2), VMA(3));
+            re.RemapShader(VMS(1), VMS(2), VMS(3));
             return 0;
 
     /*
@@ -797,9 +819,9 @@ intptr_t CL_CgameSystemCalls(intptr_t *args) {
             return getCameraInfo(args[1], VMA(2), VMA(3));
     */
         case CG_GET_ENTITY_TOKEN:
-            return re.GetEntityToken(VMA(1), args[2]);
+            return re.GetEntityToken(VMB(1, args[2]), args[2]);
         case CG_R_INPVS:
-            return re.inPVS(VMA(1), VMA(2));
+            return re.inPVS(VMV(1), VMV(2));
 
         default:
             assert(0); // bk010102
@@ -953,10 +975,15 @@ or bursted delayed packets.
 
 #define    RESET_TIME    500
 
+void NetStats_ClientSnapshot(void);   /* src/net/netstats.zig */
+void NetStats_ClientSync(int kind);
+void NetStats_ClientFrame(int snapServerTime, int serverTime, int extrapolated, int enabled);
+
+int NetSync_Adjust(int mode, int snapServerTime, int realtime, int delta,
+                   int extrapolated, int frameMsec, int timescaleIs1, int *kind); /* src/net/timesync.zig */
+
 void CL_AdjustTimeDelta(void) {
-//    int        resetTime;
-    int        newDelta;
-    int        deltaDelta;
+    int kind;
 
     cl.newSnapshots = qfalse;
 
@@ -965,44 +992,24 @@ void CL_AdjustTimeDelta(void) {
         return;
     }
 
-//    // if the current time is WAY off, just correct to the current value
-//    if (com_sv_running->integer) {
-//        resetTime = 100;
-//    } else {
-//        resetTime = RESET_TIME;
-//    }
-
-    newDelta = cl.snap.serverTime - cls.realtime;
-    deltaDelta = abs(newDelta - cl.serverTimeDelta);
-
-    if (deltaDelta > RESET_TIME) {
-        cl.serverTimeDelta = newDelta;
+    cl.serverTimeDelta = NetSync_Adjust(cl_timeSync->integer, cl.snap.serverTime, cls.realtime,
+                                        cl.serverTimeDelta, cl.extrapolatedSnapshot, cls.frametime,
+                                        com_timescale->value == 0 || com_timescale->value == 1, &kind);
+    if (kind == 0) {
         cl.oldServerTime = cl.snap.serverTime;    // FIXME: is this a problem for cgame?
         cl.serverTime = cl.snap.serverTime;
         if (cl_showTimeDelta->integer) {
             Com_Printf("<RESET> ");
         }
-    } else if (deltaDelta > 100) {
-        // fast adjust, cut the difference in half
-        if (cl_showTimeDelta->integer) {
-            Com_Printf("<FAST> ");
-        }
-        cl.serverTimeDelta = (cl.serverTimeDelta + newDelta) >> 1;
-    } else {
-        // slow drift adjust, only move 1 or 2 msec
-
-        // if any of the frames between this and the previous snapshot
-        // had to be extrapolated, nudge our sense of time back a little
-        // the granularity of +1 / -2 is too high for timescale modified frametimes
-        if (com_timescale->value == 0 || com_timescale->value == 1) {
-            if (cl.extrapolatedSnapshot) {
-                cl.extrapolatedSnapshot = qfalse;
-                cl.serverTimeDelta -= 2;
-            } else {
-                // otherwise, move our sense of time forward to minimize total latency
-                cl.serverTimeDelta++;
-            }
-        }
+    } else if (kind == 1 && cl_showTimeDelta->integer) {
+        Com_Printf("<FAST> ");
+    }
+    // legacy only consumes the flag on its -2 step; jitter-aware mode doesn't use it
+    if (kind == 3 || cl_timeSync->integer == 1) {
+        cl.extrapolatedSnapshot = qfalse;
+    }
+    if (kind != 4) {
+        NetStats_ClientSync(kind);
     }
 
     if (cl_showTimeDelta->integer) {
@@ -1124,7 +1131,12 @@ void CL_SetCGameTime(void) {
     // if we have gotten new snapshots, drift serverTimeDelta
     // don't do this every frame, or a period of packet loss would
     // make a huge adjustment
+    if (!clc.demoplaying) {
+        NetStats_ClientFrame(cl.snap.serverTime, cl.serverTime, cl.extrapolatedSnapshot, cl_netstats->integer);
+    }
+
     if (cl.newSnapshots) {
+        NetStats_ClientSnapshot();
         CL_AdjustTimeDelta();
     }
 

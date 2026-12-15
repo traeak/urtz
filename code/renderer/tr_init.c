@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // tr_init.c -- functions that are not called every frame
 
 #include "tr_local.h"
+#include "tr_gpu.h"
 
 glconfig_t	glConfig;
 qboolean	textureFilterAnisotropic = qfalse;
@@ -88,6 +89,8 @@ cvar_t	*r_ext_texture_filter_anisotropic;
 cvar_t	*r_ext_max_anisotropy;
 
 cvar_t	*r_ignoreGLErrors;
+cvar_t	*r_rhiStats;
+cvar_t	*r_renderer;
 cvar_t	*r_logFile;
 
 cvar_t	*r_stencilbits;
@@ -219,7 +222,11 @@ static void InitOpenGL( void )
 		Q_strlwr( renderer_buffer );
 
 		// OpenGL driver constants
-		qglGetIntegerv( GL_MAX_TEXTURE_SIZE, &temp );
+		if ( UrtGpu_Active() ) {
+			temp = UrtGpu_MaxTextureSize();
+		} else {
+			qglGetIntegerv( GL_MAX_TEXTURE_SIZE, &temp );
+		}
 		glConfig.maxTextureSize = temp;
 
 		// stubbed or broken drivers may have reported 0...
@@ -229,6 +236,15 @@ static void InitOpenGL( void )
 		}
 	}
 
+	// Pick the backend on every R_Init: a map load or connect restarts the
+	// renderer without recreating the window (vidWidth stays set), and the
+	// window/device GLimp_Init made decides which backend is live.
+	if ( UrtGpu_Active() ) {
+		RHI_InitGPU();
+	} else {
+		RHI_InitGL();
+	}
+
 	// init command buffers and SMP
 	R_InitCommandBuffers();
 
@@ -236,7 +252,9 @@ static void InitOpenGL( void )
 	GfxInfo_f();
 
 	// set default state
-	GL_SetDefaultState();
+	if ( rhi.isGL ) {
+		GL_SetDefaultState();
+	}
 }
 
 /*
@@ -398,7 +416,7 @@ void RB_TakeScreenshot( int x, int y, int width, int height, char *fileName ) {
 	buffer[15] = height >> 8;
 	buffer[16] = 24;	// pixel size
 
-	qglReadPixels( x, y, width, height, GL_RGB, GL_UNSIGNED_BYTE, buffer+18 ); 
+	rhi.ReadPixels( x, y, width, height, 3, buffer+18 );
 
 	// swap rgb to bgr
 	c = 18 + width * height * 3;
@@ -428,7 +446,7 @@ void RB_TakeScreenshotJPEG( int x, int y, int width, int height, char *fileName 
 
 	buffer = ri.Hunk_AllocateTempMemory(glConfig.vidWidth*glConfig.vidHeight*4);
 
-	qglReadPixels( x, y, width, height, GL_RGBA, GL_UNSIGNED_BYTE, buffer ); 
+	rhi.ReadPixels( x, y, width, height, 4, buffer );
 
 	// gamma correct
 	if ( glConfig.deviceSupportsGamma ) {
@@ -562,7 +580,7 @@ void R_LevelShot( void ) {
 	buffer[14] = 128;
 	buffer[16] = 24;	// pixel size
 
-	qglReadPixels( 0, 0, glConfig.vidWidth, glConfig.vidHeight, GL_RGB, GL_UNSIGNED_BYTE, source ); 
+	rhi.ReadPixels( 0, 0, glConfig.vidWidth, glConfig.vidHeight, 3, source );
 
 	// resample from source
 	xScale = glConfig.vidWidth / 512.0f;
@@ -731,8 +749,7 @@ const void *RB_TakeVideoFrameCmd( const void *data )
 	
 	cmd = (const videoFrameCommand_t *)data;
 	
-	qglReadPixels( 0, 0, cmd->width, cmd->height, GL_RGBA,
-			GL_UNSIGNED_BYTE, cmd->captureBuffer );
+	rhi.ReadPixels( 0, 0, cmd->width, cmd->height, 4, cmd->captureBuffer );
 
 	// gamma correct
 	if( glConfig.deviceSupportsGamma )
@@ -1042,6 +1059,9 @@ void R_Register( void )
 	r_speeds = ri.Cvar_Get ("r_speeds", "0", CVAR_CHEAT);
 	r_verbose = ri.Cvar_Get( "r_verbose", "0", CVAR_CHEAT );
 	r_logFile = ri.Cvar_Get( "r_logFile", "0", CVAR_CHEAT );
+	r_rhiStats = ri.Cvar_Get( "r_rhiStats", "0", CVAR_TEMP );
+	// read by GLimp_Init (src/platform/video.zig) as well
+	r_renderer = ri.Cvar_Get( "r_renderer", "gpu", CVAR_ARCHIVE | CVAR_LATCH );
 	r_debugSurface = ri.Cvar_Get ("r_debugSurface", "0", CVAR_CHEAT);
 	r_nobind = ri.Cvar_Get ("r_nobind", "0", CVAR_CHEAT);
 	r_showtris = ri.Cvar_Get ("r_showtris", "0", CVAR_CHEAT);
@@ -1198,6 +1218,10 @@ void RE_Shutdown( qboolean destroyWindow ) {
 	ri.Cmd_RemoveCommand( "modelist" );
 	ri.Cmd_RemoveCommand( "shaderstate" );
 
+
+	if ( r_rhiStats->integer ) {
+		RHI_PrintStats();
+	}
 
 	if ( tr.registered ) {
 		R_SyncRenderThread();

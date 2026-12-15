@@ -1,0 +1,263 @@
+/*
+===========================================================================
+tr_rhi_gpu.c -- SDL3 GPU implementation of the render hardware interface
+
+Translates rhiDraw_t / image_t into the plain structs of tr_gpu.h and
+forwards to the Zig backend (src/render/gpu.zig).  Selected with
+r_renderer gpu (latched; vid_restart).
+===========================================================================
+*/
+#include "tr_local.h"
+#include "tr_gpu.h"
+
+#define COUNT(c)	(rhiCallCount[RHI_CALL_##c]++)
+
+static int GPUR_BlendFactor( unsigned long bits ) {
+	switch ( bits ) {
+	case GLS_SRCBLEND_ZERO: case GLS_DSTBLEND_ZERO:					return GPU_BF_ZERO;
+	case GLS_SRCBLEND_ONE: case GLS_DSTBLEND_ONE:					return GPU_BF_ONE;
+	case GLS_DSTBLEND_SRC_COLOR:									return GPU_BF_SRC_COLOR;
+	case GLS_DSTBLEND_ONE_MINUS_SRC_COLOR:							return GPU_BF_ONE_MINUS_SRC_COLOR;
+	case GLS_SRCBLEND_SRC_ALPHA: case GLS_DSTBLEND_SRC_ALPHA:		return GPU_BF_SRC_ALPHA;
+	case GLS_SRCBLEND_ONE_MINUS_SRC_ALPHA: case GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA:	return GPU_BF_ONE_MINUS_SRC_ALPHA;
+	case GLS_SRCBLEND_DST_COLOR:									return GPU_BF_DST_COLOR;
+	case GLS_SRCBLEND_ONE_MINUS_DST_COLOR:							return GPU_BF_ONE_MINUS_DST_COLOR;
+	case GLS_SRCBLEND_DST_ALPHA: case GLS_DSTBLEND_DST_ALPHA:		return GPU_BF_DST_ALPHA;
+	case GLS_SRCBLEND_ONE_MINUS_DST_ALPHA: case GLS_DSTBLEND_ONE_MINUS_DST_ALPHA:	return GPU_BF_ONE_MINUS_DST_ALPHA;
+	case GLS_SRCBLEND_ALPHA_SATURATE:								return GPU_BF_SRC_ALPHA_SATURATE;
+	default:
+		ri.Error( ERR_DROP, "GPUR_BlendFactor: invalid blend bits 0x%lx\n", bits );
+		return GPU_BF_ONE;
+	}
+}
+
+static int GPUR_Cull( int cullType ) {
+	// same resolution as GL_Cull (tr_backend.c)
+	if ( cullType == CT_TWO_SIDED ) {
+		return GPU_CULL_NONE;
+	}
+	if ( cullType == CT_BACK_SIDED ) {
+		return backEnd.viewParms.isMirror ? GPU_CULL_FRONT : GPU_CULL_BACK;
+	}
+	return backEnd.viewParms.isMirror ? GPU_CULL_BACK : GPU_CULL_FRONT;
+}
+
+static int GPUR_TexEnv( int env ) {
+	switch ( env ) {
+	case GL_MODULATE:	return GPU_ENV_MODULATE;
+	case GL_ADD:		return GPU_ENV_ADD;
+	case GL_REPLACE:	return GPU_ENV_REPLACE;
+	case GL_DECAL:		return GPU_ENV_DECAL;
+	default:
+		ri.Error( ERR_DROP, "GPUR_TexEnv: invalid env '%d'\n", env );
+		return GPU_ENV_MODULATE;
+	}
+}
+
+static int GPUR_IsRGBFormat( int internalFormat ) {
+	switch ( internalFormat ) {
+	case 3: case GL_RGB: case GL_RGB4: case GL_RGB5: case GL_RGB8:
+	case GL_RGB_S3TC: case GL_RGB4_S3TC:
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+static int GPUR_Texnum( image_t *image ) {
+	if ( !image ) {
+		image = tr.defaultImage;
+	}
+	image->frameUsed = tr.frameCount;
+	return image->texnum;
+}
+
+/*
+==================
+view state
+==================
+*/
+static void GPUR_SetViewport( int x, int y, int w, int h ) {
+	COUNT(SETVIEWPORT);
+	UrtGpu_SetViewport( x, y, w, h );
+}
+
+static void GPUR_SetProjection( const float m[16] ) {
+	COUNT(SETPROJECTION);
+	UrtGpu_SetProjection( m );
+}
+
+static void GPUR_SetModelView( const float m[16] ) {
+	COUNT(SETMODELVIEW);
+	UrtGpu_SetModelView( m );
+}
+
+static void GPUR_SetDepthRange( float zNear, float zFar ) {
+	COUNT(SETDEPTHRANGE);
+	UrtGpu_SetDepthRange( zNear, zFar );
+}
+
+static void GPUR_SetClipPlane( const double plane[4] ) {
+	COUNT(SETCLIPPLANE);
+	UrtGpu_SetClipPlane( plane );
+}
+
+static void GPUR_Clear( int bits, const float color[4] ) {
+	int gbits = 0;
+
+	COUNT(CLEAR);
+	if ( bits & GL_COLOR_BUFFER_BIT )	gbits |= GPU_CLEAR_COLOR;
+	if ( bits & GL_DEPTH_BUFFER_BIT )	gbits |= GPU_CLEAR_DEPTH;
+	if ( bits & GL_STENCIL_BUFFER_BIT )	gbits |= GPU_CLEAR_STENCIL;
+	if ( gbits ) {
+		UrtGpu_Clear( gbits, color );
+	}
+}
+
+static void GPUR_Finish( void ) {
+	COUNT(FINISH);
+}
+
+static void GPUR_ReadPixels( int x, int y, int w, int h, int components, byte *out ) {
+	COUNT(READPIXELS);
+	UrtGpu_ReadPixels( x, y, w, h, components, out );
+}
+
+/*
+==================
+GPUR_Draw
+==================
+*/
+static void GPUR_Draw( const rhiDraw_t *d ) {
+	gpuDraw_t	g;
+	unsigned long bits = d->stateBits;
+
+	COUNT(DRAW);
+	rhiDrawCount[d->source]++;
+
+	Com_Memset( &g, 0, sizeof( g ) );
+	if ( bits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS ) ) {
+		g.blend = 1;
+		g.srcBlend = GPUR_BlendFactor( bits & GLS_SRCBLEND_BITS );
+		g.dstBlend = GPUR_BlendFactor( bits & GLS_DSTBLEND_BITS );
+	}
+	g.depthTest = !( bits & GLS_DEPTHTEST_DISABLE );
+	g.depthWrite = ( bits & GLS_DEPTHMASK_TRUE ) != 0;
+	g.depthEqual = ( bits & GLS_DEPTHFUNC_EQUAL ) != 0;
+	g.lineMode = ( bits & GLS_POLYMODE_LINE ) != 0;
+	switch ( bits & GLS_ATEST_BITS ) {
+	case GLS_ATEST_GT_0:	g.alphaTest = GPU_ATEST_GT_0; break;
+	case GLS_ATEST_LT_80:	g.alphaTest = GPU_ATEST_LT_80; break;
+	case GLS_ATEST_GE_80:	g.alphaTest = GPU_ATEST_GE_80; break;
+	default:				g.alphaTest = GPU_ATEST_NONE; break;
+	}
+	g.cull = GPUR_Cull( d->cullType );
+	g.polygonOffset = d->polygonOffset ? 1 : 0;
+
+	g.numVertexes = d->numVertexes;
+	g.numIndexes = d->numIndexes;
+	g.indexes = d->indexes;
+	g.xyz = d->xyz;
+	g.xyzStride = d->xyzStride;
+	g.colors = d->colors;
+	g.color[0] = d->color[0];
+	g.color[1] = d->color[1];
+	g.color[2] = d->color[2];
+	g.color[3] = d->color[3];
+
+	g.tex[0] = GPUR_Texnum( d->image[0] );
+	g.st[0] = d->st[0];
+	g.stStride[0] = d->stStride[0];
+	if ( d->image[1] ) {
+		g.tex[1] = GPUR_Texnum( d->image[1] );
+		g.st[1] = d->st[1];
+		g.stStride[1] = d->stStride[1];
+		g.texEnv = GPUR_TexEnv( d->texEnv1 );
+	}
+
+	UrtGpu_Draw( &g );
+}
+
+/*
+==================
+images
+==================
+*/
+static void GPUR_ImageBegin( image_t *image ) {
+	COUNT(IMAGEBEGIN);
+}
+
+static void GPUR_ImageLevel( image_t *image, int level, int internalFormat, int w, int h, const byte *rgba ) {
+	COUNT(IMAGELEVEL);
+	UrtGpu_ImageLevel( image->texnum, image->mipmap, level, GPUR_IsRGBFormat( internalFormat ), w, h, rgba );
+}
+
+static void GPUR_ImageSubLevel( image_t *image, int w, int h, const byte *rgba ) {
+	COUNT(IMAGESUBLEVEL);
+	// only cinematics update images in place, and they are GL_RGB8
+	UrtGpu_ImageSubLevel( image->texnum, 1, w, h, rgba );
+}
+
+static void GPUR_ImageFilter( image_t *image, int minFilter, int magFilter, int anisotropy ) {
+	COUNT(IMAGEFILTER);
+	UrtGpu_ImageFilter( image->texnum, minFilter, magFilter, anisotropy );
+}
+
+static void GPUR_ImageWrap( image_t *image, int wrapClampMode ) {
+	COUNT(IMAGEWRAP);
+	UrtGpu_ImageWrap( image->texnum, wrapClampMode != GL_REPEAT );
+}
+
+static void GPUR_ImageBorderColor( image_t *image, const float color[4] ) {
+	COUNT(IMAGEBORDERCOLOR);
+	// no border colours in SDL GPU; the GL path never applied it either
+}
+
+static void GPUR_ImageEnd( image_t *image ) {
+	COUNT(IMAGEEND);
+}
+
+static void GPUR_ImageSetFilter( image_t *image, int minFilter, int magFilter ) {
+	COUNT(IMAGESETFILTER);
+	UrtGpu_ImageFilter( image->texnum, minFilter, magFilter, 0 );
+}
+
+static void GPUR_DeleteAllImages( void ) {
+	COUNT(DELETEALLIMAGES);
+	UrtGpu_DeleteAllImages();
+	Com_Memset( glState.currenttextures, 0, sizeof( glState.currenttextures ) );
+}
+
+/*
+==================
+RHI_InitGPU
+==================
+*/
+void RHI_InitGPU( void ) {
+	gpuConfig_t cfg;
+
+	rhi.name = "sdl_gpu";
+	rhi.isGL = qfalse;
+	rhi.SetViewport = GPUR_SetViewport;
+	rhi.SetProjection = GPUR_SetProjection;
+	rhi.SetModelView = GPUR_SetModelView;
+	rhi.SetDepthRange = GPUR_SetDepthRange;
+	rhi.SetClipPlane = GPUR_SetClipPlane;
+	rhi.Clear = GPUR_Clear;
+	rhi.Finish = GPUR_Finish;
+	rhi.ReadPixels = GPUR_ReadPixels;
+	rhi.Draw = GPUR_Draw;
+	rhi.ImageBegin = GPUR_ImageBegin;
+	rhi.ImageLevel = GPUR_ImageLevel;
+	rhi.ImageSubLevel = GPUR_ImageSubLevel;
+	rhi.ImageFilter = GPUR_ImageFilter;
+	rhi.ImageWrap = GPUR_ImageWrap;
+	rhi.ImageBorderColor = GPUR_ImageBorderColor;
+	rhi.ImageEnd = GPUR_ImageEnd;
+	rhi.ImageSetFilter = GPUR_ImageSetFilter;
+	rhi.DeleteAllImages = GPUR_DeleteAllImages;
+
+	cfg.offsetFactor = r_offsetFactor->value;
+	cfg.offsetUnits = r_offsetUnits->value;
+	UrtGpu_Configure( &cfg );
+}

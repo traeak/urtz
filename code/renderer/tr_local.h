@@ -32,6 +32,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #define GL_INDEX_TYPE		GL_UNSIGNED_INT
 typedef unsigned int glIndex_t;
+#include "tr_rhi.h"
 
 // fast float to int conversion
 #if id386 && !defined(__GNUC__)
@@ -1070,6 +1071,10 @@ extern	cvar_t	*r_vertexLight;					// vertex lighting mode for better performance
 extern	cvar_t	*r_uiFullScreen;				// ui is running fullscreen
 
 extern	cvar_t	*r_logFile;						// number of frames to emit GL logs
+extern	cvar_t	*r_rhiStats;						// print rhi call counters at shutdown
+extern	cvar_t	*r_renderer;						// gl or gpu (SDL3 GPU: Vulkan/Metal/D3D12)
+
+void myGlMultMatrix( const float *a, const float *b, float *out );
 extern	cvar_t	*r_showtris;					// enables wireframe rendering of the world
 extern	cvar_t	*r_showsky;						// forces sky in front of all surfaces
 extern	cvar_t	*r_shownormals;					// draws wireframe normals

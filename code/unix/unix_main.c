@@ -46,15 +46,15 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #undef USE_SDL_VIDEO
 #endif
 
-#if USE_SDL_VIDEO
+#if USE_SDL_LOADSO /* legacy SDL 1.2 loader; dlopen is used instead */
 #include "../SDL12/include/SDL.h"
 #include "../SDL12/include/SDL_loadso.h"
 #else
 #include <dlfcn.h>
 #endif
 
-#ifdef __linux__
-  #include <fpu_control.h> // bk001213 - force dumps on divide by zero
+#if defined(__linux__) && defined(__i386)
+  #include <fpu_control.h> // bk001213 - force dumps on divide by zero (only used on i386; musl has none)
 #endif
 
 #if defined(__sun)
@@ -367,7 +367,7 @@ void Sys_Quit (void) {
 }
 
 
-#if idppc_altivec && !MACOS_X
+#if idppc_altivec && !defined(MACOS_X)
 /* This is the brute force way of detecting instruction sets...
    the code is borrowed from SDL, which got the idea from the libmpeg2
    library - thanks!
@@ -645,7 +645,11 @@ char *Sys_ConsoleInput(void)
         tty_FlushIn();
         return NULL;
       }
-      // push regular character
+      // push regular character; drop it if the line is full (the buffer
+      // was written unbounded, and a long line overran it, then the
+      // strcpy above overran text[] into the event queue indices)
+      if (tty_con.cursor >= (int)sizeof(tty_con.buffer) - 1)
+        return NULL;
       tty_con.buffer[tty_con.cursor] = key;
       tty_con.cursor++;
       // print the current line (this is differential)
@@ -692,7 +696,7 @@ char *Sys_ConsoleInput(void)
 
 char *do_dlerror(void)
 {
-#if USE_SDL_VIDEO
+#if USE_SDL_LOADSO /* legacy SDL 1.2 loader; dlopen is used instead */
     return SDL_GetError();
 #else
     return dlerror();
@@ -714,7 +718,7 @@ void Sys_UnloadDll( void *dllHandle ) {
     return;
   }
 
-#if USE_SDL_VIDEO
+#if USE_SDL_LOADSO /* legacy SDL 1.2 loader; dlopen is used instead */
   SDL_UnloadObject(dllHandle);
 #else
   dlclose( dllHandle );
@@ -754,7 +758,7 @@ static void* try_dlopen(const char* base, const char* gamedir, const char* fname
   fn = FS_BuildOSPath( base, gamedir, fname );
   Com_Printf( "Sys_LoadDll(%s)... \n", fn );
 
-#if USE_SDL_VIDEO
+#if USE_SDL_LOADSO /* legacy SDL 1.2 loader; dlopen is used instead */
   libHandle = SDL_LoadObject(fn);
 #else
   libHandle = dlopen( fn, Q_RTLD );
@@ -820,7 +824,7 @@ void *Sys_LoadDll( const char *name, char *fqpath ,
     return NULL;
   }
 
-#if USE_SDL_VIDEO
+#if USE_SDL_LOADSO /* legacy SDL 1.2 loader; dlopen is used instead */
   dllEntry = SDL_LoadFunction( libHandle, "dllEntry" );
   *entryPoint = SDL_LoadFunction( libHandle, "vmMain" );
 #else
@@ -836,7 +840,7 @@ void *Sys_LoadDll( const char *name, char *fqpath ,
 #else
     Com_Printf ( "Sys_LoadDll(%s) failed dlsym(vmMain):\n\"%s\" !\n", name, err );
 #endif
-#if USE_SDL_VIDEO
+#if USE_SDL_LOADSO /* legacy SDL 1.2 loader; dlopen is used instead */
     SDL_UnloadObject(libHandle);
 #else
     dlclose( libHandle );
@@ -1641,15 +1645,8 @@ int main ( int argc, char* argv[] )
   while (1)
   {
 #if !defined( DEDICATED ) && USE_SDL_VIDEO
-    int appState = SDL_GetAppState( );
-
-    // If we have no input focus at all, sleep a bit
-    if( !( appState & ( SDL_APPMOUSEFOCUS | SDL_APPINPUTFOCUS ) ) )
-      usleep( 16000 );
-
-    // If we're minimised, sleep a bit more
-    if( !( appState & SDL_APPACTIVE ) )
-      usleep( 32000 );
+    // Sleep a bit when unfocused / minimised (src/platform/video.zig).
+    Plat_FrameSleep();
 #endif
 
 #ifdef __linux__

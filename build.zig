@@ -1,0 +1,473 @@
+//! Zig build for the Urban Terror 4.x ioquake3 engine.
+//!
+//! Source lists and defines mirror the legacy Makefile (`make -n`) for
+//! linux-x86_64 so behaviour stays identical while we modernize.
+//!
+//!   zig build                 -> client + dedicated server
+//!   zig build ded             -> dedicated server only (no SDL/GL needed)
+//!   zig build -Doptimize=fast
+//!
+//! Targets: Linux, macOS and Windows, x86_64 and arm64 (aarch64).  QVMs
+//! are JIT-compiled (src/vm/jit.zig).  Client dependencies (SDL3, libcurl,
+//! libvorbis/libogg) come from the system: on Linux the usual library
+//! paths, on macOS Homebrew (/opt/homebrew or /usr/local), on Windows a
+//! -Ddeps=PREFIX holding include/ and lib/ (MinGW import libraries); libcurl
+//! is loaded at run time on Windows (libcurl-4.dll, optional).
+const std = @import("std");
+
+const common_defines = [_][2][]const u8{
+    .{ "_GNU_SOURCE", "1" },
+    .{ "_REENTRANT", "1" },
+    .{ "USE_AUTH", "1" },
+    .{ "USE_DEMO_FORMAT_42", "1" },
+    .{ "USE_LOCAL_HEADERS", "1" },
+    .{ "USE_SDL_VIDEO", "1" },
+    .{ "USE_SDL_SOUND", "1" },
+};
+
+/// Legacy Q3 C relies on behaviour that clang/UBSan treats as UB.
+const c_flags = [_][]const u8{
+    "-std=gnu99",
+    "-fno-strict-aliasing",
+    "-fwrapv",
+    "-fno-sanitize=undefined",
+    "-fcommon",
+    "-fgnu89-inline",
+    "-Wno-date-time", // version strings embed __DATE__
+    "-Wall",
+    "-Wno-unused-but-set-variable",
+    "-Wno-unused-variable",
+    "-Wno-unused-function",
+    "-Wno-pointer-sign",
+    "-Wno-unknown-pragmas",
+    "-Wno-misleading-indentation",
+    "-Wno-dangling-else",
+    "-Wno-parentheses",
+    "-Wno-tautological-compare",
+    "-Wno-format-truncation",
+};
+
+const server_src = [_][]const u8{
+    "code/server/sv_bot.c",      "code/server/sv_client.c",   "code/server/sv_ccmds.c",
+    "code/server/sv_game.c",     "code/server/sv_init.c",     "code/server/sv_main.c",
+    "code/server/sv_net_chan.c", "code/server/sv_snapshot.c", "code/server/sv_world.c",
+};
+
+const qcommon_src = [_][]const u8{
+    "code/qcommon/cm_load.c", "code/qcommon/cm_patch.c", "code/qcommon/cm_polylib.c",
+    "code/qcommon/cm_test.c", "code/qcommon/cm_trace.c", "code/qcommon/cmd.c",
+    "code/qcommon/common.c",  "code/qcommon/cvar.c",     "code/qcommon/files.c",
+    "code/qcommon/net_chan.c", "code/qcommon/net_ip.c",
+    "code/qcommon/q_math.c",   "code/qcommon/q_shared.c",
+    "code/qcommon/vm_call.c",
+};
+
+const botlib_src = [_][]const u8{
+    "code/botlib/be_aas_bspq3.c",  "code/botlib/be_aas_cluster.c",  "code/botlib/be_aas_debug.c",
+    "code/botlib/be_aas_entity.c", "code/botlib/be_aas_file.c",     "code/botlib/be_aas_main.c",
+    "code/botlib/be_aas_move.c",   "code/botlib/be_aas_optimize.c", "code/botlib/be_aas_reach.c",
+    "code/botlib/be_aas_route.c",  "code/botlib/be_aas_routealt.c", "code/botlib/be_aas_sample.c",
+    "code/botlib/be_ai_char.c",    "code/botlib/be_ai_chat.c",      "code/botlib/be_ai_gen.c",
+    "code/botlib/be_ai_goal.c",    "code/botlib/be_ai_move.c",      "code/botlib/be_ai_weap.c",
+    "code/botlib/be_ai_weight.c",  "code/botlib/be_ea.c",           "code/botlib/be_interface.c",
+    "code/botlib/l_crc.c",         "code/botlib/l_libvar.c",        "code/botlib/l_log.c",
+    "code/botlib/l_memory.c",      "code/botlib/l_precomp.c",       "code/botlib/l_script.c",
+    "code/botlib/l_struct.c",
+};
+
+const unix_src = [_][]const u8{
+    "code/unix/unix_main.c", "code/unix/unix_shared.c", "code/unix/linux_signals.c",
+};
+
+/// Windows system layer for the SDL3 builds (the old win32/ files are unused).
+const win_src = [_][]const u8{
+    "code/win32/win_sys.c",
+};
+
+const null_src = [_][]const u8{
+    "code/null/null_client.c", "code/null/null_input.c", "code/null/null_snddma.c",
+};
+
+const client_src = [_][]const u8{
+    "code/client/cl_cgame.c",    "code/client/cl_cin.c",        "code/client/cl_console.c",
+    "code/client/cl_input.c",    "code/client/cl_keys.c",       "code/client/cl_main.c",
+    "code/client/cl_net_chan.c", "code/client/cl_parse.c",      "code/client/cl_scrn.c",
+    "code/client/cl_ui.c",       "code/client/cl_avi.c",        "code/client/snd_adpcm.c",
+    "code/client/snd_dma.c",     "code/client/snd_dmahd.c",     "code/client/snd_mem.c",
+    "code/client/snd_mix.c",     "code/client/snd_wavelet.c",   "code/client/snd_main.c",
+    "code/client/snd_codec.c",   "code/client/snd_codec_wav.c", "code/client/snd_codec_ogg.c",
+    "code/client/qal.c",         "code/client/snd_openal.c",    "code/client/cl_curl.c",
+    "code/qcommon/md5.c",        "code/qcommon/puff.c",
+};
+
+const renderer_src = [_][]const u8{
+    "code/renderer/tr_animation.c", "code/renderer/tr_backend.c",    "code/renderer/tr_bsp.c",
+    "code/renderer/tr_cmds.c",      "code/renderer/tr_curve.c",      "code/renderer/tr_flares.c",
+    "code/renderer/tr_font.c",      "code/renderer/tr_image.c",      "code/renderer/tr_init.c",
+    "code/renderer/tr_light.c",     "code/renderer/tr_main.c",       "code/renderer/tr_marks.c",
+    "code/renderer/tr_mesh.c",      "code/renderer/tr_model.c",      "code/renderer/tr_noise.c",
+    "code/renderer/tr_scene.c",     "code/renderer/tr_shade.c",      "code/renderer/tr_rhi_gl.c",
+    "code/renderer/tr_rhi_gpu.c",   "code/renderer/tr_shade_calc.c", "code/renderer/tr_shader.c",
+    "code/renderer/tr_shadows.c",   "code/renderer/tr_sky.c",        "code/renderer/tr_surface.c",
+    "code/renderer/tr_world.c",
+};
+
+// The IJG JPEG library 6, replaced by src/image/jpeg.zig and kept as the
+// reference for its test (`zig build test`).  test/jpeg_ref.c stands in for
+// jerror.c and jmemnobs.c, which include the renderer's headers;
+// jcapistd.c holds what tr_image.c used to carry a copy of.
+const jpeg_ref_src = [_][]const u8{
+    "code/jpeg-6/jcapimin.c", "code/jpeg-6/jchuff.c",   "code/jpeg-6/jcinit.c",   "code/jpeg-6/jccoefct.c",
+    "code/jpeg-6/jccolor.c",  "code/jpeg-6/jfdctflt.c", "code/jpeg-6/jcdctmgr.c", "code/jpeg-6/jcphuff.c",
+    "code/jpeg-6/jcmainct.c", "code/jpeg-6/jcmarker.c", "code/jpeg-6/jcmaster.c", "code/jpeg-6/jcomapi.c",
+    "code/jpeg-6/jcparam.c",  "code/jpeg-6/jcprepct.c", "code/jpeg-6/jcsample.c", "code/jpeg-6/jdapimin.c",
+    "code/jpeg-6/jdapistd.c", "code/jpeg-6/jdatasrc.c", "code/jpeg-6/jdcoefct.c", "code/jpeg-6/jdcolor.c",
+    "code/jpeg-6/jddctmgr.c", "code/jpeg-6/jdhuff.c",   "code/jpeg-6/jdinput.c",  "code/jpeg-6/jdmainct.c",
+    "code/jpeg-6/jdmarker.c", "code/jpeg-6/jdmaster.c", "code/jpeg-6/jdpostct.c", "code/jpeg-6/jdsample.c",
+    "code/jpeg-6/jdtrans.c",  "code/jpeg-6/jcapistd.c", "code/jpeg-6/jidctflt.c", "code/jpeg-6/jmemmgr.c",
+    "code/jpeg-6/jutils.c",   "test/jpeg_ref.c",
+};
+
+// The SDL 1.2 glue (sdl_glimp.c, sdl_snd.c) and the dead X11/OSS paths are
+// replaced by the Zig SDL3 layer in src/platform/; plat_glue.c is its C side.
+const unix_client_src = [_][]const u8{
+    "code/unix/linux_qgl.c", "code/unix/plat_glue.c",
+};
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+    const basedir_opt = b.option([]const u8, "basedir", "Default fs_basepath (Linux default /usr/share/urbanterror; macOS: next to the binary or .app)");
+    // Legacy Makefile builds had OpenAL off (USE_OPENAL=yes is not "1"); keep that default.
+    const use_openal = b.option(bool, "openal", "Build OpenAL sound backend (default off, as legacy build)") orelse false;
+    const use_vorbis = b.option(bool, "vorbis", "Ogg Vorbis sound/music support (default on; needs libvorbis/libogg)") orelse true;
+
+    const os = target.result.os.tag;
+    const arch = target.result.cpu.arch;
+    switch (os) {
+        .linux, .macos, .windows => {},
+        else => std.debug.panic("unsupported target OS {t} (linux, macos and windows are)", .{os}),
+    }
+    // Where SDL3/curl/vorbis live when they are not in the toolchain's
+    // default search paths (Homebrew on macOS).
+    const deps_prefix: ?[]const u8 = b.option([]const u8, "deps", "Prefix holding include/ and lib/ for SDL3, curl, vorbis, ogg") orelse
+        if (os == .macos and target.query.isNative())
+            (if (arch == .aarch64) "/opt/homebrew" else "/usr/local")
+        else
+            null;
+    // Run QVMs with the JIT (src/vm/jit.zig: x86-64 and arm64, every OS);
+    // -Dqvm-jit=false runs them with the interpreter.
+    const jit_arch = arch == .x86_64 or arch == .aarch64;
+    const qvm_jit = b.option(bool, "qvm-jit", "Compile QVMs to native code (x86_64 and arm64; default on)") orelse jit_arch;
+    if (qvm_jit and !jit_arch) std.debug.panic("-Dqvm-jit needs an x86_64 or arm64 target", .{});
+    const platform: Platform = .{ .os = os, .arch = arch, .deps = deps_prefix, .qvm_jit = qvm_jit };
+    // Without DEFAULT_BASEDIR, unix_main.c / win_sys.c use the binary's
+    // directory (minus any .app bundle on macOS), where UrT's Mac and
+    // Windows releases keep q3ut4.
+    const default_basedir: ?[]const u8 = basedir_opt orelse if (os == .linux) "/usr/share/urbanterror" else null;
+    // Binary names keep the legacy "<name>.<arch>" scheme.
+    const arch_suffix = switch (arch) {
+        .x86_64 => "x86_64",
+        .aarch64 => "arm64",
+        else => @tagName(arch),
+    };
+
+    // ---- Zig modules replacing legacy C translation units ----------------
+    // The QVM layer (src/vm) is a module of its own so that a Debug build
+    // still runs it optimised: an unoptimised interpreter is too slow to
+    // play with.  ReleaseSafe keeps every safety check.
+    const vm_opts = b.addOptions();
+    vm_opts.addOption(bool, "qvm_jit", qvm_jit);
+    const vm_mod = b.createModule(.{
+        .root_source_file = b.path("src/vm/root.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "vm_options", .module = vm_opts.createModule() }},
+    });
+    // JPEG codec (src/image), likewise optimised in a Debug build: texture
+    // loading would crawl otherwise.  Client only.
+    const image_mod = b.createModule(.{
+        .root_source_file = b.path("src/image/jpeg.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+    });
+    // pk3 (zip) reading (src/fs), likewise: inflate is most of map loading.
+    const pk3_mod = b.createModule(.{
+        .root_source_file = b.path("src/fs/pk3.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+    });
+    // Network messages (src/net/msg.zig), likewise: the server encodes every
+    // snapshot with it.
+    const msg_mod = b.createModule(.{
+        .root_source_file = b.path("src/net/msg_c.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+    });
+    const zig_lib = b.addLibrary(.{
+        .name = "urt_zig",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/engine.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "vm", .module = vm_mod },
+                .{ .name = "pk3", .module = pk3_mod },
+                .{ .name = "msg", .module = msg_mod },
+            },
+        }),
+    });
+
+    // `zig build test`: differential tests of Zig ports vs. the original C.
+    const test_mod = b.createModule(.{
+        .root_source_file = b.path("src/md4.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    test_mod.addCSourceFiles(.{
+        .files = &.{"code/qcommon/md4.c"},
+        .flags = &(c_flags ++ [_][]const u8{"-DCom_BlockChecksum=ref_Com_BlockChecksum"}),
+    });
+    const run_tests = b.addRunArtifact(b.addTest(.{ .root_module = test_mod }));
+    // ---- GPU renderer shaders ------------------------------------------------
+    // One Slang source per pipeline (src/render/shaders/*.slang), compiled to
+    // SPIR-V (Vulkan), MSL (Metal) and DXIL (D3D12).  The outputs are
+    // committed, so a normal build (and a cross-compile) needs no shader
+    // tools; `zig build shaders` regenerates them and needs slangc
+    // (https://github.com/shader-slang/slang, -Dslangc=path to override) and,
+    // for DXIL, the DirectX Shader Compiler library (libdxcompiler, found by
+    // slangc on the library path).
+    const slangc = b.option([]const u8, "slangc", "Slang compiler for `zig build shaders`") orelse "slangc";
+    const shaders_step = b.step("shaders", "Regenerate GPU renderer shaders (needs slangc and libdxcompiler)");
+    const update_shaders = b.addUpdateSourceFiles();
+    for ([_][]const u8{ "q3", "clear", "present" }) |name| {
+        for ([_][3][]const u8{ .{ "vsMain", "vertex", "vert" }, .{ "fsMain", "fragment", "frag" } }) |st| {
+            const src = b.path(b.fmt("src/render/shaders/{s}.slang", .{name}));
+            const out = b.fmt("{s}.{s}", .{ name, st[2] });
+            // { target, extra args, file extension }.  SPIR-V 1.0 = Vulkan
+            // 1.0, the oldest SDL GPU accepts (Slang warns 50011 that it
+            // prefers newer); DXIL shader model 6.0 is what SDL's D3D12
+            // backend asks for.
+            const targets = [_]struct { []const u8, []const []const u8, []const u8 }{
+                .{ "spirv", &.{ "-profile", "spirv_1_0", "-fvk-use-entrypoint-name", "-warnings-disable", "50011", "-DURT_SPIRV" }, "spv" },
+                .{ "metal", &.{ "-line-directive-mode", "none" }, "metal" },
+                .{ "dxil", &.{ "-profile", "sm_6_0" }, "dxil" },
+            };
+            for (targets) |t| {
+                const cmd = b.addSystemCommand(&.{ slangc, "-entry", st[0], "-stage", st[1], "-target", t[0] });
+                cmd.addArgs(t[1]);
+                cmd.addArg("-o");
+                const o = cmd.addOutputFileArg(b.fmt("{s}.{s}", .{ out, t[2] }));
+                cmd.addFileArg(src);
+                update_shaders.addCopyFileToSource(o, b.fmt("src/render/shaders/{s}.{s}", .{ out, t[2] }));
+            }
+        }
+    }
+    shaders_step.dependOn(&update_shaders.step);
+
+    const test_step = b.step("test", "Run Zig-vs-C differential tests");
+    test_step.dependOn(&run_tests.step);
+
+    // QVM interpreter and JIT (src/vm/interp.zig, jit.zig) vs. the C
+    // interpreter, on random programs; plus the JIT's arm64 encodings and
+    // error handling.  Cross targets run too: -Dtarget=aarch64-linux-musl
+    // -fqemu, -Dtarget=x86_64-windows-gnu -fwine.
+    const vm_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/vm/vm_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    vm_test_mod.addIncludePath(b.path("code/qcommon"));
+    vm_test_mod.addCSourceFiles(.{
+        .files = &.{"code/qcommon/vm_interpreted.c"},
+        .flags = &(c_flags ++ [_][]const u8{ "-DVM_PrepareInterpreter=ref_VM_PrepareInterpreter", "-DVM_CallInterpreted=ref_VM_CallInterpreted", "-DVM_Indent=ref_VM_Indent", "-DVM_StackTrace=ref_VM_StackTrace" }),
+    });
+    vm_test_mod.addCSourceFiles(.{ .files = &.{"test/vm_test_stubs.c"}, .flags = &c_flags });
+    // the stubs' Com_Error longjmps like the engine's (see addCommon)
+    if (os == .windows) vm_test_mod.addCMacro("__USE_MINGW_SETJMP_NON_SEH", "1");
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = vm_test_mod })).step);
+
+    // JPEG decoder and encoder (src/image/jpeg.zig) vs. jpeg-6.
+    const jpeg_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/image/jpeg_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    jpeg_test_mod.addIncludePath(b.path("code/jpeg-6"));
+    jpeg_test_mod.addCSourceFiles(.{ .files = &jpeg_ref_src, .flags = &c_flags });
+    const jpeg_test_run = b.addRunArtifact(b.addTest(.{ .root_module = jpeg_test_mod }));
+    // JPEG_CORPUS=dir also decodes dir/00001.jpg, 00002.jpg, ... both ways
+    // (passed on explicitly so that it is part of the run's cache key).
+    if (b.graph.environ_map.get("JPEG_CORPUS")) |dir| {
+        jpeg_test_run.setEnvironmentVariable("JPEG_CORPUS", dir);
+        jpeg_test_run.has_side_effects = true;
+    }
+    test_step.dependOn(&jpeg_test_run.step);
+
+    // pk3 reading (src/fs/pk3.zig) vs. unzip.c, which stays in the tree
+    // as the reference.  PK3_CORPUS=dir also compares dir/*.pk3.
+    const pk3_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/fs/pk3_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    pk3_test_mod.addCSourceFiles(.{ .files = &.{ "code/qcommon/unzip.c", "test/pk3_ref_stubs.c" }, .flags = &c_flags });
+    for (common_defines) |d| pk3_test_mod.addCMacro(d[0], d[1]);
+    const pk3_test_run = b.addRunArtifact(b.addTest(.{ .root_module = pk3_test_mod }));
+    if (b.graph.environ_map.get("PK3_CORPUS")) |dir| {
+        pk3_test_run.setEnvironmentVariable("PK3_CORPUS", dir);
+        pk3_test_run.has_side_effects = true;
+    }
+    test_step.dependOn(&pk3_test_run.step);
+
+    // Network messages (src/net/msg.zig) vs. msg.c and huffman.c, which stay
+    // in the tree as the reference.  MSG_BENCH=1 also times both.
+    const msg_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/net/msg_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    msg_test_mod.addCSourceFiles(.{ .files = &.{"test/msg_ref.c"}, .flags = &c_flags });
+    for (common_defines) |d| msg_test_mod.addCMacro(d[0], d[1]);
+    const msg_test_run = b.addRunArtifact(b.addTest(.{ .root_module = msg_test_mod }));
+    if (b.graph.environ_map.get("MSG_BENCH")) |v| {
+        msg_test_run.setEnvironmentVariable("MSG_BENCH", v);
+        msg_test_run.has_side_effects = true;
+    }
+    test_step.dependOn(&msg_test_run.step);
+
+    const ts_mod = b.createModule(.{
+        .root_source_file = b.path("src/net/timesync.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    ts_mod.addCSourceFiles(.{ .files = &.{"test/timesync_ref.c"}, .flags = &c_flags });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = ts_mod })).step);
+
+    // ---- dedicated server -------------------------------------------------
+    const ded_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
+    addCommon(b, ded_mod, default_basedir, optimize, platform);
+    ded_mod.addCMacro("DEDICATED", "1");
+    ded_mod.addCMacro("USE_CURL", "1");
+    ded_mod.addCMacro("USE_CURL_DLOPEN", "1");
+    ded_mod.addCSourceFiles(.{ .files = &null_src, .flags = &c_flags });
+    ded_mod.linkLibrary(zig_lib);
+    platform.linkLibc(ded_mod);
+    const ded = b.addExecutable(.{ .name = b.fmt("Quake3-UrT-Ded.{s}", .{arch_suffix}), .root_module = ded_mod });
+    const ded_install = b.addInstallArtifact(ded, .{});
+    b.step("ded", "Build the dedicated server").dependOn(&ded_install.step);
+    b.getInstallStep().dependOn(&ded_install.step);
+
+    // ---- SDL3 platform layer (client only) --------------------------------
+    const platform_c = b.addTranslateC(.{
+        .root_source_file = b.path("src/c/platform.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    if (platform.deps) |d| platform_c.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ d, "include" }) });
+    // D3D12: embed the DXIL shaders (src/render/shaders/*.dxil, made by
+    // `zig build shaders` with the DirectX Shader Compiler).  -Dd3d12=false
+    // leaves them out (SPIR-V and MSL only; Windows then uses Vulkan).
+    const have_dxil = b.option(bool, "d3d12", "Embed DXIL shaders for SDL GPU's D3D12 backend (default on)") orelse true;
+    const gpu_opts = b.addOptions();
+    gpu_opts.addOption(bool, "have_dxil", have_dxil);
+    const platform_lib = b.addLibrary(.{
+        .name = "urt_platform",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/client.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "c", .module = platform_c.createModule() },
+                .{ .name = "gpu_options", .module = gpu_opts.createModule() },
+                .{ .name = "jpeg", .module = image_mod },
+            },
+        }),
+    });
+
+    // ---- client -----------------------------------------------------------
+    const cl_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
+    addCommon(b, cl_mod, default_basedir, optimize, platform);
+    platform.addDeps(b, cl_mod);
+    cl_mod.addCMacro("USE_CURL", "1");
+    // Windows has no system libcurl: load it at run time if present.
+    if (os == .windows) cl_mod.addCMacro("USE_CURL_DLOPEN", "1");
+    if (use_vorbis) cl_mod.addCMacro("USE_CODEC_VORBIS", "1");
+    if (use_openal) cl_mod.addCMacro("USE_OPENAL", "1");
+    cl_mod.addCSourceFiles(.{ .files = &client_src, .flags = &c_flags });
+    cl_mod.addCSourceFiles(.{ .files = &renderer_src, .flags = &c_flags });
+    cl_mod.addCSourceFiles(.{ .files = &unix_client_src, .flags = &c_flags });
+    cl_mod.linkSystemLibrary("SDL3", .{ .use_pkg_config = .no });
+    if (use_vorbis) for ([_][]const u8{ "vorbisfile", "vorbis", "ogg" }) |lib|
+        cl_mod.linkSystemLibrary(lib, .{ .use_pkg_config = .no });
+    if (os != .windows) cl_mod.linkSystemLibrary("curl", .{ .use_pkg_config = .no });
+    if (os == .linux) {
+        // XF86VidMode hardware gamma for the OpenGL renderer on X11; other
+        // platforms use the SDL GPU renderer's shader gamma or none.
+        cl_mod.addCMacro("USE_ALTGAMMA", "1");
+        for ([_][]const u8{ "X11", "Xxf86vm" }) |lib|
+            cl_mod.linkSystemLibrary(lib, .{ .use_pkg_config = .no });
+    }
+    if (use_openal) cl_mod.linkSystemLibrary("openal", .{ .use_pkg_config = .no });
+    cl_mod.linkLibrary(zig_lib);
+    cl_mod.linkLibrary(platform_lib);
+    platform.linkLibc(cl_mod);
+    const cl = b.addExecutable(.{ .name = b.fmt("Quake3-UrT.{s}", .{arch_suffix}), .root_module = cl_mod });
+    const cl_install = b.addInstallArtifact(cl, .{});
+    b.step("client", "Build the client").dependOn(&cl_install.step);
+    b.getInstallStep().dependOn(&cl_install.step);
+}
+
+const Platform = struct {
+    os: std.Target.Os.Tag,
+    arch: std.Target.Cpu.Arch,
+    deps: ?[]const u8,
+    qvm_jit: bool,
+
+    /// Search paths for the client's third-party libraries.
+    fn addDeps(p: Platform, b: *std.Build, m: *std.Build.Module) void {
+        const d = p.deps orelse return;
+        m.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ d, "include" }) });
+        m.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ d, "lib" }) });
+        m.addRPath(.{ .cwd_relative = b.pathJoin(&.{ d, "lib" }) });
+    }
+
+    /// libdl/libm are separate on Linux and part of libSystem on macOS;
+    /// Windows needs Winsock, timers, crypto, user and shell APIs.
+    fn linkLibc(p: Platform, m: *std.Build.Module) void {
+        switch (p.os) {
+            .linux => {
+                m.linkSystemLibrary("dl", .{});
+                m.linkSystemLibrary("m", .{});
+            },
+            .windows => for ([_][]const u8{ "ws2_32", "winmm", "advapi32", "user32", "shell32" }) |lib|
+                m.linkSystemLibrary(lib, .{ .use_pkg_config = .no }),
+            else => {},
+        }
+    }
+};
+
+fn addCommon(b: *std.Build, m: *std.Build.Module, basedir: ?[]const u8, optimize: std.builtin.OptimizeMode, p: Platform) void {
+    for (common_defines) |d| m.addCMacro(d[0], d[1]);
+    // Com_Error longjmps out of QVM system calls, through JIT frames that
+    // have no Windows unwind info: use the plain register-restoring longjmp.
+    if (p.os == .windows) m.addCMacro("__USE_MINGW_SETJMP_NON_SEH", "1");
+    if (basedir) |d| m.addCMacro("DEFAULT_BASEDIR", b.fmt("\"{s}\"", .{d}));
+    if (optimize != .debug) m.addCMacro("NDEBUG", "1");
+    m.addCSourceFiles(.{ .files = &server_src, .flags = &c_flags });
+    m.addCSourceFiles(.{ .files = &qcommon_src, .flags = &c_flags });
+    m.addCSourceFiles(.{ .files = &botlib_src, .flags = &(c_flags ++ [_][]const u8{"-DBOTLIB"}) });
+    m.addCSourceFiles(.{ .files = if (p.os == .windows) &win_src else &unix_src, .flags = &c_flags });
+}

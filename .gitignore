@@ -7,3 +7,12 @@ build/*
 .idea
 CMakeLists.txt
 cmake-build-debug/
+
+# zig
+zig-out/
+.zig-cache/
+
+# crash dumps and logs from test runs
+core.*
+*.core
+botlib.log

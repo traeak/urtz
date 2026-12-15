@@ -37,6 +37,7 @@ void IN_StartupJoystick( void );
 
 // GL subsystem
 qboolean QGL_Init( const char *dllname );
+void QGL_InitNull( void );
 void QGL_EnableLogging( qboolean enable );
 void QGL_Shutdown( void );
 
@@ -47,3 +48,4 @@ char *strlwr (char *s);
 
 // signals.c
 void InitSig(void);
+void Plat_FrameSleep(void); // src/platform/video.zig

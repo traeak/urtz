@@ -46,12 +46,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #elif defined(MACOS_X)
 
-#include <OpenGL/OpenGL.h>
-#include <OpenGL/gl.h>
-#include <OpenGL/glu.h>
-#ifndef GL_EXT_abgr
-#include <OpenGL/glext.h>
-#endif
+// GL is only reached through the qgl* pointers (loaded via SDL), so only the
+// types and enums are needed: SDL's self-contained GL headers provide them
+// without Apple's deprecated OpenGL.framework headers.
+#include <SDL3/SDL_opengl.h>
 
 // This can be defined to use the CGLMacro.h support which avoids looking up
 // the current context.
@@ -540,7 +538,10 @@ extern  void ( APIENTRY * qglVertex4sv )(const GLshort *v);
 extern  void ( APIENTRY * qglVertexPointer )(GLint size, GLenum type, GLsizei stride, const GLvoid *pointer);
 extern  void ( APIENTRY * qglViewport )(GLint x, GLint y, GLsizei width, GLsizei height);
 
-#if defined( _WIN32 )
+// WGL entry points: only for the pre-SDL win32/ code.  With USE_SDL_VIDEO
+// SDL owns the context and linux_qgl.c's qwglGetProcAddress (SDL-backed)
+// is used on every OS.
+#if defined( _WIN32 ) && !USE_SDL_VIDEO
 
 extern  int   ( WINAPI * qwglChoosePixelFormat )(HDC, CONST PIXELFORMATDESCRIPTOR *);
 extern  int   ( WINAPI * qwglDescribePixelFormat) (HDC, int, UINT, LPPIXELFORMATDESCRIPTOR);

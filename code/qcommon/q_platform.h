@@ -83,6 +83,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #if defined( _M_IX86 ) || defined( __i386__ )
 #define ARCH_STRING "x86"
+#elif defined( _M_X64 ) || defined( __x86_64__ )
+#define ARCH_STRING "x86_64"
+#elif defined( _M_ARM64 ) || defined( __aarch64__ )
+#define ARCH_STRING "arm64"
 #elif defined _M_ALPHA
 #define ARCH_STRING "AXP"
 #endif
@@ -95,7 +99,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 //============================================================== MAC OS X ===
 
-#if defined(MACOS_X) || defined(__APPLE_CC__)
+#if defined(MACOS_X) || defined(__APPLE_CC__) || defined(__APPLE__)
 
 // make sure this is defined, just for sanity's sake...
 #ifndef MACOS_X
@@ -111,6 +115,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define Q3_BIG_ENDIAN
 #elif defined __x86_64__
 #define ARCH_STRING "x86_64"
+#define Q3_LITTLE_ENDIAN
+#elif defined __aarch64__
+#define ARCH_STRING "arm64"
 #define Q3_LITTLE_ENDIAN
 #endif
 
@@ -132,6 +139,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define ARCH_STRING "i386"
 #elif defined __x86_64__
 #define ARCH_STRING "x86_64"
+#elif defined __aarch64__
+#define ARCH_STRING "arm64"
 #elif defined __powerpc64__
 #define ARCH_STRING "ppc64"
 #elif defined __powerpc__

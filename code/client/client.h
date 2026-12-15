@@ -364,6 +364,8 @@ extern    cvar_t    *cl_shownet;
 extern    cvar_t    *cl_showSend;
 extern    cvar_t    *cl_timeNudge;
 extern    cvar_t    *cl_showTimeDelta;
+extern cvar_t *cl_netstats;
+extern cvar_t *cl_timeSync;
 extern    cvar_t    *cl_freezeDemo;
 
 extern    cvar_t    *cl_yawspeed;
@@ -565,6 +567,7 @@ void CIN_CloseAllVideos(void);
 // cl_cgame.c
 //
 void CL_InitCGame( void );
+intptr_t CL_PC_SourceFileAndLine( intptr_t *args );	// checked, for cgame and ui
 void CL_ShutdownCGame( void );
 qboolean CL_GameCommand( void );
 void CL_CGameRendering( stereoFrame_t stereo );

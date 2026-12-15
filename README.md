@@ -6,7 +6,454 @@ ioQuake3 engine for urban terror 4.x
 Custom ioQuake3 fork of the official engine supported by the Frozen Sand development team for the 
 videogame Urban Terror 4.x serie (http://www.urbanterror.info).
 
-## How to compile
+## Building with Zig (modernization branch)
+
+Requires Zig 0.17.x plus SDL 3.2+, libcurl and libvorbis/libogg; on Linux
+also libX11/libXxf86vm (X11 hardware gamma for the OpenGL renderer). OpenAL
+only with `-Dopenal=true`; Ogg Vorbis can be left out with `-Dvorbis=false`.
+
+    zig build                    # client + dedicated server -> zig-out/bin/
+    zig build ded                # dedicated server only (no SDL/GL)
+    zig build -Doptimize=fast    # optimized build
+    zig build test               # Zig-vs-original-C differential tests
+    zig build -Dbasedir=/path    # default fs_basepath
+    zig build -Dopenal=true      # also build the OpenAL backend (off, like the legacy build)
+    zig build -Dqvm-jit=false    # run QVMs in the interpreter instead of the JIT
+
+Platforms: Linux, macOS and Windows, on x86_64 and arm64. Binaries are
+named `Quake3-UrT.<arch>` / `Quake3-UrT-Ded.<arch>` (`x86_64`, `arm64`;
+`.exe` on Windows).
+
+* **macOS:** `brew install sdl3 libvorbis` (libcurl comes with macOS), then
+  `zig build -Doptimize=fast`; Homebrew's prefix is found automatically
+  (`-Ddeps=PREFIX` to override). It renders with Metal (`+set r_renderer gl`
+  for OpenGL).
+  `fs_basepath` defaults to the directory holding the binary (or the
+  `.app`), so put it next to `q3ut4/` as UrT's Mac releases do; the home
+  path is `~/Library/Application Support/Quake3`. No `.app` bundle or code
+  signing yet: run it from a terminal.
+* **Linux:** `fs_basepath` defaults to `/usr/share/urbanterror`, the home
+  path to `~/.q3a`.
+* **Windows:** `zig build -Dtarget=x86_64-windows-gnu -Ddeps=PREFIX`
+  (cross-compiled; building on Windows itself is untested), where `PREFIX` holds SDL3's headers in
+  `include/` and MinGW import libraries in `lib/` (`SDL3.lib` or
+  `libSDL3.dll.a`, likewise vorbis/ogg unless `-Dvorbis=false`); ship
+  `SDL3.dll` (and the vorbis/ogg DLLs) next to the exe. libcurl is optional
+  and loaded at run time (`libcurl-4.dll`, for `cl_allowDownload`). The
+  dedicated server needs no DLLs. System layer: `code/win32/win_sys.c`
+  (the old `win32/` window/input/sound code is not used; SDL3 does that).
+  `fs_basepath` defaults to the exe's directory, the home path to
+  `%APPDATA%\Quake3` (the old Windows engine kept configs beside the exe;
+  `+set use_defaultHomePath 0` restores that). Both are console programs for now.
+* **arm64** (Apple Silicon, arm64 Linux, Windows on ARM): QVMs are
+  JIT-compiled here too (`src/vm/jit_a64.zig`, see below).
+* Status: the macOS and Windows builds (x86_64, arm64) compile and link,
+  checked by cross-compiling from Linux against stand-in libraries. The
+  Windows x86_64 builds have run under Wine (not yet on real Windows): the
+  dedicated server (ut4_casa, game QVM interpreted and JIT-compiled,
+  console input, default paths) with a Linux client connected and playing, and the client on
+  OpenGL and on Vulkan, whose screenshots match the Linux client's apart
+  from the HUD clock (GL compared in software-gamma mode, as Windows has no
+  hardware gamma path here). Not exercised there: sound, mouse grab,
+  fullscreen, downloads. Not yet run: any macOS build, any arm64 build
+  other than the static Linux dedicated server under qemu (QVM layer);
+  the Metal shaders have not been compiled; the Homebrew steps are
+  untested.
+* Cross-compiling a macOS client needs macOS builds of SDL3/curl/vorbis to
+  link against (`-Ddeps`); the dedicated server cross-compiles with no
+  extra files.
+
+QVM layer (`src/vm/`), all Zig: the loader (`vm.zig`), the interpreter
+(`interp.zig`) and the JIT (`jit.zig`, with an x86-64 backend for System V
+and Windows, `jit_x64.zig`, and an arm64 one, `jit_a64.zig`). `vm_t`'s
+layout is shared with the C engine (`types.zig`, offsets checked against
+the C header in a test). `-Dqvm-jit=false` runs QVMs in the interpreter.
+* `zig build test` runs 2,500 random, valid QVM programs (every opcode,
+  unaligned access, block copies, forward and backward branches, computed
+  jumps and calls, system calls that write VM memory and re-enter the VM)
+  through the Zig interpreter, the JIT and the C interpreter they replaced
+  (`code/qcommon/vm_interpreted.c`, kept as the reference), and compares
+  results, the whole data memory and system calls, in Debug and optimised
+  builds; deliberately broken builds of either fail it. The JIT stores what
+  the interpreter stores, down to the return addresses it leaves in VM
+  stack frames, so memory matches exactly. The same test runs the arm64
+  backend under qemu (`-Dtarget=aarch64-linux-musl -fqemu`) and the
+  Windows x64 one under Wine (`-Dtarget=x86_64-windows-gnu -fwine`), and
+  checks the arm64 instruction encodings against the assembler's. Float arithmetic there only sees finite
+  values: which NaN's bits an operation on two NaNs returns is unspecified
+  (the optimiser may swap operands), in C and in any JIT too. NaN and
+  out-of-range float-to-int, undefined in C, are tested separately (x86's
+  INT_MIN).
+* In the engine, `URT_VMTRACE=<file>` logs every VM entry and system call.
+  In a scripted game (menu, map load, play, `vid_restart`) the Zig and C
+  interpreters make the same calls until timing makes runs diverge, as two
+  runs of the C one also do: ui ~139,000 calls (the same as C vs C), game
+  19,623 (the same), cgame 31,000-37,000 (C vs C reached 230,000 in one
+  pair; the split is a snapshot arriving a frame earlier or later); the
+  JIT likewise (ui ~140,000, game 19,623, cgame 31,878 with client-time
+  values masked). Screenshots match apart from the fps counter, for the
+  interpreter and the JIT, on Linux and (JIT) Windows under Wine.
+* Speed, on a dedicated server with 10 bots at `timescale 8` for 25 s
+  (83% of its CPU in the C interpreter): the Zig JIT uses 1.0 s of CPU,
+  the C JIT it replaced 1.7 s, the Zig interpreter (threaded dispatch:
+  each opcode jumps straight to the next) 2.1-2.4 s, the C interpreter
+  2.9-3.3 s. The JIT's code for the game QVM is 8.0 MB on x86-64
+  (including its 2.4 MB jump table; the C JIT's was 9.4 MB), 9.4 MB on
+  arm64.
+* arm64: the dedicated server, built static for arm64 Linux, runs the game
+  QVM compiled under qemu (bots, `map_restart`). macOS on Apple Silicon
+  maps the code `MAP_JIT` and flips it between writable and executable;
+  that, and Windows on ARM, compile but have not run.
+* Differences from the C interpreter, invisible to a valid QVM, in the
+  Zig interpreter and the JIT alike: every data access is masked into the
+  VM's memory (the C left stack-relative ones unchecked), the operand stack
+  is a ring, jump and call targets are checked (and the interpreter's
+  return addresses; the JIT's are native), and integer division by zero
+  is an error instead of a crash. The JIT also bounds native recursion
+  (128 KiB of stack per VM entry). That closes the VM's own holes against
+  a hostile cgame/ui QVM from a server; for its system calls, see below.
+  A QVM can still loop forever.
+* System-call pointers are checked (`src/vm/args.zig`). Every pointer
+  argument in the game, cgame and ui handlers (`sv_game.c`, `cl_cgame.c`,
+  `cl_ui.c`) goes through `VMS` (a string: its NUL inside the VM's
+  memory), `VMB` (`len` bytes), `VMT` (one struct), `VMV` (a `vec3_t`) or
+  `VMN` (`count` structs, overflow-checked). If what the engine will read
+  or write leaves the data segment, or a length is negative, that is
+  `ERR_DROP`, naming the module and the call. The sizes are what the
+  callee actually touches, not the prototype:
+  * `CLUI_GetCDKey` writes 17 bytes.
+  * `MarkFragments` reads `points[0]` even when there are no points.
+  * `PC_SourceFileAndLine` writes a name of unknown length, so it goes
+    through an engine buffer and is copied out checked.
+  * An entity array from `G_LOCATE_GAME_DATA` must hold `MAX_GENTITIES`
+    entities and `MAX_CLIENTS` clients, at least the shared structs' size,
+    because the server indexes it up to there later.
+  * The strings `GAME_CLIENT_CONNECT` returns are checked too.
+
+  Every shared struct has the same size in the 64-bit engine as in the
+  32-bit QVM, except botlib's console message, of which only the part
+  before its two pointers is written. Callees that wrote beyond what they
+  were given are now bounded:
+  * botlib's synonym replacement, which lengthens strings in place,
+    including an engine stack buffer that holds players' chat;
+  * chat variables appended to a 256-byte stack buffer;
+  * `BotMatchVariable`'s read, and size 0;
+  * file, character and map names;
+  * fuzzy-weight inventory indices, now below 256 at parse time;
+  * `BotImport_Print`'s `vsprintf`;
+  * `SV_GameSendServerCommand`'s `sscanf`, which had unbounded `%s` into
+    32-byte buffers and an unchecked client index, and used fields it
+    hadn't parsed;
+  * `BOTLIB_USER_COMMAND`'s client number, and `NET_SENDPACKET`'s socket
+    and length (the loopback copies into a 1,400-byte buffer).
+
+  `UI_Q_VSNPRINTF`, which takes the module's `va_list`, is refused;
+  UrT 4.3.4's ui doesn't use it. A native (dll) module's pointers are
+  passed through. Tests:
+  * Unit tests cover each check's edges.
+  * A generated hostile qagame (23 cases, in the scratch harness only,
+    not in `zig build test`) puts each kind of argument exactly at the end
+    of the segment, which passes, and one byte further, which drops, on
+    the JIT and the interpreter. The previous build lets all 14 bad cases
+    through silently.
+  * UrT 4.3.4's own modules raise none of these: bots in three game
+    types with chat and `map_restart`, the menu, map load, `vid_restart`,
+    and demo record and playback. That run caught two things. The game
+    reads -1 bytes from a file that failed to open, so `FS_Read` with no
+    file checks nothing. And it exposed the `sscanf` bug above.
+
+  Not covered:
+  * non-pointer arguments in general (handles and indices are left to
+    the callees);
+  * `Q_strncpyz`'s `ERR_FATAL` on a zero size, which a module can use to
+    quit the game.
+* Engine errors raised inside a system call longjmp out through JIT code.
+  On Windows the engine's `setjmp` is the plain one
+  (`__USE_MINGW_SETJMP_NON_SEH`): the SEH-unwinding one needs unwind
+  tables the generated code doesn't have, and hangs (shown under Wine by
+  the test).
+* In a Debug build the QVM module is still built optimised (ReleaseSafe,
+  all safety checks on): unoptimised, the server benchmark above takes
+  9.8 s of CPU instead of 3.4 s.
+
+JPEG (`src/image/jpeg.zig`, client only): the decoder behind texture
+loading and the encoder behind `screenshotJPEG` and motion-JPEG `video`,
+replacing the IJG JPEG library 6 (`code/jpeg-6`, now only built as the
+test's reference) and the libjpeg glue in `tr_image.c`.
+* Output is bit-for-bit jpeg-6's: the float inverse and forward DCTs,
+  "fancy" upsampling, the YCbCr tables, the encoder's subsampling,
+  edge padding, quantiser rounding and header layout are ported step for
+  step. clang fuses `a * b + c` in that C into a fused multiply-add when
+  the target has one (arm64; x86 with FMA, such as a `-mcpu=native`
+  build), so the Zig does too, on the same targets.
+* `zig build test` decodes 7,680 files made by jpeg-6's own encoder (every
+  sampling layout it handles, grayscale, CMYK, YCCK, restart intervals,
+  quality 1-100, 24 sizes from 1x1 to 257x13) and 9,589 truncated or damaged ones
+  with both decoders and compares the pixels; encodes 400 images both ways
+  and compares the bytes; and throws 23,000 files with damaged headers at
+  the Zig decoder alone (jpeg-6 reads out of bounds on those). It passes
+  natively (with and without FMA), on arm64 under qemu and on Windows
+  under Wine; deliberately broken builds fail it. `JPEG_CORPUS=dir` adds
+  `dir/00001.jpg, 00002.jpg, ...`: all 3,315 JPEGs in the UrT 4.3.4 pk3s
+  decode identically (natively, in ReleaseSafe, and on arm64 under qemu).
+  In the game, screenshots (GL and SDL GPU) match the jpeg-6 build's
+  except for the clock and what two runs of either build differ in; the
+  encoder's exactness rests on the test, as the clock changes the bytes
+  of any in-game JPEG. Motion-JPEG `video` (demo playback) writes AVIs
+  that ffmpeg decodes.
+* Differences: every read is bounds-checked (Q3's jpeg-6 data source read
+  4 KiB at a time past the end of the file); a file that ends early
+  decodes as if padded with zero bits; an overfull Huffman table is an
+  error; RGB files (Adobe transform 0), which Q3's jpeg-6 build refused,
+  decode. Refused although jpeg-6 took them: a scan listing the
+  components out of frame order, and 2-component files (which LoadJPG
+  turned into garbage). A bad
+  JPEG drops to the menu (`ERR_DROP`) instead of quitting the game
+  (`ERR_FATAL`). The encoder stops at the end of its buffer: the old one
+  wrote past it (noise at quality 100 takes more than the 4 bytes a pixel
+  it was given); a video frame that does not fit is written empty, which
+  AVI players take as a dropped frame.
+* Progressive and arithmetic-coded files are still refused, as jpeg-6
+  was built without them.
+
+pk3 reading (`src/fs/pk3.zig`, through `code/qcommon/pk3.h`): replaces
+`code/qcommon/unzip.c` (unzip 0.15 with a copy of zlib 1.1.3's inflate,
+now only built as the test's reference). `files.c` opens a pk3 once,
+parses its central directory into memory and opens a reader per file;
+inflate is `std.compress.flate`.
+* The same pk3s load with the same entries, CRCs and sizes, so pure
+  checksums (`sv_paks`) are unchanged: unzip.c's rules are kept, down to
+  where it looks for the end record, bytes before the archive, a name
+  cut at 255 characters or a NUL, and the list ending at the first bad
+  directory entry.
+* Each open file has its own reader. unzip.c had one "current file" per
+  pk3, shared by every file `files.c` opened from it, so opening a second
+  one broke a read in progress (and a "unique" open copied the pk3's
+  state, pointers included).
+* zlib 1.1.3's double free on bad dynamic Huffman tables
+  (CVE-2002-0059) was never fixed in Q3's copy: a damaged or crafted pk3,
+  which a server can make a client download, freed memory twice and
+  decoded with freed tables. `std.compress.flate` reports bad data instead;
+  `PK3_Read` then returns -1 and zeroes the caller's buffer, and the file
+  reads as damaged from then on.
+* unzip.c read headers past the end of a truncated file as stack garbage
+  (its `getShort`/`getLong` ignore short reads); `pk3.zig` treats them as
+  missing. It also refuses what unzip.c read as garbage or looped on:
+  encrypted entries, entries whose data runs past the end of the file,
+  and stored entries whose two sizes differ (unzip.c's read never ended).
+  A file in a pk3 that does not open is skipped with a warning, so the
+  search goes on to the next pk3. As before, CRCs of the data are not
+  checked and Zip64 is not read. Archives over 2 GB seek with 64-bit
+  offsets on every OS.
+* `zig build test` makes 36 archives (stored and deflated entries, data
+  descriptors, a stub before the archive, comments, extra fields, long
+  names, names with a NUL, 600 entries, empty files). Both readers must
+  refuse 14 of them (no entries and no stub; an end record signature in
+  the comment). It damages the other 22 3,980 times and compares the two
+  readers: entry lists and which entries open
+  must match except where unzip.c reads past the end of the file or
+  `pk3.zig` is stricter as above. Intact archives must read back exactly
+  what went in, both ways, in odd-sized pieces, after a rewind too.
+  Damaged ones are not inflated by unzip.c (the double free), but an
+  entry the damage missed must still read back as before. Files of one
+  pk3 read interleaved must not disturb each other. It passes natively,
+  on arm64 under qemu and on Windows under Wine. `PK3_CORPUS=dir` adds
+  `dir/*.pk3`: all 23 UrT 4.3.4 pk3s (1.6 GB, 10,578 files) list and read
+  identically, and damaged copies of the small ones behave. In the game,
+  the dedicated server's `sv_paks` match the unzip.c build's, bots play,
+  the client's screenshots match except for the clock, and the menu music
+  streams from its pk3.
+* Speed: `std.compress.flate` inflates more slowly than zlib 1.1.3.
+  `PK3_BENCH=dir` reads every file of `dir/*.pk3` both ways: 2,980 MB of
+  UrT's take 11.2 s instead of 8.0 s (ReleaseFast, x86_64). Starting the
+  client and loading ut4_casa inflates about 360 MB, so that is about 0.4 s
+  more per map load.
+
+Network messages (`src/net/msg.zig`, C ABI in `src/net/msg_c.zig`):
+replaces `code/qcommon/msg.c` and `huffman.c` (now only built as the
+test's reference): the bit stream, the Huffman coding of every packet,
+and the delta compression of usercmds, entities and player states.
+* What goes over the wire is bit-for-bit what the C code sent and
+  accepted, so protocol 68 servers, clients and demos mix freely. The
+  message Huffman tree is still built the same way, by feeding the adaptive
+  coder msg.c's symbol counts (40 ms at startup, once; msg.c built two
+  copies), and then turned into tables: its longest code is 11 bits, so a
+  symbol decodes in one lookup. Quirks of the protocol are kept: a key
+  masks one bit more than the field (a 16-bit field is xored with 17 key
+  bits), and decoding garbage can yield symbol 256 (the tree's NYT leaf).
+* A server could crash or take over a client: an entity or player state
+  delta's field count is a byte from the packet, and msg.c used it to walk
+  its field table, past the end for anything over 51 (48), and in front of
+  it for a truncated message (-1); the garbage offsets it found there said
+  where in memory to write the next values. Such a delta now drops the
+  connection (`ERR_DROP`).
+* No read goes past the message's buffer: msg.c read on as long as the
+  caller asked (Huffman, byte-aligned and `Huff_Decompress` reads alike);
+  past the buffer the port reads zeros. Bytes between the message's end and
+  the buffer's end still read as they did.
+* No write goes past it either: msg.c checked for 4 free bytes, but a
+  Huffman-coded 32-bit value can take 44 bits. A write that does not fit
+  now sets `overflowed` and writes nothing, as the next write would have.
+* `Huff_Decompress` (connect packets, from anyone) and `Huff_Compress`
+  padded their output with uninitialised stack bytes; now zeros.
+* (int) of an angle out of int range (NaN, inf, huge) is undefined in C
+  and x86 and arm64 builds sent different bytes; the port sends 0
+  everywhere, as x86 did.
+* `zig build test` runs the port against the C code over the same buffers
+  (the C code's followed by zeroed slack, so its over-reads and
+  over-writes show): every byte's code; random writes of every width,
+  byte-aligned or not, with the only refusals where msg.c ran past the
+  buffer; random reads of random bytes; strings, angles, keyed floats;
+  usercmd, entity and player state deltas with NaN, inf, -0.0, small
+  integers and huge floats, read back from what was written and from
+  garbage, `cl_shownet` output included; `Huff_Compress`/`Huff_Decompress`
+  of text, random and skewed data, intact and damaged. Errors must match
+  (msg.c's `Com_Error`s are caught with `longjmp`). Passes natively, on
+  arm64 under qemu and on Windows under Wine. In the game, old servers
+  and new clients and the reverse connect and play, bots and all; demos
+  recorded by either client play back in both with identical screenshots
+  but for the clock; 20,000 random `connect` packets leave the server
+  running.
+* Speed (`MSG_BENCH=1`, ReleaseFast, x86_64): writing 20,000 snapshots of
+  64 entities and a player state takes 264 ms instead of 454 ms; reading
+  them 159 ms instead of 205 ms.
+
+C sources and defines mirror the legacy Makefile (deliberate differences:
+no `-ffast-math`/`-funroll-loops` tuning flags; clang needs `-fgnu89-inline`). Engine modules are being
+ported to Zig one at a time under `src/`, each exporting the same C ABI as
+the file it replaces and checked against it by a differential test:
+
+| Zig module     | Replaces               |
+|----------------|------------------------|
+| `src/md4.zig`  | `code/qcommon/md4.c`   |
+| `src/vm/vm.zig` | `code/qcommon/vm.c` (QVM loading, VM table; the variadic `VM_Call` / `VM_DllSyscall` stay in C, `code/qcommon/vm_call.c`) |
+| `src/vm/interp.zig` | `code/qcommon/vm_interpreted.c` (bytecode interpreter) |
+| `src/vm/jit.zig`, `jit_x64.zig`, `jit_a64.zig` | `code/qcommon/vm_x86_64.c`, `vm_x86_64_assembler.c` (JIT; adds Windows x64 and arm64) |
+| `src/vm/args.zig` | new: bounds checks for system-call pointer arguments (`VMS`/`VMB`/`VMT`/`VMV`/`VMN`, replacing `VMA`) |
+| `src/image/jpeg.zig` | `code/jpeg-6` (IJG JPEG library 6) and the libjpeg glue in `code/renderer/tr_image.c` |
+| `src/fs/pk3.zig` | `code/qcommon/unzip.c` (pk3 reading; `files.c` uses it through `code/qcommon/pk3.h`) |
+| `src/net/msg.zig`, `msg_c.zig` | `code/qcommon/msg.c`, `huffman.c` (network messages, Huffman coding, deltas) |
+| `src/platform/video.zig` | `code/unix/sdl_glimp.c` (window, GL context) |
+| `src/platform/input.zig` | `code/unix/sdl_glimp.c` (keyboard, mouse, joystick) |
+| `src/platform/audio.zig` | `code/unix/sdl_snd.c` |
+| `src/net/netsim.zig` | packet delay queue in `code/qcommon/net_chan.c` |
+| `src/net/timesync.zig` | decision logic of `CL_AdjustTimeDelta` (`cl_timeSync`) |
+| `src/net/netstats.zig` | new: `cl_netstats` / `sv_netstats` telemetry |
+
+### Renderer: OpenGL or SDL3 GPU
+
+`r_renderer gpu` (the default; latched, `vid_restart`) renders through SDL3's
+GPU API: Vulkan on Linux/Windows/Android, Metal on macOS (not yet
+run on a Mac), D3D12 on Windows (SDL's default there; `SDL_GPU_DRIVER=vulkan`
+selects Vulkan). `r_renderer gl` selects the original OpenGL renderer. If
+the GPU device can't be created it falls back to OpenGL; a later failure
+(a shader the driver rejects) is not caught, so on an untested platform
+(macOS so far) `+set r_renderer gl` is the way out. Switching back and
+forth with `vid_restart` works at runtime. A `q3config.cfg` written by an
+earlier build of this engine has `seta r_renderer "gl"` in it and keeps
+OpenGL until that line is changed.
+
+* `code/renderer/tr_rhi.h` is the seam between the Quake 3 renderer and a
+  graphics API: one self-contained draw call (state bits, cull, up to two
+  textures, vertex/colour/texcoord arrays, indexes), view state (viewport,
+  matrices, depth range, clip plane), clears, image upload and readback.
+  `tr_rhi_gl.c` is the OpenGL implementation and the screenshot reference;
+  `tr_rhi_gpu.c` + `src/render/gpu.zig` are the SDL GPU one.
+* The GPU backend records each frame's draws and replays them in one render
+  pass into an offscreen scene texture, which is presented through the
+  engine's gamma ramps (`r_gamma`, overbright) in a shader, so gamma works on
+  every platform and only affects the game window.
+* Shaders: one Slang source per pipeline in `src/render/shaders/*.slang`,
+  compiled to SPIR-V (Vulkan), MSL (Metal) and DXIL (D3D12); the outputs
+  are committed, so normal builds need no shader tools, and the backend
+  picks whichever format the device takes. The sources follow SDL's binding
+  rules for all three (Vulkan sets, Metal slots, D3D12 register spaces;
+  `TEXCOORDn` semantics for D3D12's input layout). `zig build shaders`
+  regenerates all of them (SPIR-V and MSL too) and needs both `slangc`
+  (or `-Dslangc=/path/to/slangc`) and the DirectX Shader Compiler's
+  `libdxcompiler.so` + `libdxil.so` on the library path. Use Microsoft's
+  release (github.com/microsoft/DirectXShaderCompiler/releases, v1.10.2611
+  tested): Void's `DirectXShaderCompiler` 1.9 package rejects every shader
+  that samples a texture and has no `libdxil` to sign. `-Dd3d12=false`
+  leaves the DXIL out (Windows then uses Vulkan).
+* `r_rhiStats 1` prints per-call and per-path counters at renderer shutdown;
+  `r_gpuDebug 1` enables the Vulkan validation layers.
+* Checked against OpenGL by frame-locked screenshots with Vulkan validation
+  on: menu, ut4_casa world (with and without `vid_restart` after the map
+  load), fog (ut4_ramelle), the vertex-lit/lightmapped fast paths
+  (`r_ignoreFastPath 0`) and `r_showtris`. Differences: the HUD clock, a few
+  dozen scattered pixels, and texture edges where GL's `GL_CLAMP` blends in
+  the border colour; the GPU path clamps to the edge (as ioquake3 does).
+  Not yet exercised on either backend: portal/mirror views, dynamic lights.
+* Only tested on Linux (Vulkan, RADV). The Metal shaders are generated from
+  the same source and follow SDL's Metal binding rules, but have not run on
+  a Mac yet (no Metal on Linux); Windows can use the Vulkan/SPIR-V path,
+  D3D12 has only been run under Wine (vkd3d translates it to Vulkan), where
+  it matches Linux Vulkan to a pixel; not yet on a real Windows D3D12 driver.
+  Under Wine the D3D12 swapchain cannot change present mode, so it stays
+  vsync.
+* Speed: about 20% below the GL path in a short timedemo at 1024x768
+  (689 vs 869 fps); per-draw vertex copies and uniform pushes are the
+  obvious next optimisations.
+* Still OpenGL-only (drawn as no-ops on the GPU path): stencil shadows
+  (`cg_shadows 2`), `r_flares`, `r_drawSun`, debug views (`r_showImages`,
+  `r_shownormals`, debug polygons/axis), `r_measureOverdraw`, stereo.
+
+### Network timing
+
+* `cl_timeSync 1` (client, default 0 = legacy): optional jitter smoother for
+  the client clock. The client renders inside the newest snapshot with a
+  safety margin taken from measured arrival jitter, instead of the legacy
+  +1/-2 ms sawtooth. Extra delay is capped at 40 ms over what a clean link
+  would use, and it catches up quickly after lag spikes. It does not narrow
+  the gap between low- and high-ping players (hit registration is in the
+  closed game QVM); it reduces stutter/extrapolation on jittery links.
+  Measured in a release build on a local server (sv_fps 20, 8 ms client
+  frames): clean link 27.0 vs 27.2 ms mean render margin, no extrapolation
+  in either mode; 60 ms +/-30 ms jitter: frames past the newest snapshot
+  2.8% -> 0.2%, worst case -13 ms -> -1 ms, for ~9 ms extra delay (30.9 ->
+  39.6 ms margin). With 5% snapshot loss both modes extrapolate on lost
+  snapshots; the new mode less often. In simulation it adds delay on clean
+  links only where legacy itself extrapolates (e.g. 16 ms frames with
+  sv_fps 40). Client-only, no protocol change; tested against the stock 4.3
+  server binary, not yet on internet servers.
+* `cl_netstats 1` / `sv_netstats 1`: one timing line every 5 s (snapshot
+  arrival jitter, render margin, extrapolation, clock corrections, server
+  tick regularity).
+* Simulation (cheat-protected, e.g. under `devmap`): `sv_packetdelay` /
+  `cl_packetdelay` now have microsecond timing, `sv_packetjitter` /
+  `cl_packetjitter` add order-preserving jitter, and a dedicated server wakes
+  up for delayed packets instead of releasing them up to a tick late.
+  `com_dropsim` simulates loss.
+
+### SDL3 platform layer (client)
+
+The client talks to SDL3 only through `src/platform/`; `code/unix/plat_glue.c`
+is the small C side that exposes engine state (glConfig, key catchers, cvars,
+event queue, sound DMA) to it. The dedicated server links no SDL at all.
+Behaviour changes from the SDL 1.2 build:
+
+* `r_mode -2` uses the desktop resolution (borderless fullscreen with
+  `r_fullscreen 1`); other modes pick the closest exclusive fullscreen mode.
+* The renderer gets the real drawable size in pixels (HiDPI and widescreen
+  aware); windowed `r_mode` sizes are honoured in pixels on HiDPI screens.
+* Mouse look uses SDL relative mode: raw, unaccelerated deltas, with sub-pixel
+  motion carried over instead of dropped. `cl_platformSensitivity` stays 2.0.
+* Text input is UTF-8 based; the console key works by physical position on
+  any keyboard layout.
+* Alt+Enter / `r_fullscreen` changes do a `vid_restart`.
+* Hardware gamma (`r_gamma` live) only on X11 via XF86VidMode; on Wayland and
+  elsewhere SDL3 has no gamma ramps, so `r_gamma` is baked into textures and
+  needs a `vid_restart`.
+* A warning is printed on software OpenGL (llvmpipe/softpipe).
+* Joystick code is ported from the SDL 1.2 version but untested.
+
+## How to compile (legacy Makefile: dedicated server only)
+
+The Makefile client no longer links: the client platform layer is now the Zig
+SDL3 code, which only `zig build` builds. The Makefile can still build the
+dedicated server.
+
 
 ### *Linux*
 

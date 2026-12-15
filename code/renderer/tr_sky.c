@@ -364,24 +364,58 @@ static float	s_skyTexCoords[SKY_SUBDIVISIONS+1][SKY_SUBDIVISIONS+1][2];
 static void DrawSkySide( struct image_s *image, const int mins[2], const int maxs[2] )
 {
 	int s, t;
+	int s0 = mins[0]+HALF_SKY_SUBDIVISIONS, s1 = maxs[0]+HALF_SKY_SUBDIVISIONS;
+	int t0 = mins[1]+HALF_SKY_SUBDIVISIONS, t1 = maxs[1]+HALF_SKY_SUBDIVISIONS;
+	int cols = s1 - s0 + 1;
+	int numVerts = 0, numIndexes = 0;
+	vec4_t		xyz[(SKY_SUBDIVISIONS+1)*(SKY_SUBDIVISIONS+1)];
+	vec2_t		st[(SKY_SUBDIVISIONS+1)*(SKY_SUBDIVISIONS+1)];
+	glIndex_t	indexes[SKY_SUBDIVISIONS*SKY_SUBDIVISIONS*6];
+	rhiDraw_t	d;
 
-	GL_Bind( image );
-
-	for ( t = mins[1]+HALF_SKY_SUBDIVISIONS; t < maxs[1]+HALF_SKY_SUBDIVISIONS; t++ )
-	{
-		qglBegin( GL_TRIANGLE_STRIP );
-
-		for ( s = mins[0]+HALF_SKY_SUBDIVISIONS; s <= maxs[0]+HALF_SKY_SUBDIVISIONS; s++ )
-		{
-			qglTexCoord2fv( s_skyTexCoords[t][s] );
-			qglVertex3fv( s_skyPoints[t][s] );
-
-			qglTexCoord2fv( s_skyTexCoords[t+1][s] );
-			qglVertex3fv( s_skyPoints[t+1][s] );
-		}
-
-		qglEnd();
+	if ( t1 <= t0 || cols < 2 ) {
+		return;
 	}
+
+	// vertex grid rows t0..t1, columns s0..s1
+	for ( t = t0; t <= t1; t++ ) {
+		for ( s = s0; s <= s1; s++ ) {
+			VectorCopy( s_skyPoints[t][s], xyz[numVerts] );
+			xyz[numVerts][3] = 0;
+			st[numVerts][0] = s_skyTexCoords[t][s][0];
+			st[numVerts][1] = s_skyTexCoords[t][s][1];
+			numVerts++;
+		}
+	}
+	// the triangles of the old GL_TRIANGLE_STRIP per row, same winding
+	for ( t = 0; t < t1 - t0; t++ ) {
+		for ( s = 0; s < cols - 1; s++ ) {
+			glIndex_t a0 = t * cols + s, a1 = a0 + 1;
+			glIndex_t b0 = a0 + cols, b1 = b0 + 1;
+			indexes[numIndexes++] = a0;
+			indexes[numIndexes++] = b0;
+			indexes[numIndexes++] = a1;
+			indexes[numIndexes++] = a1;
+			indexes[numIndexes++] = b0;
+			indexes[numIndexes++] = b1;
+		}
+	}
+
+	Com_Memset( &d, 0, sizeof( d ) );
+	d.source = RHI_SRC_SKY;
+	d.stateBits = 0;
+	d.cullType = CT_TWO_SIDED;
+	d.numVertexes = numVerts;
+	d.numIndexes = numIndexes;
+	d.indexes = indexes;
+	d.xyz = xyz[0];
+	d.xyzStride = sizeof( xyz[0] );
+	d.color[0] = d.color[1] = d.color[2] = tr.identityLight;
+	d.color[3] = 1.0f;
+	d.image[0] = image;
+	d.st[0] = st[0];
+	d.stStride[0] = sizeof( st[0] );
+	rhi.Draw( &d );
 }
 
 static void DrawSkyBox( shader_t *shader )
@@ -780,7 +814,7 @@ void RB_DrawSun( void ) {
 	RB_EndSurface();
 
 	// back to normal depth range
-	qglDepthRange( 0.0, 1.0 );
+	rhi.SetDepthRange( 0.0, 1.0 );
 }
 
 
@@ -809,22 +843,26 @@ void RB_StageIteratorSky( void ) {
 	// front of everything to allow developers to see how
 	// much sky is getting sucked in
 	if ( r_showsky->integer ) {
-		qglDepthRange( 0.0, 0.0 );
+		rhi.SetDepthRange( 0.0, 0.0 );
 	} else {
-		qglDepthRange( 1.0, 1.0 );
+		rhi.SetDepthRange( 1.0, 1.0 );
 	}
 
-	// draw the outer skybox
+	// draw the outer skybox, centred on the view origin
 	if ( tess.shader->sky.outerbox[0] && tess.shader->sky.outerbox[0] != tr.defaultImage ) {
-		qglColor3f( tr.identityLight, tr.identityLight, tr.identityLight );
-		
-		qglPushMatrix ();
-		GL_State( 0 );
-		qglTranslatef (backEnd.viewParms.or.origin[0], backEnd.viewParms.or.origin[1], backEnd.viewParms.or.origin[2]);
+		float	translate[16], modelview[16];
+
+		Com_Memset( translate, 0, sizeof( translate ) );
+		translate[0] = translate[5] = translate[10] = translate[15] = 1.0f;
+		translate[12] = backEnd.viewParms.or.origin[0];
+		translate[13] = backEnd.viewParms.or.origin[1];
+		translate[14] = backEnd.viewParms.or.origin[2];
+		myGlMultMatrix( translate, backEnd.or.modelMatrix, modelview );
+		rhi.SetModelView( modelview );
 
 		DrawSkyBox( tess.shader );
 
-		qglPopMatrix();
+		rhi.SetModelView( backEnd.or.modelMatrix );
 	}
 
 	// generate the vertexes for all the clouds, which will be drawn
@@ -837,7 +875,7 @@ void RB_StageIteratorSky( void ) {
 
 
 	// back to normal depth range
-	qglDepthRange( 0.0, 1.0 );
+	rhi.SetDepthRange( 0.0, 1.0 );
 
 	// note that sky was drawn so we will draw a sun later
 	backEnd.skyRenderedThisView = qtrue;

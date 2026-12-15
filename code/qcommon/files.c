@@ -31,7 +31,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "q_shared.h"
 #include "qcommon.h"
-#include "unzip.h"
+#include "pk3.h"
 #include "assets.h"
 
 /*
@@ -208,7 +208,7 @@ static int pak_purechecksums[1];
 
 typedef struct fileInPack_s {
     char                    *name;        // name of the file
-    unsigned long            pos;        // file info position in zip
+    int                        index;        // file number in the pk3
     struct    fileInPack_s*    next;        // next file in the hash
 } fileInPack_t;
 
@@ -216,7 +216,7 @@ typedef struct {
     char            pakFilename[MAX_OSPATH];    // c:\quake3\baseq3\pak0.pk3
     char            pakBasename[MAX_OSPATH];    // pak0
     char            pakGamename[MAX_OSPATH];    // baseq3
-    unzFile            handle;                        // handle to zip file
+    pk3_t            *handle;                    // the open pk3
     int                checksum;                    // regular checksum
     int                pure_checksum;                // checksum for pure
     int                numfiles;                    // number of files in pk3
@@ -262,7 +262,7 @@ static int fs_checksumFeed;
 
 typedef union qfile_gus {
     FILE*        o;
-    unzFile        z;
+    pk3File_t    *z;
 } qfile_gut;
 
 typedef struct qfile_us {
@@ -275,7 +275,6 @@ typedef struct {
     qboolean    handleSync;
     int            baseOffset;
     int            fileSize;
-    int            zipFilePos;
     qboolean    zipFile;
     qboolean    streamed;
     char        name[MAX_ZPATH];
@@ -312,13 +311,13 @@ FILE*        missingFiles = NULL;
 
 typedef struct {
     char           *path;
-    long int       *size;
-    unsigned char  *contents;
+    long int const *size;
+    unsigned char const *contents;
 } asset_t;
 
 asset_t asset_replacements[] = {
-    { "skull.tga", &skull_tga_size, &skull_tga },
-    { "gfx/2d/bigchars.tga", &bigchars_tga_size, &bigchars_tga },
+    { "skull.tga", &skull_tga_size, (unsigned char const*)&skull_tga },
+    { "gfx/2d/bigchars.tga", &bigchars_tga_size, (unsigned char const*)&bigchars_tga },
     { NULL, NULL, NULL }
 };
 
@@ -824,10 +823,8 @@ void FS_FCloseFile(fileHandle_t f) {
     }
 
     if (fsh[f].zipFile == qtrue) {
-        unzCloseCurrentFile(fsh[f].handleFiles.file.z);
-        if (fsh[f].handleFiles.unique) {
-            unzClose(fsh[f].handleFiles.file.z);
-        }
+        // every pk3 file has a reader of its own, unique or not
+        PK3_CloseFile(fsh[f].handleFiles.file.z);
         Com_Memset(&fsh[f], 0, sizeof(fsh[f]));
         return;
     }
@@ -976,7 +973,7 @@ int FS_FOpenFileRead(const char *filename, fileHandle_t *file, qboolean uniqueFI
     fileInPack_t    *pakFile;
     directory_t     *dir;
     long            hash;
-    unz_s           *zfi;
+    pk3File_t       *zf;
     FILE            *temp;
     int             l;
     asset_t         *p;
@@ -1064,7 +1061,7 @@ int FS_FOpenFileRead(const char *filename, fileHandle_t *file, qboolean uniqueFI
     
         if (!Q_stricmp(filename, p->path)) {
             FILE *replacement = tmpfile();
-            fwrite(p->contents, 1, p->size, replacement);
+            fwrite(p->contents, 1, *p->size, replacement);
             rewind(replacement);
             fsh[*file].handleFiles.file.o = replacement;
             Q_strncpyz(fsh[*file].name, filename, sizeof(fsh[*file].name));
@@ -1093,6 +1090,13 @@ int FS_FOpenFileRead(const char *filename, fileHandle_t *file, qboolean uniqueFI
                 // case and separator insensitive comparisons
                 if (!FS_FilenameCompare(pakFile->name, filename)) {
                     // found it!
+                    zf = PK3_OpenFile(pak->handle, pakFile->index);
+                    if (!zf) {
+                        Com_Printf(S_COLOR_YELLOW "WARNING: %s in %s is damaged or in an unsupported format\n",
+                                   pakFile->name, pak->pakFilename);
+                        pakFile = pakFile->next;
+                        continue;
+                    }
 
                     // mark the pak as having been referenced and mark specifics on cgame and ui
                     // shaders, txt, arena files  by themselves do not count as a reference as
@@ -1122,35 +1126,15 @@ int FS_FOpenFileRead(const char *filename, fileHandle_t *file, qboolean uniqueFI
                         pak->referenced |= FS_UI_REF;
                     }
 
-                    if (uniqueFILE) {
-                        // open a new file on the pakfile
-                        fsh[*file].handleFiles.file.z = unzReOpen (pak->pakFilename, pak->handle);
-                        if (fsh[*file].handleFiles.file.z == NULL) {
-                            Com_Error (ERR_FATAL, "Couldn't reopen %s", pak->pakFilename);
-                        }
-                    } else {
-                        fsh[*file].handleFiles.file.z = pak->handle;
-                    }
+                    fsh[*file].handleFiles.file.z = zf;
                     Q_strncpyz(fsh[*file].name, filename, sizeof(fsh[*file].name));
                     fsh[*file].zipFile = qtrue;
-                    zfi = (unz_s *)fsh[*file].handleFiles.file.z;
-                    // in case the file was new
-                    temp = zfi->file;
-                    // set the file position in the zip file (also sets the current file info)
-                    unzSetCurrentFileInfoPosition(pak->handle, pakFile->pos);
-                    // copy the file info into the unzip structure
-                    Com_Memcpy(zfi, pak->handle, sizeof(unz_s));
-                    // we copy this back into the structure
-                    zfi->file = temp;
-                    // open the file in the zip
-                    unzOpenCurrentFile(fsh[*file].handleFiles.file.z);
-                    fsh[*file].zipFilePos = pakFile->pos;
 
                     if (fs_debug->integer) {
                         Com_Printf("FS_FOpenFileRead: %s (found in '%s')\n",
                             filename, pak->pakFilename);
                     }
-                    return zfi->cur_file_info.uncompressed_size;
+                    return PK3_FileSize(pak->handle, pakFile->index);
                 }
                 pakFile = pakFile->next;
             } while(pakFile != NULL);
@@ -1281,7 +1265,7 @@ int FS_Read(void *buffer, int len, fileHandle_t f) {
         }
         return len;
     } else {
-        return unzReadCurrentFile(fsh[f].handleFiles.file.z, buffer, len);
+        return PK3_Read(fsh[f].handleFiles.file.z, buffer, len);
     }
 }
 
@@ -1385,8 +1369,7 @@ int FS_Seek(fileHandle_t f, long offset, int origin) {
 
         switch(origin) {
             case FS_SEEK_SET:
-                unzSetCurrentFileInfoPosition(fsh[f].handleFiles.file.z, fsh[f].zipFilePos);
-                unzOpenCurrentFile(fsh[f].handleFiles.file.z);
+                PK3_Rewind(fsh[f].handleFiles.file.z);
                 //fallthrough
 
             case FS_SEEK_CUR:
@@ -1685,11 +1668,9 @@ static pack_t *FS_LoadZipFile(char *zipfile, const char *basename)
 {
     fileInPack_t    *buildBuffer;
     pack_t            *pack;
-    unzFile            uf;
-    int                err;
-    unz_global_info gi;
+    pk3_t            *uf;
+    int                numFiles;
     char            filename_inzip[MAX_ZPATH];
-    unz_file_info    file_info;
     int                i, len;
     long            hash;
     int                fs_numHeaderLongs;
@@ -1698,35 +1679,28 @@ static pack_t *FS_LoadZipFile(char *zipfile, const char *basename)
 
     fs_numHeaderLongs = 0;
 
-    uf = unzOpen(zipfile);
-    err = unzGetGlobalInfo (uf,&gi);
-
-    if (err != UNZ_OK)
+    uf = PK3_Open(zipfile);
+    if (!uf)
         return NULL;
+    numFiles = PK3_NumFiles(uf);
 
-    fs_packFiles += gi.number_entry;
+    fs_packFiles += numFiles;
 
     len = 0;
-    unzGoToFirstFile(uf);
-    for (i = 0; i < gi.number_entry; i++)
+    for (i = 0; i < numFiles; i++)
     {
-        err = unzGetCurrentFileInfo(uf, &file_info, filename_inzip, sizeof(filename_inzip), NULL, 0, NULL, 0);
-        if (err != UNZ_OK) {
-            break;
-        }
-        len += strlen(filename_inzip) + 1;
-        unzGoToNextFile(uf);
+        len += strlen(PK3_FileName(uf, i)) + 1;
     }
 
-    buildBuffer = Z_Malloc((gi.number_entry * sizeof(fileInPack_t)) + len);
-    namePtr = ((char *) buildBuffer) + gi.number_entry * sizeof(fileInPack_t);
-    fs_headerLongs = Z_Malloc((gi.number_entry + 1) * sizeof(int));
+    buildBuffer = Z_Malloc((numFiles * sizeof(fileInPack_t)) + len);
+    namePtr = ((char *) buildBuffer) + numFiles * sizeof(fileInPack_t);
+    fs_headerLongs = Z_Malloc((numFiles + 1) * sizeof(int));
     fs_headerLongs[fs_numHeaderLongs++] = LittleLong(fs_checksumFeed);
 
     // get the hash table size from the number of files in the zip
     // because lots of custom pk3 files have less than 32 or 64 files
     for (i = 1; i <= MAX_FILEHASH_SIZE; i <<= 1) {
-        if (i > gi.number_entry) {
+        if (i > numFiles) {
             break;
         }
     }
@@ -1747,29 +1721,23 @@ static pack_t *FS_LoadZipFile(char *zipfile, const char *basename)
     }
 
     pack->handle = uf;
-    pack->numfiles = gi.number_entry;
-    unzGoToFirstFile(uf);
+    pack->numfiles = numFiles;
 
-    for (i = 0; i < gi.number_entry; i++)
+    for (i = 0; i < numFiles; i++)
     {
-        err = unzGetCurrentFileInfo(uf, &file_info, filename_inzip, sizeof(filename_inzip), NULL, 0, NULL, 0);
-        if (err != UNZ_OK) {
-            break;
+        if (PK3_FileSize(uf, i) > 0) {
+            fs_headerLongs[fs_numHeaderLongs++] = LittleLong(PK3_FileCRC(uf, i));
         }
-        if (file_info.uncompressed_size > 0) {
-            fs_headerLongs[fs_numHeaderLongs++] = LittleLong(file_info.crc);
-        }
+        Q_strncpyz(filename_inzip, PK3_FileName(uf, i), sizeof(filename_inzip));
         Q_strlwr(filename_inzip);
         hash = FS_HashFileName(filename_inzip, pack->hashSize);
         buildBuffer[i].name = namePtr;
         strcpy(buildBuffer[i].name, filename_inzip);
         namePtr += strlen(filename_inzip) + 1;
-        // store the file position in the zip
-        unzGetCurrentFileInfoPosition(uf, &buildBuffer[i].pos);
+        buildBuffer[i].index = i;
         //
         buildBuffer[i].next = pack->hashTable[hash];
         pack->hashTable[hash] = &buildBuffer[i];
-        unzGoToNextFile(uf);
     }
 
     pack->checksum = Com_BlockChecksum(&fs_headerLongs[1], 4 * (fs_numHeaderLongs - 1));
@@ -2680,7 +2648,7 @@ void FS_Shutdown(qboolean closemfp) {
         next = p->next;
 
         if (p->pack) {
-            unzClose(p->pack->handle);
+            PK3_Close(p->pack->handle);
             Z_Free(p->pack->buildBuffer);
             Z_Free(p->pack);
         }
@@ -3466,7 +3434,7 @@ int        FS_FOpenFileByMode(const char *qpath, fileHandle_t *f, fsMode_t mode)
 
     if (*f) {
         if (fsh[*f].zipFile == qtrue) {
-            fsh[*f].baseOffset = unztell(fsh[*f].handleFiles.file.z);
+            fsh[*f].baseOffset = PK3_Tell(fsh[*f].handleFiles.file.z);
         } else {
             fsh[*f].baseOffset = ftell(fsh[*f].handleFiles.file.o);
         }
@@ -3497,7 +3465,7 @@ int FS_FSeek(fileHandle_t f, long offset, int whence) {
 int FS_FTell(fileHandle_t f) {
     int pos;
     if (fsh[f].zipFile == qtrue) {
-        pos = unztell(fsh[f].handleFiles.file.z);
+        pos = PK3_Tell(fsh[f].handleFiles.file.z);
     } else {
         pos = ftell(fsh[f].handleFiles.file.o);
     }

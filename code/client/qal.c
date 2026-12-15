@@ -29,7 +29,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #if USE_OPENAL_DLOPEN
 
-#if USE_SDL_VIDEO
+#if USE_SDL_LOADSO /* legacy SDL 1.2 loader; dlopen is used instead */
 #include "SDL.h"
 #include "SDL_loadso.h"
 #define OBJTYPE void *

@@ -1,0 +1,979 @@
+//! SDL3 GPU backend for the Quake 3 renderer (Vulkan / Metal / D3D12).
+//!
+//! Implements the UrtGpu_* functions declared in code/renderer/tr_gpu.h,
+//! which code/renderer/tr_rhi_gpu.c plugs into the renderer's rhi table.
+//!
+//! Frame model: SDL GPU cannot upload inside a render pass and keeps no
+//! state between passes, while the Q3 back end interleaves "build vertices"
+//! and "draw".  So every draw is *recorded*: its vertices and indexes are
+//! copied into per-frame arenas together with the state it needs.  flush()
+//! uploads the arenas once and replays the records in a single render pass
+//! into an offscreen scene texture.  flush() runs at end of frame (then the
+//! scene is blitted to the swapchain) and before a readback (screenshots).
+//!
+//! Conventions: matrices come in OpenGL form; the vertex shader remaps clip
+//! z, SDL handles the Vulkan y flip.  Viewports come in GL window coords
+//! (origin bottom-left) and are flipped here.  Clears are viewport-limited
+//! like GL's scissored clears, so they are drawn as far-plane triangles.
+const std = @import("std");
+const c = @import("c");
+const eng = @import("../platform/engine.zig");
+
+const gpa = std.heap.c_allocator;
+
+/// One shader stage in every format SDL GPU might want, all generated from
+/// src/render/shaders/*.slang by `zig build shaders` and committed.
+const ShaderCode = struct {
+    spv: []const u8, // Vulkan (Linux, Windows, Android)
+    msl: []const u8, // Metal (macOS, iOS), compiled from source by SDL
+    dxil: []const u8, // D3D12 (Windows), shader model 6.0; empty if built with -Dd3d12=false
+    entry: [*:0]const u8,
+
+    fn of(comptime name: []const u8, comptime entry: [:0]const u8) ShaderCode {
+        return .{
+            .spv = @embedFile("shaders/" ++ name ++ ".spv"),
+            .msl = @embedFile("shaders/" ++ name ++ ".metal"),
+            .dxil = if (gpu_options.have_dxil) @embedFile("shaders/" ++ name ++ ".dxil") else "",
+            .entry = entry,
+        };
+    }
+
+    fn code(sc: ShaderCode, format: c.SDL_GPUShaderFormat) []const u8 {
+        return if (format == c.SDL_GPU_SHADERFORMAT_MSL)
+            sc.msl
+        else if (format == c.SDL_GPU_SHADERFORMAT_DXIL)
+            sc.dxil
+        else
+            sc.spv;
+    }
+};
+const gpu_options = @import("gpu_options");
+const shader_q3_vert = ShaderCode.of("q3.vert", "vsMain");
+const shader_q3_frag = ShaderCode.of("q3.frag", "fsMain");
+const shader_clear_vert = ShaderCode.of("clear.vert", "vsMain");
+const shader_clear_frag = ShaderCode.of("clear.frag", "fsMain");
+const shader_present_vert = ShaderCode.of("present.vert", "vsMain");
+const shader_present_frag = ShaderCode.of("present.frag", "fsMain");
+
+/// Formats we ship; SDL picks a backend that takes one of them.  On Windows
+/// it picks D3D12 when DXIL is offered (SDL_GPU_DRIVER=vulkan overrides).
+const shipped_formats: c.SDL_GPUShaderFormat = c.SDL_GPU_SHADERFORMAT_SPIRV | c.SDL_GPU_SHADERFORMAT_MSL |
+    (if (gpu_options.have_dxil) c.SDL_GPU_SHADERFORMAT_DXIL else 0);
+/// The one the device chose (set in init).
+var shader_format: c.SDL_GPUShaderFormat = c.SDL_GPU_SHADERFORMAT_SPIRV;
+
+const Vertex = extern struct {
+    pos: [3]f32,
+    color: [4]u8,
+    st0: [2]f32,
+    st1: [2]f32,
+};
+
+const VsUniforms = extern struct {
+    proj: [16]f32,
+    modelview: [16]f32,
+    clip_plane: [4]f32,
+    flags: [4]f32,
+};
+
+const Cmd = struct {
+    clear: bool,
+    pipe_key: u32,
+    viewport: c.SDL_GPUViewport,
+    scissor: c.SDL_Rect,
+    first_index: u32,
+    num_indices: u32,
+    vertex_offset: i32,
+    tex: [2]i32,
+    vs: VsUniforms,
+    fs: [4]i32,
+    clear_color: [4]f32,
+};
+
+const Tex = struct {
+    tex: *c.SDL_GPUTexture,
+    w: u32,
+    h: u32,
+    levels: u32,
+    min_filter: i32 = 0x2601, // GL_LINEAR
+    mag_filter: i32 = 0x2601,
+    aniso: i32 = 0,
+    clamp: bool = false,
+};
+
+// ---- device state -----------------------------------------------------------
+
+var device: ?*c.SDL_GPUDevice = null;
+var window: ?*c.SDL_Window = null;
+var scene: ?*c.SDL_GPUTexture = null;
+var depth: ?*c.SDL_GPUTexture = null;
+var depth_format: c.SDL_GPUTextureFormat = c.SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
+const scene_format = c.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+var scene_w: u32 = 0;
+var scene_h: u32 = 0;
+var scene_fresh = true;
+
+var sh_q3_vert: ?*c.SDL_GPUShader = null;
+var sh_q3_frag: ?*c.SDL_GPUShader = null;
+var sh_clear_vert: ?*c.SDL_GPUShader = null;
+var sh_clear_frag: ?*c.SDL_GPUShader = null;
+var sh_present_vert: ?*c.SDL_GPUShader = null;
+var sh_present_frag: ?*c.SDL_GPUShader = null;
+var present_pipe: ?*c.SDL_GPUGraphicsPipeline = null;
+var present_sampler: ?*c.SDL_GPUSampler = null;
+var ramp_sampler: ?*c.SDL_GPUSampler = null;
+/// 256x1 gamma ramps (GLimp_SetGamma); identity until the renderer sets one
+var ramp: ?*c.SDL_GPUTexture = null;
+
+var vbuf: ?*c.SDL_GPUBuffer = null;
+var vbuf_cap: u32 = 0;
+var ibuf: ?*c.SDL_GPUBuffer = null;
+var ibuf_cap: u32 = 0;
+var tbuf: ?*c.SDL_GPUTransferBuffer = null;
+var tbuf_cap: u32 = 0;
+
+var white: ?*c.SDL_GPUTexture = null;
+var textures: std.AutoHashMapUnmanaged(i32, Tex) = .empty;
+var samplers: std.AutoHashMapUnmanaged(u32, *c.SDL_GPUSampler) = .empty;
+var pipelines: std.AutoHashMapUnmanaged(u32, *c.SDL_GPUGraphicsPipeline) = .empty;
+
+var vertices: std.ArrayListUnmanaged(Vertex) = .empty;
+var indices: std.ArrayListUnmanaged(u32) = .empty;
+var cmds: std.ArrayListUnmanaged(Cmd) = .empty;
+
+var cfg: c.gpuConfig_t = .{ .offsetFactor = -1, .offsetUnits = -2 };
+
+// current view state (GL semantics)
+var proj: [16]f32 = identity;
+var modelview: [16]f32 = identity;
+var clip_plane: [4]f32 = .{ 0, 0, 0, 0 };
+var clip_on = false;
+var vp: [4]i32 = .{ 0, 0, 0, 0 };
+var depth_range: [2]f32 = .{ 0, 1 };
+
+const identity: [16]f32 = .{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+
+fn sdlError() [*:0]const u8 {
+    return c.SDL_GetError();
+}
+
+// ---- lifetime (called from src/platform/video.zig) -------------------------
+
+/// Create the device on `win` (a window created without SDL_WINDOW_OPENGL).
+pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32) bool {
+    const dev = c.SDL_CreateGPUDevice(shipped_formats, debug, null) orelse {
+        eng.print("SDL_CreateGPUDevice failed: {s}\n", .{sdlError()});
+        return false;
+    };
+    if (!c.SDL_ClaimWindowForGPUDevice(dev, win)) {
+        eng.print("SDL_ClaimWindowForGPUDevice failed: {s}\n", .{sdlError()});
+        c.SDL_DestroyGPUDevice(dev);
+        return false;
+    }
+    device = dev;
+    window = win;
+    const supported = c.SDL_GetGPUShaderFormats(dev);
+    shader_format = if (supported & c.SDL_GPU_SHADERFORMAT_SPIRV != 0)
+        c.SDL_GPU_SHADERFORMAT_SPIRV
+    else if (gpu_options.have_dxil and supported & c.SDL_GPU_SHADERFORMAT_DXIL != 0)
+        c.SDL_GPU_SHADERFORMAT_DXIL
+    else
+        c.SDL_GPU_SHADERFORMAT_MSL;
+
+    var mode: c.SDL_GPUPresentMode = c.SDL_GPU_PRESENTMODE_VSYNC;
+    if (swap_interval == 0) {
+        if (c.SDL_WindowSupportsGPUPresentMode(dev, win, c.SDL_GPU_PRESENTMODE_IMMEDIATE))
+            mode = c.SDL_GPU_PRESENTMODE_IMMEDIATE
+        else if (c.SDL_WindowSupportsGPUPresentMode(dev, win, c.SDL_GPU_PRESENTMODE_MAILBOX))
+            mode = c.SDL_GPU_PRESENTMODE_MAILBOX;
+    }
+    // VSYNC + SDR is what the swapchain already has.  Under Wine, SDL's D3D12
+    // backend rejects even SDR here ("Swapchain composition not supported")
+    // and the present mode stays vsync; say so rather than fail silently.
+    if (mode != c.SDL_GPU_PRESENTMODE_VSYNC and
+        !c.SDL_SetGPUSwapchainParameters(dev, win, c.SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode))
+        eng.print("GPU renderer: could not turn off vsync: {s}\n", .{sdlError()});
+
+    if (!c.SDL_GPUTextureSupportsFormat(dev, depth_format, c.SDL_GPU_TEXTURETYPE_2D, c.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET))
+        depth_format = c.SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT;
+
+    var pw: c_int = 0;
+    var ph: c_int = 0;
+    _ = c.SDL_GetWindowSizeInPixels(win, &pw, &ph);
+    scene_w = @intCast(@max(pw, 1));
+    scene_h = @intCast(@max(ph, 1));
+    scene = createTexture(scene_format, scene_w, scene_h, 1, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    depth = createTexture(depth_format, scene_w, scene_h, 1, c.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
+    scene_fresh = true;
+
+    sh_q3_vert = createShader(shader_q3_vert, c.SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
+    sh_q3_frag = createShader(shader_q3_frag, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
+    sh_clear_vert = createShader(shader_clear_vert, c.SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+    sh_clear_frag = createShader(shader_clear_frag, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
+    sh_present_vert = createShader(shader_present_vert, c.SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+    sh_present_frag = createShader(shader_present_frag, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0);
+    ramp = createTexture(scene_format, 256, 1, 1, c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    present_pipe = createPresentPipeline(c.SDL_GetGPUSwapchainTextureFormat(dev, win));
+    present_sampler = createSampler(c.SDL_GPU_FILTER_LINEAR);
+    ramp_sampler = createSampler(c.SDL_GPU_FILTER_NEAREST);
+
+    white = createTexture(scene_format, 1, 1, 1, c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    if (scene == null or depth == null or white == null or sh_q3_vert == null or sh_q3_frag == null or
+        sh_clear_vert == null or sh_clear_frag == null or ramp == null or present_pipe == null or
+        present_sampler == null or ramp_sampler == null)
+    {
+        eng.print("GPU renderer: resource creation failed: {s}\n", .{sdlError()});
+        shutdown();
+        return false;
+    }
+    const px = [4]u8{ 255, 255, 255, 255 };
+    uploadTexture(white.?, 0, 1, 1, &px, false);
+    var ident: [256]u8 = undefined;
+    for (&ident, 0..) |*v, i| v.* = @intCast(i);
+    setGamma(&ident, &ident, &ident);
+
+    eng.print("GPU renderer: {s}, {d}x{d}, depth {s}\n", .{
+        driverName(), scene_w, scene_h,
+        if (depth_format == c.SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT) "D24S8" else "D32FS8",
+    });
+    return true;
+}
+
+pub fn shutdown() void {
+    const dev = device orelse return;
+    _ = c.SDL_WaitForGPUIdle(dev);
+    releaseImages();
+    var sit = samplers.valueIterator();
+    while (sit.next()) |s| c.SDL_ReleaseGPUSampler(dev, s.*);
+    samplers.clearAndFree(gpa);
+    var pit = pipelines.valueIterator();
+    while (pit.next()) |p| c.SDL_ReleaseGPUGraphicsPipeline(dev, p.*);
+    pipelines.clearAndFree(gpa);
+    if (present_pipe) |p| c.SDL_ReleaseGPUGraphicsPipeline(dev, p);
+    present_pipe = null;
+    for ([_]*?*c.SDL_GPUSampler{ &present_sampler, &ramp_sampler }) |sp| {
+        if (sp.*) |x| c.SDL_ReleaseGPUSampler(dev, x);
+        sp.* = null;
+    }
+    for ([_]*?*c.SDL_GPUShader{ &sh_q3_vert, &sh_q3_frag, &sh_clear_vert, &sh_clear_frag, &sh_present_vert, &sh_present_frag }) |s| {
+        if (s.*) |x| c.SDL_ReleaseGPUShader(dev, x);
+        s.* = null;
+    }
+    for ([_]*?*c.SDL_GPUTexture{ &scene, &depth, &white, &ramp }) |t| {
+        if (t.*) |x| c.SDL_ReleaseGPUTexture(dev, x);
+        t.* = null;
+    }
+    if (vbuf) |b| c.SDL_ReleaseGPUBuffer(dev, b);
+    if (ibuf) |b| c.SDL_ReleaseGPUBuffer(dev, b);
+    if (tbuf) |b| c.SDL_ReleaseGPUTransferBuffer(dev, b);
+    vbuf = null;
+    ibuf = null;
+    tbuf = null;
+    vbuf_cap = 0;
+    ibuf_cap = 0;
+    tbuf_cap = 0;
+    vertices.clearAndFree(gpa);
+    indices.clearAndFree(gpa);
+    cmds.clearAndFree(gpa);
+    if (window) |w| c.SDL_ReleaseWindowFromGPUDevice(dev, w);
+    c.SDL_DestroyGPUDevice(dev);
+    device = null;
+    window = null;
+}
+
+/// Finish the frame: replay what was recorded, then present.
+pub fn endFrame() void {
+    const dev = device orelse return;
+    flush();
+    const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
+    var sc: ?*c.SDL_GPUTexture = null;
+    var sw: u32 = 0;
+    var sh: u32 = 0;
+    if (c.SDL_WaitAndAcquireGPUSwapchainTexture(cb, window, &sc, &sw, &sh)) {
+        if (sc) |swap| {
+            // scene -> swapchain through the gamma ramps
+            var color = std.mem.zeroes(c.SDL_GPUColorTargetInfo);
+            color.texture = swap;
+            color.load_op = c.SDL_GPU_LOADOP_DONT_CARE;
+            color.store_op = c.SDL_GPU_STOREOP_STORE;
+            if (c.SDL_BeginGPURenderPass(cb, &color, 1, null)) |pass| {
+                c.SDL_BindGPUGraphicsPipeline(pass, present_pipe);
+                const binds = [2]c.SDL_GPUTextureSamplerBinding{
+                    .{ .texture = scene, .sampler = present_sampler },
+                    .{ .texture = ramp, .sampler = ramp_sampler },
+                };
+                c.SDL_BindGPUFragmentSamplers(pass, 0, &binds, 2);
+                c.SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+                c.SDL_EndGPURenderPass(pass);
+            }
+        }
+    }
+    _ = c.SDL_SubmitGPUCommandBuffer(cb);
+}
+
+/// GLimp_SetGamma: the engine's 256-entry ramps (r_gamma, overbright bits),
+/// applied when the scene is presented.  Screenshots read the scene before
+/// the ramp, as glReadPixels did with hardware gamma.
+pub fn setGamma(red: [*]const u8, green: [*]const u8, blue: [*]const u8) void {
+    const t = ramp orelse return;
+    var px: [256 * 4]u8 = undefined;
+    for (0..256) |i| {
+        px[i * 4 + 0] = red[i];
+        px[i * 4 + 1] = green[i];
+        px[i * 4 + 2] = blue[i];
+        px[i * 4 + 3] = 255;
+    }
+    uploadTexture(t, 0, 256, 1, &px, false);
+}
+
+fn createSampler(filter: c.SDL_GPUFilter) ?*c.SDL_GPUSampler {
+    var info = std.mem.zeroes(c.SDL_GPUSamplerCreateInfo);
+    info.min_filter = filter;
+    info.mag_filter = filter;
+    info.mipmap_mode = c.SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    info.address_mode_u = c.SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    info.address_mode_v = c.SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    info.address_mode_w = c.SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    return c.SDL_CreateGPUSampler(device, &info);
+}
+
+fn createPresentPipeline(format: c.SDL_GPUTextureFormat) ?*c.SDL_GPUGraphicsPipeline {
+    var ct = std.mem.zeroes(c.SDL_GPUColorTargetDescription);
+    ct.format = format;
+    var info = std.mem.zeroes(c.SDL_GPUGraphicsPipelineCreateInfo);
+    info.vertex_shader = sh_present_vert;
+    info.fragment_shader = sh_present_frag;
+    info.primitive_type = c.SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    info.rasterizer_state.fill_mode = c.SDL_GPU_FILLMODE_FILL;
+    info.rasterizer_state.cull_mode = c.SDL_GPU_CULLMODE_NONE;
+    info.multisample_state.sample_count = c.SDL_GPU_SAMPLECOUNT_1;
+    info.target_info = .{ .color_target_descriptions = &ct, .num_color_targets = 1 };
+    if (sh_present_vert == null or sh_present_frag == null) return null;
+    return c.SDL_CreateGPUGraphicsPipeline(device, &info);
+}
+
+pub fn driverName() [*:0]const u8 {
+    const dev = device orelse return "none";
+    return eng.cstr(c.SDL_GetGPUDeviceDriver(dev), "?");
+}
+
+// ---- resources ----------------------------------------------------------------
+
+fn createTexture(format: c.SDL_GPUTextureFormat, w: u32, h: u32, levels: u32, usage: c.SDL_GPUTextureUsageFlags) ?*c.SDL_GPUTexture {
+    var info = std.mem.zeroes(c.SDL_GPUTextureCreateInfo);
+    info.type = c.SDL_GPU_TEXTURETYPE_2D;
+    info.format = format;
+    info.usage = usage;
+    info.width = w;
+    info.height = h;
+    info.layer_count_or_depth = 1;
+    info.num_levels = levels;
+    info.sample_count = c.SDL_GPU_SAMPLECOUNT_1;
+    return c.SDL_CreateGPUTexture(device, &info);
+}
+
+fn createShader(sc: ShaderCode, stage: c.SDL_GPUShaderStage, num_samplers: u32, num_uniforms: u32) ?*c.SDL_GPUShader {
+    const code = sc.code(shader_format);
+    var info = std.mem.zeroes(c.SDL_GPUShaderCreateInfo);
+    info.code_size = code.len;
+    info.code = code.ptr;
+    info.entrypoint = sc.entry;
+    info.format = shader_format;
+    info.stage = stage;
+    info.num_samplers = num_samplers;
+    info.num_uniform_buffers = num_uniforms;
+    return c.SDL_CreateGPUShader(device, &info);
+}
+
+/// Upload one level (or a sub-rectangle at 0,0) right away, on its own
+/// command buffer.  RGB images get alpha forced to 255, as GL does for RGB
+/// internal formats.
+fn uploadTexture(tex: *c.SDL_GPUTexture, level: u32, w: u32, h: u32, rgba: [*]const u8, rgb_only: bool) void {
+    const dev = device orelse return;
+    const size = w * h * 4;
+    var tinfo = std.mem.zeroes(c.SDL_GPUTransferBufferCreateInfo);
+    tinfo.usage = c.SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tinfo.size = size;
+    const tb = c.SDL_CreateGPUTransferBuffer(dev, &tinfo) orelse return;
+    defer c.SDL_ReleaseGPUTransferBuffer(dev, tb);
+    const map: [*]u8 = @ptrCast(c.SDL_MapGPUTransferBuffer(dev, tb, false) orelse return);
+    @memcpy(map[0..size], rgba[0..size]);
+    if (rgb_only) {
+        var i: u32 = 3;
+        while (i < size) : (i += 4) map[i] = 255;
+    }
+    c.SDL_UnmapGPUTransferBuffer(dev, tb);
+
+    const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
+    const copy = c.SDL_BeginGPUCopyPass(cb);
+    var src = std.mem.zeroes(c.SDL_GPUTextureTransferInfo);
+    src.transfer_buffer = tb;
+    var dst = std.mem.zeroes(c.SDL_GPUTextureRegion);
+    dst.texture = tex;
+    dst.mip_level = level;
+    dst.w = w;
+    dst.h = h;
+    dst.d = 1;
+    c.SDL_UploadToGPUTexture(copy, &src, &dst, false);
+    c.SDL_EndGPUCopyPass(copy);
+    _ = c.SDL_SubmitGPUCommandBuffer(cb);
+}
+
+fn releaseImages() void {
+    const dev = device orelse return;
+    var it = textures.valueIterator();
+    while (it.next()) |t| c.SDL_ReleaseGPUTexture(dev, t.tex);
+    textures.clearAndFree(gpa);
+}
+
+fn mipLevels(w: u32, h: u32) u32 {
+    var n: u32 = 1;
+    var m = @max(w, h);
+    while (m > 1) : (m >>= 1) n += 1;
+    return n;
+}
+
+fn sampler(t: *const Tex) ?*c.SDL_GPUSampler {
+    // GL filter enums -> (min linear, mip mode, uses mips)
+    const min = t.min_filter;
+    const min_linear = min == 0x2601 or min == 0x2701 or min == 0x2703;
+    const uses_mips = min >= 0x2700 and min <= 0x2703 and t.levels > 1;
+    const mip_linear = min == 0x2702 or min == 0x2703;
+    const mag_linear = t.mag_filter != 0x2600;
+    const aniso: u32 = @intCast(std.math.clamp(t.aniso, 0, 16));
+    const key: u32 = @as(u32, @intFromBool(min_linear)) | @as(u32, @intFromBool(uses_mips)) << 1 |
+        @as(u32, @intFromBool(mip_linear)) << 2 | @as(u32, @intFromBool(mag_linear)) << 3 |
+        @as(u32, @intFromBool(t.clamp)) << 4 | aniso << 5;
+    if (samplers.get(key)) |s| return s;
+
+    var info = std.mem.zeroes(c.SDL_GPUSamplerCreateInfo);
+    info.min_filter = if (min_linear) c.SDL_GPU_FILTER_LINEAR else c.SDL_GPU_FILTER_NEAREST;
+    info.mag_filter = if (mag_linear) c.SDL_GPU_FILTER_LINEAR else c.SDL_GPU_FILTER_NEAREST;
+    info.mipmap_mode = if (mip_linear) c.SDL_GPU_SAMPLERMIPMAPMODE_LINEAR else c.SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    const addr: c.SDL_GPUSamplerAddressMode = if (t.clamp) c.SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE else c.SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    info.address_mode_u = addr;
+    info.address_mode_v = addr;
+    info.address_mode_w = addr;
+    info.min_lod = 0;
+    info.max_lod = if (uses_mips) 1000 else 0;
+    if (aniso > 1 and uses_mips) {
+        info.enable_anisotropy = true;
+        info.max_anisotropy = @floatFromInt(aniso);
+    }
+    const s = c.SDL_CreateGPUSampler(device, &info) orelse return null;
+    samplers.put(gpa, key, s) catch {};
+    return s;
+}
+
+// ---- pipelines ------------------------------------------------------------------
+
+const Key = packed struct(u32) {
+    src: u4 = 0,
+    dst: u4 = 0,
+    blend: bool = false,
+    depth_test: bool = false,
+    depth_write: bool = false,
+    depth_equal: bool = false,
+    line: bool = false,
+    cull: u2 = 0,
+    polygon_offset: bool = false,
+    clear: bool = false,
+    clear_color: bool = false,
+    clear_depth: bool = false,
+    clear_stencil: bool = false,
+    _pad: u12 = 0,
+};
+
+fn blendFactor(f: u4, alpha: bool) c.SDL_GPUBlendFactor {
+    return switch (f) {
+        c.GPU_BF_ZERO => c.SDL_GPU_BLENDFACTOR_ZERO,
+        c.GPU_BF_ONE => c.SDL_GPU_BLENDFACTOR_ONE,
+        // D3D12 rejects *_COLOR factors on the alpha channel; GL applies the
+        // alpha component of the same factor, which is what *_ALPHA is.
+        c.GPU_BF_SRC_COLOR => if (alpha) c.SDL_GPU_BLENDFACTOR_SRC_ALPHA else c.SDL_GPU_BLENDFACTOR_SRC_COLOR,
+        c.GPU_BF_ONE_MINUS_SRC_COLOR => if (alpha) c.SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA else c.SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_COLOR,
+        c.GPU_BF_SRC_ALPHA => c.SDL_GPU_BLENDFACTOR_SRC_ALPHA,
+        c.GPU_BF_ONE_MINUS_SRC_ALPHA => c.SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+        c.GPU_BF_DST_COLOR => if (alpha) c.SDL_GPU_BLENDFACTOR_DST_ALPHA else c.SDL_GPU_BLENDFACTOR_DST_COLOR,
+        c.GPU_BF_ONE_MINUS_DST_COLOR => if (alpha) c.SDL_GPU_BLENDFACTOR_ONE_MINUS_DST_ALPHA else c.SDL_GPU_BLENDFACTOR_ONE_MINUS_DST_COLOR,
+        c.GPU_BF_DST_ALPHA => c.SDL_GPU_BLENDFACTOR_DST_ALPHA,
+        c.GPU_BF_ONE_MINUS_DST_ALPHA => c.SDL_GPU_BLENDFACTOR_ONE_MINUS_DST_ALPHA,
+        // GL: the saturate factor's alpha component is 1
+        c.GPU_BF_SRC_ALPHA_SATURATE => if (alpha) c.SDL_GPU_BLENDFACTOR_ONE else c.SDL_GPU_BLENDFACTOR_SRC_ALPHA_SATURATE,
+        else => c.SDL_GPU_BLENDFACTOR_ONE,
+    };
+}
+
+fn pipeline(key: Key) ?*c.SDL_GPUGraphicsPipeline {
+    const k: u32 = @bitCast(key);
+    if (pipelines.get(k)) |p| return p;
+
+    const vb_desc = [_]c.SDL_GPUVertexBufferDescription{.{
+        .slot = 0,
+        .pitch = @sizeOf(Vertex),
+        .input_rate = c.SDL_GPU_VERTEXINPUTRATE_VERTEX,
+        .instance_step_rate = 0,
+    }};
+    const attrs = [_]c.SDL_GPUVertexAttribute{
+        .{ .location = 0, .buffer_slot = 0, .format = c.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, .offset = @offsetOf(Vertex, "pos") },
+        .{ .location = 1, .buffer_slot = 0, .format = c.SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, .offset = @offsetOf(Vertex, "color") },
+        .{ .location = 2, .buffer_slot = 0, .format = c.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, .offset = @offsetOf(Vertex, "st0") },
+        .{ .location = 3, .buffer_slot = 0, .format = c.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, .offset = @offsetOf(Vertex, "st1") },
+    };
+
+    var ct = std.mem.zeroes(c.SDL_GPUColorTargetDescription);
+    ct.format = scene_format;
+    var info = std.mem.zeroes(c.SDL_GPUGraphicsPipelineCreateInfo);
+    info.vertex_input_state = .{
+        .vertex_buffer_descriptions = &vb_desc,
+        .num_vertex_buffers = 1,
+        .vertex_attributes = &attrs,
+        .num_vertex_attributes = if (key.clear) 1 else attrs.len,
+    };
+    info.primitive_type = c.SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    info.rasterizer_state.fill_mode = if (key.line) c.SDL_GPU_FILLMODE_LINE else c.SDL_GPU_FILLMODE_FILL;
+    info.rasterizer_state.front_face = c.SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+    info.rasterizer_state.cull_mode = switch (key.cull) {
+        c.GPU_CULL_FRONT => c.SDL_GPU_CULLMODE_FRONT,
+        c.GPU_CULL_BACK => c.SDL_GPU_CULLMODE_BACK,
+        else => c.SDL_GPU_CULLMODE_NONE,
+    };
+    info.rasterizer_state.enable_depth_clip = true;
+    if (key.polygon_offset) {
+        info.rasterizer_state.enable_depth_bias = true;
+        info.rasterizer_state.depth_bias_constant_factor = cfg.offsetUnits;
+        info.rasterizer_state.depth_bias_slope_factor = cfg.offsetFactor;
+    }
+    info.multisample_state.sample_count = c.SDL_GPU_SAMPLECOUNT_1;
+
+    const ds = &info.depth_stencil_state;
+    if (key.clear) {
+        info.vertex_shader = sh_clear_vert;
+        info.fragment_shader = sh_clear_frag;
+        ct.blend_state.enable_color_write_mask = true;
+        ct.blend_state.color_write_mask = if (key.clear_color) 0xF else 0;
+        ds.enable_depth_test = key.clear_depth;
+        ds.enable_depth_write = key.clear_depth;
+        ds.compare_op = c.SDL_GPU_COMPAREOP_ALWAYS;
+        if (key.clear_stencil) {
+            const op: c.SDL_GPUStencilOpState = .{
+                .fail_op = c.SDL_GPU_STENCILOP_REPLACE,
+                .pass_op = c.SDL_GPU_STENCILOP_REPLACE,
+                .depth_fail_op = c.SDL_GPU_STENCILOP_REPLACE,
+                .compare_op = c.SDL_GPU_COMPAREOP_ALWAYS,
+            };
+            ds.enable_stencil_test = true;
+            ds.front_stencil_state = op;
+            ds.back_stencil_state = op;
+            ds.compare_mask = 0xFF;
+            ds.write_mask = 0xFF;
+        }
+    } else {
+        info.vertex_shader = sh_q3_vert;
+        info.fragment_shader = sh_q3_frag;
+        if (key.blend) {
+            ct.blend_state.enable_blend = true;
+            ct.blend_state.src_color_blendfactor = blendFactor(key.src, false);
+            ct.blend_state.dst_color_blendfactor = blendFactor(key.dst, false);
+            ct.blend_state.src_alpha_blendfactor = blendFactor(key.src, true);
+            ct.blend_state.dst_alpha_blendfactor = blendFactor(key.dst, true);
+            ct.blend_state.color_blend_op = c.SDL_GPU_BLENDOP_ADD;
+            ct.blend_state.alpha_blend_op = c.SDL_GPU_BLENDOP_ADD;
+        }
+        // GL writes depth only when the depth test is enabled
+        ds.enable_depth_test = key.depth_test;
+        ds.enable_depth_write = key.depth_test and key.depth_write;
+        ds.compare_op = if (key.depth_equal) c.SDL_GPU_COMPAREOP_EQUAL else c.SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+    }
+    info.target_info = .{
+        .color_target_descriptions = &ct,
+        .num_color_targets = 1,
+        .depth_stencil_format = depth_format,
+        .has_depth_stencil_target = true,
+    };
+
+    const p = c.SDL_CreateGPUGraphicsPipeline(device, &info) orelse {
+        eng.print("SDL_CreateGPUGraphicsPipeline({x}) failed: {s}\n", .{ k, sdlError() });
+        return null;
+    };
+    pipelines.put(gpa, k, p) catch {};
+    return p;
+}
+
+// ---- recording ---------------------------------------------------------------------
+
+fn currentViewport() struct { v: c.SDL_GPUViewport, s: c.SDL_Rect } {
+    // GL window coords have the origin at the bottom left
+    const y_top: i32 = @as(i32, @intCast(scene_h)) - (vp[1] + vp[3]);
+    return .{
+        .v = .{
+            .x = @floatFromInt(vp[0]),
+            .y = @floatFromInt(y_top),
+            .w = @floatFromInt(vp[2]),
+            .h = @floatFromInt(vp[3]),
+            .min_depth = depth_range[0],
+            .max_depth = depth_range[1],
+        },
+        .s = clampRect(vp[0], y_top, vp[2], vp[3]),
+    };
+}
+
+/// GL clips the scissor box to the framebuffer; Vulkan requires it inside.
+fn clampRect(x: i32, y: i32, w: i32, h: i32) c.SDL_Rect {
+    const sw: i32 = @intCast(scene_w);
+    const sh: i32 = @intCast(scene_h);
+    const x0 = std.math.clamp(x, 0, sw);
+    const y0 = std.math.clamp(y, 0, sh);
+    const x1 = std.math.clamp(x + w, 0, sw);
+    const y1 = std.math.clamp(y + h, 0, sh);
+    return .{ .x = x0, .y = y0, .w = x1 - x0, .h = y1 - y0 };
+}
+
+fn ensureBuffer(buf: *?*c.SDL_GPUBuffer, cap: *u32, need: u32, usage: c.SDL_GPUBufferUsageFlags) bool {
+    if (buf.* != null and cap.* >= need) return true;
+    var size: u32 = @max(cap.* * 2, 1 << 20);
+    while (size < need) size *= 2;
+    if (buf.*) |b| c.SDL_ReleaseGPUBuffer(device, b);
+    var info = std.mem.zeroes(c.SDL_GPUBufferCreateInfo);
+    info.usage = usage;
+    info.size = size;
+    buf.* = c.SDL_CreateGPUBuffer(device, &info);
+    cap.* = if (buf.* != null) size else 0;
+    return buf.* != null;
+}
+
+fn ensureTransfer(need: u32) bool {
+    if (tbuf != null and tbuf_cap >= need) return true;
+    var size: u32 = @max(tbuf_cap * 2, 2 << 20);
+    while (size < need) size *= 2;
+    if (tbuf) |b| c.SDL_ReleaseGPUTransferBuffer(device, b);
+    var info = std.mem.zeroes(c.SDL_GPUTransferBufferCreateInfo);
+    info.usage = c.SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    info.size = size;
+    tbuf = c.SDL_CreateGPUTransferBuffer(device, &info);
+    tbuf_cap = if (tbuf != null) size else 0;
+    return tbuf != null;
+}
+
+/// Replay everything recorded since the last flush into the scene texture.
+fn flush() void {
+    const dev = device orelse return;
+    defer {
+        vertices.clearRetainingCapacity();
+        indices.clearRetainingCapacity();
+        cmds.clearRetainingCapacity();
+    }
+    if (cmds.items.len == 0) return;
+
+    const vbytes: u32 = @intCast(vertices.items.len * @sizeOf(Vertex));
+    const ibytes: u32 = @intCast(indices.items.len * 4);
+    if (!ensureBuffer(&vbuf, &vbuf_cap, vbytes, c.SDL_GPU_BUFFERUSAGE_VERTEX) or
+        !ensureBuffer(&ibuf, &ibuf_cap, ibytes, c.SDL_GPU_BUFFERUSAGE_INDEX) or
+        !ensureTransfer(vbytes + ibytes)) return;
+
+    const map: [*]u8 = @ptrCast(c.SDL_MapGPUTransferBuffer(dev, tbuf, true) orelse return);
+    @memcpy(map[0..vbytes], std.mem.sliceAsBytes(vertices.items));
+    @memcpy(map[vbytes .. vbytes + ibytes], std.mem.sliceAsBytes(indices.items));
+    c.SDL_UnmapGPUTransferBuffer(dev, tbuf);
+
+    const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
+    const copy = c.SDL_BeginGPUCopyPass(cb);
+    c.SDL_UploadToGPUBuffer(copy, &.{ .transfer_buffer = tbuf, .offset = 0 }, &.{ .buffer = vbuf, .offset = 0, .size = vbytes }, true);
+    c.SDL_UploadToGPUBuffer(copy, &.{ .transfer_buffer = tbuf, .offset = vbytes }, &.{ .buffer = ibuf, .offset = 0, .size = ibytes }, true);
+    c.SDL_EndGPUCopyPass(copy);
+
+    var color = std.mem.zeroes(c.SDL_GPUColorTargetInfo);
+    color.texture = scene;
+    color.load_op = if (scene_fresh) c.SDL_GPU_LOADOP_CLEAR else c.SDL_GPU_LOADOP_LOAD;
+    color.store_op = c.SDL_GPU_STOREOP_STORE;
+    color.clear_color = .{ .r = 0, .g = 0, .b = 0, .a = 1 };
+    var ds = std.mem.zeroes(c.SDL_GPUDepthStencilTargetInfo);
+    ds.texture = depth;
+    ds.clear_depth = 1;
+    ds.load_op = if (scene_fresh) c.SDL_GPU_LOADOP_CLEAR else c.SDL_GPU_LOADOP_LOAD;
+    ds.store_op = c.SDL_GPU_STOREOP_STORE;
+    ds.stencil_load_op = ds.load_op;
+    ds.stencil_store_op = c.SDL_GPU_STOREOP_STORE;
+    scene_fresh = false;
+
+    const pass = c.SDL_BeginGPURenderPass(cb, &color, 1, &ds) orelse {
+        _ = c.SDL_SubmitGPUCommandBuffer(cb);
+        return;
+    };
+    c.SDL_BindGPUVertexBuffers(pass, 0, &.{ .buffer = vbuf, .offset = 0 }, 1);
+    c.SDL_BindGPUIndexBuffer(pass, &.{ .buffer = ibuf, .offset = 0 }, c.SDL_GPU_INDEXELEMENTSIZE_32BIT);
+    c.SDL_SetGPUStencilReference(pass, 0);
+
+    var bound: ?*c.SDL_GPUGraphicsPipeline = null;
+    for (cmds.items) |*cmd| {
+        const p = pipeline(@bitCast(cmd.pipe_key)) orelse continue;
+        if (p != bound) {
+            c.SDL_BindGPUGraphicsPipeline(pass, p);
+            bound = p;
+        }
+        c.SDL_SetGPUViewport(pass, &cmd.viewport);
+        c.SDL_SetGPUScissor(pass, &cmd.scissor);
+        if (cmd.clear) {
+            c.SDL_PushGPUFragmentUniformData(cb, 0, &cmd.clear_color, @sizeOf([4]f32));
+        } else {
+            var binds: [2]c.SDL_GPUTextureSamplerBinding = undefined;
+            for (0..2) |u| {
+                if (textures.getPtr(cmd.tex[u])) |t| {
+                    binds[u] = .{ .texture = t.tex, .sampler = sampler(t) };
+                } else {
+                    const wt: Tex = .{ .tex = white.?, .w = 1, .h = 1, .levels = 1 };
+                    binds[u] = .{ .texture = white, .sampler = sampler(&wt) };
+                }
+            }
+            c.SDL_BindGPUFragmentSamplers(pass, 0, &binds, 2);
+            c.SDL_PushGPUVertexUniformData(cb, 0, &cmd.vs, @sizeOf(VsUniforms));
+            c.SDL_PushGPUFragmentUniformData(cb, 0, &cmd.fs, @sizeOf([4]i32));
+        }
+        c.SDL_DrawGPUIndexedPrimitives(pass, cmd.num_indices, 1, cmd.first_index, cmd.vertex_offset, 0);
+    }
+    c.SDL_EndGPURenderPass(pass);
+    _ = c.SDL_SubmitGPUCommandBuffer(cb);
+}
+
+// ---- exported to tr_rhi_gpu.c -----------------------------------------------------
+
+export fn UrtGpu_Active() c_int {
+    return @intFromBool(device != null);
+}
+
+export fn UrtGpu_Configure(config: *const c.gpuConfig_t) void {
+    cfg = config.*;
+}
+
+export fn UrtGpu_DriverName() [*:0]const u8 {
+    return driverName();
+}
+
+export fn UrtGpu_MaxTextureSize() c_int {
+    return 8192;
+}
+
+export fn UrtGpu_SetViewport(x: c_int, y: c_int, w: c_int, h: c_int) void {
+    vp = .{ x, y, w, h };
+}
+
+export fn UrtGpu_SetProjection(m: [*]const f32) void {
+    @memcpy(&proj, m[0..16]);
+}
+
+export fn UrtGpu_SetModelView(m: [*]const f32) void {
+    @memcpy(&modelview, m[0..16]);
+}
+
+export fn UrtGpu_SetDepthRange(near: f32, far: f32) void {
+    depth_range = .{ near, far };
+}
+
+/// GL semantics: the plane is given in the space of the current modelview
+/// (tr_rhi_gpu.c passes it after the Q3->GL axis flip) and stored in eye
+/// space as plane * inverse(modelview).
+export fn UrtGpu_SetClipPlane(plane: ?[*]const f64) void {
+    const p = plane orelse {
+        clip_on = false;
+        return;
+    };
+    // The renderer loads the fixed Q3->GL axis flip M as modelview before
+    // glClipPlane, so this is that matrix (column-major, as in tr_rhi_gl.c).
+    const flip = [16]f32{ 0, 0, -1, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1 };
+    var out: [4]f32 = undefined;
+    // p' = p * inverse(M); for a rotation inverse(M) = transpose(M), so
+    // p'[j] = sum_i p[i] * M^T[i][j] = sum_i p[i] * M[j][i]  (M column-major: M[col*4+row])
+    for (0..4) |j| {
+        var s: f32 = 0;
+        for (0..4) |i| s += @as(f32, @floatCast(p[i])) * flip[i * 4 + j];
+        out[j] = s;
+    }
+    clip_plane = out;
+    clip_on = true;
+}
+
+export fn UrtGpu_Clear(bits: c_int, color: ?[*]const f32) void {
+    if (device == null) return;
+    const base: u32 = @intCast(vertices.items.len);
+    const first: u32 = @intCast(indices.items.len);
+    const tri = [_][2]f32{ .{ -1, -1 }, .{ 3, -1 }, .{ -1, 3 } };
+    for (tri) |p| vertices.append(gpa, .{ .pos = .{ p[0], p[1], 0 }, .color = .{ 0, 0, 0, 0 }, .st0 = .{ 0, 0 }, .st1 = .{ 0, 0 } }) catch return;
+    indices.appendSlice(gpa, &.{ 0, 1, 2 }) catch return;
+    const key: Key = .{
+        .clear = true,
+        .clear_color = bits & c.GPU_CLEAR_COLOR != 0,
+        .clear_depth = bits & c.GPU_CLEAR_DEPTH != 0,
+        .clear_stencil = bits & c.GPU_CLEAR_STENCIL != 0,
+    };
+    var view = currentViewport();
+    view.v.min_depth = 0; // clears ignore glDepthRange
+    view.v.max_depth = 1;
+    var cmd: Cmd = undefined;
+    cmd.clear = true;
+    cmd.pipe_key = @bitCast(key);
+    cmd.viewport = view.v;
+    cmd.scissor = view.s;
+    cmd.first_index = first;
+    cmd.num_indices = 3;
+    cmd.vertex_offset = @intCast(base);
+    cmd.clear_color = if (color) |col| .{ col[0], col[1], col[2], col[3] } else .{ 0, 0, 0, 1 };
+    cmds.append(gpa, cmd) catch return;
+}
+
+fn floatToByte(f: f32) u8 {
+    return @intFromFloat(@round(std.math.clamp(f, 0, 1) * 255.0));
+}
+
+export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
+    if (device == null or d.numIndexes <= 0 or d.numVertexes <= 0) return;
+    const n: usize = @intCast(d.numVertexes);
+    const base: u32 = @intCast(vertices.items.len);
+    const first: u32 = @intCast(indices.items.len);
+
+    const out = vertices.addManyAsSlice(gpa, n) catch return;
+    const xyz: [*]const u8 = @ptrCast(d.xyz);
+    const xyz_stride: usize = @intCast(d.xyzStride);
+    const const_color = [4]u8{ floatToByte(d.color[0]), floatToByte(d.color[1]), floatToByte(d.color[2]), floatToByte(d.color[3]) };
+    for (out, 0..) |*v, i| {
+        const p: *align(1) const [3]f32 = @ptrCast(xyz + i * xyz_stride);
+        v.pos = p.*;
+        v.color = if (d.colors) |cols| .{ cols[i * 4], cols[i * 4 + 1], cols[i * 4 + 2], cols[i * 4 + 3] } else const_color;
+        v.st0 = texcoord(d.st[0], d.stStride[0], i);
+        v.st1 = texcoord(d.st[1], d.stStride[1], i);
+    }
+    indices.appendSlice(gpa, d.indexes[0..@intCast(d.numIndexes)]) catch return;
+
+    const key: Key = .{
+        .src = @intCast(d.srcBlend),
+        .dst = @intCast(d.dstBlend),
+        .blend = d.blend != 0,
+        .depth_test = d.depthTest != 0,
+        .depth_write = d.depthWrite != 0,
+        .depth_equal = d.depthEqual != 0,
+        .line = d.lineMode != 0,
+        .cull = @intCast(d.cull),
+        .polygon_offset = d.polygonOffset != 0,
+    };
+    const view = currentViewport();
+    var cmd: Cmd = undefined;
+    cmd.clear = false;
+    cmd.pipe_key = @bitCast(key);
+    cmd.viewport = view.v;
+    cmd.scissor = view.s;
+    cmd.first_index = first;
+    cmd.num_indices = @intCast(d.numIndexes);
+    cmd.vertex_offset = @intCast(base);
+    cmd.tex = .{ d.tex[0], d.tex[1] };
+    cmd.vs = .{ .proj = proj, .modelview = modelview, .clip_plane = clip_plane, .flags = .{ if (clip_on) 1 else 0, 0, 0, 0 } };
+    cmd.fs = .{ d.texEnv, d.alphaTest, 0, 0 };
+    cmds.append(gpa, cmd) catch return;
+}
+
+fn texcoord(st: [*c]const f32, stride: c_int, i: usize) [2]f32 {
+    if (st == null) return .{ 0, 0 };
+    const base: [*]const u8 = @ptrCast(st);
+    const p: *align(1) const [2]f32 = @ptrCast(base + i * @as(usize, @intCast(stride)));
+    return p.*;
+}
+
+/// GL glReadPixels semantics: rows bottom-up, RGB rows padded to 4 bytes.
+export fn UrtGpu_ReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, components: c_int, out: [*]u8) void {
+    const dev = device orelse return;
+    if (w <= 0 or h <= 0) return;
+    flush();
+    const uw: u32 = @intCast(w);
+    const uh: u32 = @intCast(h);
+    const y_top: u32 = @intCast(@as(i32, @intCast(scene_h)) - (y + h));
+
+    var tinfo = std.mem.zeroes(c.SDL_GPUTransferBufferCreateInfo);
+    tinfo.usage = c.SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+    tinfo.size = uw * uh * 4;
+    const tb = c.SDL_CreateGPUTransferBuffer(dev, &tinfo) orelse return;
+    defer c.SDL_ReleaseGPUTransferBuffer(dev, tb);
+
+    const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
+    const copy = c.SDL_BeginGPUCopyPass(cb);
+    var src = std.mem.zeroes(c.SDL_GPUTextureRegion);
+    src.texture = scene;
+    src.x = @intCast(x);
+    src.y = y_top;
+    src.w = uw;
+    src.h = uh;
+    src.d = 1;
+    var dst = std.mem.zeroes(c.SDL_GPUTextureTransferInfo);
+    dst.transfer_buffer = tb;
+    c.SDL_DownloadFromGPUTexture(copy, &src, &dst);
+    c.SDL_EndGPUCopyPass(copy);
+    const fence = c.SDL_SubmitGPUCommandBufferAndAcquireFence(cb) orelse return;
+    _ = c.SDL_WaitForGPUFences(dev, true, &fence, 1);
+    c.SDL_ReleaseGPUFence(dev, fence);
+
+    const map: [*]const u8 = @ptrCast(c.SDL_MapGPUTransferBuffer(dev, tb, false) orelse return);
+    defer c.SDL_UnmapGPUTransferBuffer(dev, tb);
+    const comps: u32 = if (components == 4) 4 else 3;
+    const row_bytes = (uw * comps + 3) & ~@as(u32, 3);
+    for (0..uh) |r| {
+        const src_row = map + (uh - 1 - r) * uw * 4; // GL rows are bottom-up
+        const dst_row = out + r * row_bytes;
+        for (0..uw) |i| {
+            for (0..comps) |k| dst_row[i * comps + k] = src_row[i * 4 + k];
+        }
+    }
+}
+
+export fn UrtGpu_ImageLevel(texnum: c_int, mipmapped: c_int, level: c_int, rgb_only: c_int, w: c_int, h: c_int, rgba: [*]const u8) void {
+    if (device == null or w <= 0 or h <= 0) return;
+    const uw: u32 = @intCast(w);
+    const uh: u32 = @intCast(h);
+    if (level == 0) {
+        const levels: u32 = if (mipmapped != 0) mipLevels(uw, uh) else 1;
+        const gop = textures.getOrPut(gpa, texnum) catch return;
+        if (gop.found_existing) {
+            if (gop.value_ptr.w == uw and gop.value_ptr.h == uh and gop.value_ptr.levels == levels) {
+                uploadTexture(gop.value_ptr.tex, 0, uw, uh, rgba, rgb_only != 0);
+                return;
+            }
+            c.SDL_ReleaseGPUTexture(device, gop.value_ptr.tex);
+        }
+        const t = createTexture(scene_format, uw, uh, levels, c.SDL_GPU_TEXTUREUSAGE_SAMPLER) orelse {
+            _ = textures.remove(texnum);
+            eng.print("GPU: texture {d} ({d}x{d}) failed: {s}\n", .{ texnum, uw, uh, sdlError() });
+            return;
+        };
+        const keep = if (gop.found_existing) gop.value_ptr.* else Tex{ .tex = t, .w = 0, .h = 0, .levels = 0 };
+        gop.value_ptr.* = keep;
+        gop.value_ptr.tex = t;
+        gop.value_ptr.w = uw;
+        gop.value_ptr.h = uh;
+        gop.value_ptr.levels = levels;
+        uploadTexture(t, 0, uw, uh, rgba, rgb_only != 0);
+        return;
+    }
+    const t = textures.getPtr(texnum) orelse return;
+    if (@as(u32, @intCast(level)) >= t.levels) return;
+    uploadTexture(t.tex, @intCast(level), uw, uh, rgba, rgb_only != 0);
+}
+
+export fn UrtGpu_ImageSubLevel(texnum: c_int, rgb_only: c_int, w: c_int, h: c_int, rgba: [*]const u8) void {
+    const t = textures.getPtr(texnum) orelse return;
+    if (w <= 0 or h <= 0 or @as(u32, @intCast(w)) > t.w or @as(u32, @intCast(h)) > t.h) return;
+    uploadTexture(t.tex, 0, @intCast(w), @intCast(h), rgba, rgb_only != 0);
+}
+
+export fn UrtGpu_ImageFilter(texnum: c_int, min_filter: c_int, mag_filter: c_int, aniso: c_int) void {
+    const t = textures.getPtr(texnum) orelse return;
+    t.min_filter = min_filter;
+    t.mag_filter = mag_filter;
+    if (aniso > 0) t.aniso = aniso;
+}
+
+export fn UrtGpu_ImageWrap(texnum: c_int, clamp: c_int) void {
+    const t = textures.getPtr(texnum) orelse return;
+    t.clamp = clamp != 0;
+}
+
+export fn UrtGpu_DeleteAllImages() void {
+    if (device == null) return;
+    flush();
+    releaseImages();
+}
