@@ -1,7 +1,7 @@
 //! Root of the client-only Zig library: SDL3 platform layer (window, input,
-//! audio), the SDL3 GPU renderer backend and the JPEG codec.
+//! audio), the SDL3 GPU renderer backend and the image decoders.
 comptime {
     _ = @import("platform/root.zig");
     _ = @import("render/gpu.zig");
-    _ = @import("jpeg");
+    _ = @import("image"); // src/image: JPEG, TGA, BMP, PCX and PNG decoding
 }

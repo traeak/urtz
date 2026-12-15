@@ -216,6 +216,45 @@ test's reference) and the libjpeg glue in `tr_image.c`.
 * Progressive and arithmetic-coded files are still refused, as jpeg-6
   was built without them.
 
+TGA, BMP, PCX and PNG (`src/image/tga.zig`, `bmp.zig`, `pcx.zig`,
+`png.zig`, client only): the decoders behind `LoadTGA`, `LoadBMP`,
+`LoadPCX32` and `LoadPNG`, replacing the C ones in `tr_image.c` (now
+`test/image_ref_loaders.c`, the test's reference) and `code/qcommon/puff.c`
+(their inflate; PNG uses `std.compress.flate`). `tr_image.c` keeps reading
+the file and calls `IMG_Load`; each failure still ends as it did: a bad
+TGA or BMP drops to the menu with the same message, a bad PCX or PNG
+gives no image and `R_LoadImage` tries the next format.
+* `zig build test` loads generated files both ways and compares pixels,
+  outcome and message: TGA types 2, 3 and 10 at every depth with RLE
+  packets across rows; BMP 8/24/32 bit, negative heights too; PCX with
+  runs past the row end; PNG in every colour type and bit depth, every
+  filter, Adam7, PLTE, tRNS, split IDATs, stored and compressed; then
+  13,000 truncated or damaged copies and every refusal. `IMAGE_CORPUS=dir`
+  adds every image in `dir/*.pk3`: the 3,749 TGAs (types 2, 3 and 10, 24
+  of them top-down) and 14 PNGs of UrT 4.3.4 decode identically, in
+  495 ms against the C's 687 (ReleaseFast). It passes natively, in
+  ReleaseSafe, on Windows under Wine and on arm64 under qemu. In the
+  game, screenshots differ from the old build's only as much as two runs
+  of either build do.
+* Every read is bounds-checked: past the end of a file a TGA or BMP reads
+  zeros (as the C did from whatever followed it in memory) and the
+  console warns that it is truncated.
+* Fixed: a BMP's header was read through `long`, 8 bytes on 64-bit Linux
+  and macOS, so those builds refused nearly every BMP; it is read as
+  32-bit and Windows builds read it. 16-bit BMPs are decoded (the C read
+  them from its own output). A PCX run past the end of the last row no
+  longer writes past the image. PNG: an RGB 8-bit tRNS colour is matched
+  on blue (the C compared the next pixel's first byte); Adam7 images under
+  5 pixels wide decode (the C misread every pass after an empty one);
+  zero-length chunks no longer derail the chunk walk. Refused, where the C
+  overran memory: a PLTE of over 256 entries, chunk lengths of 2 GiB and
+  more, sizes whose width x height x 4 wrapped in 32 bits, less than 6
+  bytes of image data, and images of over 0x1FFFFFFF pixels.
+* Kept: a top-down TGA loads bottom-up with the old warning; BMP rows are
+  not padded to 4 bytes and the data offset is ignored; PNG checks no CRC,
+  zlib header or Adler sum, and the data must inflate to exactly the
+  image's size.
+
 pk3 reading (`src/fs/pk3.zig`, through `code/qcommon/pk3.h`): replaces
 `code/qcommon/unzip.c` (unzip 0.15 with a copy of zlib 1.1.3's inflate,
 now only built as the test's reference). `files.c` opens a pk3 once,
@@ -331,6 +370,7 @@ the file it replaces and checked against it by a differential test:
 | `src/vm/jit.zig`, `jit_x64.zig`, `jit_a64.zig` | `code/qcommon/vm_x86_64.c`, `vm_x86_64_assembler.c` (JIT; adds Windows x64 and arm64) |
 | `src/vm/args.zig` | new: bounds checks for system-call pointer arguments (`VMS`/`VMB`/`VMT`/`VMV`/`VMN`, replacing `VMA`) |
 | `src/image/jpeg.zig` | `code/jpeg-6` (IJG JPEG library 6) and the libjpeg glue in `code/renderer/tr_image.c` |
+| `src/image/tga.zig`, `bmp.zig`, `pcx.zig`, `png.zig`, `root.zig` | the TGA, BMP, PCX and PNG loaders in `code/renderer/tr_image.c` and `code/qcommon/puff.c` (`IMG_Load`) |
 | `src/fs/pk3.zig` | `code/qcommon/unzip.c` (pk3 reading; `files.c` uses it through `code/qcommon/pk3.h`) |
 | `src/net/msg.zig`, `msg_c.zig` | `code/qcommon/msg.c`, `huffman.c` (network messages, Huffman coding, deltas) |
 | `src/platform/video.zig` | `code/unix/sdl_glimp.c` (window, GL context) |

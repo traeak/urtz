@@ -97,7 +97,7 @@ const client_src = [_][]const u8{
     "code/client/snd_mix.c",     "code/client/snd_wavelet.c",   "code/client/snd_main.c",
     "code/client/snd_codec.c",   "code/client/snd_codec_wav.c", "code/client/snd_codec_ogg.c",
     "code/client/qal.c",         "code/client/snd_openal.c",    "code/client/cl_curl.c",
-    "code/qcommon/md5.c",        "code/qcommon/puff.c",
+    "code/qcommon/md5.c",
 };
 
 const renderer_src = [_][]const u8{
@@ -185,10 +185,11 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{.{ .name = "vm_options", .module = vm_opts.createModule() }},
     });
-    // JPEG codec (src/image), likewise optimised in a Debug build: texture
-    // loading would crawl otherwise.  Client only.
+    // Image decoders (src/image: JPEG, TGA, BMP, PCX, PNG), likewise
+    // optimised in a Debug build: texture loading would crawl otherwise.
+    // Client only.
     const image_mod = b.createModule(.{
-        .root_source_file = b.path("src/image/jpeg.zig"),
+        .root_source_file = b.path("src/image/root.zig"),
         .target = target,
         .optimize = if (optimize == .debug) .safe else optimize,
         .link_libc = true,
@@ -312,6 +313,25 @@ pub fn build(b: *std.Build) void {
     }
     test_step.dependOn(&jpeg_test_run.step);
 
+    // TGA, BMP, PCX and PNG loading (src/image) vs. the C loaders they
+    // replaced (test/image_ref_loaders.c, inflating with code/qcommon/puff.c).
+    // IMAGE_CORPUS=dir also loads every image in dir/*.pk3 both ways.
+    const image_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/image/image_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "pk3", .module = pk3_mod }},
+    });
+    image_test_mod.addCSourceFiles(.{ .files = &.{ "test/image_ref.c", "code/qcommon/puff.c" }, .flags = &c_flags });
+    for (common_defines) |d| image_test_mod.addCMacro(d[0], d[1]);
+    const image_test_run = b.addRunArtifact(b.addTest(.{ .root_module = image_test_mod }));
+    if (b.graph.environ_map.get("IMAGE_CORPUS")) |dir| {
+        image_test_run.setEnvironmentVariable("IMAGE_CORPUS", dir);
+        image_test_run.has_side_effects = true;
+    }
+    test_step.dependOn(&image_test_run.step);
+
     // pk3 reading (src/fs/pk3.zig) vs. unzip.c, which stays in the tree
     // as the reference.  PK3_CORPUS=dir also compares dir/*.pk3.
     const pk3_test_mod = b.createModule(.{
@@ -392,7 +412,7 @@ pub fn build(b: *std.Build) void {
             .imports = &.{
                 .{ .name = "c", .module = platform_c.createModule() },
                 .{ .name = "gpu_options", .module = gpu_opts.createModule() },
-                .{ .name = "jpeg", .module = image_mod },
+                .{ .name = "image", .module = image_mod },
             },
         }),
     });
