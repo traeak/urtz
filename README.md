@@ -357,6 +357,62 @@ and the delta compression of usercmds, entities and player states.
   64 entities and a player state takes 264 ms instead of 454 ms; reading
   them 159 ms instead of 205 ms.
 
+Collision maps (`src/cm/load.zig`, reading BSP files through
+`src/bsp/bsp.zig`): replaces `code/qcommon/cm_load.c` (now only built as the
+test's reference), which builds the collision map (`cm`) from a `.bsp` for
+the traces, point and leaf queries, PVS and area portals of `cm_test.c` and
+`cm_trace.c` on the server and the client. `cm_patch.c` (patch collision
+facets), `cm_trace.c` and `cm_test.c` stay in C; the renderer's map loading
+(`tr_bsp.c`) is a later step.
+* The same maps load into the same structures with the same checksum and
+  the same errors. What `cm_load.c` took on trust is now checked, so a map
+  cannot send the collision code, the PVS or the area bits out of bounds
+  or into a loop:
+  * every lump lies within the file;
+  * node planes and children are in range;
+  * brush sides are in range, including the six a brush's bounds are read
+    from;
+  * leaf brush and surface ranges are in range, and so are the numbers in
+    them;
+  * submodel ranges are in range;
+  * patch vertexes and shaders are in range;
+  * the node tree is a tree (no loops, no node reached by two paths,
+    which would make traces exponential) at most 4,096 deep (UrT's deepest
+    is 66);
+  * a leaf's cluster is -1 or a row of the visibility data, which must be
+    as long as its header says;
+  * areas number at most 256 (the snapshot's area bits).
+
+  Empty lumps may point anywhere, as before.
+
+  Such a map drops to the menu (`ERR_DROP`) with a message. The entity
+  string is always NUL-terminated. Submodels' brush and surface lists now
+  live at the end of `cm.leafbrushes` and `cm.leafsurfaces` instead of
+  being reached by index arithmetic across the hunk.
+* `cm_patch.c` gets two fixes for what only a damaged map has. A patch too
+  large or too curved for the 129x129 grid was subdivided past the end of
+  that stack array, and a facet with more than 26 bevels was written past
+  its arrays, with only a printed "too many bevels". Both now drop the map.
+* `zig build test` generates maps (axial and slanted brushes, a random BSP
+  tree, areas, clusters with and without visibility data, patches, inline
+  models) and loads them both ways. The structures must match, pointers as
+  indexes, and so must 400 random box, point and capsule traces, point
+  contents, leaf lists, PVS rows and area bits per map, before and after
+  area portals open. Maps `cm_load.c` refused must be refused with its
+  message. Damaged maps go through the Zig loader alone: each one it accepts
+  must pass an invariant check of every index the collision code follows
+  (patch facets' planes included), and survive the queries. There are
+  3,000 randomly damaged maps, and a map with every word set in turn to
+  each boundary value (0, ±1, every lump's count and its neighbours, the
+  extremes: 90,000 loads). Patches with control points that are NaN, inf,
+  huge, spirals or all equal load the same both ways. `CM_FUZZ=n` runs n
+  random maps instead of 3,000: 300,000 pass. `BSP_CORPUS=dir` adds every map in
+  `dir/*.pk3`: all 36 maps of UrT 4.3.4 (7,555 patches) match, 3,000
+  queries each. In the game, old and new servers and clients play
+  together with bots, the new server loads every map, a listen server's
+  screenshots match the old build's within noise, and demos play in
+  both clients.
+
 C sources and defines mirror the legacy Makefile (deliberate differences:
 no `-ffast-math`/`-funroll-loops` tuning flags; clang needs `-fgnu89-inline`). Engine modules are being
 ported to Zig one at a time under `src/`, each exporting the same C ABI as
@@ -373,6 +429,7 @@ the file it replaces and checked against it by a differential test:
 | `src/image/tga.zig`, `bmp.zig`, `pcx.zig`, `png.zig`, `root.zig` | the TGA, BMP, PCX and PNG loaders in `code/renderer/tr_image.c` and `code/qcommon/puff.c` (`IMG_Load`) |
 | `src/fs/pk3.zig` | `code/qcommon/unzip.c` (pk3 reading; `files.c` uses it through `code/qcommon/pk3.h`) |
 | `src/net/msg.zig`, `msg_c.zig` | `code/qcommon/msg.c`, `huffman.c` (network messages, Huffman coding, deltas) |
+| `src/cm/load.zig`, `src/bsp/bsp.zig` | `code/qcommon/cm_load.c` (collision map loading from BSP files) |
 | `src/platform/video.zig` | `code/unix/sdl_glimp.c` (window, GL context) |
 | `src/platform/input.zig` | `code/unix/sdl_glimp.c` (keyboard, mouse, joystick) |
 | `src/platform/audio.zig` | `code/unix/sdl_snd.c` |

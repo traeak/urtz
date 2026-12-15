@@ -54,9 +54,10 @@ const server_src = [_][]const u8{
 };
 
 const qcommon_src = [_][]const u8{
-    "code/qcommon/cm_load.c", "code/qcommon/cm_patch.c", "code/qcommon/cm_polylib.c",
-    "code/qcommon/cm_test.c", "code/qcommon/cm_trace.c", "code/qcommon/cmd.c",
-    "code/qcommon/common.c",  "code/qcommon/cvar.c",     "code/qcommon/files.c",
+    "code/qcommon/cm_patch.c", "code/qcommon/cm_polylib.c",
+    "code/qcommon/cm_test.c",  "code/qcommon/cm_trace.c",
+    "code/qcommon/cmd.c",      "code/qcommon/common.c",
+    "code/qcommon/cvar.c",     "code/qcommon/files.c",
     "code/qcommon/net_chan.c", "code/qcommon/net_ip.c",
     "code/qcommon/q_math.c",   "code/qcommon/q_shared.c",
     "code/qcommon/vm_call.c",
@@ -209,6 +210,13 @@ pub fn build(b: *std.Build) void {
         .optimize = if (optimize == .debug) .safe else optimize,
         .link_libc = true,
     });
+    // BSP files (src/bsp/bsp.zig): the collision map (src/cm) and, later,
+    // the renderer read maps through it.
+    const bsp_mod = b.createModule(.{
+        .root_source_file = b.path("src/bsp/bsp.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
     const zig_lib = b.addLibrary(.{
         .name = "urt_zig",
         .root_module = b.createModule(.{
@@ -220,6 +228,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "vm", .module = vm_mod },
                 .{ .name = "pk3", .module = pk3_mod },
                 .{ .name = "msg", .module = msg_mod },
+                .{ .name = "bsp", .module = bsp_mod },
             },
         }),
     });
@@ -365,6 +374,37 @@ pub fn build(b: *std.Build) void {
         msg_test_run.has_side_effects = true;
     }
     test_step.dependOn(&msg_test_run.step);
+
+    // Collision map loading (src/cm/load.zig) vs. cm_load.c, which stays in
+    // the tree as the reference (test/cm_ref.c builds it with its own copies
+    // of the cm_*.c files that read its result).  BSP_CORPUS=dir also loads
+    // every map in dir/*.pk3 both ways.
+    const cm_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/cm/load_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "bsp", .module = bsp_mod },
+            .{ .name = "pk3", .module = pk3_mod },
+        },
+    });
+    cm_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/cm_ref.c",           "code/qcommon/cm_test.c",    "code/qcommon/cm_trace.c",
+        "code/qcommon/cm_patch.c", "code/qcommon/cm_polylib.c", "code/qcommon/q_math.c",
+        "code/qcommon/md4.c",
+    }, .flags = &c_flags });
+    for (common_defines) |d| cm_test_mod.addCMacro(d[0], d[1]);
+    // As release builds: cm_trace.c asserts that the plane a trace hit has a
+    // unit normal, which a damaged map's need not.
+    cm_test_mod.addCMacro("NDEBUG", "1");
+    const cm_test_run = b.addRunArtifact(b.addTest(.{ .root_module = cm_test_mod }));
+    // CM_FUZZ=n: n damaged maps instead of 3,000 (and n/10 wild patches).
+    inline for (.{ "BSP_CORPUS", "CM_FUZZ" }) |name| if (b.graph.environ_map.get(name)) |v| {
+        cm_test_run.setEnvironmentVariable(name, v);
+        cm_test_run.has_side_effects = true;
+    };
+    test_step.dependOn(&cm_test_run.step);
 
     const ts_mod = b.createModule(.{
         .root_source_file = b.path("src/net/timesync.zig"),

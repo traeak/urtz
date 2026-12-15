@@ -1,0 +1,747 @@
+//! Differential test: the Zig collision map loader (load.zig) against
+//! code/qcommon/cm_load.c (test/cm_ref.c), each read by its own copy of
+//! cm_test.c, cm_trace.c and cm_patch.c.
+//!
+//! Generated maps (axial and slanted brushes, a random BSP tree over them,
+//! areas, clusters with and without visibility data, patches, inline
+//! models) load both ways: the structures must match (pointers as indexes)
+//! and so must thousands of random traces, point and leaf queries, PVS
+//! rows and area bits, before and after area portals open.  Maps cm_load.c
+//! refused must be refused with its message.  Damaged maps (which
+//! cm_load.c read out of bounds) go through the Zig loader alone: each one
+//! it accepts must pass an invariant check of every index the collision
+//! code follows, and survive the queries.
+//!
+//! BSP_CORPUS=dir also loads every .bsp in dir/*.pk3 both ways.
+const std = @import("std");
+const bsp = @import("bsp");
+const load = @import("load.zig");
+const pk3 = @import("pk3");
+
+const testing = std.testing;
+const gpa = testing.allocator;
+
+extern fn cm_reset() void;
+extern fn cm_try_load(ref: c_int, name: [*:0]const u8, data: [*]const u8, len: c_int, clientload: c_int, checksum: *c_int) c_int;
+extern fn cm_error() [*:0]const u8;
+extern fn cm_compare() ?[*:0]const u8;
+extern fn cm_compare_queries(seed: c_uint, n: c_int, both: c_int) ?[*:0]const u8;
+extern fn cm_adjust_portal(a1: c_int, a2: c_int, open: c_int) ?[*:0]const u8;
+extern fn cm_check_patches() ?[*:0]const u8;
+extern const cm_layout: [25]c_int;
+extern var ref_cm: load.ClipMap;
+
+const cm = &load.cm;
+
+test "layout of cm_local.h" {
+    const C = load.ClipMap;
+    const want = [_]usize{
+        @sizeOf(C),                          @offsetOf(C, "numShaders"),  @offsetOf(C, "shaders"),     @offsetOf(C, "planes"),
+        @offsetOf(C, "cmodels"),             @offsetOf(C, "numClusters"), @offsetOf(C, "visibility"),  @offsetOf(C, "vised"),
+        @offsetOf(C, "entityString"),        @offsetOf(C, "areaPortals"), @offsetOf(C, "surfaces"),    @offsetOf(C, "floodvalid"),
+        @offsetOf(C, "checkcount"),          @sizeOf(load.Plane),         @sizeOf(load.Node),          @sizeOf(load.Leaf),
+        @sizeOf(load.Model),                 @sizeOf(load.BrushSide),     @sizeOf(load.Brush),         @offsetOf(load.Brush, "sides"),
+        @offsetOf(load.Brush, "checkcount"), @sizeOf(load.Patch),         @offsetOf(load.Patch, "pc"), @sizeOf(load.Area),
+        @sizeOf(bsp.Shader),
+    };
+    for (want, cm_layout, 0..) |w, c, i| {
+        errdefer std.debug.print("layout entry {d}\n", .{i});
+        try testing.expectEqual(w, @as(usize, @intCast(c)));
+    }
+}
+
+// ---- a map generator ----------------------------------------------------------
+
+const Gen = struct {
+    r: std.Random,
+    shaders: std.ArrayList(bsp.Shader) = .empty,
+    planes: std.ArrayList(bsp.Plane) = .empty,
+    nodes: std.ArrayList(bsp.Node) = .empty,
+    leafs: std.ArrayList(bsp.Leaf) = .empty,
+    leaf_surfaces: std.ArrayList(i32) = .empty,
+    leaf_brushes: std.ArrayList(i32) = .empty,
+    models: std.ArrayList(bsp.Model) = .empty,
+    brushes: std.ArrayList(bsp.Brush) = .empty,
+    sides: std.ArrayList(bsp.BrushSide) = .empty,
+    verts: std.ArrayList(bsp.DrawVert) = .empty,
+    surfaces: std.ArrayList(bsp.Surface) = .empty,
+    vis: std.ArrayList(u8) = .empty,
+    entities: []const u8 = "{\n\"classname\" \"worldspawn\"\n}\n\x00",
+    /// Boxes of the world's brushes, for the leaves.
+    boxes: std.ArrayList([2][3]f32) = .empty,
+    areas: i32 = 1,
+
+    fn deinit(g: *Gen) void {
+        inline for (.{ "shaders", "planes", "nodes", "leafs", "leaf_surfaces", "leaf_brushes", "models", "brushes", "sides", "verts", "surfaces", "vis", "boxes" }) |f| @field(g, f).deinit(gpa);
+    }
+
+    fn plane(g: *Gen, normal: [3]f32, dist: f32) !i32 {
+        try g.planes.append(gpa, .{ .normal = normal, .dist = dist });
+        return @intCast(g.planes.items.len - 1);
+    }
+
+    fn shader(g: *Gen) i32 {
+        return g.r.intRangeLessThan(i32, 0, @intCast(g.shaders.items.len));
+    }
+
+    /// An axial box brush, sometimes with a slanted extra side that cuts
+    /// a corner off.
+    fn brush(g: *Gen, lo: [3]f32, hi: [3]f32) !void {
+        const first: i32 = @intCast(g.sides.items.len);
+        for (0..3) |axis| {
+            var n: [3]f32 = .{ 0, 0, 0 };
+            n[axis] = -1;
+            try g.sides.append(gpa, .{ .plane_num = try g.plane(n, -lo[axis]), .shader_num = g.shader() });
+            n[axis] = 1;
+            try g.sides.append(gpa, .{ .plane_num = try g.plane(n, hi[axis]), .shader_num = g.shader() });
+        }
+        if (g.r.uintLessThan(u8, 3) == 0) {
+            const n = [3]f32{ 0.70710677, 0.70710677, 0 };
+            const d = (hi[0] + hi[1]) * 0.70710677 - g.r.float(f32) * 8;
+            try g.sides.append(gpa, .{ .plane_num = try g.plane(n, d), .shader_num = g.shader() });
+        }
+        try g.brushes.append(gpa, .{ .first_side = first, .num_sides = @as(i32, @intCast(g.sides.items.len)) - first, .shader_num = g.shader() });
+    }
+
+    fn randomBox(g: *Gen, size: f32) [2][3]f32 {
+        var b: [2][3]f32 = undefined;
+        for (0..3) |j| {
+            const c = (g.r.float(f32) * 2 - 1) * 900;
+            const e = 8 + g.r.float(f32) * size;
+            b[0][j] = @round(c - e);
+            b[1][j] = @round(c + e);
+        }
+        return b;
+    }
+
+    /// A curved patch (3 or 5 by 3 or 5 points) around a random point.
+    fn patch(g: *Gen) !void {
+        const w: i32 = if (g.r.boolean()) 3 else 5;
+        const h: i32 = if (g.r.boolean()) 3 else 5;
+        const first: i32 = @intCast(g.verts.items.len);
+        const c = g.randomBox(0)[0];
+        for (0..@intCast(h)) |y| for (0..@intCast(w)) |x| {
+            var v = std.mem.zeroes(bsp.DrawVert);
+            const fx: f32 = @floatFromInt(x);
+            const fy: f32 = @floatFromInt(y);
+            v.xyz = .{ c[0] + fx * 32, c[1] + fy * 32, c[2] + g.r.float(f32) * 48 };
+            try g.verts.append(gpa, v);
+        };
+        var s = std.mem.zeroes(bsp.Surface);
+        s.shader_num = g.shader();
+        s.surface_type = .patch;
+        s.first_vert = first;
+        s.num_verts = w * h;
+        s.patch_width = w;
+        s.patch_height = h;
+        try g.surfaces.append(gpa, s);
+    }
+
+    fn overlaps(a: [2][3]f32, b: [2][3]f32) bool {
+        for (0..3) |j| {
+            if (b[1][j] < a[0][j] or a[1][j] < b[0][j]) return false;
+        }
+        return true;
+    }
+
+    /// The BSP tree over `region`: node or -1 - leaf.
+    fn tree(g: *Gen, region: [2][3]f32, depth: u32) !i32 {
+        if (depth == 0 or g.r.uintLessThan(u8, 5) == 0) {
+            var leaf = std.mem.zeroes(bsp.Leaf);
+            leaf.cluster = if (g.r.uintLessThan(u8, 8) == 0) -1 else @intCast(g.leafs.items.len);
+            leaf.area = if (leaf.cluster == -1) -1 else g.r.intRangeLessThan(i32, 0, g.areas);
+            leaf.first_leaf_brush = @intCast(g.leaf_brushes.items.len);
+            for (g.boxes.items, 0..) |b, i| if (overlaps(region, b)) try g.leaf_brushes.append(gpa, @intCast(i));
+            leaf.num_leaf_brushes = @as(i32, @intCast(g.leaf_brushes.items.len)) - leaf.first_leaf_brush;
+            leaf.first_leaf_surface = @intCast(g.leaf_surfaces.items.len);
+            for (g.surfaces.items, 0..) |_, i| if (g.r.boolean()) try g.leaf_surfaces.append(gpa, @intCast(i));
+            leaf.num_leaf_surfaces = @as(i32, @intCast(g.leaf_surfaces.items.len)) - leaf.first_leaf_surface;
+            try g.leafs.append(gpa, leaf);
+            return -@as(i32, @intCast(g.leafs.items.len));
+        }
+        const axis = g.r.uintLessThan(usize, 3);
+        const lo = region[0][axis];
+        const hi = region[1][axis];
+        const cut = @round(lo + (hi - lo) * (0.25 + g.r.float(f32) * 0.5));
+        var n: [3]f32 = .{ 0, 0, 0 };
+        n[axis] = 1;
+        const index = g.nodes.items.len;
+        try g.nodes.append(gpa, std.mem.zeroes(bsp.Node));
+        g.nodes.items[index].plane_num = try g.plane(n, cut);
+        var front = region;
+        front[0][axis] = cut;
+        var back = region;
+        back[1][axis] = cut;
+        const c0 = try g.tree(front, depth - 1);
+        const c1 = try g.tree(back, depth - 1);
+        g.nodes.items[index].children = .{ c0, c1 };
+        return @intCast(index);
+    }
+
+    fn generate(g: *Gen) !void {
+        const r = g.r;
+        for (0..r.intRangeAtMost(usize, 1, 6)) |i| {
+            var s = std.mem.zeroes(bsp.Shader);
+            _ = try std.fmt.bufPrint(&s.shader, "textures/test/{d}", .{i});
+            s.content_flags = ([_]i32{ 1, 1, 1, 0x10000, 0x20000000, 0x8 })[r.uintLessThan(usize, 6)];
+            s.surface_flags = r.int(i32) & 0x3ff;
+            try g.shaders.append(gpa, s);
+        }
+        g.areas = r.intRangeAtMost(i32, 1, 6);
+        const world_brushes = r.intRangeAtMost(usize, 1, 40);
+        for (0..world_brushes) |_| {
+            const b = g.randomBox(200);
+            try g.boxes.append(gpa, b);
+            try g.brush(b[0], b[1]);
+        }
+        for (0..r.uintLessThan(usize, 4)) |_| try g.patch();
+        const world = [2][3]f32{ .{ -1024, -1024, -1024 }, .{ 1024, 1024, 1024 } };
+        _ = try g.tree(world, r.intRangeAtMost(u32, 0, 7));
+        if (g.nodes.items.len == 0) {
+            // A map needs a node: one with both sides the only leaf.
+            try g.nodes.append(gpa, .{ .plane_num = try g.plane(.{ 1, 0, 0 }, 0), .children = .{ -1, -1 }, .mins = @splat(0), .maxs = @splat(0) });
+        }
+        // The world model and some inline models (doors), each with brushes
+        // and surfaces of its own.
+        try g.models.append(gpa, .{ .mins = world[0], .maxs = world[1], .first_surface = 0, .num_surfaces = @intCast(g.surfaces.items.len), .first_brush = 0, .num_brushes = @intCast(world_brushes) });
+        for (0..r.uintLessThan(usize, 4)) |_| {
+            const first_brush: i32 = @intCast(g.brushes.items.len);
+            const first_surface: i32 = @intCast(g.surfaces.items.len);
+            const b = g.randomBox(64);
+            for (0..r.intRangeAtMost(usize, 1, 3)) |_| try g.brush(b[0], b[1]);
+            if (r.boolean()) try g.patch();
+            try g.models.append(gpa, .{
+                .mins = b[0],
+                .maxs = b[1],
+                .first_surface = first_surface,
+                .num_surfaces = @as(i32, @intCast(g.surfaces.items.len)) - first_surface,
+                .first_brush = first_brush,
+                .num_brushes = @as(i32, @intCast(g.brushes.items.len)) - first_brush,
+            });
+        }
+        // A planar face too, which the collision map leaves out.
+        var face = std.mem.zeroes(bsp.Surface);
+        face.surface_type = .planar;
+        try g.surfaces.append(gpa, face);
+        // Visibility: none, or a row per cluster.
+        if (r.boolean()) {
+            const clusters: i32 = @intCast(g.leafs.items.len);
+            const row: i32 = @divFloor(clusters + 7, 8) + r.intRangeAtMost(i32, 0, 3);
+            var head: [8]u8 = undefined;
+            std.mem.writeInt(i32, head[0..4], clusters, .little);
+            std.mem.writeInt(i32, head[4..8], row, .little);
+            try g.vis.appendSlice(gpa, &head);
+            for (0..@intCast(clusters * row)) |_| try g.vis.append(gpa, r.int(u8));
+        }
+    }
+
+    fn bytes(g: *Gen) ![]u8 {
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(gpa);
+        var header = std.mem.zeroes(bsp.Header);
+        header.ident = std.mem.readInt(i32, "IBSP", .little);
+        header.version = bsp.version;
+        try out.appendSlice(gpa, std.mem.asBytes(&header));
+        const lumps = .{
+            .{ bsp.Lump.entities, g.entities },
+            .{ bsp.Lump.shaders, std.mem.sliceAsBytes(g.shaders.items) },
+            .{ bsp.Lump.planes, std.mem.sliceAsBytes(g.planes.items) },
+            .{ bsp.Lump.nodes, std.mem.sliceAsBytes(g.nodes.items) },
+            .{ bsp.Lump.leafs, std.mem.sliceAsBytes(g.leafs.items) },
+            .{ bsp.Lump.leaf_surfaces, std.mem.sliceAsBytes(g.leaf_surfaces.items) },
+            .{ bsp.Lump.leaf_brushes, std.mem.sliceAsBytes(g.leaf_brushes.items) },
+            .{ bsp.Lump.models, std.mem.sliceAsBytes(g.models.items) },
+            .{ bsp.Lump.brushes, std.mem.sliceAsBytes(g.brushes.items) },
+            .{ bsp.Lump.brush_sides, std.mem.sliceAsBytes(g.sides.items) },
+            .{ bsp.Lump.draw_verts, std.mem.sliceAsBytes(g.verts.items) },
+            .{ bsp.Lump.surfaces, std.mem.sliceAsBytes(g.surfaces.items) },
+            .{ bsp.Lump.visibility, g.vis.items },
+        };
+        inline for (lumps) |l| {
+            while (out.items.len % 4 != 0) try out.append(gpa, 0);
+            header.lumps[@backingInt(l[0])] = .{ .fileofs = @intCast(out.items.len), .filelen = @intCast(l[1].len) };
+            try out.appendSlice(gpa, l[1]);
+        }
+        for (&header.lumps) |*d| if (d.fileofs == 0) {
+            d.fileofs = @intCast(out.items.len);
+        };
+        @memcpy(out.items[0..@sizeOf(bsp.Header)], std.mem.asBytes(&header));
+        return out.toOwnedSlice(gpa);
+    }
+};
+
+fn makeMap(seed: u64) ![]u8 {
+    var prng: std.Random.DefaultPrng = .init(seed);
+    var g: Gen = .{ .r = prng.random() };
+    defer g.deinit();
+    try g.generate();
+    return g.bytes();
+}
+
+// ---- loading both ways --------------------------------------------------------
+
+const Outcome = enum { loaded, refused };
+
+/// Loads `data` both ways: same structures, or the same refusal.
+fn compareLoad(data: []const u8, name: [*:0]const u8) !Outcome {
+    cm_reset();
+    var cz: c_int = 0;
+    var cr: c_int = 0;
+    const rz = cm_try_load(0, name, data.ptr, @intCast(data.len), 0, &cz);
+    var ez: [1024]u8 = undefined;
+    const msg_z = try std.fmt.bufPrint(&ez, "{s}", .{std.mem.span(cm_error())});
+    const rr = cm_try_load(1, name, data.ptr, @intCast(data.len), 0, &cr);
+    errdefer std.debug.print("Zig {d} '{s}', C {d} '{s}'\n", .{ rz, msg_z, rr, cm_error() });
+    try testing.expectEqual(rr, rz);
+    if (rz != 0) {
+        try testing.expectEqualStrings(std.mem.span(cm_error()), msg_z);
+        return .refused;
+    }
+    try testing.expectEqual(cr, cz);
+    if (cm_compare()) |d| {
+        std.debug.print("structures differ: {s}\n", .{d});
+        return error.StructuresDiffer;
+    }
+    return .loaded;
+}
+
+fn queries(seed: u64, n: c_int) !void {
+    if (cm_compare_queries(@truncate(seed), n, 1)) |d| {
+        std.debug.print("{s}\n", .{d});
+        return error.QueriesDiffer;
+    }
+}
+
+test "generated maps load as cm_load.c loads them, and answer the same" {
+    var prng: std.Random.DefaultPrng = .init(1);
+    const r = prng.random();
+    for (0..300) |i| {
+        const map = try makeMap(i);
+        defer gpa.free(map);
+        errdefer std.debug.print("map {d}\n", .{i});
+        try testing.expectEqual(Outcome.loaded, try compareLoad(map, "maps/test.bsp"));
+        try queries(i, 400);
+        // Area portals opening and closing, then the queries again.
+        const areas = cm.numAreas;
+        if (1 < areas) {
+            for (0..4) |_| {
+                const a1 = r.intRangeLessThan(c_int, 0, areas);
+                const a2 = r.intRangeLessThan(c_int, 0, areas);
+                if (cm_adjust_portal(a1, a2, 1)) |d| {
+                    std.debug.print("{s}\n", .{d});
+                    return error.PortalsDiffer;
+                }
+            }
+            try queries(i + 1000, 100);
+        }
+    }
+}
+
+test "a map loaded again by the client keeps its checksum" {
+    const map = try makeMap(7);
+    defer gpa.free(map);
+    cm_reset();
+    var a: c_int = 0;
+    var b: c_int = 0;
+    try testing.expectEqual(@as(c_int, 0), cm_try_load(0, "maps/x.bsp", map.ptr, @intCast(map.len), 0, &a));
+    try testing.expectEqualStrings("maps/x.bsp", std.mem.sliceTo(&cm.name, 0));
+    try testing.expectEqual(@as(c_int, 0), cm_try_load(0, "maps/x.bsp", map.ptr, 0, 1, &b));
+    try testing.expectEqual(a, b);
+}
+
+/// Edits the generated map's records.
+const Edit = struct {
+    map: []u8,
+
+    fn header(e: Edit) *align(1) bsp.Header {
+        return std.mem.bytesAsValue(bsp.Header, e.map[0..@sizeOf(bsp.Header)]);
+    }
+
+    fn record(e: Edit, comptime T: type, l: bsp.Lump, i: usize) *align(1) T {
+        const d = e.header().lumps[@backingInt(l)];
+        return std.mem.bytesAsValue(T, e.map[@as(usize, @intCast(d.fileofs)) + i * @sizeOf(T) ..][0..@sizeOf(T)]);
+    }
+
+    fn count(e: Edit, comptime T: type, l: bsp.Lump) usize {
+        return @as(usize, @intCast(e.header().lumps[@backingInt(l)].filelen)) / @sizeOf(T);
+    }
+};
+
+test "refusals, with cm_load.c's messages" {
+    const cases = [_]struct { []const u8, *const fn (Edit) void }{
+        .{ "CM_LoadMap: maps/test.bsp has wrong version number (45 should be 46)", struct {
+            fn f(e: Edit) void {
+                e.header().version = 45;
+            }
+        }.f },
+        .{ "CMod_LoadShaders: funny lump size", struct {
+            fn f(e: Edit) void {
+                e.header().lumps[@backingInt(bsp.Lump.shaders)].filelen -= 1;
+            }
+        }.f },
+        .{ "Map with no shaders", struct {
+            fn f(e: Edit) void {
+                e.header().lumps[@backingInt(bsp.Lump.shaders)].filelen = 0;
+            }
+        }.f },
+        .{ "Map with no leafs", struct {
+            fn f(e: Edit) void {
+                e.header().lumps[@backingInt(bsp.Lump.leafs)].filelen = 0;
+            }
+        }.f },
+        .{ "MOD_LoadBmodel: funny lump size", struct {
+            fn f(e: Edit) void {
+                e.header().lumps[@backingInt(bsp.Lump.planes)].filelen -= 4;
+            }
+        }.f },
+        .{ "CMod_LoadBrushSides: bad shaderNum: 99", struct {
+            fn f(e: Edit) void {
+                e.record(bsp.BrushSide, .brush_sides, 0).shader_num = 99;
+            }
+        }.f },
+        .{ "CMod_LoadBrushes: bad shaderNum: -3", struct {
+            fn f(e: Edit) void {
+                e.record(bsp.Brush, .brushes, 0).shader_num = -3;
+            }
+        }.f },
+        .{ "CMod_LoadSubmodels: funny lump size", struct {
+            fn f(e: Edit) void {
+                e.header().lumps[@backingInt(bsp.Lump.models)].filelen += 4;
+            }
+        }.f },
+        .{ "Map has no nodes", struct {
+            fn f(e: Edit) void {
+                e.header().lumps[@backingInt(bsp.Lump.nodes)].filelen = 0;
+            }
+        }.f },
+        .{ "ParseMesh: MAX_PATCH_VERTS", struct {
+            fn f(e: Edit) void {
+                const s = e.record(bsp.Surface, .surfaces, 0);
+                s.patch_width = 65;
+                s.patch_height = 33;
+            }
+        }.f },
+        .{ "CM_GeneratePatchFacets: even sizes are invalid for quadratic meshes", struct {
+            fn f(e: Edit) void {
+                const s = e.record(bsp.Surface, .surfaces, 0);
+                s.first_vert = 0;
+                s.patch_width = 4;
+                s.patch_height = 3;
+            }
+        }.f },
+    };
+    // A map with patches.
+    var seed: u64 = 0;
+    const map = while (true) : (seed += 1) {
+        const m = try makeMap(seed);
+        if (1 < Edit.count(.{ .map = m }, bsp.Surface, .surfaces) and 25 <= Edit.count(.{ .map = m }, bsp.DrawVert, .draw_verts) and
+            Edit.record(.{ .map = m }, bsp.Surface, .surfaces, 0).surface_type == .patch) break m;
+        gpa.free(m);
+    };
+    defer gpa.free(map);
+    for (cases) |c| {
+        const m = try gpa.dupe(u8, map);
+        defer gpa.free(m);
+        c[1](.{ .map = m });
+        errdefer std.debug.print("case '{s}'\n", .{c[0]});
+        try testing.expectEqual(Outcome.refused, try compareLoad(m, "maps/test.bsp"));
+        try testing.expectEqualStrings(c[0], std.mem.span(cm_error()));
+    }
+}
+
+// ---- damaged maps: the Zig loader alone ----------------------------------------
+
+/// Every index the collision code follows is in range, the tree reaches
+/// only leaves without loops, the PVS rows and area bits fit.
+fn checkInvariants() !void {
+    const c = cm;
+    const np = c.numPlanes;
+    const planes = c.planes.?;
+    for (c.nodes.?[0..@intCast(c.numNodes)]) |n| {
+        const pi = @divExact(@intFromPtr(n.plane.?) - @intFromPtr(planes), @sizeOf(load.Plane));
+        try testing.expect(pi < np);
+        for (n.children) |ch| try testing.expect(if (0 <= ch) ch < c.numNodes else -1 - ch < c.numLeafs);
+    }
+    try testing.expect(c.numAreas <= 256);
+    const lb_len = c.numLeafBrushes + 1;
+    for (c.leafs.?[0..@intCast(c.numLeafs)]) |l| {
+        try testing.expect(-1 <= l.cluster and l.cluster < c.numClusters);
+        try testing.expect(-1 <= l.area and l.area < c.numAreas);
+        try checkList(c.leafbrushes.?, lb_len, l.firstLeafBrush, l.numLeafBrushes, c.numBrushes);
+        try checkList(c.leafsurfaces.?, c.numLeafSurfaces, l.firstLeafSurface, l.numLeafSurfaces, c.numSurfaces);
+    }
+    for (c.cmodels.?[1..@intCast(c.numSubModels)]) |m| {
+        try testing.expect(0 <= m.leaf.numLeafBrushes and 0 <= m.leaf.numLeafSurfaces);
+        for (0..@intCast(m.leaf.numLeafBrushes)) |k| {
+            const b = c.leafbrushes.?[@as(usize, @intCast(m.leaf.firstLeafBrush)) + k];
+            try testing.expect(0 <= b and b < c.numBrushes);
+        }
+        for (0..@intCast(m.leaf.numLeafSurfaces)) |k| {
+            const s = c.leafsurfaces.?[@as(usize, @intCast(m.leaf.firstLeafSurface)) + k];
+            try testing.expect(0 <= s and s < c.numSurfaces);
+        }
+    }
+    const sides = c.brushsides.?;
+    for (c.brushes.?[0..@intCast(c.numBrushes)]) |b| {
+        const first = @divExact(@intFromPtr(b.sides.?) - @intFromPtr(sides), @sizeOf(load.BrushSide));
+        try testing.expect(first + @as(usize, @intCast(@max(b.numsides, 0))) <= @as(usize, @intCast(c.numBrushSides)));
+        try testing.expect(0 <= b.shaderNum and b.shaderNum < c.numShaders);
+    }
+    for (sides[0..@intCast(c.numBrushSides)]) |s| {
+        const pi = @divExact(@intFromPtr(s.plane.?) - @intFromPtr(planes), @sizeOf(load.Plane));
+        try testing.expect(pi < np);
+    }
+    if (c.vised != 0) try testing.expect(@divFloor(c.numClusters + 7, 8) <= c.clusterBytes);
+    try testing.expect(c.entityString.?[@intCast(c.numEntityChars)] == 0);
+    if (cm_check_patches()) |d| {
+        std.debug.print("{s}\n", .{d});
+        return error.BadPatch;
+    }
+}
+
+/// Loads a damaged map with the Zig loader: refused, or it passes the
+/// invariant check and the queries.  Returns the refusal, if any.
+fn loadDamaged(m: []const u8, seed: u64) !?[]const u8 {
+    cm_reset();
+    var sum: c_int = 0;
+    if (cm_try_load(0, "maps/test.bsp", m.ptr, @intCast(m.len), 0, &sum) != 0) return std.mem.span(cm_error());
+    try checkInvariants();
+    if (cm_compare_queries(@truncate(seed), 20, 0)) |d| {
+        std.debug.print("{s}\n", .{d});
+        return error.QueryFailed;
+    }
+    return null;
+}
+
+fn fuzzCount(default: usize) usize {
+    const v = std.c.getenv("CM_FUZZ") orelse return default;
+    return std.fmt.parseInt(usize, std.mem.span(v), 10) catch default;
+}
+
+fn checkList(list: [*]const c_int, len: c_int, first: c_int, n: c_int, limit: c_int) !void {
+    if (n <= 0) return;
+    try testing.expect(0 <= first and first + n <= len);
+    for (list[@intCast(first)..][0..@intCast(n)]) |v| try testing.expect(0 <= v and v < limit);
+}
+
+test "damaged maps: refused, or safe to use" {
+    var prng: std.Random.DefaultPrng = .init(2);
+    const r = prng.random();
+    var loaded: usize = 0;
+    var refused: usize = 0;
+    var messages: std.StringHashMapUnmanaged(usize) = .empty;
+    defer {
+        var it = messages.keyIterator();
+        while (it.next()) |k| gpa.free(k.*);
+        messages.deinit(gpa);
+    }
+    for (0..fuzzCount(3000)) |i| {
+        const map = try makeMap(r.int(u64));
+        defer gpa.free(map);
+        var m = map;
+        const e: Edit = .{ .map = map };
+        switch (r.uintLessThan(u8, 5)) {
+            // A lump header: offsets and lengths, near and far.
+            0 => {
+                const d = &e.header().lumps[r.uintLessThan(usize, 17)];
+                const v = ([_]i32{ -1, -8, 0, 4, 1 << 30, std.math.maxInt(i32), @intCast(map.len), r.int(i32) })[r.uintLessThan(usize, 8)];
+                if (r.boolean()) d.fileofs = v else d.filelen = v;
+            },
+            // Cut short.
+            1 => m = map[0..r.uintLessThan(usize, map.len)],
+            // Numbers in the lumps: an index or count off by a little or a lot.
+            else => for (0..1 + r.uintLessThan(usize, 3)) |_| {
+                const at = @sizeOf(bsp.Header) + 4 * r.uintLessThan(usize, (map.len - @sizeOf(bsp.Header)) / 4);
+                const old = std.mem.readInt(i32, map[at..][0..4], .little);
+                const v = switch (r.uintLessThan(u8, 6)) {
+                    0 => old +% 1,
+                    1 => old -% 1,
+                    2 => -old -% 2,
+                    3 => old +% r.intRangeAtMost(i32, -64, 64),
+                    4 => r.int(i32),
+                    else => ([_]i32{ 0, -1, std.math.maxInt(i32), std.math.minInt(i32), 1 << 20 })[r.uintLessThan(usize, 5)],
+                };
+                std.mem.writeInt(i32, map[at..][0..4], v, .little);
+            },
+        }
+        errdefer std.debug.print("damaged map {d}\n", .{i});
+        if (try loadDamaged(m, i)) |msg| {
+            refused += 1;
+            // The message without its numbers, to count kinds.
+            const kind = msg[0 .. std.mem.indexOfAny(u8, msg, "0123456789(") orelse msg.len];
+            const got = try messages.getOrPut(gpa, kind);
+            if (got.found_existing) got.value_ptr.* += 1 else {
+                got.key_ptr.* = try gpa.dupe(u8, kind);
+                got.value_ptr.* = 1;
+            }
+        } else loaded += 1;
+    }
+    std.debug.print("damaged maps: {d} loaded, {d} refused\n", .{ loaded, refused });
+    var it = messages.iterator();
+    while (it.next()) |kv| std.debug.print("  {d:>5} {s}\n", .{ kv.value_ptr.*, kv.key_ptr.* });
+    try testing.expect(0 < loaded and 0 < refused);
+}
+
+test "a node tree that loops, or a lump outside the file, is refused" {
+    const map = try makeMap(3);
+    defer gpa.free(map);
+    const e: Edit = .{ .map = map };
+    var sum: c_int = 0;
+    // Node 0's child is node 0.
+    const node = e.record(bsp.Node, .nodes, 0);
+    const saved = node.children;
+    node.children[0] = 0;
+    cm_reset();
+    try testing.expect(cm_try_load(0, "maps/test.bsp", map.ptr, @intCast(map.len), 0, &sum) != 0);
+    try testing.expectEqualStrings("CMod_LoadNodes: the node tree loops", std.mem.span(cm_error()));
+    // Node 0's children are both node 1: walks would take node 1's subtree
+    // twice, and a chain of such nodes 2^n times.
+    if (2 <= Edit.count(.{ .map = map }, bsp.Node, .nodes)) {
+        node.children = .{ 1, 1 };
+        cm_reset();
+        try testing.expect(cm_try_load(0, "maps/test.bsp", map.ptr, @intCast(map.len), 0, &sum) != 0);
+        try testing.expectEqualStrings("CMod_LoadNodes: a node has two parents", std.mem.span(cm_error()));
+    }
+    node.children = saved;
+    // An empty lump may point anywhere.
+    e.header().lumps[@backingInt(bsp.Lump.fogs)].fileofs = -77;
+    cm_reset();
+    try testing.expectEqual(@as(c_int, 0), cm_try_load(0, "maps/test.bsp", map.ptr, @intCast(map.len), 0, &sum));
+    e.header().lumps[@backingInt(bsp.Lump.brushes)].fileofs = @intCast(map.len);
+    e.header().lumps[@backingInt(bsp.Lump.brushes)].filelen = 12;
+    cm_reset();
+    try testing.expect(cm_try_load(0, "maps/test.bsp", map.ptr, @intCast(map.len), 0, &sum) != 0);
+    try testing.expectEqualStrings("CM_LoadMap: maps/test.bsp has a lump outside the file (8)", std.mem.span(cm_error()));
+}
+
+// ---- the game's maps -------------------------------------------------------------
+
+test "corpus (BSP_CORPUS=dir of pk3s)" {
+    const dir_path = std.c.getenv("BSP_CORPUS") orelse return error.SkipZigTest;
+    const io = testing.io;
+    var dir = try std.Io.Dir.cwd().openDir(io, std.mem.span(dir_path), .{ .iterate = true });
+    defer dir.close(io);
+    var it = dir.iterate();
+    var path: [4096]u8 = undefined;
+    var maps: usize = 0;
+    var patches: usize = 0;
+    var deepest: usize = 0;
+    var most_areas: c_int = 0;
+    while (try it.next(io)) |ent| {
+        if (!std.ascii.endsWithIgnoreCase(ent.name, ".pk3")) continue;
+        const p = try std.fmt.bufPrintSentinel(&path, "{s}/{s}", .{ dir_path, ent.name }, 0);
+        const arc = pk3.open(p) orelse return error.BadPk3;
+        defer pk3.close(arc);
+        for (arc.entries, 0..) |entry, i| {
+            if (!std.ascii.endsWithIgnoreCase(entry.name, ".bsp")) continue;
+            const data = try gpa.alloc(u8, entry.uncompressed);
+            defer gpa.free(data);
+            const file = try pk3.openFile(arc, i);
+            defer pk3.closeFile(file);
+            var got: usize = 0;
+            while (got < data.len) {
+                const n = try file.read(data[got..]);
+                if (n == 0) break;
+                got += n;
+            }
+            if (got != data.len) return error.ShortRead;
+            const name = try std.fmt.bufPrintSentinel(path[2048..], "{s}", .{entry.name}, 0);
+            errdefer std.debug.print("{s}: {s}\n", .{ ent.name, entry.name });
+            try testing.expectEqual(Outcome.loaded, try compareLoad(data, name));
+            try queries(maps, 3000);
+            try checkInvariants();
+            maps += 1;
+            for (cm.surfaces.?[0..@intCast(cm.numSurfaces)]) |s| patches += @intFromBool(s != null);
+            deepest = @max(deepest, treeDepth(0));
+            most_areas = @max(most_areas, cm.numAreas);
+        }
+    }
+    std.debug.print("corpus: {d} maps, {d} patches; deepest tree {d}, most areas {d}\n", .{ maps, patches, deepest, most_areas });
+}
+
+fn treeDepth(node: c_int) usize {
+    if (node < 0) return 0;
+    const n = cm.nodes.?[@intCast(node)];
+    return 1 + @max(treeDepth(n.children[0]), treeDepth(n.children[1]));
+}
+
+test "damaged maps: every word of a map set to each boundary value" {
+    // A small map with patches, inline models and visibility.
+    var seed: u64 = 0;
+    const map = while (true) : (seed += 1) {
+        const m = try makeMap(seed);
+        const e: Edit = .{ .map = m };
+        if (m.len < 12000 and 0 < e.count(bsp.Surface, .surfaces) and e.record(bsp.Surface, .surfaces, 0).surface_type == .patch and
+            2 < e.count(bsp.Model, .models) and 0 < e.header().lumps[@backingInt(bsp.Lump.visibility)].filelen) break m;
+        gpa.free(m);
+    };
+    defer gpa.free(map);
+    const e: Edit = .{ .map = map };
+    // Every count in the map, and its neighbours.
+    var values: std.ArrayList(i32) = .empty;
+    defer values.deinit(gpa);
+    try values.appendSlice(gpa, &.{ std.math.minInt(i32), -65536, -2, -1, 0, 1, 2, 1 << 20, std.math.maxInt(i32) });
+    inline for (.{ .{ bsp.Shader, .shaders }, .{ bsp.Plane, .planes }, .{ bsp.Node, .nodes }, .{ bsp.Leaf, .leafs }, .{ i32, .leaf_surfaces }, .{ i32, .leaf_brushes }, .{ bsp.Model, .models }, .{ bsp.Brush, .brushes }, .{ bsp.BrushSide, .brush_sides }, .{ bsp.DrawVert, .draw_verts }, .{ bsp.Surface, .surfaces } }) |t| {
+        const n: i32 = @intCast(e.count(t[0], t[1]));
+        try values.appendSlice(gpa, &.{ n - 1, n, n + 1, -n - 1 });
+    }
+    var loaded: usize = 0;
+    var refused: usize = 0;
+    const words = (map.len - @sizeOf(bsp.Header)) / 4;
+    for (0..words) |w| {
+        const at = @sizeOf(bsp.Header) + 4 * w;
+        const old = std.mem.readInt(i32, map[at..][0..4], .little);
+        for (values.items) |v| {
+            std.mem.writeInt(i32, map[at..][0..4], v, .little);
+            errdefer std.debug.print("word {d} (byte {d}) = {d}\n", .{ w, at, v });
+            if (try loadDamaged(map, w)) |_| refused += 1 else loaded += 1;
+        }
+        std.mem.writeInt(i32, map[at..][0..4], old, .little);
+    }
+    std.debug.print("boundary sweep: {d} words, {d} loaded, {d} refused\n", .{ words, loaded, refused });
+}
+
+test "patches with wild control points load the same both ways" {
+    var prng: std.Random.DefaultPrng = .init(4);
+    const r = prng.random();
+    var refused: usize = 0;
+    var tested: usize = 0;
+    for (0..fuzzCount(3000) / 10) |i| {
+        const map = try makeMap(r.int(u64));
+        defer gpa.free(map);
+        const e: Edit = .{ .map = map };
+        const nv = e.count(bsp.DrawVert, .draw_verts);
+        if (nv == 0) continue;
+        tested += 1;
+        // Some points far off, not numbers, or wound into spirals; or a
+        // whole patch's points equal (degenerate) or its edges equal (wrap).
+        switch (r.uintLessThan(u8, 4)) {
+            0 => for (0..1 + r.uintLessThan(usize, 4)) |_| {
+                const v = e.record(bsp.DrawVert, .draw_verts, r.uintLessThan(usize, nv));
+                const wild = [_]f32{ std.math.nan(f32), std.math.inf(f32), -std.math.inf(f32), 1e30, -1e30, 1e-30, 65536, std.math.floatMax(f32) };
+                v.xyz[r.uintLessThan(usize, 3)] = wild[r.uintLessThan(usize, wild.len)];
+            },
+            1 => for (0..nv) |k| {
+                const a: f32 = @as(f32, @floatFromInt(k)) * 2.4;
+                const rad: f32 = 1 + @as(f32, @floatFromInt(k % 7)) * 300;
+                e.record(bsp.DrawVert, .draw_verts, k).xyz = .{ @cos(a) * rad, @sin(a) * rad, @as(f32, @floatFromInt(k)) * (r.float(f32) * 2000 - 1000) };
+            },
+            2 => {
+                const p = e.record(bsp.DrawVert, .draw_verts, 0).xyz;
+                for (0..nv) |k| e.record(bsp.DrawVert, .draw_verts, k).xyz = p;
+            },
+            else => for (0..nv) |k| {
+                const v = e.record(bsp.DrawVert, .draw_verts, k);
+                v.xyz = .{ @round(v.xyz[0] / 64) * 64, @round(v.xyz[1] / 64) * 64, r.float(f32) * 1e6 };
+            },
+        }
+        errdefer std.debug.print("wild patch map {d}\n", .{i});
+        if (try compareLoad(map, "maps/test.bsp") == .refused) {
+            refused += 1;
+            continue;
+        }
+        try checkInvariants();
+        try queries(i, 100);
+    }
+    std.debug.print("wild patches: {d} maps, {d} refused\n", .{ tested, refused });
+}

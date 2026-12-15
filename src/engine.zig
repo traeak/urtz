@@ -4,6 +4,7 @@ comptime {
     _ = @import("md4.zig"); // replaces code/qcommon/md4.c
     _ = @import("pk3"); // src/fs/pk3.zig, replaces code/qcommon/unzip.c
     _ = @import("msg"); // src/net/msg_c.zig, replaces code/qcommon/msg.c and huffman.c
+    _ = @import("cm/load.zig"); // replaces code/qcommon/cm_load.c (BSP collision maps)
     _ = @import("vm"); // replaces code/qcommon/vm.c and vm_interpreted.c
     _ = @import("net/netsim.zig"); // replaces the packet queue in net_chan.c
     _ = @import("net/netstats.zig"); // cl_netstats / sv_netstats telemetry

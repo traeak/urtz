@@ -19,6 +19,9 @@ along with Quake III Arena source code; if not, write to the Free Software
 Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
+#ifndef CM_POLYLIB_H
+#define CM_POLYLIB_H
+
 
 // this is only used for visualization tools in cm_ debug functions
 
@@ -66,3 +69,5 @@ void	ChopWindingInPlace (winding_t **w, vec3_t normal, vec_t dist, vec_t epsilon
 // frees the original if clipped
 
 void pw(winding_t *w);
+
+#endif // CM_POLYLIB_H

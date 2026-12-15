@@ -322,6 +322,11 @@ static void CM_SubdivideGridColumns( cGrid_t *grid ) {
 		//
 		// we need to subdivide the curve
 		//
+		// (a patch too large or too curved for the grid, which only a
+		// damaged map has, used to be subdivided past the end of it)
+		if ( grid->width + 2 > MAX_GRID_SIZE ) {
+			Com_Error( ERR_DROP, "CM_SubdivideGridColumns: MAX_GRID_SIZE" );
+		}
 		for ( j = 0 ; j < grid->height ; j++ ) {
 			vec3_t	prev, mid, next;
 
@@ -858,7 +863,8 @@ void CM_AddFacetBevels( facet_t *facet ) {
 			}
 
 			if ( i == facet->numBorders ) {
-				if (facet->numBorders > 4 + 6 + 16) Com_Printf("ERROR: too many bevels\n");
+				// (this only printed, after writing past the arrays)
+				if (facet->numBorders >= 4 + 6 + 16) Com_Error(ERR_DROP, "CM_AddFacetBevels: too many bevels");
 				facet->borderPlanes[facet->numBorders] = CM_FindPlane2(plane, &flipped);
 				facet->borderNoAdjust[facet->numBorders] = 0;
 				facet->borderInward[facet->numBorders] = flipped;
@@ -920,7 +926,8 @@ void CM_AddFacetBevels( facet_t *facet ) {
 				}
 
 				if ( i == facet->numBorders ) {
-					if (facet->numBorders > 4 + 6 + 16) Com_Printf("ERROR: too many bevels\n");
+					// (this only printed, after writing past the arrays)
+				if (facet->numBorders >= 4 + 6 + 16) Com_Error(ERR_DROP, "CM_AddFacetBevels: too many bevels");
 					facet->borderPlanes[facet->numBorders] = CM_FindPlane2(plane, &flipped);
 
 					for ( k = 0 ; k < facet->numBorders ; k++ ) {
