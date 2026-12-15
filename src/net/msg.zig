@@ -209,7 +209,7 @@ pub const Adaptive = struct {
     }
 
     fn getCell(h: *Adaptive) u16 {
-        if (h.num_free > 0) {
+        if (0 < h.num_free) {
             h.num_free -= 1;
             return h.free[h.num_free];
         }
@@ -450,10 +450,10 @@ pub fn decompress(m: *Msg, offset: i32) usize {
     const off: usize = @intCast(offset);
     const buf = m.data + off;
     var in: SeqReader = .{ .data = buf, .limit = clampLen(room), .bloc = 0 };
-    const b0: i64 = if (in.limit > 0) buf[0] else 0;
-    const b1: i64 = if (in.limit > 1) buf[1] else 0;
+    const b0: i64 = if (0 < in.limit) buf[0] else 0;
+    const b1: i64 = if (1 < in.limit) buf[1] else 0;
     var cch = b0 * 256 + b1;
-    if (cch > room) cch = room; // don't overflow with bad messages
+    if (room < cch) cch = room; // don't overflow with bad messages
     const out_len = @min(clampLen(cch), scratch.seq.len);
     in.bloc = 16;
 
@@ -464,7 +464,7 @@ pub fn decompress(m: *Msg, offset: i32) usize {
     var j: usize = 0;
     while (j < out_len) : (j += 1) {
         // don't overflow reading from the message
-        if (in.bloc >> 3 > size) break;
+        if (size < in.bloc >> 3) break;
         var ch = h.receive(&in);
         if (ch == nyt) {
             ch = 0;
@@ -562,7 +562,7 @@ fn limitOf(m: *const Msg) u64 {
 
 fn getBit(m: *const Msg, pos: u32) u32 {
     const i = pos >> 3;
-    if (i >= limitOf(m)) return 0;
+    if (limitOf(m) <= i) return 0;
     return (m.data[i] >> @truncate(pos)) & 1;
 }
 
@@ -611,7 +611,7 @@ pub fn writeBits(m: *Msg, value_in: i32, bits_in: i32) Error!void {
         m.overflowed = 1;
         return;
     }
-    if (bits_in == 0 or bits_in < -31 or bits_in > 32) return fail(error.BadWriteBits, bits_in);
+    if (bits_in == 0 or bits_in < -31 or 32 < bits_in) return fail(error.BadWriteBits, bits_in);
     const bits: u32 = @abs(bits_in);
     var value: u32 = @bitCast(value_in);
 
@@ -638,7 +638,7 @@ pub fn writeBits(m: *Msg, value_in: i32, bits_in: i32) Error!void {
     // Room for all of it, and for cursize = (bit >> 3) + 1 after it?
     var need: u64 = nbits;
     for (0..nbytes) |k| need += codec.len[(value >> @intCast(nbits + 8 * k)) & 0xff];
-    if (m.bit < 0 or (@as(u64, @intCast(m.bit)) + need) >> 3 >= limitOf(m)) {
+    if (m.bit < 0 or limitOf(m) <= (@as(u64, @intCast(m.bit)) + need) >> 3) {
         m.overflowed = 1;
         return;
     }
@@ -662,7 +662,7 @@ pub fn readBits(m: *Msg, bits_in: i32) Error!i32 {
         const at: u64 = @intCast(@max(m.readcount, 0));
         var b: [4]u8 = @splat(0);
         for (&b, 0..) |*x, k| {
-            if (m.readcount >= 0 and at + k < limit) x.* = m.data[@intCast(at + k)];
+            if (0 <= m.readcount and at + k < limit) x.* = m.data[@intCast(at + k)];
         }
         switch (bits) {
             8 => value = b[0],
@@ -723,11 +723,11 @@ pub fn writeString(m: *Msg, s: ?[*:0]const u8, limit: usize) Error!bool {
         return true;
     };
     const l = std.mem.len(str);
-    if (l >= limit) {
+    if (limit <= l) {
         try writeByte(m, 0);
         return false;
     }
-    for (str[0 .. l + 1]) |c| try writeByte(m, if (c > 127) '.' else c);
+    for (str[0 .. l + 1]) |c| try writeByte(m, if (127 < c) '.' else c);
     return true;
 }
 
@@ -735,7 +735,7 @@ pub fn writeString(m: *Msg, s: ?[*:0]const u8, limit: usize) Error!bool {
 /// NaN give INT_MIN, so such an angle is sent as 0.  (C leaves it
 /// undefined; arm64 builds saturated.)
 fn truncToInt(f: f32) i32 {
-    if (!(f > -2147483904.0 and f < 2147483648.0)) return std.math.minInt(i32);
+    if (!(-2147483904.0 < f and f < 2147483648.0)) return std.math.minInt(i32);
     return @intFromFloat(f);
 }
 
@@ -747,7 +747,7 @@ pub fn writeAngle16(m: *Msg, f: f32) Error!void {
 }
 
 fn pastEnd(m: *const Msg) bool {
-    return m.readcount > m.cursize;
+    return m.cursize < m.readcount;
 }
 
 /// -1 if no more characters are available.
@@ -787,9 +787,9 @@ pub fn readString(m: *Msg, out: []u8, line: bool) Error![:0]u8 {
     while (true) {
         const c = try readByte(m);
         if (c == -1 or c == 0 or (line and c == '\n')) break;
-        out[l] = if (c == '%' or c > 127) '.' else @intCast(c);
+        out[l] = if (c == '%' or 127 < c) '.' else @intCast(c);
         l += 1;
-        if (l >= out.len - 1) break;
+        if (out.len - 1 <= l) break;
     }
     out[l] = 0;
     return out[0..l :0];
@@ -823,7 +823,7 @@ pub fn readDeltaFloat(m: *Msg, old: f32) Error!f32 {
 /// kbitmask[bits] of msg.c: one bit more than `bits` (so a 16-bit field
 /// is xored with 17 bits of the key on reading).  That is the protocol.
 fn keyMask(bits: i32) u32 {
-    if (bits < 0 or bits >= 31) return 0xffffffff;
+    if (bits < 0 or 31 <= bits) return 0xffffffff;
     return shl(1, bits + 1) - 1;
 }
 
@@ -946,21 +946,21 @@ fn fieldOffset(comptime T: type, comptime path: []const u8) usize {
         var t = T;
         var off: usize = 0;
         var rest = path;
-        while (rest.len > 0) {
+        while (0 < rest.len) {
             var end: usize = 0;
             while (end < rest.len and rest[end] != '.' and rest[end] != '[') end += 1;
             const name = rest[0..end];
             off += @offsetOf(t, name);
             t = @FieldType(t, name);
             rest = rest[end..];
-            if (rest.len > 0 and rest[0] == '[') {
+            if (0 < rest.len and rest[0] == '[') {
                 const close = std.mem.indexOfScalar(u8, rest, ']').?;
                 const E = @typeInfo(t).array.child;
                 off += (std.fmt.parseInt(usize, rest[1..close], 10) catch unreachable) * @sizeOf(E);
                 t = E;
                 rest = rest[close + 1 ..];
             }
-            if (rest.len > 0 and rest[0] == '.') rest = rest[1..];
+            if (0 < rest.len and rest[0] == '.') rest = rest[1..];
         }
         if (@sizeOf(t) != 4) @compileError(path ++ " is not a 32-bit field");
         return off;
@@ -1028,7 +1028,7 @@ const float_int_bias = 1 << (float_int_bits - 1);
 
 /// The integer a float is sent as, if it is one in range.  (-0.0 is 0.)
 fn smallInt(f: f32) ?i32 {
-    if (f >= -float_int_bias and f < float_int_bias and @trunc(f) == f) return @intFromFloat(f);
+    if (-float_int_bias <= f and f < float_int_bias and @trunc(f) == f) return @intFromFloat(f);
     return null;
 }
 
@@ -1053,7 +1053,7 @@ const Pad = struct {
         var buf: [12]u8 = undefined;
         const s = std.fmt.bufPrint(&buf, "{d}", .{p.v}) catch unreachable;
         const pad = @as(usize, @abs(p.width)) -| s.len;
-        if (p.width > 0) try w.splatByteAll(' ', pad);
+        if (0 < p.width) try w.splatByteAll(' ', pad);
         try w.writeAll(s);
         if (p.width < 0) try w.splatByteAll(' ', pad);
     }
@@ -1073,7 +1073,7 @@ pub fn writeDeltaEntity(m: *Msg, from_in: ?*const EntityState, to_in: ?*const En
         try writeBits(m, 1, 1);
         return;
     };
-    if (to.number < 0 or to.number >= max_gentities) return fail(error.BadEntityNumberWrite, to.number);
+    if (to.number < 0 or max_gentities <= to.number) return fail(error.BadEntityNumberWrite, to.number);
     const zero = std.mem.zeroes(EntityState); // the C code would have crashed
     const f = words(from_in orelse &zero);
     const t = words(to);
@@ -1128,9 +1128,9 @@ pub fn writeDeltaEntity(m: *Msg, from_in: ?*const EntityState, to_in: ?*const En
 /// removal sets `to` to zeros with number MAX_GENTITIES-1.  `shownet` is
 /// cl_shownet's value; what it asks for is printed to `log`.
 pub fn readDeltaEntity(m: *Msg, from: *const EntityState, to: *EntityState, number: i32, shownet: i32, log: ?*std.Io.Writer) Error!void {
-    if (number < 0 or number >= max_gentities) return fail(error.BadEntityNumber, number);
+    if (number < 0 or max_gentities <= number) return fail(error.BadEntityNumber, number);
     const start = shownetBit(m);
-    const verbose = shownet >= 2 or shownet == -1;
+    const verbose = 2 <= shownet or shownet == -1;
 
     if (try readBits(m, 1) == 1) { // remove
         to.* = std.mem.zeroes(EntityState);
@@ -1144,7 +1144,7 @@ pub fn readDeltaEntity(m: *Msg, from: *const EntityState, to: *EntityState, numb
         return;
     }
     const lc_in = try readByte(m);
-    if (lc_in < 0 or lc_in > entity_fields.len) return fail(error.BadEntityFieldCount, lc_in);
+    if (lc_in < 0 or entity_fields.len < lc_in) return fail(error.BadEntityFieldCount, lc_in);
     const lc: usize = @intCast(lc_in);
     if (verbose) print(log, "{f}: #{f} ", .{ Pad{ .v = m.readcount, .width = 3 }, Pad{ .v = number, .width = -3 } });
     to.number = number;
@@ -1246,11 +1246,11 @@ pub fn readDeltaPlayerstate(m: *Msg, from_in: ?*const PlayerState, to: *PlayerSt
     const from = from_in orelse &zero;
     to.* = from.*;
     const start = shownetBit(m);
-    const verbose = shownet >= 2 or shownet == -2;
+    const verbose = 2 <= shownet or shownet == -2;
     if (verbose) print(log, "{f}: playerstate ", .{Pad{ .v = m.readcount, .width = 3 }});
 
     const lc_in = try readByte(m);
-    if (lc_in < 0 or lc_in > player_fields.len) return fail(error.BadPlayerFieldCount, lc_in);
+    if (lc_in < 0 or player_fields.len < lc_in) return fail(error.BadPlayerFieldCount, lc_in);
     const lc: usize = @intCast(lc_in);
     const f = words(from);
     const t = words(to);

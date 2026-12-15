@@ -116,7 +116,7 @@ export fn Sys_SendKeyEvents() void {
 fn translateKey(sym: c.SDL_Keycode, scancode: c.SDL_Scancode) c_int {
     // Console key by physical position, independent of keyboard layout.
     if (scancode == c.SDL_SCANCODE_GRAVE) return '`';
-    if (sym >= ' ' and sym <= '~') return @intCast(sym);
+    if (' ' <= sym and sym <= '~') return @intCast(sym);
 
     return switch (sym) {
         c.SDLK_PAGEUP => k(c.K_PGUP),
@@ -205,7 +205,7 @@ fn queueText(text: [*:0]const u8) void {
     var it = (std.unicode.Utf8View.init(s) catch return).iterator();
     while (it.nextCodepoint()) |cp| {
         // The console font and protocol are ASCII.
-        if (cp >= ' ' and cp < 0x7f) eng.Glue_QueChar(@intCast(cp));
+        if (' ' <= cp and cp < 0x7f) eng.Glue_QueChar(@intCast(cp));
     }
 }
 
@@ -223,9 +223,9 @@ fn mouseButtonKey(button: u8) c_int {
 }
 
 fn wheel(dy: f32) void {
-    if ((dy > 0) != (wheel_acc > 0)) wheel_acc = 0; // direction change
+    if ((0 < dy) != (0 < wheel_acc)) wheel_acc = 0; // direction change
     wheel_acc += dy;
-    while (wheel_acc >= 1) : (wheel_acc -= 1) {
+    while (1 <= wheel_acc) : (wheel_acc -= 1) {
         eng.Glue_QueKey(k(c.K_MWHEELUP), 1);
         eng.Glue_QueKey(k(c.K_MWHEELUP), 0);
     }
@@ -336,7 +336,7 @@ pub export fn IN_StartupJoystick() void {
 
     in_joystick_no = eng.Cvar_Get("in_joystickNo", "0", eng.CVAR_ARCHIVE);
     var n = eng.cvarInt(in_joystick_no);
-    if (n < 0 or n >= total) {
+    if (n < 0 or total <= n) {
         eng.Cvar_Set("in_joystickNo", "0");
         n = 0;
     }
@@ -369,7 +369,7 @@ pub export fn IN_JoyMove() void {
 
     // Trackballs behave like the mouse.
     const nballs = c.SDL_GetNumJoystickBalls(s);
-    if (nballs > 0) {
+    if (0 < nballs) {
         var bdx: c_int = 0;
         var bdy: c_int = 0;
         var i: c_int = 0;
@@ -381,8 +381,8 @@ pub export fn IN_JoyMove() void {
             bdy += dy;
         }
         if (bdx != 0 or bdy != 0) {
-            if (@abs(bdx) > 1) bdx *= 2;
-            if (@abs(bdy) > 1) bdy *= 2;
+            if (1 < @abs(bdx)) bdx *= 2;
+            if (1 < @abs(bdy)) bdy *= 2;
             eng.Glue_QueMouse(bdx, bdy);
         }
     }
@@ -415,7 +415,7 @@ pub export fn IN_JoyMove() void {
         const shift: u5 = @intCast(i * 2);
         if (f < -threshold) {
             axes |= @as(u32, 1) << shift;
-        } else if (f > threshold) {
+        } else if (threshold < f) {
             axes |= @as(u32, 1) << (shift + 1);
         }
     }

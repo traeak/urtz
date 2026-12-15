@@ -69,7 +69,7 @@ export fn NetSim_Queue(length: c_int, data: *const anyopaque, to: *const NetAdr,
     const delay_us: i64 = @as(i64, std.math.clamp(delay_ms, 0, 999)) * 1000;
     const jitter_us: i64 = @as(i64, std.math.clamp(jitter_ms, 0, 999)) * 1000;
     var release = now + delay_us;
-    if (jitter_us > 0) release += prng.random().intRangeAtMost(i64, 0, jitter_us);
+    if (0 < jitter_us) release += prng.random().intRangeAtMost(i64, 0, jitter_us);
     if (release < last_release_us) release = last_release_us; // keep order
     last_release_us = release;
 
@@ -80,7 +80,7 @@ export fn NetSim_Queue(length: c_int, data: *const anyopaque, to: *const NetAdr,
 /// Send every packet whose release time has passed.
 export fn NetSim_Flush() void {
     const now = nowMicros();
-    while (count > 0 and ring[head].release_us <= now) {
+    while (0 < count and ring[head].release_us <= now) {
         sendNow(&ring[head]);
         popFront();
     }
@@ -104,7 +104,7 @@ test "ordering is preserved under jitter" {
         var rel = now + 40_000 + r.random().intRangeAtMost(i64, 0, 30_000);
         if (rel < last) rel = last;
         last = rel;
-        try std.testing.expect(rel >= prev);
+        try std.testing.expect(prev <= rel);
         prev = rel;
     }
 }

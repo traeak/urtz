@@ -62,8 +62,8 @@ pub const Result = struct { delta: i32, kind: Kind };
 pub fn legacy(snap_time: i32, realtime: i32, delta: i32, extrapolated: bool, timescale_is_1: bool) Result {
     const new_delta = snap_time -% realtime;
     const dd = @abs(new_delta -% delta);
-    if (dd > reset_ms) return .{ .delta = new_delta, .kind = .reset };
-    if (dd > fast_ms) return .{ .delta = (delta +% new_delta) >> 1, .kind = .fast };
+    if (reset_ms < dd) return .{ .delta = new_delta, .kind = .reset };
+    if (fast_ms < dd) return .{ .delta = (delta +% new_delta) >> 1, .kind = .fast };
     if (!timescale_is_1) return .{ .delta = delta, .kind = .none };
     if (extrapolated) return .{ .delta = delta - 2, .kind = .down };
     return .{ .delta = delta + 1, .kind = .up };
@@ -76,7 +76,7 @@ pub fn jitterAware(st: *State, snap_time: i32, realtime: i32, delta: i32, frame_
     st.i_fr = (st.i_fr + 1) % st.frames.len;
     if (st.n_fr < st.frames.len) st.n_fr += 1;
     // Gap between the client frames that actually picked up a new snapshot.
-    if (st.last_realtime != 0 and realtime > st.last_realtime)
+    if (st.last_realtime != 0 and st.last_realtime < realtime)
         State.push(&st.gaps, &st.n_gap, &st.i_gap, realtime - st.last_realtime);
     st.last_realtime = realtime;
     st.last_snap_time = snap_time;
@@ -84,12 +84,12 @@ pub fn jitterAware(st: *State, snap_time: i32, realtime: i32, delta: i32, frame_
 
     // Delay dropped for good (e.g. a lag spike ended): forget the old late
     // samples instead of waiting for them to age out of the window.
-    if (st.n_off >= 16) {
+    if (16 <= st.n_off) {
         const late_all = State.percentile(st.offsets[0..st.n_off], 5);
         var recent_min: i32 = std.math.maxInt(i32);
         var k: usize = 0;
         while (k < 8) : (k += 1) recent_min = @min(recent_min, st.offsets[(st.i_off + window - 1 - k) % window]);
-        if (recent_min > late_all + 30) {
+        if (late_all + 30 < recent_min) {
             var tmp: [8]i32 = undefined;
             for (0..8) |q| tmp[q] = st.offsets[(st.i_off + window - 8 + q) % window];
             st.n_off = 0;
@@ -99,7 +99,7 @@ pub fn jitterAware(st: *State, snap_time: i32, realtime: i32, delta: i32, frame_
     }
 
     const dd = @abs(offset -% delta);
-    if (dd > reset_ms or !st.have_f) {
+    if (reset_ms < dd or !st.have_f) {
         // Same reset as legacy, then let the controller settle.
         st.delta_f = @floatFromInt(offset);
         st.have_f = true;
@@ -128,7 +128,7 @@ pub fn jitterAware(st: *State, snap_time: i32, realtime: i32, delta: i32, frame_
     if (target < floor) target = floor;
 
     // Engine may have clamped/modified delta since last call; follow it.
-    if (@abs(st.delta_f - @as(f64, @floatFromInt(delta))) >= 1.0) st.delta_f = @floatFromInt(delta);
+    if (1.0 <= @abs(st.delta_f - @as(f64, @floatFromInt(delta)))) st.delta_f = @floatFromInt(delta);
 
     const err = target - st.delta_f;
     var kind: Kind = .smooth;
@@ -138,7 +138,7 @@ pub fn jitterAware(st: *State, snap_time: i32, realtime: i32, delta: i32, frame_
     } else {
         // Gentle slew: back off faster than we advance, like legacy (-2/+1),
         // but catch up quickly when far behind (e.g. after a lag spike).
-        const up: f64 = if (err > 10.0) @max(1.0, err * 0.2) else 1.0;
+        const up: f64 = if (10.0 < err) @max(1.0, err * 0.2) else 1.0;
         st.delta_f += std.math.clamp(err * 0.25, -2.0, up);
     }
     return .{ .delta = @intFromFloat(@round(st.delta_f)), .kind = kind };
@@ -226,16 +226,16 @@ fn simulate(mode: u1, cfg: SimCfg) SimOut {
     var step: i32 = cfg.frame;
     const end = cfg.seconds * 1000;
     while (t < end) : (t += step) {
-        step = if (cfg.hitch > 0 and @mod(t, 2000) < cfg.frame) cfg.hitch else cfg.frame;
+        step = if (0 < cfg.hitch and @mod(t, 2000) < cfg.frame) cfg.hitch else cfg.frame;
         var got_new = false;
         while (next_arrival <= t) {
-            const lost = cfg.loss_pct > 0 and r.uintLessThan(u32, 100) < cfg.loss_pct;
+            const lost = 0 < cfg.loss_pct and r.uintLessThan(u32, 100) < cfg.loss_pct;
             if (!lost) {
                 newest = next_snap_time;
                 got_new = true;
             }
             next_snap_time += cfg.interval;
-            const extra: i32 = if (next_snap_time >= 20_000 and next_snap_time < 23_000) cfg.spike else 0;
+            const extra: i32 = if (20_000 <= next_snap_time and next_snap_time < 23_000) cfg.spike else 0;
             var a = next_snap_time + cfg.lat + extra + r.intRangeAtMost(i32, 0, cfg.jitter);
             if (a < last_arrival) a = last_arrival;
             last_arrival = a;
@@ -249,15 +249,15 @@ fn simulate(mode: u1, cfg: SimCfg) SimOut {
         var server_time = t + delta;
         if (server_time < server_time_prev) server_time = server_time_prev;
         server_time_prev = server_time;
-        if (t + delta >= newest - 5) extrap_flag = true;
+        if (newest - 5 <= t + delta) extrap_flag = true;
         const m = newest - server_time;
-        if (t > 5000) { // skip warm-up
+        if (5000 < t) { // skip warm-up
             frames += 1;
             if (m < 0) extrap_frames += 1;
             sum += @floatFromInt(m);
             minm = @min(minm, m);
         }
-        if (t > 23_500 and t < 26_500) {
+        if (23_500 < t and t < 26_500) {
             post_sum += @floatFromInt(m);
             post_n += 1;
         }
@@ -309,7 +309,7 @@ test "clean link: legacy timing where legacy is clean, never more extrapolation"
         // extrapolates, extra delay to avoid that is the intended trade.
         // ...and never render ahead of legacy (that would shift cl.serverTime later).
         if (l.extrap_pct < 0.5) {
-            try std.testing.expect(j.mean_margin >= l.mean_margin - 1.0);
+            try std.testing.expect(l.mean_margin - 1.0 <= j.mean_margin);
             try std.testing.expect(j.mean_margin <= l.mean_margin + 4.0);
         }
         try std.testing.expect(j.extrap_pct <= l.extrap_pct + 0.1);
@@ -319,7 +319,7 @@ test "clean link: legacy timing where legacy is clean, never more extrapolation"
 test "jittery link: jitter-aware extrapolates less" {
     const l = simulate(0, .{ .jitter = 30 });
     const j = simulate(1, .{ .jitter = 30 });
-    try std.testing.expect(l.extrap_pct > j.extrap_pct);
+    try std.testing.expect(j.extrap_pct < l.extrap_pct);
     try std.testing.expect(j.extrap_pct < 1.0);
 }
 

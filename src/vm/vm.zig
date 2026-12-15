@@ -113,7 +113,7 @@ export fn VM_Init() void {
 fn findSymbol(vm: *Vm, value: c_int) ?*t.Symbol {
     var sym = vm.symbols orelse return null;
     while (sym.next) |n| {
-        if (n.symValue > value) break;
+        if (value < n.symValue) break;
         sym = n;
     }
     return sym;
@@ -208,7 +208,7 @@ fn loadSymbols(vm: *Vm) void {
         prev = &sym.next;
         sym.next = null;
         // convert value from an instruction number to a code offset
-        if (value >= 0 and value < n_instructions) value = vm.instructionPointers.?[@intCast(value)];
+        if (0 <= value and value < n_instructions) value = vm.instructionPointers.?[@intCast(value)];
         sym.symValue = value;
         sym.profileCount = 0;
         @memcpy(symName(sym)[0 .. chars + 1], token[0 .. chars + 1]);
@@ -256,7 +256,7 @@ fn loadQvm(vm: *Vm, alloc: bool) ?*t.Header {
     // round up to the next power of 2 so all data operations can be masked
     const total = header.dataLength + header.litLength + header.bssLength;
     var shift: u5 = 0;
-    while (total > (@as(c_int, 1) << shift)) shift += 1;
+    while ((@as(c_int, 1) << shift) < total) shift += 1;
     const data_len: c_int = @as(c_int, 1) << shift;
 
     // +4: an unaligned 2/4-byte access at the last masked address stays
@@ -367,7 +367,7 @@ export fn VM_Create(module: ?[*:0]const u8, systemCalls: ?t.SystemCall, interpre
     vm.codeLength = header.codeLength;
 
     vm.compiled = 0;
-    if (interpret >= VMI_COMPILED) {
+    if (VMI_COMPILED <= interpret) {
         if (options.qvm_jit) {
             vm.compiled = 1;
             VM_Compile(vm, header);
@@ -499,7 +499,7 @@ fn vmProfile() callconv(.c) void {
         }
     }.lt);
     for (sorted) |s| {
-        const perc: c_int = if (total > 0) @intFromFloat(100.0 * @as(f64, @floatFromInt(s.profileCount)) / total) else 0;
+        const perc: c_int = if (0 < total) @intFromFloat(100.0 * @as(f64, @floatFromInt(s.profileCount)) / total) else 0;
         print("{d:>2}% {d:>9} {s}\n", .{ @as(u32, @bitCast(perc)), @as(u32, @bitCast(s.profileCount)), std.mem.span(symName(s)) });
         s.profileCount = 0;
     }

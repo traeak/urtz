@@ -92,7 +92,7 @@ pub const Archive = struct {
 
     pub fn readAt(a: *Archive, off: u64, buf: []u8) bool {
         if (buf.len == 0) return true;
-        if (off > a.size or buf.len > a.size - off) return false;
+        if (a.size < off or a.size - off < buf.len) return false;
         if (fseek64(a.file, @intCast(off), SEEK_SET) != 0) return false;
         return fread(buf.ptr, 1, buf.len, a.file) == buf.len;
     }
@@ -192,7 +192,7 @@ fn load(a: *Archive) bool {
         };
         names_len += len + 1;
         pos += central_len + @as(usize, name_len) + le16(h[30..]) + le16(h[32..]);
-        if (pos > cd.len) {
+        if (cd.len < pos) {
             // the next header cannot be read: unzip.c would fail on it
             n += 1;
             break;
@@ -303,7 +303,7 @@ pub fn openFile(a: *Archive, index: usize) OpenError!*File {
         le32(h[22..]) != e.uncompressed)) return error.Damaged;
     if (le16(h[26..]) != e.name_len) return error.Damaged;
     const data = at + local_len + le16(h[26..]) + le16(h[28..]);
-    if (data > a.size or e.compressed > a.size - data) return error.Damaged;
+    if (a.size < data or a.size - data < e.compressed) return error.Damaged;
     if (e.method == 0 and e.compressed != e.uncompressed) return error.Damaged;
 
     const f = try alloc.create(File);

@@ -71,7 +71,7 @@ const Asm = struct {
         try a.rex(w, reg, x, b);
         try a.bytes(op);
         const need_sib = m.index != null or (b & 7) == 4;
-        const mod: u8 = if (m.disp == 0 and (b & 7) != 5) 0 else if (m.disp >= -128 and m.disp <= 127) 1 else 2;
+        const mod: u8 = if (m.disp == 0 and (b & 7) != 5) 0 else if (-128 <= m.disp and m.disp <= 127) 1 else 2;
         try a.byte(mod << 6 | @as(u8, reg & 7) << 3 | (if (need_sib) 4 else @as(u8, b & 7)));
         if (need_sib) try a.byte(@as(u8, m.scale) << 6 | @as(u8, if (m.index) |i| @backingInt(i) & 7 else 4) << 3 | @as(u8, b & 7));
         if (mod == 1) try a.byte(@bitCast(@as(i8, @intCast(m.disp)))) else if (mod == 2) try a.imm32(m.disp);
@@ -121,7 +121,7 @@ const Asm = struct {
     }
     /// add/sub bl, n: move the operand stack index.
     fn spAdd(a: *Asm, n: i8) !void {
-        if (n > 0) try a.bytes(&.{ 0x80, 0xC3, @intCast(n) }) else if (n < 0) try a.bytes(&.{ 0x80, 0xEB, @intCast(-@as(i16, n)) });
+        if (0 < n) try a.bytes(&.{ 0x80, 0xC3, @intCast(n) }) else if (n < 0) try a.bytes(&.{ 0x80, 0xEB, @intCast(-@as(i16, n)) });
     }
     fn push(a: *Asm, v: union(enum) { imm: i32, reg: R }) !void {
         try a.spAdd(1);

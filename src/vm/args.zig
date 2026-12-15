@@ -34,7 +34,7 @@ pub fn block(vm: *Vm, call: isize, addr: isize, len: isize) ?*anyopaque {
     if (addr == 0) return null;
     if (vm.entryPoint != null) return @ptrFromInt(@as(usize, @bitCast(addr)));
     const off = offset(vm, addr);
-    if (len < 0 or @as(usize, @intCast(len)) > segment(vm) - off) fail(vm, call, "a block", addr, len);
+    if (len < 0 or segment(vm) - off < @as(usize, @intCast(len))) fail(vm, call, "a block", addr, len);
     return vm.dataBase.? + off;
 }
 
@@ -65,7 +65,7 @@ pub fn stringN(vm: *Vm, call: isize, addr: isize, n: isize) ?[*]const u8 {
     if (n < 0) fail(vm, call, "a string", addr, n);
     const off = offset(vm, addr);
     const rest = vm.dataBase.?[off..segment(vm)];
-    if (@as(usize, @intCast(n)) > rest.len and std.mem.indexOfScalar(u8, rest, 0) == null) fail(vm, call, "a string", addr, n);
+    if (rest.len < @as(usize, @intCast(n)) and std.mem.indexOfScalar(u8, rest, 0) == null) fail(vm, call, "a string", addr, n);
     return rest.ptr;
 }
 

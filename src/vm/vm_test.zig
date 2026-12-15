@@ -468,7 +468,7 @@ test "Zig QVM interpreter and JIT match the C interpreter on random programs" {
             try std.testing.expectEqualSlices(u8, a.data, b.data);
         }
     }
-    try std.testing.expect(n_ins > 100_000);
+    try std.testing.expect(100_000 < n_ins);
 }
 
 // ---- errors ---------------------------------------------------------------------
@@ -690,7 +690,7 @@ test "checked system-call arguments stay inside the data segment" {
     // blocks: up to the end of the segment, not a byte past it
     for ([_]c_int{ 1, 4, 12, 56, 4096, DATA_SIZE - 1 }) |len| {
         try ex(@as(?c_int, end - len), checkArg(&vm, 0, end - len, len, 0));
-        if (len > 1) try ex(@as(?c_int, null), checkArg(&vm, 0, end - len + 1, len, 0)); // (end itself wraps to 0)
+        if (1 < len) try ex(@as(?c_int, null), checkArg(&vm, 0, end - len + 1, len, 0)); // (end itself wraps to 0)
     }
     try ex(@as(?c_int, 0), checkArg(&vm, 0, end, 0, 0)); // (masked to 0)
     try ex(@as(?c_int, 4), checkArg(&vm, 0, 4, DATA_SIZE - 4, 0));

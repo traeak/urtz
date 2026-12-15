@@ -74,7 +74,7 @@ const Md4 = struct {
     fn update(self: *Md4, data: []const u8) void {
         var in = data;
         if (in.len == 0) self.tail(in); // legacy quirk, see file header
-        while (in.len >= 64) {
+        while (64 <= in.len) {
             self.block(in[0..64]);
             in = in[64..];
             self.total_n +%= 64;

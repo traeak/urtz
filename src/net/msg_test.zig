@@ -200,7 +200,7 @@ test "every byte codes as in msg.c" {
 fn randWidth(r: std.Random) i32 {
     while (true) {
         const w = r.intRangeAtMost(i32, -31, 32);
-        if (w != 0 and !(w < 0 and w > -8)) return w;
+        if (w != 0 and !(w < 0 and -8 < w)) return w;
     }
 }
 
@@ -221,7 +221,7 @@ test "writes match msg.c" {
             try testing.expectEqual(0, ref_try_WriteBits(&p.ref, v, bits));
             if (p.ours.overflowed != 0 and p.ref.overflowed == 0) {
                 // Refused: only where msg.c ran past the buffer.
-                try testing.expect(p.ref.cursize > p.ref.maxsize);
+                try testing.expect(p.ref.maxsize < p.ref.cursize);
                 try testing.expectEqual(before.bit, p.ours.bit);
                 refused += 1;
                 break;
@@ -230,7 +230,7 @@ test "writes match msg.c" {
             if (p.ours.overflowed != 0) break;
         }
     }
-    try testing.expect(refused > 0);
+    try testing.expect(0 < refused);
 }
 
 test "bad widths raise the same errors" {
@@ -269,7 +269,7 @@ test "reads of any bytes match msg.c" {
         p.beginReading(oob);
         for (0..r.intRangeAtMost(usize, 1, 200)) |_| {
             // Stay well inside the reference's slack.
-            if (p.ref.bit > (@as(c_int, @intCast(size)) + slack / 2) * 8) break;
+            if ((@as(c_int, @intCast(size)) + slack / 2) * 8 < p.ref.bit) break;
             switch (r.uintLessThan(u8, 8)) {
                 0 => try testing.expectEqual(ref_MSG_ReadChar(&p.ref), try msg.readChar(&p.ours)),
                 1 => try testing.expectEqual(ref_MSG_ReadByte(&p.ref), try msg.readByte(&p.ours)),
@@ -382,7 +382,7 @@ test "angles and delta floats match msg.c" {
         ref_MSG_WriteDeltaFloat(&p.ref, a, b);
         try msg.writeDeltaKeyFloat(&p.ours, key, a, b);
         ref_MSG_WriteDeltaKeyFloat(&p.ref, key, a, b);
-        if (p.ours.cursize > 16000) break;
+        if (16000 < p.ours.cursize) break;
     }
     try p.expectSame();
     var rng2 = Rng.init(4);
@@ -401,7 +401,7 @@ test "angles and delta floats match msg.c" {
 }
 
 fn inIntRange(f: f32) bool {
-    return f > -2147483904.0 and f < 2147483648.0;
+    return -2147483904.0 < f and f < 2147483648.0;
 }
 
 test "angles out of int range send 0 on every platform" {
@@ -553,7 +553,7 @@ test "entity deltas match msg.c" {
             try testing.expectEqual(want, want_num);
             var a: EntityState = std.mem.zeroes(EntityState);
             var b: EntityState = std.mem.zeroes(EntityState);
-            if (want_num >= msg.max_gentities) {
+            if (msg.max_gentities <= want_num) {
                 // Garbage can decode to the NYT symbol, 256, and so to a
                 // number past 1023: both refuse it.
                 try testing.expect(garbage);
@@ -566,19 +566,19 @@ test "entity deltas match msg.c" {
                 // A field count msg.c would have run off its table with.
                 try testing.expectEqual(error.BadEntityFieldCount, e);
                 try testing.expect(garbage);
-                try testing.expect(msg.err_value < 0 or msg.err_value > msg.entity_fields.len);
+                try testing.expect(msg.err_value < 0 or msg.entity_fields.len < msg.err_value);
                 refused += 1;
                 break;
             };
             try testing.expectEqual(0, ref_try_ReadDeltaEntity(&p.ref, &s[0], &b, want_num));
             try expectSameBits(EntityState, &b, &a);
             try expectMsg(&p.ours, &p.ref);
-            if (p.ours.readcount > p.ours.cursize + 64) break;
+            if (p.ours.cursize + 64 < p.ours.readcount) break;
         }
         if (shownet != 0) try expectLog(log.buffered(), ref_log[0..@intCast(ref_log_len)]);
     }
-    try testing.expect(refused > 0);
-    try testing.expect(bad_numbers > 0);
+    try testing.expect(0 < refused);
+    try testing.expect(0 < bad_numbers);
 }
 
 /// cl_shownet output: the same but for how floats are spelled (%f prints
@@ -646,18 +646,18 @@ test "player state deltas match msg.c" {
                 log.end = log_end; // the header msg.c would print too, but we stop here
                 try testing.expectEqual(error.BadPlayerFieldCount, e);
                 try testing.expect(garbage);
-                try testing.expect(msg.err_value < 0 or msg.err_value > msg.player_fields.len);
+                try testing.expect(msg.err_value < 0 or msg.player_fields.len < msg.err_value);
                 refused += 1;
                 break;
             };
             try testing.expectEqual(0, ref_try_ReadDeltaPlayerstate(&p.ref, from, &b));
             try expectSameBits(PlayerState, &b, &a);
             try expectMsg(&p.ours, &p.ref);
-            if (p.ours.readcount > p.ours.cursize + 64) break;
+            if (p.ours.cursize + 64 < p.ours.readcount) break;
         }
         if (shownet != 0) try expectLog(log.buffered(), ref_log[0..@intCast(ref_log_len)]);
     }
-    try testing.expect(refused > 0);
+    try testing.expect(0 < refused);
 }
 
 test "bad entity numbers raise the same errors" {

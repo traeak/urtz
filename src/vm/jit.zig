@@ -107,7 +107,7 @@ pub fn blockCopy(vm: *Vm, dest: i32, src: i32, count: i32) callconv(.c) void {
     var n: i32 = count;
     n = ((srci +% n) & m) - srci;
     n = ((desti +% n) & m) - desti;
-    if (n > 0) {
+    if (0 < n) {
         const len: usize = @intCast(n);
         @memmove(image[@intCast(desti)..][0..len], image[@intCast(srci)..][0..len]);
     }
@@ -220,26 +220,26 @@ fn compile(vm: *Vm, header: *t.Header) !void {
     // decode and validate, as VM_PrepareInterpreter does
     var pc: usize = 0;
     for (0..count) |n| {
-        if (pc >= code_len) t.Com_Error(t.ERR_FATAL, "VM_Compile: pc > header->codeLength");
+        if (code_len <= pc) t.Com_Error(t.ERR_FATAL, "VM_Compile: pc > header->codeLength");
         const op: Op = @fromBackingInt(code[pc]);
         pc += 1;
         ops[n] = op;
         args[n] = 0;
         switch (op.operandSize()) {
             4 => {
-                if (pc + 4 > code_len) t.Com_Error(t.ERR_FATAL, "VM_Compile: pc > header->codeLength");
+                if (code_len < pc + 4) t.Com_Error(t.ERR_FATAL, "VM_Compile: pc > header->codeLength");
                 args[n] = std.mem.readInt(i32, code[pc..][0..4], .little);
                 pc += 4;
             },
             1 => {
-                if (pc + 1 > code_len) t.Com_Error(t.ERR_FATAL, "VM_Compile: pc > header->codeLength");
+                if (code_len < pc + 1) t.Com_Error(t.ERR_FATAL, "VM_Compile: pc > header->codeLength");
                 args[n] = code[pc];
                 pc += 1;
             },
             else => {},
         }
         ret_pc[n] = @intCast(pc);
-        if (op.isBranch() and (args[n] < 0 or args[n] >= count))
+        if (op.isBranch() and (args[n] < 0 or count <= args[n]))
             t.Com_Error(t.ERR_DROP, "VM_Compile: branch target out of range");
     }
 
@@ -284,7 +284,7 @@ export fn VM_CallCompiled(vm: *Vm, args: [*]const c_int) c_int {
     // the frame vmMain is called with, as the interpreter sets it up
     const ps = stack_on_entry -% 48;
     var k: i32 = 9;
-    while (k >= 0) : (k -= 1) st32(image, mask, ps +% 8 +% k * 4, args[@intCast(k)]);
+    while (0 <= k) : (k -= 1) st32(image, mask, ps +% 8 +% k * 4, args[@intCast(k)]);
     st32(image, mask, ps +% 4, 0); // return stack
     st32(image, mask, ps, -1);
 

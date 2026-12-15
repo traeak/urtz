@@ -145,7 +145,7 @@ pub const Op = enum(u8) {
     }
 
     pub fn isBranch(op: Op) bool {
-        return @backingInt(op) >= @backingInt(Op.eq) and @backingInt(op) <= @backingInt(Op.gef);
+        return @backingInt(Op.eq) <= @backingInt(op) and @backingInt(op) <= @backingInt(Op.gef);
     }
 };
 

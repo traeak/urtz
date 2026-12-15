@@ -429,7 +429,7 @@ fn releaseImages() void {
 fn mipLevels(w: u32, h: u32) u32 {
     var n: u32 = 1;
     var m = @max(w, h);
-    while (m > 1) : (m >>= 1) n += 1;
+    while (1 < m) : (m >>= 1) n += 1;
     return n;
 }
 
@@ -437,7 +437,7 @@ fn sampler(t: *const Tex) ?*c.SDL_GPUSampler {
     // GL filter enums -> (min linear, mip mode, uses mips)
     const min = t.min_filter;
     const min_linear = min == 0x2601 or min == 0x2701 or min == 0x2703;
-    const uses_mips = min >= 0x2700 and min <= 0x2703 and t.levels > 1;
+    const uses_mips = 0x2700 <= min and min <= 0x2703 and 1 < t.levels;
     const mip_linear = min == 0x2702 or min == 0x2703;
     const mag_linear = t.mag_filter != 0x2600;
     const aniso: u32 = @intCast(std.math.clamp(t.aniso, 0, 16));
@@ -456,7 +456,7 @@ fn sampler(t: *const Tex) ?*c.SDL_GPUSampler {
     info.address_mode_w = addr;
     info.min_lod = 0;
     info.max_lod = if (uses_mips) 1000 else 0;
-    if (aniso > 1 and uses_mips) {
+    if (1 < aniso and uses_mips) {
         info.enable_anisotropy = true;
         info.max_anisotropy = @floatFromInt(aniso);
     }
@@ -630,7 +630,7 @@ fn clampRect(x: i32, y: i32, w: i32, h: i32) c.SDL_Rect {
 }
 
 fn ensureBuffer(buf: *?*c.SDL_GPUBuffer, cap: *u32, need: u32, usage: c.SDL_GPUBufferUsageFlags) bool {
-    if (buf.* != null and cap.* >= need) return true;
+    if (buf.* != null and need <= cap.*) return true;
     var size: u32 = @max(cap.* * 2, 1 << 20);
     while (size < need) size *= 2;
     if (buf.*) |b| c.SDL_ReleaseGPUBuffer(device, b);
@@ -643,7 +643,7 @@ fn ensureBuffer(buf: *?*c.SDL_GPUBuffer, cap: *u32, need: u32, usage: c.SDL_GPUB
 }
 
 fn ensureTransfer(need: u32) bool {
-    if (tbuf != null and tbuf_cap >= need) return true;
+    if (tbuf != null and need <= tbuf_cap) return true;
     var size: u32 = @max(tbuf_cap * 2, 2 << 20);
     while (size < need) size *= 2;
     if (tbuf) |b| c.SDL_ReleaseGPUTransferBuffer(device, b);
@@ -950,13 +950,13 @@ export fn UrtGpu_ImageLevel(texnum: c_int, mipmapped: c_int, level: c_int, rgb_o
         return;
     }
     const t = textures.getPtr(texnum) orelse return;
-    if (@as(u32, @intCast(level)) >= t.levels) return;
+    if (t.levels <= @as(u32, @intCast(level))) return;
     uploadTexture(t.tex, @intCast(level), uw, uh, rgba, rgb_only != 0);
 }
 
 export fn UrtGpu_ImageSubLevel(texnum: c_int, rgb_only: c_int, w: c_int, h: c_int, rgba: [*]const u8) void {
     const t = textures.getPtr(texnum) orelse return;
-    if (w <= 0 or h <= 0 or @as(u32, @intCast(w)) > t.w or @as(u32, @intCast(h)) > t.h) return;
+    if (w <= 0 or h <= 0 or t.w < @as(u32, @intCast(w)) or t.h < @as(u32, @intCast(h))) return;
     uploadTexture(t.tex, 0, @intCast(w), @intCast(h), rgba, rgb_only != 0);
 }
 
@@ -964,7 +964,7 @@ export fn UrtGpu_ImageFilter(texnum: c_int, min_filter: c_int, mag_filter: c_int
     const t = textures.getPtr(texnum) orelse return;
     t.min_filter = min_filter;
     t.mag_filter = mag_filter;
-    if (aniso > 0) t.aniso = aniso;
+    if (0 < aniso) t.aniso = aniso;
 }
 
 export fn UrtGpu_ImageWrap(texnum: c_int, clamp: c_int) void {

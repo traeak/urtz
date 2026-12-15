@@ -30,14 +30,14 @@ fn audioCallback(userdata: ?*anyopaque, s: ?*c.SDL_AudioStream, additional: c_in
 
     var need: usize = @intCast(additional);
     var pos: usize = @as(usize, @intCast(dmapos.load(.monotonic))) * bytes_per_sample;
-    while (need > 0) {
-        if (pos >= ring.len) pos = 0;
+    while (0 < need) {
+        if (ring.len <= pos) pos = 0;
         const n = @min(need, ring.len - pos);
         _ = c.SDL_PutAudioStreamData(s, ring.ptr + pos, @intCast(n));
         pos += n;
         need -= n;
     }
-    if (pos >= ring.len) pos = 0;
+    if (ring.len <= pos) pos = 0;
     dmapos.store(@intCast(pos / bytes_per_sample), .monotonic);
 }
 

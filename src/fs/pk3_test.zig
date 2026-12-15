@@ -159,7 +159,7 @@ fn endRecordCut(path: [*:0]const u8) bool {
     // only small damaged archives get here; the tail is what matters
     if (n == buf.len) return false;
     const at = std.mem.lastIndexOf(u8, buf[0..n], "PK\x05\x06") orelse return false;
-    return at + 20 > n;
+    return n < at + 20;
 }
 
 const Mode = union(enum) {
@@ -204,8 +204,8 @@ fn compare(path: [*:0]const u8, mode: Mode, stats: *Stats) !void {
     const arc = arc_opt.?;
     stats.opened += 1;
 
-    if (ref.items.len > arc.entries.len and
-        ref.items[arc.entries.len].pos + arc.base + 46 > arc.size)
+    if (arc.entries.len < ref.items.len and
+        arc.size < ref.items[arc.entries.len].pos + arc.base + 46)
     {
         stats.past_eof += 1;
         ref.shrinkRetainingCapacity(arc.entries.len);
@@ -246,7 +246,7 @@ fn compare(path: [*:0]const u8, mode: Mode, stats: *Stats) !void {
         if (unzOpenCurrentFile(uf) != 0) return error.TestUnexpectedResult;
         _ = unzCloseCurrentFile(uf);
         // damage can claim gigabytes
-        if (e.uncompressed > 64 << 20) {
+        if (64 << 20 < e.uncompressed) {
             try testing.expect(!intact);
             continue;
         }
@@ -286,7 +286,7 @@ fn compare(path: [*:0]const u8, mode: Mode, stats: *Stats) !void {
 /// If entry i of the damaged archive is entry i of the original, with its
 /// compressed bytes where they were and unchanged, what it holds.
 fn untouched(orig: *pk3.Archive, arc: *pk3.Archive, f: *pk3.File, i: usize) !?[]u8 {
-    if (i >= orig.entries.len) return null;
+    if (orig.entries.len <= i) return null;
     const o = orig.entries[i];
     const e = arc.entries[i];
     if (!std.mem.eql(u8, o.name, e.name) or o.crc != e.crc or o.compressed != e.compressed or
@@ -308,7 +308,7 @@ fn dataPastEnd(a: *pk3.Archive, e: pk3.Entry) bool {
     var h: [30]u8 = undefined;
     if (!a.readAt(a.base + e.local, &h)) return true;
     const data = a.base + e.local + 30 + std.mem.readInt(u16, h[26..28], .little) + std.mem.readInt(u16, h[28..30], .little);
-    return data > a.size or e.compressed > a.size - data;
+    return a.size < data or a.size - data < e.compressed;
 }
 
 // ---- making archives ----------------------------------------------------------
@@ -515,7 +515,7 @@ fn makeSets(rng: std.Random, a: *Archives) !void {
 /// where they matter most), a truncation, or both.
 fn damage(rng: std.Random, zip: []const u8) ![]u8 {
     var len = zip.len;
-    if (rng.uintLessThan(u8, 4) == 0 and len > 0) len = rng.uintLessThan(usize, len);
+    if (rng.uintLessThan(u8, 4) == 0 and 0 < len) len = rng.uintLessThan(usize, len);
     const d = try gpa.dupe(u8, zip[0..len]);
     if (d.len == 0) return d;
     const flips = 1 + rng.uintLessThan(usize, 4);
@@ -657,7 +657,7 @@ test "corpus (PK3_CORPUS=dir)" {
         try compare(path, .whole, &stats);
         const zip = try dir.readFileAlloc(io, ent.name, gpa, .limited(1 << 30));
         defer gpa.free(zip);
-        if (zip.len > 4 << 20) continue;
+        if (4 << 20 < zip.len) continue;
         const orig = pk3.open(path).?;
         defer pk3.close(orig);
         for (0..40) |_| {

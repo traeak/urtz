@@ -71,8 +71,8 @@ const Asm = struct {
     }
     /// rd = rn + v (32-bit), w15 as scratch for large values.
     fn addImm(a: *Asm, rd: u5, rn: u5, v: i32) !void {
-        if (v >= 0 and v < 4096) return a.ins(0x11000000 | @as(u32, @intCast(v)) << 10 | @as(u32, rn) << 5 | rd);
-        if (v < 0 and v > -4096) return a.ins(0x51000000 | @as(u32, @intCast(-v)) << 10 | @as(u32, rn) << 5 | rd);
+        if (0 <= v and v < 4096) return a.ins(0x11000000 | @as(u32, @intCast(v)) << 10 | @as(u32, rn) << 5 | rd);
+        if (v < 0 and -4096 < v) return a.ins(0x51000000 | @as(u32, @intCast(-v)) << 10 | @as(u32, rn) << 5 | rd);
         try a.movImm32(15, v);
         try a.ins(0x0B000000 | 15 << 16 | @as(u32, rn) << 5 | rd); // add rd, rn, w15
     }
@@ -456,7 +456,7 @@ pub fn compile(gpa: std.mem.Allocator, p: *const jit.Program) !Output {
 
     for (a.fixups.items) |fx| {
         const rel: i64 = @divExact(@as(i64, offs[fx.target]) - @as(i64, fx.pos), 4);
-        if (rel >= 1 << 25 or rel < -(1 << 25)) return error.CodeTooLarge; // 128 MiB
+        if (1 << 25 <= rel or rel < -(1 << 25)) return error.CodeTooLarge; // 128 MiB
         const v = std.mem.readInt(u32, a.buf.items[fx.pos..][0..4], .little);
         std.mem.writeInt(u32, a.buf.items[fx.pos..][0..4], v | (@as(u32, @truncate(@as(u64, @bitCast(rel)))) & 0x3FFFFFF), .little);
     }

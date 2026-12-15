@@ -157,7 +157,7 @@ fn setMode(mode_in: i32, fullscreen_in: bool) ModeResult {
         if (i % 4 == 1) {
             if (tstencilbits == 24) tstencilbits = 16 else if (tstencilbits == 16) tstencilbits = 8 else tstencilbits = 0;
         }
-        const channel: c_int = if (tcolorbits >= 24) 8 else 4;
+        const channel: c_int = if (24 <= tcolorbits) 8 else 4;
 
         if (gpu_mode) {
             if (!createWindowGpu(w, h, mode, fullscreen, display)) return .invalid_mode;
@@ -188,7 +188,7 @@ fn setMode(mode_in: i32, fullscreen_in: bool) ModeResult {
 
         // r_mode is in pixels: undo HiDPI scaling for windowed modes.
         const density = c.SDL_GetWindowPixelDensity(win);
-        if (!fullscreen and density > 1.0) {
+        if (!fullscreen and 1.0 < density) {
             const fw: f32 = @floatFromInt(w);
             const fh: f32 = @floatFromInt(h);
             _ = c.SDL_SetWindowSize(win, @intFromFloat(@round(fw / density)), @intFromFloat(@round(fh / density)));
@@ -252,7 +252,7 @@ fn createWindowGpu(w: c_int, h: c_int, mode: i32, fullscreen: bool, display: c.S
     };
     window = win;
     const density = c.SDL_GetWindowPixelDensity(win);
-    if (!fullscreen and density > 1.0) {
+    if (!fullscreen and 1.0 < density) {
         const fw: f32 = @floatFromInt(w);
         const fh: f32 = @floatFromInt(h);
         _ = c.SDL_SetWindowSize(win, @intFromFloat(@round(fw / density)), @intFromFloat(@round(fh / density)));

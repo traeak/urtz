@@ -156,7 +156,7 @@ const Derived = struct {
                 p += 1;
                 c += 1;
             }
-            if (c > (@as(u32, 1) << @intCast(si))) return error.Corrupt;
+            if ((@as(u32, 1) << @intCast(si)) < c) return error.Corrupt;
             c <<= 1;
             si += 1;
         }
@@ -201,7 +201,7 @@ const BitReader = struct {
         while (r.bits <= 56) {
             var c: u8 = 0;
             if (r.marker == 0) {
-                if (r.pos >= r.data.len) {
+                if (r.data.len <= r.pos) {
                     r.marker = 0xD9;
                 } else {
                     c = r.data[r.pos];
@@ -251,14 +251,14 @@ const BitReader = struct {
         }
         var l: u5 = 9;
         var code: i32 = @intCast(r.get(9));
-        while (code > d.maxcode[l]) {
+        while (d.maxcode[l] < code) {
             code = (code << 1) | @as(i32, @intCast(r.get(1)));
             l += 1;
         }
         // garbage input can reach the sentinel l = 17: fake a zero
-        if (l > 16) return 0;
+        if (16 < l) return 0;
         const i = d.valoff[l] + code;
-        return if (i >= 0 and i < 256) d.vals[@intCast(i)] else 0;
+        return if (0 <= i and i < 256) d.vals[@intCast(i)] else 0;
     }
 
     /// jdmarker.c next_marker, within entropy-coded data
@@ -266,7 +266,7 @@ const BitReader = struct {
         while (true) {
             while (r.pos < r.data.len and r.data[r.pos] != 0xFF) r.pos += 1;
             while (r.pos < r.data.len and r.data[r.pos] == 0xFF) r.pos += 1;
-            if (r.pos >= r.data.len) {
+            if (r.data.len <= r.pos) {
                 r.marker = 0xD9;
                 return;
             }
@@ -307,7 +307,7 @@ pub const Decoder = struct {
         pos: usize,
 
         fn byte(r: *Reader) Error!u8 {
-            if (r.pos >= r.data.len) return error.Corrupt;
+            if (r.data.len <= r.pos) return error.Corrupt;
             defer r.pos += 1;
             return r.data[r.pos];
         }
@@ -317,7 +317,7 @@ pub const Decoder = struct {
         }
 
         fn skip(r: *Reader, n: i64) void {
-            if (n > 0) r.pos = @min(r.data.len, r.pos +| @as(usize, @intCast(n)));
+            if (0 < n) r.pos = @min(r.data.len, r.pos +| @as(usize, @intCast(n)));
         }
 
         /// jdmarker.c next_marker: skip garbage and fill bytes
@@ -359,21 +359,21 @@ pub const Decoder = struct {
                     const n = try r.byte();
                     if (d.width == 0 or d.height == 0 or n == 0) return error.Corrupt;
                     if (len != @as(u32, n) * 3 + 8) return error.Corrupt;
-                    if (d.width > 65500 or d.height > 65500) return error.TooLarge;
+                    if (65500 < d.width or 65500 < d.height) return error.TooLarge;
                     if (prec != 8) return error.Unsupported;
-                    if (n > d.comps.len) return error.Unsupported;
+                    if (d.comps.len < n) return error.Unsupported;
                     d.ncomp = n;
                     for (d.comps[0..n]) |*c| {
                         const id = try r.byte();
                         const hv = try r.byte();
                         c.* = .{ .id = id, .h = hv >> 4, .v = hv & 15, .tq = try r.byte() };
-                        if (c.h == 0 or c.h > 4 or c.v == 0 or c.v > 4) return error.Corrupt;
+                        if (c.h == 0 or 4 < c.h or c.v == 0 or 4 < c.v) return error.Corrupt;
                     }
                 },
                 0xC2, 0xC3, 0xC5...0xC7, 0xC8...0xCB, 0xCD...0xCF => return error.Unsupported,
                 0xC4 => { // DHT
                     var len = @as(i32, try r.word()) - 2;
-                    while (len > 0) {
+                    while (0 < len) {
                         const index = try r.byte();
                         var t: HuffTable = .{};
                         var count: u32 = 0;
@@ -382,20 +382,20 @@ pub const Decoder = struct {
                             count += t.bits[i];
                         }
                         len -= 17;
-                        if (count > 256 or count > len) return error.Corrupt;
+                        if (256 < count or len < count) return error.Corrupt;
                         for (t.vals[0..count]) |*v| v.* = try r.byte();
                         len -= @intCast(count);
                         const slot = index & 0x0F;
-                        if (index & 0xEC != 0 or slot >= 4) return error.Corrupt;
+                        if (index & 0xEC != 0 or 4 <= slot) return error.Corrupt;
                         if (index & 0x10 != 0) d.ac[slot] = t else d.dc[slot] = t;
                     }
                 },
                 0xDB => { // DQT
                     var len = @as(i32, try r.word()) - 2;
-                    while (len > 0) {
+                    while (0 < len) {
                         const n = try r.byte();
                         const prec = n >> 4;
-                        if (n & 15 >= 4) return error.Corrupt;
+                        if (4 <= n & 15) return error.Corrupt;
                         var q: [64]u16 = undefined;
                         for (&q) |*v| v.* = if (prec != 0) try r.word() else try r.byte();
                         d.qt[n & 15] = q;
@@ -410,7 +410,7 @@ pub const Decoder = struct {
                 0xE0, 0xEE => { // APP0, APP14
                     var len = @as(i64, try r.word()) - 2;
                     const want: usize = if (m == 0xE0) 14 else 12;
-                    if (len >= want) {
+                    if (want <= len) {
                         var b: [14]u8 = undefined;
                         for (b[0..want]) |*x| x.* = try r.byte();
                         len -= @intCast(want);
@@ -431,7 +431,7 @@ pub const Decoder = struct {
                     if (!saw_sof) return error.Corrupt;
                     const len = try r.word();
                     const n = try r.byte();
-                    if (len != @as(u32, n) * 2 + 6 or n < 1 or n > 4) return error.Corrupt;
+                    if (len != @as(u32, n) * 2 + 6 or n < 1 or 4 < n) return error.Corrupt;
                     for (0..n) |i| {
                         const cc = try r.byte();
                         const t = try r.byte();
@@ -444,7 +444,7 @@ pub const Decoder = struct {
                     }
                     nscan = n;
                     r.skip(3); // Ss, Se, Ah/Al: not checked by jpeg-6
-                    if (r.pos > data.len) return error.Corrupt;
+                    if (data.len < r.pos) return error.Corrupt;
                     d.scan_start = r.pos;
                     break;
                 },
@@ -478,25 +478,25 @@ pub const Decoder = struct {
             blocks += @as(u32, c.h) * c.v;
             if (c.h == d.max_h and c.v == d.max_v) {
                 c.method = .full;
-            } else if (c.h * 2 == d.max_h and c.v == d.max_v and c.dw > 2) {
+            } else if (c.h * 2 == d.max_h and c.v == d.max_v and 2 < c.dw) {
                 c.method = .h2v1_fancy;
-            } else if (c.h * 2 == d.max_h and c.v * 2 == d.max_v and c.dw > 2) {
+            } else if (c.h * 2 == d.max_h and c.v * 2 == d.max_v and 2 < c.dw) {
                 c.method = .h2v2_fancy;
             } else if (d.max_h % c.h == 0 and d.max_v % c.v == 0) {
                 c.method = .int;
                 c.h_expand = d.max_h / c.h;
                 c.v_expand = d.max_v / c.v;
             } else return error.Unsupported;
-            if (c.tq >= 4) return error.Corrupt;
+            if (4 <= c.tq) return error.Corrupt;
             const q = d.qt[c.tq] orelse return error.Corrupt;
             for (0..8) |row| for (0..8) |col| {
                 const i = row * 8 + col;
                 c.mult[i] = @floatCast(@as(f64, @floatFromInt(q[zigzag_order[i]])) * aanscale[row] * aanscale[col]);
             };
-            if (c.td >= 4 or d.dc[c.td] == null) return error.Corrupt;
-            if (c.ta >= 4 or d.ac[c.ta] == null) return error.Corrupt;
+            if (4 <= c.td or d.dc[c.td] == null) return error.Corrupt;
+            if (4 <= c.ta or d.ac[c.ta] == null) return error.Corrupt;
         }
-        if (d.ncomp > 1 and blocks > 10) return error.Corrupt;
+        if (1 < d.ncomp and 10 < blocks) return error.Corrupt;
         return d;
     }
 
@@ -525,7 +525,7 @@ pub const Decoder = struct {
         var pred: [4]i32 = @splat(0);
         var restarts_to_go = d.restart_interval;
         var next_restart: u8 = 0;
-        const interleaved = d.ncomp > 1;
+        const interleaved = 1 < d.ncomp;
         const mcus_x = if (interleaved) divRoundUp(d.width, @as(u32, d.max_h) * 8) else comps[0].wib;
         const mcus_y = if (interleaved) divRoundUp(d.height, @as(u32, d.max_v) * 8) else comps[0].hib;
         var block: [64]i16 = undefined;
@@ -551,7 +551,7 @@ pub const Decoder = struct {
                     const s = r.decode(&dc_tbl[c.td]);
                     var diff: i32 = 0;
                     if (s != 0) {
-                        if (s > 15) return error.Corrupt;
+                        if (15 < s) return error.Corrupt;
                         diff = extend(r.get(@intCast(s)), @intCast(s));
                     }
                     pred[ci] +%= diff;
@@ -588,7 +588,7 @@ pub const Decoder = struct {
             const m = r.marker;
             const action: u2 = if (m < 0xC0)
                 2
-            else if (m < 0xD0 or m > 0xD7)
+            else if (m < 0xD0 or 0xD7 < m)
                 3
             else if (m == 0xD0 + ((desired + 1) & 7) or m == 0xD0 + ((desired + 2) & 7))
                 3
@@ -763,7 +763,7 @@ inline fn idctPass(v: [8]f32) [8]f32 {
 
 /// (INT32) of a float: truncation; out of range gives what x86 gives.
 inline fn toI32(x: f32) i32 {
-    return if (x > -2147483904.0 and x < 2147483648.0) @intFromFloat(x) else std.math.minInt(i32);
+    return if (-2147483904.0 < x and x < 2147483648.0) @intFromFloat(x) else std.math.minInt(i32);
 }
 
 /// jpeg_idct_float: dequantise, inverse DCT, descale and range-limit one
@@ -918,7 +918,7 @@ const Writer = struct {
         }
         w.acc = (w.acc << size) | (code & ((@as(u32, 1) << size) - 1));
         w.nbits += size;
-        while (w.nbits >= 8) {
+        while (8 <= w.nbits) {
             w.nbits -= 8;
             const c: u8 = @truncate(w.acc >> w.nbits);
             w.byte(c);
@@ -1010,9 +1010,9 @@ pub const EncodeError = error{ OutOfMemory, NoSpaceLeft, Unsupported };
 /// scaled by `quality`, 2x2-subsampled chroma below quality 85.  Returns
 /// the length.
 pub fn encode(gpa: Allocator, out: []u8, quality: i32, width: u32, height: u32, rgba: []const u8, bottom_up: bool) EncodeError!usize {
-    if (width == 0 or height == 0 or width > 65535 or height > 65535) return error.Unsupported;
-    std.debug.assert(rgba.len >= @as(usize, width) * height * 4);
-    const samp: u32 = if (quality >= 85) 1 else 2; // luminance factors
+    if (width == 0 or height == 0 or 65535 < width or 65535 < height) return error.Unsupported;
+    std.debug.assert(@as(usize, width) * height * 4 <= rgba.len);
+    const samp: u32 = if (85 <= quality) 1 else 2; // luminance factors
     const qt = [2][64]u16{ qualityTable(&std_luminance_quant, quality), qualityTable(&std_chrominance_quant, quality) };
     var div: [2][64]f32 = undefined;
     for (0..2) |t| for (0..8) |row| for (0..8) |col| {
@@ -1157,7 +1157,7 @@ pub fn encode(gpa: Allocator, out: []u8, quality: i32, width: u32, height: u32, 
     w.flush();
     w.marker(0xD9);
     if (w.missing) return error.Unsupported;
-    if (w.len > out.len) return error.NoSpaceLeft;
+    if (out.len < w.len) return error.NoSpaceLeft;
     return w.len;
 }
 
@@ -1180,7 +1180,7 @@ fn encodeBlock(w: *Writer, b: *const [64]i16, last_dc: i32, dc: *const Codes, ac
             r += 1;
             continue;
         }
-        while (r > 15) : (r -= 16) w.bits(ac.code[0xF0], @intCast(ac.size[0xF0]));
+        while (15 < r) : (r -= 16) w.bits(ac.code[0xF0], @intCast(ac.size[0xF0]));
         temp2 = temp;
         if (temp < 0) {
             temp = -temp;
@@ -1194,7 +1194,7 @@ fn encodeBlock(w: *Writer, b: *const [64]i16, last_dc: i32, dc: *const Codes, ac
         w.bits(@bitCast(temp2), nbits);
         r = 0;
     }
-    if (r > 0) w.bits(ac.code[0], @intCast(ac.size[0]));
+    if (0 < r) w.bits(ac.code[0], @intCast(ac.size[0]));
 }
 
 // ---------------------------------------------------------------------

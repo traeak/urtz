@@ -201,7 +201,7 @@ test "damaged entropy-coded data decodes as jpeg-6 does" {
         // restart is due, so only without restarts)
         if (f[1] == 0) {
             var cut = start + rand.uintLessThan(usize, data.len - start - 2);
-            while (cut > start and data[cut - 1] == 0xFF) cut -= 1;
+            while (start < cut and data[cut - 1] == 0xFF) cut -= 1;
             _ = try compareDecode(data[0..cut]);
             n += 1;
         }
@@ -241,7 +241,7 @@ test "malformed files fail cleanly" {
                 refused += 1;
                 continue;
             };
-            if (d.width * d.height > 300 * 300) continue;
+            if (300 * 300 < d.width * d.height) continue;
             if (d.decode(gpa, out[0 .. d.width * d.height * 4])) |_| ok += 1 else |_| refused += 1;
         }
     }
@@ -266,7 +266,7 @@ test "RGB files decode" {
     defer gpa.free(px);
     for (0..37 * 21) |i| @memset(px[i * 4 + 1 ..][0..2], px[i * 4]);
     const len = ref_encode(buf.ptr, @intCast(buf.len), 100, 37, 21, px.ptr, 0, 0, .ycc, null, 0);
-    try std.testing.expect(len > 0);
+    try std.testing.expect(0 < len);
     const f = buf[0..@intCast(len)];
     f[6] = 'X'; // JFIF -> XFIF
     const sof = std.mem.indexOf(u8, f, &.{ 0xFF, 0xC0 }).?;
@@ -312,7 +312,7 @@ test "encoder matches jpeg-6" {
         const q = qualities[i % qualities.len];
         const ref_len = ref_encode(want.ptr, @intCast(size), q, @intCast(w), @intCast(h), px.ptr, 1, 1, .ycc, null, 0);
         if (ref_len <= 0) std.debug.print("ref_encode {d}x{d} q{d}: {d}\n", .{ w, h, q, ref_len });
-        try std.testing.expect(ref_len > 0);
+        try std.testing.expect(0 < ref_len);
         const len = try jpeg.encode(gpa, got, q, @intCast(w), @intCast(h), px, true);
         if (!std.mem.eql(u8, want[0..@intCast(ref_len)], got[0..len])) {
             std.debug.print("{d}x{d} quality {d}: jpeg-6 {d} bytes, Zig {d}, first difference at {?d}\n", .{ w, h, q, ref_len, len, std.mem.indexOfDiff(u8, want[0..@intCast(ref_len)], got[0..len]) });
