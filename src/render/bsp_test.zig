@@ -672,6 +672,37 @@ test "inline models past the renderer's table: refused, not a crash" {
     try testing.expectEqual(@as(c_int, 0), r_files_out());
 }
 
+test "patch sides below 3 or even: refused, as collision loading does" {
+    defer defaultSettings();
+    // (tr_bsp.c subdivided them, reading control points past the patch's)
+    const sizes = [_][2]i32{ .{ 1, 3 }, .{ 3, 1 }, .{ 2, 3 }, .{ 3, 2 }, .{ 4, 5 }, .{ 5, 4 }, .{ 3, 64 }, .{ 64, 3 }, .{ 0, 0 } };
+    for (sizes) |wh| {
+        var done = false;
+        var seed: u64 = 0;
+        while (!done and seed < 200) : (seed += 1) {
+            const m = try makeMap(seed);
+            defer gpa.free(m);
+            const e: Edit = .{ .map = m };
+            const sf = e.surface(.patch) orelse continue;
+            // a patch that is drawn (nodraw ones are not subdivided)
+            const sh = e.record(bsp.Shader, .shaders, @intCast(sf.shader_num));
+            if (sh.surface_flags & 0x80 != 0) continue;
+            r_reset();
+            r_hunk_reset();
+            if (r_try_load(0, "maps/test.bsp", m.ptr, @intCast(m.len)) != 0) continue;
+            done = true;
+            errdefer std.debug.print("{d} x {d}, seed {d}\n", .{ wh[0], wh[1], seed });
+            sf.patch_width = wh[0];
+            sf.patch_height = wh[1];
+            r_reset();
+            r_hunk_reset();
+            try testing.expectEqual(@as(c_int, -1), r_try_load(0, "maps/test.bsp", m.ptr, @intCast(m.len)));
+            try testing.expect(std.mem.indexOf(u8, std.mem.span(r_error()), "has a bad patch size") != null);
+        }
+        try testing.expect(done);
+    }
+}
+
 // ---- damaged maps: the Zig loader alone ----------------------------------------
 
 fn index(comptime T: type, base: ?[*]T, p: anytype) usize {

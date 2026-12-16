@@ -103,7 +103,7 @@ const client_src = [_][]const u8{
 
 const renderer_src = [_][]const u8{
     "code/renderer/tr_backend.c",    "code/renderer/tr_bsp_glue.c",
-    "code/renderer/tr_cmds.c",       "code/renderer/tr_curve.c",
+    "code/renderer/tr_cmds.c",       "code/renderer/tr_curve_glue.c",
     "code/renderer/tr_flares.c",     "code/renderer/tr_font.c",
     "code/renderer/tr_image.c",      "code/renderer/tr_init.c",
     "code/renderer/tr_light.c",      "code/renderer/tr_main.c",
@@ -410,8 +410,18 @@ pub fn build(b: *std.Build) void {
     };
     test_step.dependOn(&cm_test_run.step);
 
-    // The renderer's world map loading (src/render/bsp.zig with
-    // tr_bsp_glue.c and tr_stitch.c) vs. tr_bsp.c, which stays in the tree
+    const curve_ref_flags = [_][]const u8{
+        "-ffp-contract=off",
+        "-DR_SubdividePatchToGrid=ref_R_SubdividePatchToGrid",
+        "-DR_GridInsertColumn=ref_R_GridInsertColumn",
+        "-DR_GridInsertRow=ref_R_GridInsertRow",
+        "-DR_FreeSurfaceGridMesh=ref_R_FreeSurfaceGridMesh",
+        "-DR_CreateSurfaceGridMesh=ref_R_CreateSurfaceGridMesh",
+    };
+
+    // The renderer's world map loading (src/render/bsp.zig and curve.zig
+    // with tr_bsp_glue.c, tr_curve_glue.c and tr_stitch.c) vs. tr_bsp.c and
+    // tr_curve.c, which stay in the tree
     // as the reference (test/r_bsp_ref.c, over stubs of the rest of the
     // renderer; GL from test/glstub).  BSP_CORPUS=dir also loads every map
     // in dir/*.pk3 both ways; R_FUZZ=n runs n damaged maps (2,000).
@@ -428,9 +438,12 @@ pub fn build(b: *std.Build) void {
     r_bsp_test_mod.addIncludePath(b.path("test/glstub"));
     // Without contraction, so the C's float sums round as the Zig's do.
     r_bsp_test_mod.addCSourceFiles(.{ .files = &.{
-        "test/r_bsp_ref.c",         "code/renderer/tr_bsp_glue.c", "code/renderer/tr_stitch.c",
-        "code/renderer/tr_curve.c", "code/qcommon/q_shared.c",     "code/qcommon/q_math.c",
+        "test/r_bsp_ref.c",          "code/renderer/tr_bsp_glue.c", "code/renderer/tr_curve_glue.c",
+        "code/renderer/tr_stitch.c", "code/qcommon/q_shared.c",     "code/qcommon/q_math.c",
     }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-Wno-self-assign" }) });
+    // tr_curve.c for the reference, its functions renamed ref_* (as
+    // test/r_bsp_ref.c renames tr_bsp.c's calls to them).
+    r_bsp_test_mod.addCSourceFiles(.{ .files = &.{"code/renderer/tr_curve.c"}, .flags = &(c_flags ++ curve_ref_flags) });
     for (common_defines) |d| r_bsp_test_mod.addCMacro(d[0], d[1]);
     r_bsp_test_mod.addCMacro("NDEBUG", "1");
     const r_bsp_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_bsp_test_mod }));
@@ -490,6 +503,30 @@ pub fn build(b: *std.Build) void {
         r_model_test_run.has_side_effects = true;
     };
     test_step.dependOn(&r_model_test_run.step);
+
+    // Curved surfaces (src/render/curve.zig with tr_curve_glue.c) vs.
+    // tr_curve.c, which stays in the tree as the reference, renamed ref_*
+    // (test/r_curve_ref.c).  CURVE_CASES=n sets the number of patches.
+    const r_curve_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/render/curve_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "bsp", .module = bsp_mod }},
+    });
+    r_curve_test_mod.addIncludePath(b.path("test/glstub"));
+    r_curve_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/r_curve_ref.c", "code/renderer/tr_curve_glue.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
+    r_curve_test_mod.addCSourceFiles(.{ .files = &.{"code/renderer/tr_curve.c"}, .flags = &(c_flags ++ curve_ref_flags) });
+    for (common_defines) |d| r_curve_test_mod.addCMacro(d[0], d[1]);
+    r_curve_test_mod.addCMacro("NDEBUG", "1");
+    const r_curve_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_curve_test_mod }));
+    if (b.graph.environ_map.get("CURVE_CASES")) |v| {
+        r_curve_test_run.setEnvironmentVariable("CURVE_CASES", v);
+        r_curve_test_run.has_side_effects = true;
+    }
+    test_step.dependOn(&r_curve_test_run.step);
 
     // Skins (code/renderer/tr_skin.c) over stubs that catch writes past an
     // allocation and reads past a file (test/r_skin_ref.c).

@@ -1,8 +1,9 @@
 /*
  * The renderer's world map loader, two ways, for src/render/bsp_test.zig:
  * the original code/renderer/tr_bsp.c (its symbols renamed ref_*) and the
- * Zig port (src/render/bsp.zig with code/renderer/tr_bsp_glue.c and
- * tr_stitch.c), sharing tr_curve.c and stubs of the rest of the renderer.
+ * Zig port (src/render/bsp.zig and curve.zig with code/renderer/tr_bsp_glue.c,
+ * tr_curve_glue.c and tr_stitch.c), over stubs of the rest of the renderer.  The reference subdivides with tr_curve.c, compiled
+ * with its functions renamed ref_* (build.zig).
  *
  * The stubs log what a loader asks of the renderer (shaders found, images
  * created, models allocated, shaders remapped, messages printed) so the two
@@ -33,6 +34,11 @@
 #define R_TryStitchingPatch ref_R_TryStitchingPatch
 #define R_StitchAllPatches ref_R_StitchAllPatches
 #define R_MovePatchSurfacesToHunk ref_R_MovePatchSurfacesToHunk
+#define R_SubdividePatchToGrid ref_R_SubdividePatchToGrid
+#define R_GridInsertColumn ref_R_GridInsertColumn
+#define R_GridInsertRow ref_R_GridInsertRow
+#define R_FreeSurfaceGridMesh ref_R_FreeSurfaceGridMesh
+#define R_CreateSurfaceGridMesh ref_R_CreateSurfaceGridMesh
 #include "../code/renderer/tr_bsp.c"
 #undef s_worldData
 #undef c_subdivisions
@@ -50,6 +56,11 @@
 #undef R_TryStitchingPatch
 #undef R_StitchAllPatches
 #undef R_MovePatchSurfacesToHunk
+#undef R_SubdividePatchToGrid
+#undef R_GridInsertColumn
+#undef R_GridInsertRow
+#undef R_FreeSurfaceGridMesh
+#undef R_CreateSurfaceGridMesh
 
 /* The Zig side. */
 extern world_t s_worldData;

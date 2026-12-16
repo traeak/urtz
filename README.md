@@ -420,9 +420,9 @@ the test's reference). `RE_LoadWorldMap` builds the renderer's world
 surfaces (faces, patches, triangle soups, flares), leaf surface lists, the
 node tree, inline models, visibility, the entity string and the light grid.
 What touches the rest of the renderer (`tr`, shaders, cvars, images, models,
-`ri`, the worldspawn's keys) is C in `code/renderer/tr_bsp_glue.c`; patch
-subdivision (`tr_curve.c`) and LoD crack stitching (now
-`code/renderer/tr_stitch.c`, moved out of `tr_bsp.c`) stay C.
+`ri`, the worldspawn's keys) is C in `code/renderer/tr_bsp_glue.c`. Patch
+subdivision is Zig too (below); LoD crack stitching (now
+`code/renderer/tr_stitch.c`, moved out of `tr_bsp.c`) stays C.
 * The same maps give the same world, registering the same shaders, images
   and models in the same order, with the same messages. What `tr_bsp.c`
   took on trust is now checked, so a map cannot send the renderer out of
@@ -494,6 +494,36 @@ subdivision (`tr_curve.c`) and LoD crack stitching (now
   screenshots of four maps (fog, the most curves, the most lightmaps) and
   of `r_vertexLight 1` match the old build's within noise, with the same
   messages and stitched cracks; bots play and demos play back.
+
+Curved surfaces (`src/render/curve.zig`): replaces
+`code/renderer/tr_curve.c` (now only built as the tests' reference).
+`R_SubdividePatchToGrid` turns a patch's control points into a grid of
+vertexes, subdividing each row and column until it is within
+`r_subdivisions` of the curve, dropping colinear ones, and computing
+normals (across the seam of a patch that wraps), bounds and the LoD
+errors; `R_GridInsertColumn` and `R_GridInsertRow` give a grid the vertex
+a stitch adds. `ri.Malloc`, `ri.Free` and `r_subdivisions` are reached
+through `code/renderer/tr_curve_glue.c`; stitching (`tr_stitch.c`) calls
+the insertions.
+* The same patches give the same grids. Patches with a side below 3 or
+  even are now refused when the map loads ("bad patch size"): subdividing
+  one read control points it did not have, and collision loading already
+  refused them, so no map that loaded before is refused now. A test gives
+  a drawn patch sides of 0 to 4 and 64, and fails with the old check.
+* The grid's control points (186 KB) are no longer on the stack.
+* As before, a map refused after its patches were subdivided leaves their
+  grids allocated with `ri.Malloc` (`tr_bsp.c` did the same).
+* `zig build test` subdivides generated patches both ways (smooth, flat,
+  wrapping around either side, degenerate with repeated points, whole
+  numbers, NaN and infinite points, all one point, long and thin up to
+  the 65-vertex limit, under several `r_subdivisions`), then gives each up
+  to 12 columns and rows as stitching would, some taking their point from
+  the grid being replaced, until one would pass the limit. Every vertex,
+  bound, origin, radius and LoD error must match (NaN by class), over an
+  `ri.Malloc` that puts guard bytes after each block; `CURVE_CASES=n` runs
+  n patches. Map loading compares the stitched grids (above). 25 bugs
+  planted in the port (in subdivision, wrapping, normals, culling,
+  flipping, the size limit and each insert) were each caught.
 
 Shaders (`src/render/shader.zig`): replaces `code/renderer/tr_shader.c`
 (now only built as the test's reference). `R_InitShaders` reads the
@@ -690,6 +720,7 @@ the file it replaces and checked against it by a differential test:
 | `src/net/msg.zig`, `msg_c.zig` | `code/qcommon/msg.c`, `huffman.c` (network messages, Huffman coding, deltas) |
 | `src/cm/load.zig`, `src/bsp/bsp.zig` | `code/qcommon/cm_load.c` (collision map loading from BSP files) |
 | `src/render/bsp.zig` | `code/renderer/tr_bsp.c` (world map loading for the renderer; stitching moved to `tr_stitch.c`) |
+| `src/render/curve.zig` | `code/renderer/tr_curve.c` (patch subdivision; renderer glue in `tr_curve_glue.c`) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |
 | `src/render/model.zig` | `code/renderer/tr_model.c` (MD3 model loading, tags, bounds; renderer glue in `tr_model_glue.c`) |
 | `src/render/mesh.zig` | `code/renderer/tr_mesh.c` (adding MD3 models to the scene: frames, level of detail, culling, fog, shaders; renderer glue in `tr_mesh_glue.c`) |

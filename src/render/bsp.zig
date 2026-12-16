@@ -23,6 +23,7 @@
 //! many points.
 const std = @import("std");
 const bsp = @import("bsp");
+const curve = @import("curve.zig");
 
 const vec3 = [3]f32;
 
@@ -79,22 +80,7 @@ pub const Triangles = extern struct {
 
 pub const Flare = extern struct { surfaceType: c_int, origin: vec3, normal: vec3, color: vec3 };
 
-pub const GridMesh = extern struct {
-    surfaceType: c_int,
-    dlightBits: [2]c_int,
-    meshBounds: [2]vec3,
-    localOrigin: vec3,
-    meshRadius: f32,
-    lodOrigin: vec3,
-    lodRadius: f32,
-    lodFixed: c_int,
-    lodStitched: c_int,
-    width: c_int,
-    height: c_int,
-    widthLodError: ?[*]f32,
-    heightLodError: ?[*]f32,
-    verts: [1]DrawVert,
-};
+pub const GridMesh = curve.GridMesh;
 
 pub const Surface = extern struct {
     viewCount: c_int,
@@ -180,7 +166,6 @@ extern fn R_BspDefaultShader() ?*anyopaque;
 extern fn R_BspFog(name: [*:0]const u8, out: *Fog) void;
 extern fn R_BspSubmodel(i: c_int, bmodel: *BModel) c_int;
 extern fn R_BspWorldspawn(p: [*:0]u8, light_grid_size: *vec3) void;
-extern fn R_SubdividePatchToGrid(width: c_int, height: c_int, points: [*]DrawVert) *GridMesh;
 extern fn R_StitchAllPatches() void;
 extern fn R_FixSharedVertexLodError() void;
 extern fn R_MovePatchSurfacesToHunk() void;
@@ -547,8 +532,9 @@ const Loader = struct {
         const height = ds.patch_height;
         const num_points = @as(i64, width) * height;
         // (the points go to a MAX_PATCH_SIZE squared array, then a grid of
-        // MAX_GRID_SIZE on a side)
-        if (width < 1 or height < 1 or MAX_GRID_SIZE < width or MAX_GRID_SIZE < height or MAX_PATCH_SIZE * MAX_PATCH_SIZE < num_points) {
+        // MAX_GRID_SIZE on a side; subdividing reads past a side that is
+        // even or below 3, which collision loading refuses as well)
+        if (width < 3 or height < 3 or width & 1 == 0 or height & 1 == 0 or MAX_GRID_SIZE < width or MAX_GRID_SIZE < height or MAX_PATCH_SIZE * MAX_PATCH_SIZE < num_points) {
             fail("LoadMap: surface {d} has a bad patch size: {d} x {d}", .{ i, width, height });
         }
         if (!inRange(ds.first_vert, num_points, verts.len())) fail("LoadMap: surface {d} has bad vertexes", .{i});
@@ -561,7 +547,7 @@ const Loader = struct {
         }
 
         // pre-tesseleate
-        const grid = R_SubdividePatchToGrid(width, height, &points);
+        const grid = curve.R_SubdividePatchToGrid(width, height, &points);
         surf.data = &grid.surfaceType;
 
         // copy the level of detail origin, which is the center
