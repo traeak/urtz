@@ -108,6 +108,21 @@ pub fn trapCvarSet(name: [*:0]const u8, value: [*:0]const u8) void {
     _ = sc(G_CVAR_SET, .{ name, value });
 }
 
+const G_SEND_CONSOLE_COMMAND: isize = 14;
+
+/// Stash of the in-flight text so a test fake can inspect what was marshalled
+/// (Zig cannot read C varargs).  Same pattern as `pending_trace`.
+var pending_console_cmd: ?[*:0]const u8 = null;
+
+/// `trap_SendConsoleCommand` (g_public.h:140) — add text to the engine
+/// console as if it had been typed there.  This is how the game drives
+/// map changes and other engine-only commands.
+pub fn trapSendConsoleCommand(text: [*:0]const u8) void {
+    pending_console_cmd = text;
+    defer pending_console_cmd = null;
+    _ = sc(G_SEND_CONSOLE_COMMAND, .{text});
+}
+
 /// `trap_SnapVector` (g_syscalls.c) — round a vector to save bandwidth.
 pub fn trapSnapVector(v: *pmove.Vec3) void {
     _ = sc(G_SNAPVECTOR, .{v});
@@ -684,6 +699,8 @@ pub const CmdResult = struct {
     gave: ?weapon_table.ItemDef = null,
     /// `status` report (NUL-terminated).
     status: [512:0]u8 = std.mem.zeroes([512:0]u8),
+    /// A line was pushed to the engine console via trap_SendConsoleCommand.
+    sent_console: bool = false,
 };
 
 fn storeBroadcast(res: *CmdResult, text: []const u8) void {
@@ -707,6 +724,19 @@ fn buildStatus(buf: []u8) []const u8 {
         len += line.len;
     }
     return buf[0..len];
+}
+
+/// A map name is safe to hand to the engine console when it is 1..63 chars
+/// of plain path characters — no spaces, semicolons, newlines, or quotes
+/// that could smuggle extra commands into the console line.
+fn validMapName(name: []const u8) bool {
+    if (name.len == 0 or name.len > 63) return false;
+    for (name) |ch| {
+        const ok = (ch >= 'a' and ch <= 'z') or (ch >= 'A' and ch <= 'Z') or
+            (ch >= '0' and ch <= '9') or ch == '_' or ch == '.' or ch == '/' or ch == '-';
+        if (!ok) return false;
+    }
+    return true;
 }
 
 /// Dispatch one parsed command line for `clientNum` (or the server console
@@ -759,6 +789,33 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             res.handled = true;
         } else {
             // Unknown item: still consumed, no effect.
+            res.handled = true;
+        }
+    } else if (std.mem.eql(u8, cmd, "map")) {
+        // Engine-driven map change: validate the name, then push
+        // `map <name>` into the server console (g_active.c rotation path).
+        var name_buf: [128]u8 = undefined;
+        const map_name = concatArgs(1, &name_buf);
+        if (validMapName(map_name)) {
+            var line: [256:0]u8 = undefined;
+            const s = std.fmt.bufPrint(&line, "map {s}", .{map_name}) catch return res;
+            line[s.len] = 0;
+            trapSendConsoleCommand(&line);
+            res.sent_console = true;
+            res.handled = true;
+        }
+    } else if (std.mem.eql(u8, cmd, "setg") and from_console) {
+        // Server-console-only: `setg <cvar> <value>` writes through to a
+        // registered game cvar via trap_CvarSet.
+        var nbuf: [MAX_NAME:0]u8 = undefined;
+        var vbuf: [MAX_DEFAULT:0]u8 = undefined;
+        trapArgv(1, &nbuf, nbuf.len);
+        trapArgv(2, &vbuf, vbuf.len);
+        const cname = std.mem.sliceTo(&nbuf, 0);
+        const cval = std.mem.sliceTo(&vbuf, 0);
+        if (cname.len > 0 and cval.len > 0 and findCvar(cname) != null) {
+            trapCvarSet(&nbuf, &vbuf);
+            res.sent_console = true;
             res.handled = true;
         }
     }
@@ -889,6 +946,9 @@ var record_count: usize = 0;
 var fake_argv: [MAX_ARGS][MAX_ARG_LEN:0]u8 = undefined;
 var fake_argc: c_int = 0;
 
+/// What the fake engine received via trap_SendConsoleCommand.
+var last_console_cmd: [512:0]u8 = std.mem.zeroes([512:0]u8);
+
 fn setFakeCmdline(args: []const []const u8) void {
     fake_argc = @intCast(args.len);
     for (args, 0..) |a, i| {
@@ -905,6 +965,14 @@ fn fakeSyscall(num: isize, ...) callconv(.c) isize {
     // Engine-mode pmove: fill the in-flight trace as a free (no-hit) sweep.
     if (num == G_TRACE) {
         if (pending_trace) |pt| pt.* = TraceT{ .fraction = 1.0 };
+    }
+    if (num == G_SEND_CONSOLE_COMMAND) {
+        if (pending_console_cmd) |t| {
+            const s = std.mem.sliceTo(t, 0);
+            const n = @min(s.len, last_console_cmd.len - 1);
+            @memcpy(last_console_cmd[0..n], s[0..n]);
+            last_console_cmd[n] = 0;
+        }
     }
     // Command-line traps: service the in-flight trapArgv from fake_argv.
     if (num == G_ARGC) return fake_argc;
@@ -1347,4 +1415,67 @@ test "runPmove applies the weapon modifier end to end" {
     clients[0].state.weapon = 8; // rifle → 0.95
     runPmove(0);
     try testing.expectApproxEqAbs(@as(f32, 240 * 0.95), clients[0].state.speed, 0.001);
+}
+
+// ---------------------------------------------------------------------------
+// trap_SendConsoleCommand tests — map rotation + setg write-through.
+// ---------------------------------------------------------------------------
+
+test "trapSendConsoleCommand issues G_SEND_CONSOLE_COMMAND (14)" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    const msg = "map ut4_firingrange";
+    var buf: [32:0]u8 = undefined;
+    @memcpy(buf[0..msg.len], msg);
+    buf[msg.len] = 0;
+    trapSendConsoleCommand(&buf);
+    try testing.expectEqual(G_SEND_CONSOLE_COMMAND, recorded[0]);
+    try testing.expectEqualStrings(msg, std.mem.sliceTo(&last_console_cmd, 0));
+}
+
+test "map command pushes a validated line to the engine console" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    setFakeCmdline(&.{ "map", "ut4_docks" });
+    const res = handleCommand(0, false);
+    try testing.expect(res.handled);
+    try testing.expect(res.sent_console);
+    try testing.expectEqualStrings("map ut4_docks", std.mem.sliceTo(&last_console_cmd, 0));
+}
+
+test "map command rejects names that could inject console text" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    // Semicolon + space: concatArgs would produce "ut4_x; exec hack".
+    setFakeCmdline(&.{ "map", "ut4_x;", "exec", "hack" });
+    const res = handleCommand(0, false);
+    try testing.expectEqual(false, res.handled);
+    try testing.expectEqual(false, res.sent_console);
+    // Empty name is not a map change either.
+    setFakeCmdline(&.{"map"});
+    try testing.expectEqual(false, handleCommand(0, false).handled);
+    // Plain names with path chars are fine.
+    setFakeCmdline(&.{ "map", "maps/ut4_canals.bsp" });
+    try testing.expect(handleCommand(0, false).sent_console);
+}
+
+test "setg writes a registered cvar through trap_CvarSet from the console" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    cvar_count = 0;
+    registerCvars();
+    setFakeCmdline(&.{ "setg", "g_speed", "320" });
+    const res = handleCommand(null, true);
+    try testing.expect(res.handled);
+    var saw_set = false;
+    for (recorded[0..record_count]) |n| {
+        if (n == G_CVAR_SET) saw_set = true;
+    }
+    try testing.expect(saw_set);
+    // Unknown cvar: not handled.
+    setFakeCmdline(&.{ "setg", "no_such_cvar", "1" });
+    try testing.expectEqual(false, handleCommand(null, true).handled);
+    // setg is console-only: a client cannot use it.
+    setFakeCmdline(&.{ "setg", "g_speed", "1000" });
+    try testing.expectEqual(false, handleCommand(0, false).handled);
 }
