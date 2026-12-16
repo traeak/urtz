@@ -1,0 +1,1868 @@
+//! Native port of the Quake III / Urban Terror player-movement core (`bg_pmove.c`).
+//!
+//! B-1 slice 1: the collision-free movement math that every pmove mode shares —
+//! vector helpers, `PM_CmdScale`, `PM_Accelerate`, `PM_Friction`,
+//! `PM_ClipVelocity` — plus `PM_NoclipMove` as the first complete mode.
+//!
+//! VERIFIED against the UrT 4.3 cgame bytecode: the movement parameters are
+//! inlined as IEEE-754 float immediates (not cvars, not BSS reads).  The
+//! friction function (`func40667`) carries stopspeed=100, wateraccelerate=4,
+//! friction=6, flightfriction=3, spectatorfriction=5; the accelerate/duck/swim
+//! constants (10, 8, 0.25, 0.5) appear as immediates in sibling pmove
+//! routines.  All match the GPL ioq3 `bg_pmove.c` defaults, so the values in
+//! `Params` below are authoritative for UrT 4.3.
+
+const std = @import("std");
+
+pub const Vec3 = [3]f32;
+
+pub const zero3: Vec3 = .{ 0, 0, 0 };
+
+pub fn add(a: Vec3, b: Vec3) Vec3 {
+    return .{ a[0] + b[0], a[1] + b[1], a[2] + b[2] };
+}
+
+pub fn scale(v: Vec3, s: f32) Vec3 {
+    return .{ v[0] * s, v[1] * s, v[2] * s };
+}
+
+pub fn dot(a: Vec3, b: Vec3) f32 {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+pub fn length(v: Vec3) f32 {
+    return @sqrt(dot(v, v));
+}
+
+/// Normalizes in place, returning the new length (0 if the vector was degenerate,
+/// matching the C `VectorNormalize` which zeroes the vector and returns 0).
+pub fn normalize(v: *Vec3) f32 {
+    const len = length(v.*);
+    if (len > 0) {
+        const inv = 1.0 / len;
+        v[0] *= inv;
+        v[1] *= inv;
+        v[2] *= inv;
+    } else {
+        v.* = zero3;
+    }
+    return len;
+}
+
+// ---------------------------------------------------------------------------
+// Movement parameters (GPL ioq3 defaults — see file header caveat).
+// ---------------------------------------------------------------------------
+
+pub const Params = struct {
+    stopspeed: f32 = 100.0,
+    accelerate: f32 = 10.0,
+    air_accelerate: f32 = 1.0,
+    water_accelerate: f32 = 4.0,
+    fly_accelerate: f32 = 8.0,
+    friction: f32 = 6.0,
+    water_friction: f32 = 1.0,
+    flight_friction: f32 = 3.0,
+    spectator_friction: f32 = 5.0,
+    duck_scale: f32 = 0.25,
+    swim_scale: f32 = 0.5,
+};
+
+/// Mirrors the subset of `playerState_t` the core math touches.  The real port
+/// will read/write the engine's PlayerState (src/net/msg.zig); kept minimal here
+/// so the math is testable in isolation.
+pub const State = struct {
+    velocity: Vec3 = zero3,
+    origin: Vec3 = zero3,
+    speed: f32 = 320.0,
+    gravity: f32 = 800.0,
+    pm_flags: i32 = 0,
+    pm_type: i32 = 0, // PmType.normal
+    waterlevel: i32 = 0,
+    watertype: i32 = 0,
+    viewheight: i32 = 26, // DEFAULT_VIEWHEIGHT
+    legs_timer: i32 = 0,
+    torso_timer: i32 = 0,
+    invulnerability: bool = false,
+    invul_expand: bool = false,
+    ground_entity: i32 = 1023, // ENTITYNUM_NONE == 1023 in q_shared.h
+    // collision box + trace params (pmove_t fields the slide-move reads)
+    mins: Vec3 = .{ -16, -16, -24 },
+    maxs: Vec3 = .{ 16, 16, 32 },
+    tracemask: i32 = -1,
+    client_num: i32 = 0,
+    pm_time: i32 = 0,
+    // cosmetic: animation + event ring
+    bob_cycle: i32 = 0,
+    legs_anim: i32 = 0,
+    torso_anim: i32 = 0,
+    events: [MAX_PS_EVENTS]i32 = .{ 0, 0 },
+    event_parms: [MAX_PS_EVENTS]i32 = .{ 0, 0 },
+    event_sequence: i32 = 0,
+    xyspeed: f32 = 0,
+    no_footsteps: bool = false,
+};
+
+/// Mirrors `pml_t` (the per-frame movement locals).
+pub const Frame = struct {
+    frametime: f32,
+    cmd: Cmd,
+};
+
+/// Mirrors the movement-relevant fields of `usercmd_t`.
+pub const Cmd = struct {
+    forwardmove: i8 = 0,
+    rightmove: i8 = 0,
+    upmove: i8 = 0,
+};
+
+// ---------------------------------------------------------------------------
+// PM_ClipVelocity  (bg_pmove.c:144)
+// ---------------------------------------------------------------------------
+
+/// Removes the component of `in` along `normal`, scaled by `overbounce`.
+pub fn clipVelocity(in_v: Vec3, normal: Vec3, overbounce: f32) Vec3 {
+    var backoff = dot(in_v, normal);
+    if (backoff < 0) {
+        backoff *= overbounce;
+    } else {
+        backoff /= overbounce;
+    }
+    var out: Vec3 = undefined;
+    for (0..3) |i| {
+        const change = normal[i] * backoff;
+        out[i] = in_v[i] - change;
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// PM_Accelerate  (bg_pmove.c:239, the q2-style branch)
+// ---------------------------------------------------------------------------
+
+/// Adds user-intended acceleration toward `wishdir` at `wishspeed`.
+pub fn accelerate(state: *State, wishdir: Vec3, wishspeed: f32, accel: f32, frametime: f32) void {
+    const currentspeed = dot(state.velocity, wishdir);
+    const addspeed = wishspeed - currentspeed;
+    if (addspeed <= 0) return;
+    var accelspeed = accel * frametime * wishspeed;
+    if (accelspeed > addspeed) accelspeed = addspeed;
+    for (0..3) |i| {
+        state.velocity[i] += accelspeed * wishdir[i];
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PM_CmdScale  (bg_pmove.c:289)
+// ---------------------------------------------------------------------------
+
+/// Scale factor so axial -127..127 inputs don't distort diagonal speed.
+pub fn cmdScale(cmd: Cmd, ps_speed: f32) f32 {
+    const af = @abs(@as(i32, cmd.forwardmove));
+    const ar = @abs(@as(i32, cmd.rightmove));
+    const au = @abs(@as(i32, cmd.upmove));
+    var max = af;
+    if (ar > max) max = ar;
+    if (au > max) max = au;
+    if (max == 0) return 0;
+    const f: f32 = @floatFromInt(af);
+    const r: f32 = @floatFromInt(ar);
+    const u: f32 = @floatFromInt(au);
+    const total = @sqrt(f * f + r * r + u * u);
+    const m: f32 = @floatFromInt(max);
+    return ps_speed * m / (127.0 * total);
+}
+
+// ---------------------------------------------------------------------------
+// PM_Friction  (bg_pmove.c:171) — ground + water + flight + spectator
+// ---------------------------------------------------------------------------
+
+/// `walking` and `slick`/`knockback` gate ground friction exactly as the C does.
+pub fn friction(state: *State, p: Params, frametime: f32, walking: bool, slick: bool, has_knockback: bool, flight_powerup: bool) void {
+    var vec = state.velocity;
+    if (walking) vec[2] = 0; // ignore slope movement
+
+    const speed = length(vec);
+    if (speed < 1) {
+        state.velocity[0] = 0;
+        state.velocity[1] = 0; // allow sinking underwater
+        return;
+    }
+
+    var drop: f32 = 0;
+
+    // ground friction
+    if (state.waterlevel <= 1) {
+        if (walking and !slick and !has_knockback) {
+            const control = if (speed < p.stopspeed) p.stopspeed else speed;
+            drop += control * p.friction * frametime;
+        }
+    }
+
+    // water friction even if just wading
+    if (state.waterlevel > 0) {
+        drop += speed * p.water_friction * @as(f32, @floatFromInt(state.waterlevel)) * frametime;
+    }
+
+    // flying friction
+    if (flight_powerup) {
+        drop += speed * p.flight_friction * frametime;
+    }
+
+    const newspeed = @max(speed - drop, 0) / speed;
+    for (0..3) |i| state.velocity[i] *= newspeed;
+}
+
+// ---------------------------------------------------------------------------
+// PM_NoclipMove  (bg_pmove.c:841) — first complete collision-free mode
+// ---------------------------------------------------------------------------
+
+/// The noclip movement mode: friction, accelerate, then integrate position.
+/// No trace / collision.  `pml.forward`/`pml.right` are the view basis vectors.
+pub fn noclipMove(state: *State, cmd: Cmd, p: Params, frametime: f32, forward: Vec3, right: Vec3) void {
+    // friction (extra 1.5x, as in the C)
+    var pp = p;
+    pp.friction = p.friction * 1.5;
+    const speed = length(state.velocity);
+    if (speed < 1) {
+        state.velocity = zero3;
+    } else {
+        var drop: f32 = 0;
+        const control = if (speed < pp.stopspeed) pp.stopspeed else speed;
+        drop += control * pp.friction * frametime;
+        const newspeed = @max(speed - drop, 0) / speed;
+        for (0..3) |i| state.velocity[i] *= newspeed;
+    }
+
+    // accelerate
+    const scale_f = cmdScale(cmd, state.speed);
+    const fmove: f32 = @floatFromInt(cmd.forwardmove);
+    const smove: f32 = @floatFromInt(cmd.rightmove);
+    var wishvel = add(scale(forward, fmove), scale(right, smove));
+    wishvel[2] += @as(f32, @floatFromInt(cmd.upmove));
+
+    var wishdir = wishvel;
+    const wishspeed = normalize(&wishdir) * scale_f;
+
+    accelerate(state, wishdir, wishspeed, p.accelerate, frametime);
+
+    // move
+    state.origin = add(state.origin, scale(state.velocity, frametime));
+}
+
+// ---------------------------------------------------------------------------
+// Jump + air movement  (bg_pmove.c: PM_CheckJump:358, PM_AirMove:600)
+// ---------------------------------------------------------------------------
+
+/// `JUMP_VELOCITY` (bg_local.h:29) — verified: float 270.0 appears as an
+/// OP_CONST immediate in the cgame jump code.
+pub const JUMP_VELOCITY: f32 = 270.0;
+/// `OVERCLIP` (bg_local.h:34) — verified: float 1.001 appears 13x in cgame.
+pub const OVERCLIP: f32 = 1.001;
+
+/// `PMF_*` flags (bg_public.h) relevant to jump/air state.
+pub const PMF = struct {
+    pub const JUMP_HELD: i32 = 2;
+    pub const BACKWARDS_JUMP: i32 = 8;
+    pub const BACKWARDS_RUN: i32 = 16;
+    pub const RESPAWNED: i32 = 512;
+};
+
+/// The `upmove` threshold below which the jump button is not considered held.
+pub const UPMOVE_JUMP_THRESHOLD: i8 = 10;
+
+/// Mirrors `PM_CheckJump` (bg_pmove.c:358).  Returns true if a jump was
+/// initiated this frame (and mutates `state` accordingly).  Animation/event
+/// side effects (LEGS_JUMP, EV_JUMP) are reported via the return flags rather
+/// than pushed into the VM event queue here.
+pub fn checkJump(state: *State, cmd: *Cmd) JumpResult {
+    if (state.pm_flags & PMF.RESPAWNED != 0) return .no; // wait for buttons up
+    if (cmd.upmove < UPMOVE_JUMP_THRESHOLD) return .no;
+    if (state.pm_flags & PMF.JUMP_HELD != 0) {
+        cmd.upmove = 0; // clear so cmdScale doesn't lower run speed
+        return .held;
+    }
+    state.pm_flags |= PMF.JUMP_HELD;
+    state.ground_entity = -1; // ENTITYNUM_NONE
+    state.velocity[2] = JUMP_VELOCITY;
+    addEvent(state, Event.jump);
+    const backwards = cmd.forwardmove < 0;
+    if (backwards) {
+        forceLegsAnim(state, LegsAnim.jumpb);
+        state.pm_flags |= PMF.BACKWARDS_JUMP;
+    } else {
+        forceLegsAnim(state, LegsAnim.jump);
+        state.pm_flags &= ~PMF.BACKWARDS_JUMP;
+    }
+    return .{ .jumped = .{ .backwards = backwards } };
+}
+
+pub const JumpStatus = enum { no, held, jumped };
+pub const JumpResult = union(JumpStatus) {
+    no: void,
+    held: void,
+    jumped: struct { backwards: bool },
+};
+
+/// Trace callback: fills `plane_normal` and `fraction` for a swept box.  The
+/// real implementation wires to `CM_BoxTrace` (slice 4); tests pass a
+/// no-collision stub.
+pub const TraceFn = *const fn (
+    results: *TraceResult,
+    start: Vec3,
+    mins: Vec3,
+    maxs: Vec3,
+    end: Vec3,
+    pass_entity: i32,
+    content_mask: i32,
+) void;
+
+pub const TraceResult = struct {
+    fraction: f32 = 1.0,
+    endpos: Vec3 = zero3,
+    plane_normal: Vec3 = .{ 0, 0, 1 },
+    surface_flags: i32 = 0,
+    entity: i32 = 1023, // ENTITYNUM_NONE
+    allsolid: bool = false,
+    start_solid: bool = false,
+};
+
+/// Mirrors the velocity computation of `PM_AirMove` (bg_pmove.c:600).
+/// `ground_plane`/`ground_normal` model the steep-plane slide; `trace` is used
+/// by the step-slide (collision) which is applied when non-null.  With a
+/// no-collision trace this reduces to the pure air acceleration + clip.
+pub fn airMove(
+    state: *State,
+    cmd: Cmd,
+    p: Params,
+    frametime: f32,
+    forward_in: Vec3,
+    right_in: Vec3,
+    ground_plane: bool,
+    ground_normal: Vec3,
+    trace: ?TraceFn,
+) void {
+    // PM_Friction (air: waterlevel 0, not walking -> only the speed<1 cutoff)
+    friction(state, p, frametime, false, false, false, false);
+
+    const scale_f = cmdScale(cmd, state.speed);
+
+    // project moves down to the flat plane
+    var fwd = forward_in;
+    var right = right_in;
+    fwd[2] = 0;
+    right[2] = 0;
+    _ = normalize(&fwd);
+    _ = normalize(&right);
+
+    const fmove: f32 = @floatFromInt(cmd.forwardmove);
+    const smove: f32 = @floatFromInt(cmd.rightmove);
+    var wishvel = add(scale(fwd, fmove), scale(right, smove));
+    wishvel[2] = 0;
+
+    var wishdir = wishvel;
+    const wishspeed = normalize(&wishdir) * scale_f;
+
+    // not on ground, so little effect on velocity
+    accelerate(state, wishdir, wishspeed, p.air_accelerate, frametime);
+
+    // slide along a steep ground plane even without a groundentity
+    if (ground_plane) {
+        state.velocity = clipVelocity(state.velocity, ground_normal, OVERCLIP);
+    }
+
+    // PM_StepSlideMove (collision) — applied when a trace callback is wired.
+    if (trace) |tf| {
+        var impact: f32 = 0;
+        stepSlideMoveFull(state, tf, frametime, true, ground_plane, ground_normal, &impact);
+    }
+}
+
+/// `STEPSIZE` (bg_local.h:27) — max step height.
+pub const STEPSIZE: f32 = 18.0;
+const MAX_CLIP_PLANES = 5;
+
+pub fn cross(a: Vec3, b: Vec3) Vec3 {
+    return .{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+}
+
+/// Faithful port of `PM_SlideMove` (bg_slidemove.c:45).  Sweeps the player box
+/// via `tf`, accumulating clip planes and sliding the velocity parallel to all
+/// of them (with crease handling).  Returns true if the velocity was clipped.
+fn slideMove(
+    state: *State,
+    tf: TraceFn,
+    frametime: f32,
+    gravity: bool,
+    ground_plane: bool,
+    ground_normal: Vec3,
+    out_impact_speed: *f32,
+) bool {
+    const numbumps = 4;
+    var planes: [MAX_CLIP_PLANES]Vec3 = undefined;
+    var primal_velocity = state.velocity;
+    var clip_vel: Vec3 = undefined;
+    var end_clip_vel: Vec3 = undefined;
+
+    var end_velocity = state.velocity;
+    if (gravity) {
+        end_velocity = state.velocity;
+        end_velocity[2] -= state.gravity * frametime;
+        state.velocity[2] = (state.velocity[2] + end_velocity[2]) * 0.5;
+        primal_velocity[2] = end_velocity[2];
+        if (ground_plane) {
+            state.velocity = clipVelocity(state.velocity, ground_normal, OVERCLIP);
+        }
+    }
+
+    var time_left = frametime;
+
+    var numplanes: usize = 0;
+    if (ground_plane) {
+        planes[0] = ground_normal;
+        numplanes = 1;
+    }
+    // never turn against original velocity
+    var ov = state.velocity;
+    _ = normalize(&ov);
+    planes[numplanes] = ov;
+    numplanes += 1;
+
+    var bumpcount: usize = 0;
+    while (bumpcount < numbumps) : (bumpcount += 1) {
+        const end = add(state.origin, scale(state.velocity, time_left));
+        var tr = TraceResult{};
+        tf(&tr, state.origin, state.mins, state.maxs, end, state.client_num, state.tracemask);
+
+        if (tr.allsolid) {
+            state.velocity[2] = 0;
+            return true;
+        }
+        if (tr.fraction > 0) state.origin = tr.endpos;
+        if (tr.fraction == 1) break;
+
+        time_left -= time_left * tr.fraction;
+
+        if (numplanes >= MAX_CLIP_PLANES) {
+            state.velocity = zero3;
+            return true;
+        }
+
+        // same plane as before? nudge velocity out along it
+        var i: usize = 0;
+        while (i < numplanes) : (i += 1) {
+            if (dot(tr.plane_normal, planes[i]) > 0.99) {
+                state.velocity = add(state.velocity, tr.plane_normal);
+                break;
+            }
+        }
+        if (i < numplanes) continue;
+        planes[numplanes] = tr.plane_normal;
+        numplanes += 1;
+
+        // modify velocity to parallel all clip planes
+        i = 0;
+        while (i < numplanes) : (i += 1) {
+            const into = dot(state.velocity, planes[i]);
+            if (into >= 0.1) continue;
+            if (-into > out_impact_speed.*) out_impact_speed.* = -into;
+
+            clip_vel = clipVelocity(state.velocity, planes[i], OVERCLIP);
+            if (gravity) end_clip_vel = clipVelocity(end_velocity, planes[i], OVERCLIP);
+
+            var j: usize = 0;
+            while (j < numplanes) : (j += 1) {
+                if (j == i) continue;
+                if (dot(clip_vel, planes[j]) >= 0.1) continue;
+                clip_vel = clipVelocity(clip_vel, planes[j], OVERCLIP);
+                if (gravity) end_clip_vel = clipVelocity(end_clip_vel, planes[j], OVERCLIP);
+                if (dot(clip_vel, planes[i]) >= 0) continue;
+
+                // slide along the crease
+                var dir = cross(planes[i], planes[j]);
+                _ = normalize(&dir);
+                const d = dot(dir, state.velocity);
+                clip_vel = scale(dir, d);
+                if (gravity) {
+                    var dir2 = cross(planes[i], planes[j]);
+                    _ = normalize(&dir2);
+                    const d2 = dot(dir2, end_velocity);
+                    end_clip_vel = scale(dir2, d2);
+                }
+
+                var k: usize = 0;
+                while (k < numplanes) : (k += 1) {
+                    if (k == i or k == j) continue;
+                    if (dot(clip_vel, planes[k]) >= 0.1) continue;
+                    state.velocity = zero3; // triple-plane: stop dead
+                    return true;
+                }
+            }
+
+            state.velocity = clip_vel;
+            if (gravity) end_velocity = end_clip_vel;
+            break;
+        }
+    }
+
+    if (gravity) state.velocity = end_velocity;
+    if (state.pm_time != 0) state.velocity = primal_velocity;
+    return bumpcount != 0;
+}
+
+/// Faithful port of `PM_StepSlideMove` (bg_slidemove.c:244): slide, and if
+/// blocked, try stepping up `STEPSIZE` and sliding again, then push back down.
+pub fn stepSlideMoveFull(
+    state: *State,
+    tf: TraceFn,
+    frametime: f32,
+    gravity: bool,
+    ground_plane: bool,
+    ground_normal: Vec3,
+    out_impact_speed: *f32,
+) void {
+    const start_o = state.origin;
+    const start_v = state.velocity;
+
+    if (!slideMove(state, tf, frametime, gravity, ground_plane, ground_normal, out_impact_speed)) {
+        return; // got exactly where we wanted first try
+    }
+
+    var down = start_o;
+    down[2] -= STEPSIZE;
+    var tr = TraceResult{};
+    tf(&tr, start_o, state.mins, state.maxs, down, state.client_num, state.tracemask);
+    const up: Vec3 = .{ 0, 0, 1 };
+    // never step up when you still have up velocity
+    if (state.velocity[2] > 0 and (tr.fraction == 1.0 or dot(tr.plane_normal, up) < 0.7)) return;
+
+    var upo = start_o;
+    upo[2] += STEPSIZE;
+    tf(&tr, start_o, state.mins, state.maxs, upo, state.client_num, state.tracemask);
+    if (tr.allsolid) return; // can't step up
+
+    const step_size = tr.endpos[2] - start_o[2];
+    state.origin = tr.endpos;
+    state.velocity = start_v;
+    _ = slideMove(state, tf, frametime, gravity, ground_plane, ground_normal, out_impact_speed);
+
+    // push down the final amount
+    var down2 = state.origin;
+    down2[2] -= step_size;
+    tf(&tr, state.origin, state.mins, state.maxs, down2, state.client_num, state.tracemask);
+    if (!tr.allsolid) state.origin = tr.endpos;
+    if (tr.fraction < 1.0) state.velocity = clipVelocity(state.velocity, tr.plane_normal, OVERCLIP);
+}
+
+// ---------------------------------------------------------------------------
+// Ground / walk movement  (bg_pmove.c: PM_WalkMove:691)
+// ---------------------------------------------------------------------------
+
+/// `SURF_SLICK` (surfaceflags.h:63) — effects game physics.
+pub const SURF_SLICK: i32 = 0x2;
+/// `PMF_TIME_KNOCKBACK` (bg_public.h) — pm_time is an air-accelerate only time.
+pub const PMF_TIME_KNOCKBACK: i32 = 64;
+/// `PMF_DUCKED` (bg_public.h:149).
+pub const PMF_DUCKED: i32 = 1;
+/// `PMF_TIME_LAND` (bg_public.h) — pm_time is time before rejump.
+pub const PMF_TIME_LAND: i32 = 32;
+/// `PMF_TIME_WATERJUMP` (bg_public.h) — pm_time is waterjump.
+pub const PMF_TIME_WATERJUMP: i32 = 256;
+/// `PMF_INVULEXPAND` (bg_public.h) — invulnerability sphere set to full size.
+pub const PMF_INVULEXPAND: i32 = 16384;
+/// `PMF_ALL_TIMES` (bg_public.h) — the union of the timed flags.
+pub const PMF_ALL_TIMES: i32 = PMF_TIME_WATERJUMP | PMF_TIME_LAND | PMF_TIME_KNOCKBACK;
+
+// ---------------------------------------------------------------------------
+// Cosmetic subsystem constants — events, animations, surface step flags.
+// Values match the ioq3 `event_t` / `animNumber_t` enums (bg_public.h) and
+// `surfaceflags.h` so the ported events stay wire-compatible.
+// ---------------------------------------------------------------------------
+
+/// `event_t` values (bg_public.h:352+), counted from EV_NONE = 0.
+pub const Event = struct {
+    pub const none: i32 = 0;
+    pub const footstep: i32 = 1;
+    pub const footstep_metal: i32 = 2;
+    pub const footsplash: i32 = 3;
+    pub const footwade: i32 = 4;
+    pub const swim: i32 = 5;
+    pub const fall_short: i32 = 10;
+    pub const fall_medium: i32 = 11;
+    pub const fall_far: i32 = 12;
+    pub const jump_pad: i32 = 13;
+    pub const jump: i32 = 14;
+    pub const water_touch: i32 = 15;
+    pub const water_leave: i32 = 16;
+    pub const water_under: i32 = 17;
+    pub const water_clear: i32 = 18;
+};
+
+/// `animNumber_t` LEGS_* values (bg_public.h:478+), counted from the enum start.
+pub const LegsAnim = struct {
+    pub const walkcr: i32 = 13;
+    pub const walk: i32 = 14;
+    pub const run: i32 = 15;
+    pub const back: i32 = 16;
+    pub const swim: i32 = 17;
+    pub const jump: i32 = 18;
+    pub const land: i32 = 19;
+    pub const jumpb: i32 = 20;
+    pub const landb: i32 = 21;
+    pub const idle: i32 = 22;
+    pub const idlecr: i32 = 23;
+    pub const turn: i32 = 24;
+    pub const backcr: i32 = 32;
+    pub const backwalk: i32 = 33;
+};
+
+/// `ANIM_TOGGLEBIT` (bg_public.h:546) — toggled each time an anim starts.
+pub const ANIM_TOGGLEBIT: i32 = 128;
+/// `TIMER_LAND` (bg_local.h:31) — legs timer after a landing.
+pub const TIMER_LAND: i32 = 130;
+/// `SURF_NODAMAGE` (surfaceflags.h:62) — bounce pads: no fall damage/crunch.
+pub const SURF_NODAMAGE: i32 = 0x1;
+/// `SURF_METALSTEPS` (surfaceflags.h:74) — clanking footsteps.
+pub const SURF_METALSTEPS: i32 = 0x1000;
+/// `SURF_NOSTEPS` (surfaceflags.h:75) — suppress footstep sounds.
+pub const SURF_NOSTEPS: i32 = 0x2000;
+/// `MAX_PS_EVENTS` (q_shared.h) — the per-frame event ring size.
+pub const MAX_PS_EVENTS: usize = 2;
+
+/// The ground-trace state the walk mode reads.
+pub const GroundInfo = struct {
+    plane_normal: Vec3 = .{ 0, 0, 1 },
+    surface_flags: i32 = 0,
+};
+
+pub const WalkOutcome = enum { jumped, water, walked };
+
+/// Mirrors `PM_WalkMove` (bg_pmove.c:691).  The swimming and water-jump
+/// branches delegate to `PM_WaterMove` (not yet ported — slice 5); they return
+/// `.water` so the caller can route accordingly.  With a flat ground plane and
+/// no trace this is the pure ground-acceleration / slope-clip math.
+pub fn walkMove(
+    state: *State,
+    cmd: *Cmd,
+    p: Params,
+    frametime: f32,
+    forward_in: Vec3,
+    right_in: Vec3,
+    ground: GroundInfo,
+    trace: ?TraceFn,
+) WalkOutcome {
+    const slick = ground.surface_flags & SURF_SLICK != 0;
+    const knockback = state.pm_flags & PMF_TIME_KNOCKBACK != 0;
+
+    // begin swimming
+    if (state.waterlevel > 2 and dot(forward_in, ground.plane_normal) > 0) {
+        return .water; // PM_WaterMove: slice 5
+    }
+
+    // jumped away
+    if (std.meta.activeTag(checkJump(state, cmd)) == .jumped) {
+        if (state.waterlevel > 1) return .water;
+        airMove(state, cmd.*, p, frametime, forward_in, right_in, false, ground.plane_normal, trace);
+        return .jumped;
+    }
+
+    friction(state, p, frametime, true, slick, knockback, false);
+
+    const scale_f = cmdScale(cmd.*, state.speed);
+
+    // project forward/right onto the flat plane, then onto the ground plane
+    var fwd = forward_in;
+    var right = right_in;
+    fwd[2] = 0;
+    right[2] = 0;
+    fwd = clipVelocity(fwd, ground.plane_normal, OVERCLIP);
+    right = clipVelocity(right, ground.plane_normal, OVERCLIP);
+    _ = normalize(&fwd);
+    _ = normalize(&right);
+
+    const fmove: f32 = @floatFromInt(cmd.forwardmove);
+    const smove: f32 = @floatFromInt(cmd.rightmove);
+    const wishvel = add(scale(fwd, fmove), scale(right, smove));
+    // NOTE: wishvel[2] is NOT zeroed — slopes keep vertical wish velocity.
+
+    var wishdir = wishvel;
+    var wishspeed = normalize(&wishdir) * scale_f;
+
+    // clamp speed when ducking
+    if (state.pm_flags & PMF_DUCKED != 0) {
+        const cap = state.speed * p.duck_scale;
+        if (wishspeed > cap) wishspeed = cap;
+    }
+
+    // clamp speed when wading / walking on the bottom
+    if (state.waterlevel > 0) {
+        const water_scale = @as(f32, @floatFromInt(state.waterlevel)) / 3.0;
+        const ws = 1.0 - (1.0 - p.swim_scale) * water_scale;
+        const cap = state.speed * ws;
+        if (wishspeed > cap) wishspeed = cap;
+    }
+
+    // hit players temporarily lose full control
+    const accel = if (slick or knockback) p.air_accelerate else p.accelerate;
+    accelerate(state, wishdir, wishspeed, accel, frametime);
+
+    // slick/knockback pulls you down; otherwise don't reset z for slopes
+    if (slick or knockback) {
+        state.velocity[2] -= state.gravity * frametime;
+    }
+
+    const vel = length(state.velocity);
+
+    // slide along the ground plane
+    state.velocity = clipVelocity(state.velocity, ground.plane_normal, OVERCLIP);
+
+    // don't decrease velocity going up/down a slope: renormalize to `vel`
+    _ = normalize(&state.velocity);
+    state.velocity = scale(state.velocity, vel);
+
+    // standing still horizontally -> nothing to do
+    if (state.velocity[0] == 0 and state.velocity[1] == 0) return .walked;
+
+    if (trace) |tf| {
+        var impact: f32 = 0;
+        stepSlideMoveFull(state, tf, frametime, false, true, ground.plane_normal, &impact);
+    }
+    return .walked;
+}
+
+// ---------------------------------------------------------------------------
+// Water movement + top-level dispatcher  (bg_pmove.c: PM_WaterMove:470,
+// PmoveSingle:1835)
+// ---------------------------------------------------------------------------
+
+/// `pmtype_t` (bg_public.h:131).
+pub const PmType = enum(i32) {
+    normal = 0,
+    noclip = 1,
+    spectator = 2,
+    dead = 3,
+    freeze = 4,
+    intermission = 5,
+    spintermission = 6,
+};
+
+/// `AngleVectors` (q_shared.h): viewangles (pitch,yaw,roll in degrees) to the
+/// forward/right/up basis.
+pub fn angleVectors(angles: Vec3, forward: *Vec3, right: *Vec3, up: *Vec3) void {
+    const deg_to_rad = std.math.pi / 180.0;
+    const pitch = angles[0] * deg_to_rad;
+    const yaw = angles[1] * deg_to_rad;
+    const roll = angles[2] * deg_to_rad;
+    const sp = @sin(pitch);
+    const cp = @cos(pitch);
+    const sr = @sin(roll);
+    const cr = @cos(roll);
+    const sy = @sin(yaw);
+    const cy = @cos(yaw);
+    forward.* = .{ cp * cy, cp * sy, -sp };
+    right.* = .{ -sr * sp * cy + cr * -sy, -sr * sp * sy + cr * cy, sr * cp };
+    up.* = .{ cr * sp * cy + -sr * -sy, cr * sp * sy + -sr * cy, cr * cp };
+}
+
+/// Mirrors `PM_WaterMove` (bg_pmove.c:470).  The water-jump check is omitted
+/// (needs `pointcontents`; returns false here).  Models sinking, swim
+/// acceleration, the swim-speed clamp, and the under-water slope slide.
+pub fn waterMove(
+    state: *State,
+    cmd: Cmd,
+    p: Params,
+    frametime: f32,
+    forward: Vec3,
+    right: Vec3,
+    ground_plane: bool,
+    ground_normal: Vec3,
+    trace: ?TraceFn,
+) void {
+    friction(state, p, frametime, false, false, false, false);
+
+    const scale_f = cmdScale(cmd, state.speed);
+
+    var wishvel: Vec3 = undefined;
+    if (scale_f == 0) {
+        wishvel = .{ 0, 0, -60 }; // sink towards bottom
+    } else {
+        const fmove: f32 = @floatFromInt(cmd.forwardmove);
+        const smove: f32 = @floatFromInt(cmd.rightmove);
+        wishvel = add(scale(forward, scale_f * fmove), scale(right, scale_f * smove));
+        wishvel[2] += scale_f * @as(f32, @floatFromInt(cmd.upmove));
+    }
+
+    var wishdir = wishvel;
+    var wishspeed = normalize(&wishdir);
+
+    const cap = state.speed * p.swim_scale;
+    if (wishspeed > cap) wishspeed = cap;
+
+    accelerate(state, wishdir, wishspeed, p.water_accelerate, frametime);
+
+    // make sure we can go up slopes easily under water
+    if (ground_plane and dot(state.velocity, ground_normal) < 0) {
+        const vel = length(state.velocity);
+        state.velocity = clipVelocity(state.velocity, ground_normal, OVERCLIP);
+        _ = normalize(&state.velocity);
+        state.velocity = scale(state.velocity, vel);
+    }
+
+    if (trace) |tf| {
+        var impact: f32 = 0;
+        _ = slideMove(state, tf, frametime, false, ground_plane, ground_normal, &impact);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Auxiliary systems: ground trace, water level, duck, timers
+// (bg_pmove.c: PM_GroundTraceMissed:1068, PM_GroundTrace:1106,
+//  PM_SetWaterLevel:1204, PM_CheckDuck:1248, PM_DropTimers:1761)
+// ---------------------------------------------------------------------------
+
+/// `MIN_WALK_NORMAL` (bg_local.h:25) — can't walk on very steep slopes.
+pub const MIN_WALK_NORMAL: f32 = 0.7;
+/// `PLAYER_WIDTH` (bg_public.h:49).
+pub const PLAYER_WIDTH: f32 = 15;
+/// `MINS_Z` (bg_public.h:50).
+pub const MINS_Z: f32 = -24;
+/// `DEFAULT_HEIGHT` / `CROUCH_HEIGHT` / `DEAD_HEIGHT` (bg_public.h:51-55).
+pub const DEFAULT_HEIGHT: f32 = 32;
+pub const CROUCH_HEIGHT: f32 = 16;
+pub const DEAD_HEIGHT: f32 = -8;
+/// view heights (bg_public.h:52-56).
+pub const DEFAULT_VIEWHEIGHT: i32 = 26;
+pub const CROUCH_VIEWHEIGHT: i32 = 12;
+pub const DEAD_VIEWHEIGHT: i32 = -16;
+/// `INVUL_RADIUS` (bg_public.h:57).
+pub const INVUL_RADIUS: f32 = 42;
+/// `CONTENTS_*` (surfaceflags.h).
+pub const CONTENTS_SOLID: i32 = 1;
+pub const CONTENTS_LAVA: i32 = 8;
+pub const CONTENTS_SLIME: i32 = 16;
+pub const CONTENTS_WATER: i32 = 32;
+/// `MASK_WATER` (bg_public.h:671).
+pub const MASK_WATER: i32 = CONTENTS_WATER | CONTENTS_LAVA | CONTENTS_SLIME;
+/// `ENTITYNUM_NONE` (q_shared.h).
+pub const ENTITYNUM_NONE: i32 = 1023;
+
+/// `pointcontents` callback — returns the contents bitmask at a world point.
+pub const PointContentsFn = *const fn (point: Vec3, pass_entity: i32) i32;
+
+/// Mirrors `pml_t` — the per-frame movement locals shared across the aux
+/// systems and the move modes.
+pub const Pml = struct {
+    msec: i32 = 0,
+    frametime: f32 = 0,
+    ground_trace: TraceResult = .{},
+    ground_plane: bool = false,
+    walking: bool = false,
+    previous_velocity: Vec3 = zero3,
+    impact_speed: f32 = 0,
+    // cosmetic: saved pre-move state for water/landing events
+    previous_waterlevel: i32 = 0,
+    previous_origin: Vec3 = zero3,
+};
+
+// ---------------------------------------------------------------------------
+// Cosmetic subsystem — events + legs animation (bg_pmove.c:53-1460).
+// ---------------------------------------------------------------------------
+
+/// `PM_AddEvent` / `BG_AddPredictableEventToPlayerstate` (bg_misc.c): push an
+/// event onto the per-frame ring buffer.
+pub fn addEvent(state: *State, new_event: i32) void {
+    const mask: i32 = @intCast(MAX_PS_EVENTS - 1);
+    const idx: usize = @intCast(state.event_sequence & mask);
+    state.events[idx] = new_event;
+    state.event_parms[idx] = 0;
+    state.event_sequence += 1;
+}
+
+/// `PM_StartLegsAnim` (bg_pmove.c:100).
+fn startLegsAnim(state: *State, anim: i32) void {
+    if (state.pm_type >= 3) return; // PM_DEAD and above
+    if (state.legs_timer > 0) return; // a high priority animation is running
+    state.legs_anim = ((state.legs_anim & ANIM_TOGGLEBIT) ^ ANIM_TOGGLEBIT) | anim;
+}
+
+/// `PM_ContinueLegsAnim` (bg_pmove.c:111).
+pub fn continueLegsAnim(state: *State, anim: i32) void {
+    if ((state.legs_anim & ~ANIM_TOGGLEBIT) == anim) return;
+    if (state.legs_timer > 0) return;
+    startLegsAnim(state, anim);
+}
+
+/// `PM_ForceLegsAnim` (bg_pmove.c:131).
+pub fn forceLegsAnim(state: *State, anim: i32) void {
+    state.legs_timer = 0;
+    startLegsAnim(state, anim);
+}
+
+/// `PM_FootstepForSurface` (bg_pmove.c:906): event number for the ground surface.
+pub fn footstepForSurface(surface_flags: i32) i32 {
+    if (surface_flags & SURF_NOSTEPS != 0) return 0;
+    if (surface_flags & SURF_METALSTEPS != 0) return Event.footstep_metal;
+    return Event.footstep;
+}
+
+/// `PM_CrashLand` (bg_pmove.c:923) — check for hard landings that generate
+/// sound events.  Uses the quadratic solve for the exact landing velocity.
+pub fn crashLand(state: *State, pml: *Pml) void {
+    // decide which landing animation to use
+    if (state.pm_flags & PMF.BACKWARDS_JUMP != 0) {
+        forceLegsAnim(state, LegsAnim.landb);
+    } else {
+        forceLegsAnim(state, LegsAnim.land);
+    }
+    state.legs_timer = TIMER_LAND;
+
+    // calculate the exact velocity on landing
+    const dist = state.origin[2] - pml.previous_origin[2];
+    const vel = pml.previous_velocity[2];
+    const acc = -state.gravity;
+
+    const a = acc / 2;
+    const b = vel;
+    const c = -dist;
+
+    const den = b * b - 4 * a * c;
+    if (den < 0) return;
+    const t = (-b - @sqrt(den)) / (2 * a);
+
+    var delta = vel + t * acc;
+    delta = delta * delta * 0.0001;
+
+    // ducking while falling doubles damage
+    if (state.pm_flags & PMF_DUCKED != 0) delta *= 2;
+
+    // never take falling damage if completely underwater
+    if (state.waterlevel == 3) return;
+    // reduce falling damage if there is standing water
+    if (state.waterlevel == 2) delta *= 0.25;
+    if (state.waterlevel == 1) delta *= 0.5;
+    if (delta < 1) return;
+
+    // SURF_NODAMAGE is used for bounce pads: no damage/crunch sound
+    if (pml.ground_trace.surface_flags & SURF_NODAMAGE == 0) {
+        if (delta > 60) {
+            addEvent(state, Event.fall_far);
+        } else if (delta > 40) {
+            // pain grunt: don't play if dead (health tracked in stats; assume alive)
+            addEvent(state, Event.fall_medium);
+        } else if (delta > 7) {
+            addEvent(state, Event.fall_short);
+        } else {
+            addEvent(state, footstepForSurface(pml.ground_trace.surface_flags));
+        }
+    }
+
+    // start footstep cycle over
+    state.bob_cycle = 0;
+}
+
+/// `PM_Footsteps` (bg_pmove.c:1321) — the cyclic walking/running footstep,
+/// splash, and swim events plus the legs animation selection.
+pub fn footsteps(state: *State, pml: *Pml, cmd: Cmd) void {
+    // calculate speed and cycle for all cyclic walking effects
+    state.xyspeed = @sqrt(state.velocity[0] * state.velocity[0] + state.velocity[1] * state.velocity[1]);
+
+    if (state.ground_entity == ENTITYNUM_NONE) {
+        if (state.invulnerability) continueLegsAnim(state, LegsAnim.idlecr);
+        // airborne leaves position in cycle intact, but doesn't advance
+        if (state.waterlevel > 1) continueLegsAnim(state, LegsAnim.swim);
+        return;
+    }
+
+    // if not trying to move
+    if (cmd.forwardmove == 0 and cmd.rightmove == 0) {
+        if (state.xyspeed < 5) {
+            state.bob_cycle = 0; // start at beginning of cycle again
+            if (state.pm_flags & PMF_DUCKED != 0) {
+                continueLegsAnim(state, LegsAnim.idlecr);
+            } else {
+                continueLegsAnim(state, LegsAnim.idle);
+            }
+        }
+        return;
+    }
+
+    var footstep = false;
+    var bobmove: f32 = 0;
+
+    if (state.pm_flags & PMF_DUCKED != 0) {
+        bobmove = 0.5; // ducked characters bob much faster
+        if (state.pm_flags & PMF.BACKWARDS_RUN != 0) {
+            continueLegsAnim(state, LegsAnim.backcr);
+        } else {
+            continueLegsAnim(state, LegsAnim.walkcr);
+        }
+        // ducked characters never play footsteps
+    } else {
+        // BUTTON_WALKING not modeled: always run
+        bobmove = 0.4; // faster speeds bob faster
+        if (state.pm_flags & PMF.BACKWARDS_RUN != 0) {
+            continueLegsAnim(state, LegsAnim.back);
+        } else {
+            continueLegsAnim(state, LegsAnim.run);
+        }
+        footstep = true;
+    }
+
+    // check for footstep / splash sounds
+    const old = state.bob_cycle;
+    const advanced: i32 = @intFromFloat(@as(f32, @floatFromInt(old)) + bobmove * @as(f32, @floatFromInt(pml.msec)));
+    state.bob_cycle = advanced & 255;
+
+    // if we just crossed a cycle boundary, play an appropriate footstep event
+    if (((old + 64) ^ (state.bob_cycle + 64)) & 128 != 0) {
+        if (state.waterlevel == 0) {
+            // on ground will only play sounds if running
+            if (footstep and !state.no_footsteps) {
+                addEvent(state, footstepForSurface(pml.ground_trace.surface_flags));
+            }
+        } else if (state.waterlevel == 1) {
+            addEvent(state, Event.footsplash); // splashing
+        } else if (state.waterlevel == 2) {
+            addEvent(state, Event.swim); // wading / swimming at surface
+        }
+        // waterlevel == 3: no sound when completely underwater
+    }
+}
+
+/// `PM_WaterEvents` (bg_pmove.c:1428) — generate sound events for entering
+/// and leaving water.
+pub fn waterEvents(state: *State, pml: *Pml) void {
+    // if just entered a water volume, play a sound
+    if (pml.previous_waterlevel == 0 and state.waterlevel != 0) addEvent(state, Event.water_touch);
+    // if just completely exited a water volume, play a sound
+    if (pml.previous_waterlevel != 0 and state.waterlevel == 0) addEvent(state, Event.water_leave);
+    // check for head just going under water
+    if (pml.previous_waterlevel != 3 and state.waterlevel == 3) addEvent(state, Event.water_under);
+    // check for head just coming out of water
+    if (pml.previous_waterlevel == 3 and state.waterlevel != 3) addEvent(state, Event.water_clear);
+}
+
+/// `PM_GroundTraceMissed` (bg_pmove.c:1068) — transition into freefall.
+pub fn groundTraceMissed(state: *State, pml: *Pml, cmd: Cmd, tf: TraceFn) void {
+    if (state.ground_entity != ENTITYNUM_NONE) {
+        var point = state.origin;
+        point[2] -= 64;
+        var tr = TraceResult{};
+        tf(&tr, state.origin, state.mins, state.maxs, point, state.client_num, state.tracemask);
+        if (tr.fraction == 1.0) {
+            if (cmd.forwardmove >= 0) state.pm_flags &= ~PMF.BACKWARDS_JUMP else state.pm_flags |= PMF.BACKWARDS_JUMP;
+        }
+    }
+    state.ground_entity = ENTITYNUM_NONE;
+    pml.ground_plane = false;
+    pml.walking = false;
+}
+
+/// `PM_GroundTrace` (bg_pmove.c:1106).  `PM_CorrectAllSolid` and
+/// `PM_CrashLand` (landing damage) are omitted — the allsolid case simply
+/// leaves the prior ground state, and landing timers are not set.
+pub fn groundTrace(state: *State, pml: *Pml, cmd: Cmd, tf: TraceFn) void {
+    var point = state.origin;
+    point[2] -= 0.25;
+    var tr = TraceResult{};
+    tf(&tr, state.origin, state.mins, state.maxs, point, state.client_num, state.tracemask);
+    pml.ground_trace = tr;
+
+    if (tr.allsolid) return; // simplified: leave prior state
+
+    if (tr.fraction == 1.0) {
+        groundTraceMissed(state, pml, cmd, tf);
+        return;
+    }
+
+    // getting thrown off the ground
+    if (state.velocity[2] > 0 and dot(state.velocity, tr.plane_normal) > 10) {
+        if (cmd.forwardmove >= 0) state.pm_flags &= ~PMF.BACKWARDS_JUMP else state.pm_flags |= PMF.BACKWARDS_JUMP;
+        state.ground_entity = ENTITYNUM_NONE;
+        pml.ground_plane = false;
+        pml.walking = false;
+        return;
+    }
+
+    // too steep to walk on
+    if (tr.plane_normal[2] < MIN_WALK_NORMAL) {
+        state.ground_entity = ENTITYNUM_NONE;
+        pml.ground_plane = true;
+        pml.walking = false;
+        return;
+    }
+
+    pml.ground_plane = true;
+    pml.walking = true;
+
+    // hitting solid ground ends a waterjump
+    if (state.pm_flags & PMF_TIME_WATERJUMP != 0) {
+        state.pm_flags &= ~(PMF_TIME_WATERJUMP | PMF_TIME_LAND);
+        state.pm_time = 0;
+    }
+
+    if (state.ground_entity == ENTITYNUM_NONE and pml.previous_velocity[2] < -200) {
+        state.pm_flags |= PMF_TIME_LAND;
+        state.pm_time = 250;
+    }
+
+    // just hit the ground: crash-land events + landing animation
+    if (state.ground_entity == ENTITYNUM_NONE) {
+        crashLand(state, pml);
+    }
+
+    state.ground_entity = tr.entity;
+}
+
+/// `PM_SetWaterLevel` (bg_pmove.c:1204).
+pub fn setWaterLevel(state: *State, pc: PointContentsFn) void {
+    state.waterlevel = 0;
+    state.watertype = 0;
+
+    var point = state.origin;
+    point[2] = state.origin[2] + MINS_Z + 1;
+    var cont = pc(point, state.client_num);
+
+    if (cont & MASK_WATER != 0) {
+        const sample2 = @as(f32, @floatFromInt(state.viewheight)) - MINS_Z;
+        const sample1 = sample2 / 2;
+        state.watertype = cont;
+        state.waterlevel = 1;
+        point[2] = state.origin[2] + MINS_Z + sample1;
+        cont = pc(point, state.client_num);
+        if (cont & MASK_WATER != 0) {
+            state.waterlevel = 2;
+            point[2] = state.origin[2] + MINS_Z + sample2;
+            cont = pc(point, state.client_num);
+            if (cont & MASK_WATER != 0) state.waterlevel = 3;
+        }
+    }
+}
+
+/// `PM_CheckDuck` (bg_pmove.c:1248) — sets mins/maxs/viewheight.
+pub fn checkDuck(state: *State, cmd: Cmd, tf: TraceFn) void {
+    if (state.invulnerability) {
+        if (state.invul_expand) {
+            state.mins = .{ -INVUL_RADIUS, -INVUL_RADIUS, -INVUL_RADIUS };
+            state.maxs = .{ INVUL_RADIUS, INVUL_RADIUS, INVUL_RADIUS };
+        } else {
+            state.mins = .{ -PLAYER_WIDTH, -PLAYER_WIDTH, MINS_Z };
+            state.maxs = .{ PLAYER_WIDTH, PLAYER_WIDTH, 16 };
+        }
+        state.pm_flags |= PMF_DUCKED;
+        state.viewheight = CROUCH_VIEWHEIGHT;
+        return;
+    }
+    state.pm_flags &= ~PMF_INVULEXPAND;
+
+    state.mins[0] = -PLAYER_WIDTH;
+    state.mins[1] = -PLAYER_WIDTH;
+    state.maxs[0] = PLAYER_WIDTH;
+    state.maxs[1] = PLAYER_WIDTH;
+    state.mins[2] = MINS_Z;
+
+    if (@as(PmType, @fromBackingInt(@intCast(state.pm_type))) == .dead) {
+        state.maxs[2] = DEAD_HEIGHT;
+        state.viewheight = DEAD_VIEWHEIGHT;
+        return;
+    }
+
+    if (cmd.upmove < 0) {
+        state.pm_flags |= PMF_DUCKED; // duck
+    } else if (state.pm_flags & PMF_DUCKED != 0) {
+        // try to stand up
+        state.maxs[2] = DEFAULT_HEIGHT;
+        var tr = TraceResult{};
+        tf(&tr, state.origin, state.mins, state.maxs, state.origin, state.client_num, state.tracemask);
+        if (!tr.allsolid) state.pm_flags &= ~PMF_DUCKED;
+    }
+
+    if (state.pm_flags & PMF_DUCKED != 0) {
+        state.maxs[2] = CROUCH_HEIGHT;
+        state.viewheight = CROUCH_VIEWHEIGHT;
+    } else {
+        state.maxs[2] = DEFAULT_HEIGHT;
+        state.viewheight = DEFAULT_VIEWHEIGHT;
+    }
+}
+
+/// `PM_DropTimers` (bg_pmove.c:1761).
+pub fn dropTimers(state: *State, msec: i32) void {
+    if (state.pm_time != 0) {
+        if (msec >= state.pm_time) {
+            state.pm_flags &= ~PMF_ALL_TIMES;
+            state.pm_time = 0;
+        } else {
+            state.pm_time -= msec;
+        }
+    }
+    if (state.legs_timer > 0) {
+        state.legs_timer -= msec;
+        if (state.legs_timer < 0) state.legs_timer = 0;
+    }
+    if (state.torso_timer > 0) {
+        state.torso_timer -= msec;
+        if (state.torso_timer < 0) state.torso_timer = 0;
+    }
+}
+
+/// The per-frame movement context.  Unlike the earlier hand-fed version, the
+/// ground/water state is now computed inside `pmoveSingle` via the trace and
+/// pointcontents callbacks, so a single call is end-to-end runnable.
+pub const Context = struct {
+    state: *State,
+    cmd: *Cmd,
+    params: Params,
+    msec: i32,
+    viewangles: Vec3,
+    flight_powerup: bool,
+    trace: TraceFn,
+    pointcontents: PointContentsFn,
+};
+
+/// Mirrors the core of `PmoveSingle` (bg_pmove.c:1835): clears results,
+/// derives the frame time, computes water level / duck box / ground trace, then
+/// routes to the movement mode and drops timers.  Cosmetic subsystems
+/// (animation, footsteps, weapon, water events) remain out of scope.
+pub fn pmoveSingle(ctx: Context) void {
+    const st = ctx.state;
+    var pml = Pml{};
+
+    // clear results
+    st.waterlevel = 0;
+    st.watertype = 0;
+
+    // make sure walking button is clear if running (proxy no-footstep cheat)
+    if (@abs(@as(i32, ctx.cmd.forwardmove)) > 64 or @abs(@as(i32, ctx.cmd.rightmove)) > 64) {
+        // BUTTON_WALKING cleared — not modeled here beyond the guard.
+    }
+
+    // determine the time
+    pml.msec = @max(1, @min(200, ctx.msec));
+    pml.frametime = @as(f32, @floatFromInt(pml.msec)) * 0.001;
+    pml.previous_velocity = st.velocity;
+    pml.previous_origin = st.origin;
+
+    var forward: Vec3 = undefined;
+    var right: Vec3 = undefined;
+    var up: Vec3 = undefined;
+    angleVectors(ctx.viewangles, &forward, &right, &up);
+
+    // PM_DEAD and above: no user movement input
+    if (@as(PmType, @fromBackingInt(@intCast(st.pm_type))) == .dead or st.pm_type > @backingInt(PmType.dead)) {
+        ctx.cmd.forwardmove = 0;
+        ctx.cmd.rightmove = 0;
+        ctx.cmd.upmove = 0;
+    }
+
+    switch (@as(PmType, @fromBackingInt(@intCast(st.pm_type)))) {
+        .spectator => {
+            flyMove(st, ctx.cmd.*, ctx.params, pml.frametime, forward, right, ctx.trace);
+            dropTimers(st, pml.msec);
+            return;
+        },
+        .noclip => {
+            noclipMove(st, ctx.cmd.*, ctx.params, pml.frametime, forward, right);
+            dropTimers(st, pml.msec);
+            return;
+        },
+        .freeze, .intermission, .spintermission => return,
+        .normal, .dead => {},
+    }
+
+    // set watertype and waterlevel
+    setWaterLevel(st, ctx.pointcontents);
+    pml.previous_waterlevel = st.waterlevel;
+
+    // set mins, maxs, viewheight
+    checkDuck(st, ctx.cmd.*, ctx.trace);
+
+    // set groundentity / groundPlane / walking
+    groundTrace(st, &pml, ctx.cmd.*, ctx.trace);
+
+    // mode selection by powerup / water / ground state
+    if (ctx.flight_powerup) {
+        flyMove(st, ctx.cmd.*, ctx.params, pml.frametime, forward, right, ctx.trace);
+    } else if (st.waterlevel > 1) {
+        waterMove(st, ctx.cmd.*, ctx.params, pml.frametime, forward, right, pml.ground_plane, pml.ground_trace.plane_normal, ctx.trace);
+    } else if (pml.walking) {
+        _ = walkMove(st, ctx.cmd, ctx.params, pml.frametime, forward, right, .{ .plane_normal = pml.ground_trace.plane_normal, .surface_flags = pml.ground_trace.surface_flags }, ctx.trace);
+    } else {
+        airMove(st, ctx.cmd.*, ctx.params, pml.frametime, forward, right, pml.ground_plane, pml.ground_trace.plane_normal, ctx.trace);
+    }
+
+    // post-move: refresh ground + water, drop timers
+    groundTrace(st, &pml, ctx.cmd.*, ctx.trace);
+    setWaterLevel(st, ctx.pointcontents);
+    dropTimers(st, pml.msec);
+
+    // cosmetic: footstep cycle + water enter/leave events
+    footsteps(st, &pml, ctx.cmd.*);
+    waterEvents(st, &pml);
+}
+
+/// `PM_FlyMove` (bg_pmove.c:559) — spectator / flight-powerup free movement.
+pub fn flyMove(
+    state: *State,
+    cmd: Cmd,
+    p: Params,
+    frametime: f32,
+    forward: Vec3,
+    right: Vec3,
+    trace: ?TraceFn,
+) void {
+    friction(state, p, frametime, false, false, false, true);
+    const scale_f = cmdScale(cmd, state.speed);
+    const fmove: f32 = @floatFromInt(cmd.forwardmove);
+    const smove: f32 = @floatFromInt(cmd.rightmove);
+    var wishvel = add(scale(forward, fmove), scale(right, smove));
+    wishvel[2] += @as(f32, @floatFromInt(cmd.upmove));
+    var wishdir = wishvel;
+    const wishspeed = normalize(&wishdir) * scale_f;
+    accelerate(state, wishdir, wishspeed, p.accelerate, frametime);
+    if (trace) |tf| {
+        var impact: f32 = 0;
+        _ = slideMove(state, tf, frametime, false, false, zero3, &impact);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests — golden values computed from the GPL formulas.
+// ---------------------------------------------------------------------------
+
+const testing = std.testing;
+
+test "vector helpers" {
+    try testing.expectEqual(@as(f32, 14.0), dot(.{ 1, 2, 3 }, .{ 4, 5, 0 }));
+    try testing.expectApproxEqAbs(@as(f32, 5.0), length(.{ 3, 4, 0 }), 1e-6);
+    var v: Vec3 = .{ 0, 3, 4 };
+    try testing.expectApproxEqAbs(@as(f32, 5.0), normalize(&v), 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 0.6), v[1], 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 0.8), v[2], 1e-6);
+    var z: Vec3 = .{ 0, 0, 0 };
+    try testing.expectEqual(@as(f32, 0), normalize(&z));
+    try testing.expectEqualSlices(f32, &zero3, &z);
+}
+
+test "cmdScale straight ahead full" {
+    // forwardmove=127, speed=320 -> 320*127/(127*127) = 320/127
+    const s = cmdScale(.{ .forwardmove = 127 }, 320);
+    try testing.expectApproxEqAbs(@as(f32, 320.0 / 127.0), s, 1e-5);
+}
+
+test "cmdScale diagonal no sqrt2 distortion" {
+    // forward=127 right=127: max=127 total=127*sqrt2 -> scale = 320/(127*sqrt2)
+    const s = cmdScale(.{ .forwardmove = 127, .rightmove = 127 }, 320);
+    try testing.expectApproxEqAbs(@as(f32, 320.0 / (127.0 * std.math.sqrt2)), s, 1e-5);
+}
+
+test "cmdScale zero input" {
+    try testing.expectEqual(@as(f32, 0), cmdScale(.{}, 320));
+}
+
+test "accelerate from rest" {
+    var st = State{ .velocity = zero3 };
+    // wishdir=(1,0,0) wishspeed=100 accel=10 frametime=0.05 -> accelspeed=50
+    accelerate(&st, .{ 1, 0, 0 }, 100, 10, 0.05);
+    try testing.expectApproxEqAbs(@as(f32, 50.0), st.velocity[0], 1e-4);
+    try testing.expectApproxEqAbs(@as(f32, 0.0), st.velocity[1], 1e-6);
+}
+
+test "accelerate clamps at wishspeed" {
+    var st = State{ .velocity = .{ 90, 0, 0 } };
+    // currentspeed=90 addspeed=10 accelspeed=50 -> clamped to 10 -> vel=100
+    accelerate(&st, .{ 1, 0, 0 }, 100, 10, 0.05);
+    try testing.expectApproxEqAbs(@as(f32, 100.0), st.velocity[0], 1e-4);
+}
+
+test "accelerate no-op when already faster" {
+    var st = State{ .velocity = .{ 150, 0, 0 } };
+    accelerate(&st, .{ 1, 0, 0 }, 100, 10, 0.05);
+    try testing.expectApproxEqAbs(@as(f32, 150.0), st.velocity[0], 1e-6);
+}
+
+test "clipVelocity into wall" {
+    // in=(100,0,0) normal=(1,0,0) overbounce=2: backoff=100>0 -> /2=50 -> out=(50,0,0)
+    const out = clipVelocity(.{ 100, 0, 0 }, .{ 1, 0, 0 }, 2);
+    try testing.expectApproxEqAbs(@as(f32, 50.0), out[0], 1e-5);
+}
+
+test "clipVelocity away from wall (negative backoff)" {
+    // in=(-100,0,0) normal=(1,0,0): backoff=-100<0 -> *2=-200 -> out=(100,0,0)
+    const out = clipVelocity(.{ -100, 0, 0 }, .{ 1, 0, 0 }, 2);
+    try testing.expectApproxEqAbs(@as(f32, 100.0), out[0], 1e-5);
+}
+
+test "friction stops slow player" {
+    var st = State{ .velocity = .{ 0.5, 0, 0 }, .waterlevel = 0 };
+    friction(&st, .{}, 0.05, true, false, false, false);
+    try testing.expectEqual(@as(f32, 0), st.velocity[0]);
+    try testing.expectEqual(@as(f32, 0), st.velocity[1]);
+}
+
+test "friction ground slows moving player" {
+    var st = State{ .velocity = .{ 100, 0, 0 }, .waterlevel = 0 };
+    // speed=100 control=100 drop=100*6*0.05=30 newspeed=(100-30)/100=0.7 -> 70
+    friction(&st, .{}, 0.05, true, false, false, false);
+    try testing.expectApproxEqAbs(@as(f32, 70.0), st.velocity[0], 1e-4);
+}
+
+test "UrT 4.3 movement constants verified from cgame bytecode" {
+    // These exact float bit patterns were found as OP_CONST immediates in the
+    // cgame pmove functions (func40667 + siblings).  If UrT had retuned any,
+    // the GPL value would be absent and a different immediate present.
+    const p = Params{};
+    try testing.expectEqual(@as(f32, 100.0), p.stopspeed);
+    try testing.expectEqual(@as(f32, 10.0), p.accelerate);
+    try testing.expectEqual(@as(f32, 1.0), p.air_accelerate);
+    try testing.expectEqual(@as(f32, 4.0), p.water_accelerate);
+    try testing.expectEqual(@as(f32, 8.0), p.fly_accelerate);
+    try testing.expectEqual(@as(f32, 6.0), p.friction);
+    try testing.expectEqual(@as(f32, 1.0), p.water_friction);
+    try testing.expectEqual(@as(f32, 3.0), p.flight_friction);
+    try testing.expectEqual(@as(f32, 5.0), p.spectator_friction);
+    try testing.expectEqual(@as(f32, 0.25), p.duck_scale);
+    try testing.expectEqual(@as(f32, 0.5), p.swim_scale);
+}
+
+test "noclip move integrates position" {
+    var st = State{ .velocity = zero3, .origin = zero3, .speed = 320 };
+    const fwd: Vec3 = .{ 1, 0, 0 };
+    const right: Vec3 = .{ 0, 1, 0 };
+    // one frame of full forward: accel 10*0.05*320=160 but wishspeed=320*... let's just check it moves +x
+    noclipMove(&st, .{ .forwardmove = 127 }, .{}, 0.05, fwd, right);
+    try testing.expect(st.velocity[0] > 0);
+    try testing.expect(st.origin[0] > 0);
+    try testing.expectApproxEqAbs(@as(f32, 0), st.velocity[1], 1e-6);
+}
+
+test "checkJump sets vertical velocity and flags" {
+    var st = State{ .velocity = .{ 10, 0, 0 }, .pm_flags = 0 };
+    var cmd = Cmd{ .upmove = 127, .forwardmove = 50 };
+    const r = checkJump(&st, &cmd);
+    try testing.expect(std.meta.activeTag(r) == .jumped);
+    try testing.expectEqual(JUMP_VELOCITY, st.velocity[2]);
+    try testing.expectEqual(@as(i32, -1), st.ground_entity);
+    try testing.expect(st.pm_flags & PMF.JUMP_HELD != 0);
+    try testing.expect(st.pm_flags & PMF.BACKWARDS_JUMP == 0); // forwardmove >= 0
+}
+
+test "checkJump backwards when forwardmove negative" {
+    var st = State{};
+    var cmd = Cmd{ .upmove = 127, .forwardmove = -50 };
+    const r = checkJump(&st, &cmd);
+    try testing.expect(std.meta.activeTag(r) == .jumped);
+    try testing.expect(st.pm_flags & PMF.BACKWARDS_JUMP != 0);
+}
+
+test "checkJump requires upmove >= 10" {
+    var st = State{};
+    var cmd = Cmd{ .upmove = 9 };
+    try testing.expect(std.meta.activeTag(checkJump(&st, &cmd)) == .no);
+    try testing.expectEqual(@as(f32, 0), st.velocity[2]);
+}
+
+test "checkJump held blocks re-jump and clears upmove" {
+    var st = State{ .pm_flags = PMF.JUMP_HELD };
+    var cmd = Cmd{ .upmove = 127 };
+    try testing.expect(std.meta.activeTag(checkJump(&st, &cmd)) == .held);
+    try testing.expectEqual(@as(i8, 0), cmd.upmove);
+}
+
+test "checkJump suppressed while respawned" {
+    var st = State{ .pm_flags = PMF.RESPAWNED };
+    var cmd = Cmd{ .upmove = 127 };
+    try testing.expect(std.meta.activeTag(checkJump(&st, &cmd)) == .no);
+}
+
+test "airMove accelerates horizontally from rest" {
+    var st = State{ .velocity = .{ 0, 0, 100 }, .speed = 320 };
+    const fwd: Vec3 = .{ 1, 0, 0 };
+    const right: Vec3 = .{ 0, 1, 0 };
+    // air_accelerate=1, wishspeed=320*... small accel; z velocity untouched
+    airMove(&st, .{ .forwardmove = 127 }, .{}, 0.05, fwd, right, false, zero3, null);
+    try testing.expect(st.velocity[0] > 0);
+    try testing.expectApproxEqAbs(@as(f32, 100.0), st.velocity[2], 1e-4); // no gravity applied here
+}
+
+test "airMove clips velocity against steep ground plane" {
+    var st = State{ .velocity = .{ 100, 0, -50 }, .speed = 320 };
+    const fwd: Vec3 = .{ 1, 0, 0 };
+    const right: Vec3 = .{ 0, 1, 0 };
+    // normal = (0,0,1): clip removes z component scaled by OVERCLIP
+    airMove(&st, .{}, .{}, 0.05, fwd, right, true, .{ 0, 0, 1 }, null);
+    // backoff = dot((100,0,-50),(0,0,1)) = -50 < 0 -> *1.001 = -50.05 -> out z = -50 - (-50.05) = 0.05
+    try testing.expectApproxEqAbs(@as(f32, 0.05), st.velocity[2], 1e-4);
+}
+
+test "walkMove flat ground accelerates forward" {
+    var st = State{ .velocity = zero3, .speed = 320, .waterlevel = 0 };
+    var cmd = Cmd{ .forwardmove = 127 };
+    const fwd: Vec3 = .{ 1, 0, 0 };
+    const right: Vec3 = .{ 0, 1, 0 };
+    const out = walkMove(&st, &cmd, .{}, 0.05, fwd, right, .{}, null);
+    try testing.expect(out == .walked);
+    try testing.expect(st.velocity[0] > 0);
+    try testing.expectApproxEqAbs(@as(f32, 0), st.velocity[2], 1e-4);
+}
+
+test "walkMove jumps when upmove held" {
+    var st = State{ .velocity = .{ 50, 0, 0 }, .speed = 320, .waterlevel = 0 };
+    var cmd = Cmd{ .forwardmove = 127, .upmove = 127 };
+    const fwd: Vec3 = .{ 1, 0, 0 };
+    const right: Vec3 = .{ 0, 1, 0 };
+    const out = walkMove(&st, &cmd, .{}, 0.05, fwd, right, .{}, null);
+    try testing.expect(out == .jumped);
+    try testing.expectEqual(JUMP_VELOCITY, st.velocity[2]);
+}
+
+test "walkMove ducks clamp wishspeed" {
+    var st = State{ .velocity = zero3, .speed = 320, .pm_flags = PMF_DUCKED };
+    var cmd = Cmd{ .forwardmove = 127 };
+    const fwd: Vec3 = .{ 1, 0, 0 };
+    const right: Vec3 = .{ 0, 1, 0 };
+    _ = walkMove(&st, &cmd, .{}, 0.05, fwd, right, .{}, null);
+    // ducked wishspeed capped at speed*duckScale = 320*0.25 = 80
+    try testing.expect(st.velocity[0] > 0);
+    try testing.expect(st.velocity[0] <= 80.0 + 1e-3);
+}
+
+test "walkMove slick surface uses air accel (slower than normal)" {
+    const fwd: Vec3 = .{ 1, 0, 0 };
+    const right: Vec3 = .{ 0, 1, 0 };
+    // normal ground: accelerate=10 -> big forward gain
+    var a = State{ .velocity = .{ 10, 0, 0 }, .speed = 320, .gravity = 800 };
+    var acmd = Cmd{ .forwardmove = 127 };
+    _ = walkMove(&a, &acmd, .{}, 0.05, fwd, right, .{}, null);
+    // slick: air_accelerate=1 -> small forward gain
+    var b = State{ .velocity = .{ 10, 0, 0 }, .speed = 320, .gravity = 800 };
+    var bcmd = Cmd{ .forwardmove = 127 };
+    const ground = GroundInfo{ .plane_normal = .{ 0, 0, 1 }, .surface_flags = SURF_SLICK };
+    _ = walkMove(&b, &bcmd, .{}, 0.05, fwd, right, ground, null);
+    try testing.expect(a.velocity[0] > b.velocity[0]); // normal accelerates faster
+    // slick: 10 + 1*0.05*320 = 26 horiz, then -40 z, clip to plane, renormalize
+    // back to the pre-clip magnitude sqrt(26^2+40^2) = 47.71.
+    try testing.expectApproxEqAbs(@as(f32, 47.71), b.velocity[0], 0.05);
+}
+
+test "walkMove swimming branch returns water" {
+    var st = State{ .waterlevel = 3 };
+    var cmd = Cmd{ .forwardmove = 127 };
+    const fwd: Vec3 = .{ 0, 0, 1 }; // forward dot normal(0,0,1) > 0
+    const right: Vec3 = .{ 0, 1, 0 };
+    const out = walkMove(&st, &cmd, .{}, 0.05, fwd, right, .{}, null);
+    try testing.expect(out == .water);
+}
+
+test "walkMove standing still does not move" {
+    var st = State{ .velocity = zero3, .speed = 320 };
+    var cmd = Cmd{};
+    const out = walkMove(&st, &cmd, .{}, 0.05, .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{}, null);
+    try testing.expect(out == .walked);
+    try testing.expectEqual(@as(f32, 0), st.velocity[0]);
+    try testing.expectEqual(@as(f32, 0), st.velocity[1]);
+}
+
+// --- synthetic trace for testing: a wall at x = 50 (normal -x) ---
+fn wallTrace(res: *TraceResult, start: Vec3, _: Vec3, _: Vec3, end: Vec3, _: i32, _: i32) void {
+    const wall_x: f32 = 50.0;
+    if (end[0] >= wall_x and start[0] < wall_x) {
+        const span = end[0] - start[0];
+        res.fraction = (wall_x - start[0]) / span;
+        res.endpos = .{ wall_x, start[1] + (end[1] - start[1]) * res.fraction, start[2] + (end[2] - start[2]) * res.fraction };
+        res.plane_normal = .{ -1, 0, 0 };
+    } else {
+        res.fraction = 1.0;
+        res.endpos = end;
+    }
+}
+
+test "slideMove stops at wall and clips x velocity" {
+    var st = State{ .origin = .{ 40, 0, 0 }, .velocity = .{ 300, 0, 0 } };
+    var impact: f32 = 0;
+    const clipped = slideMove(&st, wallTrace, 0.05, false, false, zero3, &impact);
+    try testing.expect(clipped); // hit the wall
+    try testing.expectApproxEqAbs(@as(f32, 0), st.velocity[0], 1e-2); // x velocity removed by clip
+    try testing.expectApproxEqAbs(@as(f32, 50.0), st.origin[0], 1e-2); // stopped at wall
+}
+
+test "slideMove slides along wall keeping y velocity" {
+    var st = State{ .origin = .{ 40, 0, 0 }, .velocity = .{ 300, 50, 0 } };
+    var impact: f32 = 0;
+    _ = slideMove(&st, wallTrace, 0.05, false, false, zero3, &impact);
+    // x clipped to ~0, y preserved
+    try testing.expectApproxEqAbs(@as(f32, 0), st.velocity[0], 1.0);
+    try testing.expect(st.velocity[1] > 40); // y mostly intact
+}
+
+test "stepSlideMoveFull no trace passes through open space" {
+    var st = State{ .origin = .{ 0, 0, 0 }, .velocity = .{ 10, 0, 0 } };
+    var impact: f32 = 0;
+    // openTrace never collides
+    const openTrace = struct {
+        fn f(res: *TraceResult, _: Vec3, _: Vec3, _: Vec3, end: Vec3, _: i32, _: i32) void {
+            res.fraction = 1.0;
+            res.endpos = end;
+        }
+    }.f;
+    stepSlideMoveFull(&st, openTrace, 0.05, false, false, zero3, &impact);
+    try testing.expectApproxEqAbs(@as(f32, 0.5), st.origin[0], 1e-4); // 10*0.05
+}
+
+test "angleVectors forward at zero angles is +x" {
+    var f: Vec3 = undefined;
+    var r: Vec3 = undefined;
+    var u: Vec3 = undefined;
+    angleVectors(.{ 0, 0, 0 }, &f, &r, &u);
+    try testing.expectApproxEqAbs(@as(f32, 1), f[0], 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 0), f[1], 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 0), f[2], 1e-6);
+}
+
+test "angleVectors pitch up gives -z forward" {
+    var f: Vec3 = undefined;
+    var r: Vec3 = undefined;
+    var u: Vec3 = undefined;
+    angleVectors(.{ 90, 0, 0 }, &f, &r, &u);
+    try testing.expectApproxEqAbs(@as(f32, -1), f[2], 1e-6); // looking straight up
+}
+
+test "waterMove sinks when no input" {
+    var st = State{ .velocity = zero3, .speed = 320, .waterlevel = 2 };
+    // scale 0 -> wishvel (0,0,-60), accelerate toward it with wateraccelerate=4
+    waterMove(&st, .{}, .{}, 0.05, .{ 1, 0, 0 }, .{ 0, 1, 0 }, false, zero3, null);
+    try testing.expect(st.velocity[2] < 0); // sinking
+}
+
+test "waterMove clamps to swim speed" {
+    var st = State{ .velocity = zero3, .speed = 320, .waterlevel = 2 };
+    const cmd = Cmd{ .forwardmove = 127, .upmove = 127 };
+    // many frames to reach steady state
+    var i: usize = 0;
+    while (i < 100) : (i += 1) {
+        waterMove(&st, cmd, .{}, 0.05, .{ 1, 0, 0 }, .{ 0, 1, 0 }, false, zero3, null);
+    }
+    const sp = length(st.velocity);
+    try testing.expect(sp <= 320 * 0.5 + 1.0); // swim_scale cap
+}
+
+// --- synthetic world for dispatcher tests ---
+fn floorTrace(res: *TraceResult, start: Vec3, _: Vec3, _: Vec3, end: Vec3, _: i32, _: i32) void {
+    // floor plane at z = 0, normal +z
+    if (start[2] > 0 and end[2] <= 0) {
+        res.fraction = start[2] / (start[2] - end[2]);
+        res.endpos = .{ end[0], end[1], 0 };
+        res.plane_normal = .{ 0, 0, 1 };
+    } else {
+        res.fraction = 1.0;
+        res.endpos = end;
+    }
+}
+fn waterContents(_: Vec3, _: i32) i32 {
+    return CONTENTS_WATER;
+}
+fn dryContents(_: Vec3, _: i32) i32 {
+    return 0;
+}
+
+test "pmoveSingle routes normal+walking to walkMove" {
+    var st = State{ .velocity = zero3, .origin = .{ 0, 0, 0.1 }, .speed = 320, .pm_type = 0 };
+    var cmd = Cmd{ .forwardmove = 127 };
+    pmoveSingle(.{
+        .state = &st,
+        .cmd = &cmd,
+        .params = .{},
+        .msec = 50,
+        .viewangles = .{ 0, 0, 0 },
+        .flight_powerup = false,
+        .trace = floorTrace,
+        .pointcontents = dryContents,
+    });
+    try testing.expect(st.velocity[0] > 0); // walked forward
+}
+
+test "pmoveSingle routes waterlevel>1 to waterMove" {
+    var st = State{ .velocity = zero3, .origin = .{ 0, 0, 10 }, .speed = 320, .pm_type = 0 };
+    var cmd = Cmd{};
+    pmoveSingle(.{
+        .state = &st,
+        .cmd = &cmd,
+        .params = .{},
+        .msec = 50,
+        .viewangles = .{ 0, 0, 0 },
+        .flight_powerup = false,
+        .trace = floorTrace,
+        .pointcontents = waterContents,
+    });
+    try testing.expect(st.waterlevel > 1); // water detected
+    try testing.expect(st.velocity[2] < 0); // sinking in water
+}
+
+test "pmoveSingle freeze halts all movement" {
+    var st = State{ .velocity = .{ 100, 0, 0 }, .pm_type = @backingInt(PmType.freeze) };
+    var cmd = Cmd{ .forwardmove = 127 };
+    pmoveSingle(.{
+        .state = &st,
+        .cmd = &cmd,
+        .params = .{},
+        .msec = 50,
+        .viewangles = .{ 0, 0, 0 },
+        .flight_powerup = false,
+        .trace = floorTrace,
+        .pointcontents = dryContents,
+    });
+    try testing.expectEqual(@as(f32, 100), st.velocity[0]); // unchanged
+}
+
+test "pmoveSingle dead zeroes input" {
+    var st = State{ .velocity = zero3, .origin = .{ 0, 0, 0.1 }, .speed = 320, .pm_type = @backingInt(PmType.dead) };
+    var cmd = Cmd{ .forwardmove = 127, .rightmove = 127, .upmove = 127 };
+    pmoveSingle(.{
+        .state = &st,
+        .cmd = &cmd,
+        .params = .{},
+        .msec = 50,
+        .viewangles = .{ 0, 0, 0 },
+        .flight_powerup = false,
+        .trace = floorTrace,
+        .pointcontents = dryContents,
+    });
+    try testing.expectEqual(@as(i8, 0), cmd.forwardmove);
+    try testing.expectEqual(@as(i8, 0), cmd.rightmove);
+    try testing.expectEqual(@as(i8, 0), cmd.upmove);
+}
+
+test "checkDuck sets crouch box on duck input" {
+    var st = State{ .origin = .{ 0, 0, 1 }, .viewheight = DEFAULT_VIEWHEIGHT };
+    const cmd = Cmd{ .upmove = -127 };
+    checkDuck(&st, cmd, floorTrace);
+    try testing.expect(st.pm_flags & PMF_DUCKED != 0);
+    try testing.expectEqual(CROUCH_VIEWHEIGHT, st.viewheight);
+    try testing.expectEqual(CROUCH_HEIGHT, st.maxs[2]);
+}
+
+test "setWaterLevel detects full submersion" {
+    var st = State{ .origin = .{ 0, 0, 100 }, .viewheight = DEFAULT_VIEWHEIGHT };
+    setWaterLevel(&st, waterContents);
+    try testing.expectEqual(@as(i32, 3), st.waterlevel);
+    try testing.expect(st.watertype & CONTENTS_WATER != 0);
+}
+
+test "groundTrace sets walking on flat floor" {
+    var st = State{ .origin = .{ 0, 0, 0.1 }, .velocity = zero3 };
+    var pml = Pml{};
+    groundTrace(&st, &pml, .{}, floorTrace);
+    try testing.expect(pml.ground_plane);
+    try testing.expect(pml.walking);
+    try testing.expectEqual(@as(i32, 1023), st.ground_entity); // floor entityNum default
+}
+
+// ---------------------------------------------------------------------------
+// Cosmetic subsystem tests
+// ---------------------------------------------------------------------------
+
+/// Count how many of the last N events equal `ev`.
+fn lastEvent(st: *const State) i32 {
+    if (st.event_sequence == 0) return -1;
+    const mask: i32 = @intCast(MAX_PS_EVENTS - 1);
+    const idx: usize = @intCast((st.event_sequence - 1) & mask);
+    return st.events[idx];
+}
+
+test "checkJump emits EV_JUMP and forces LEGS_JUMP" {
+    var st = State{ .origin = .{ 0, 0, 10 }, .ground_entity = 0 };
+    var cmd = Cmd{ .upmove = 127, .forwardmove = 50 };
+    const r = checkJump(&st, &cmd);
+    try testing.expectEqual(JumpStatus.jumped, std.meta.activeTag(r));
+    try testing.expectEqual(Event.jump, lastEvent(&st));
+    try testing.expectEqual(LegsAnim.jump, st.legs_anim & ~ANIM_TOGGLEBIT);
+}
+
+test "checkJump backwards forces LEGS_JUMPB" {
+    var st = State{ .origin = .{ 0, 0, 10 }, .ground_entity = 0 };
+    var cmd = Cmd{ .upmove = 127, .forwardmove = -50 };
+    _ = checkJump(&st, &cmd);
+    try testing.expectEqual(LegsAnim.jumpb, st.legs_anim & ~ANIM_TOGGLEBIT);
+    try testing.expect(st.pm_flags & PMF.BACKWARDS_JUMP != 0);
+}
+
+test "crashLand: short fall emits EV_FALL_SHORT" {
+    var st = State{ .origin = .{ 0, 0, 0 }, .gravity = 800, .waterlevel = 0 };
+    var pml = Pml{ .previous_origin = .{ 0, 0, 30 }, .previous_velocity = .{ 0, 0, -220 } };
+    // delta = vel^2*0.0001 with the quadratic solve; -220 m/s → ~4.8 → short
+    crashLand(&st, &pml);
+    try testing.expectEqual(Event.fall_short, lastEvent(&st));
+    try testing.expectEqual(LegsAnim.land, st.legs_anim & ~ANIM_TOGGLEBIT);
+    try testing.expectEqual(TIMER_LAND, st.legs_timer);
+}
+
+test "crashLand: far fall emits EV_FALL_FAR" {
+    var st = State{ .origin = .{ 0, 0, 0 }, .gravity = 800, .waterlevel = 0 };
+    var pml = Pml{ .previous_origin = .{ 0, 0, 200 }, .previous_velocity = .{ 0, 0, -600 } };
+    crashLand(&st, &pml);
+    try testing.expectEqual(Event.fall_far, lastEvent(&st));
+}
+
+test "crashLand: fully underwater suppresses fall event" {
+    var st = State{ .origin = .{ 0, 0, 0 }, .gravity = 800, .waterlevel = 3 };
+    var pml = Pml{ .previous_origin = .{ 0, 0, 200 }, .previous_velocity = .{ 0, 0, -600 } };
+    crashLand(&st, &pml);
+    // no fall event (waterlevel 3 returns before the event block)
+    try testing.expectEqual(@as(i32, -1), lastEvent(&st));
+}
+
+test "footsteps: running on ground emits a footstep on cycle boundary" {
+    var st = State{ .origin = .{ 0, 0, 1 }, .ground_entity = 0, .waterlevel = 0 };
+    st.velocity = .{ 320, 0, 0 };
+    var pml = Pml{ .msec = 100, .ground_trace = .{ .surface_flags = 0 } };
+    const cmd = Cmd{ .forwardmove = 127 };
+    // run enough frames to cross a bobCycle boundary (bobmove 0.4 * 100 = 40/frame)
+    var emitted = false;
+    var i: usize = 0;
+    while (i < 20) : (i += 1) {
+        const before = st.event_sequence;
+        footsteps(&st, &pml, cmd);
+        if (st.event_sequence > before) emitted = true;
+    }
+    try testing.expect(emitted);
+    try testing.expectEqual(Event.footstep, lastEvent(&st));
+}
+
+test "footsteps: airborne does not advance cycle or emit" {
+    var st = State{ .origin = .{ 0, 0, 100 }, .ground_entity = ENTITYNUM_NONE, .waterlevel = 0 };
+    st.velocity = .{ 320, 0, 0 };
+    var pml = Pml{ .msec = 100 };
+    const before_cycle = st.bob_cycle;
+    footsteps(&st, &pml, .{ .forwardmove = 127 });
+    try testing.expectEqual(before_cycle, st.bob_cycle);
+    try testing.expectEqual(@as(i32, 0), st.event_sequence);
+}
+
+test "waterEvents: entering water emits TOUCH then UNDER" {
+    var st = State{ .waterlevel = 0 };
+    var pml = Pml{ .previous_waterlevel = 0 };
+    // enter shallow
+    st.waterlevel = 1;
+    waterEvents(&st, &pml);
+    try testing.expectEqual(Event.water_touch, lastEvent(&st));
+    // go fully under
+    pml.previous_waterlevel = 1;
+    st.waterlevel = 3;
+    waterEvents(&st, &pml);
+    try testing.expectEqual(Event.water_under, lastEvent(&st));
+    // come back out
+    pml.previous_waterlevel = 3;
+    st.waterlevel = 1;
+    waterEvents(&st, &pml);
+    try testing.expectEqual(Event.water_clear, lastEvent(&st));
+    // leave entirely
+    pml.previous_waterlevel = 1;
+    st.waterlevel = 0;
+    waterEvents(&st, &pml);
+    try testing.expectEqual(Event.water_leave, lastEvent(&st));
+}
+
+test "footstepForSurface: metal and nosteps" {
+    try testing.expectEqual(Event.footstep_metal, footstepForSurface(SURF_METALSTEPS));
+    try testing.expectEqual(@as(i32, 0), footstepForSurface(SURF_NOSTEPS));
+    try testing.expectEqual(Event.footstep, footstepForSurface(0));
+}

@@ -16,3 +16,14 @@ zig-out/
 core.*
 *.core
 botlib.log
+
+# large extracted artifacts (regenerate with `zig build qvmtables` / pk3 unpack)
+extracted/pk3/
+extracted/disasm/
+extracted/config/
+
+# stray build objects and session dumps
+*.o
+pi-session-*.html
+2026-*.txt
+qvm-*.tar.gz

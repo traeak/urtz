@@ -535,7 +535,7 @@ fn signbits(n: vec3) u8 {
 
 var last_checksum: c_uint = 0;
 
-export fn CM_LoadMap(name: ?[*:0]const u8, clientload: c_int, checksum: *c_int) void {
+pub export fn CM_LoadMap(name: ?[*:0]const u8, clientload: c_int, checksum: *c_int) void {
     const n = name orelse Com_Error(ERR_DROP, "CM_LoadMap: NULL name");
     if (n[0] == 0) Com_Error(ERR_DROP, "CM_LoadMap: NULL name");
 

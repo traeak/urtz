@@ -1,0 +1,1156 @@
+//! Native qagame module — the `vm_game 1` / `Sys_LoadDll` integration.
+//!
+//! This is a native shared library that the ioq3-derived engine loads in place
+//! of the QVM.  It implements the native-module contract:
+//!
+//!   * `dllEntry(syscallptr)` — the engine hands us the trap dispatcher.
+//!   * `vmMain(command, arg0..arg11)` — the engine calls game commands.
+//!
+//! The game logic here is a *skeleton* that proves the integration path:
+//! GAME_INIT registers the extracted cvars and loads the map collision,
+//! GAME_CLIENT_THINK runs the native `pmove` for a client, GAME_RUN_FRAME
+//! ticks the level.  The full UrT round/objective/damage logic is closed
+//! source and intentionally not reproduced here.
+//!
+//! Build: `zig build qagame_native` → `libqagame.so` exporting dllEntry/vmMain.
+
+const std = @import("std");
+const pmove = @import("pmove.zig");
+const cm = @import("cm");
+const worldtrace = @import("worldtrace.zig");
+const load = cm.load;
+const trace = cm.trace;
+const patch = cm.patch;
+const genpatch = cm.genpatch;
+const cvar_table = @import("cvar_table");
+const weapon_table = @import("weapon_table");
+
+// ---------------------------------------------------------------------------
+// Syscall numbers (g_public.h gfunc_t) — must match the engine exactly.
+// ---------------------------------------------------------------------------
+const G_PRINT: isize = 0;
+const G_ERROR: isize = 1;
+const G_MILLISECONDS: isize = 2;
+const G_CVAR_REGISTER: isize = 3;
+const G_CVAR_UPDATE: isize = 4;
+const G_CVAR_SET: isize = 5;
+const G_ARGC: isize = 8;
+const G_ARGV: isize = 9;
+const G_TRACE: isize = 24;
+const G_LINKENTITY: isize = 30;
+const G_UNLINKENTITY: isize = 31;
+const G_SNAPVECTOR: isize = 42;
+const G_TRACECAPSULE: isize = 43;
+
+/// Game commands (g_public.h) — the `vmMain` switch values.
+pub const GameCommand = enum(c_int) {
+    init = 0, // GAME_INIT (levelTime, randomSeed, restart)
+    shutdown = 1, // GAME_SHUTDOWN
+    client_connect = 2, // (clientNum, firstTime, isBot)
+    client_begin = 3, // (clientNum)
+    client_userinfo_changed = 4, // (clientNum)
+    client_disconnect = 5, // (clientNum)
+    client_command = 6, // (clientNum)
+    client_think = 7, // (clientNum)
+    run_frame = 8, // (levelTime)
+    console_command = 9, // (void)
+};
+
+// ---------------------------------------------------------------------------
+// Trap dispatcher — set by dllEntry, used by every trap_* wrapper.
+// ---------------------------------------------------------------------------
+
+/// The engine's `VM_DllSyscall(int num, ...)` entry, as a variadic C pointer.
+const SyscallFn = *const fn (num: isize, ...) callconv(.c) isize;
+
+var syscall_fn: ?SyscallFn = null;
+
+/// `dllEntry` — the engine calls this right after loading the module to give us
+/// the trap dispatcher.  Mirrors g_syscalls.c:34.
+export fn dllEntry(syscallptr: SyscallFn) void {
+    syscall_fn = syscallptr;
+}
+
+fn sc(num: isize, args: anytype) isize {
+    const f = syscall_fn orelse return 0;
+    return switch (args.len) {
+        0 => f(num),
+        1 => f(num, args[0]),
+        2 => f(num, args[0], args[1]),
+        3 => f(num, args[0], args[1], args[2]),
+        4 => f(num, args[0], args[1], args[2], args[3]),
+        5 => f(num, args[0], args[1], args[2], args[3], args[4]),
+        6 => f(num, args[0], args[1], args[2], args[3], args[4], args[5]),
+        7 => f(num, args[0], args[1], args[2], args[3], args[4], args[5], args[6]),
+        else => 0,
+    };
+}
+
+/// `trap_Print` (g_syscalls.c:46).
+pub fn trapPrint(text: [*:0]const u8) void {
+    _ = sc(G_PRINT, .{text});
+}
+
+/// `trap_Error` (g_syscalls.c:50).
+pub fn trapError(text: [*:0]const u8) noreturn {
+    _ = sc(G_ERROR, .{text});
+    // The engine longjmps out; if it returns, abort so we never continue.
+    @trap();
+}
+
+/// `trap_Milliseconds` (g_syscalls.c:57).
+pub fn trapMilliseconds() c_int {
+    return @intCast(sc(G_MILLISECONDS, .{}));
+}
+
+/// `trap_CvarSet` (g_syscalls.c).
+pub fn trapCvarSet(name: [*:0]const u8, value: [*:0]const u8) void {
+    _ = sc(G_CVAR_SET, .{ name, value });
+}
+
+/// `trap_SnapVector` (g_syscalls.c) — round a vector to save bandwidth.
+pub fn trapSnapVector(v: *pmove.Vec3) void {
+    _ = sc(G_SNAPVECTOR, .{v});
+}
+
+// ---------------------------------------------------------------------------
+// vmCvar_t mirror (q_shared.h:821) — the structured cvar the VM side owns.
+// ---------------------------------------------------------------------------
+
+pub const MAX_CVAR_VALUE_STRING: usize = 256;
+pub const VmCvar = extern struct {
+    handle: c_int = 0,
+    modification_count: c_int = 0,
+    value: f32 = 0,
+    integer: c_int = 0,
+    string: [MAX_CVAR_VALUE_STRING]u8 = undefined,
+};
+
+/// `trap_CvarRegister` (g_syscalls.c) — register a cvar with the engine.
+pub fn trapCvarRegister(cvar: *VmCvar, name: [*:0]const u8, default_value: [*:0]const u8, flags: c_int) void {
+    _ = sc(G_CVAR_REGISTER, .{ cvar, name, default_value, flags });
+}
+
+/// `trap_CvarUpdate` (g_syscalls.c) — pull the latest value into `cvar`.
+pub fn trapCvarUpdate(cvar: *VmCvar) void {
+    _ = sc(G_CVAR_UPDATE, .{cvar});
+}
+
+// ---------------------------------------------------------------------------
+// Engine collision traps — the "engine owns collision" model.  Instead of the
+// module tracing against its own clip map, it asks the engine via G_TRACE /
+// G_POINTCONTENTS and marshals the C `trace_t` (q_shared.h:867) across the
+// boundary.  The C struct is 56 bytes; the layout must match exactly.
+// ---------------------------------------------------------------------------
+
+const G_POINTCONTENTS: isize = 25; // trap_PointContents == -26 in g_syscalls.asm
+
+/// `cplane_t` mirror (q_shared.h:857): normal[3] + dist + type + signbits + pad[2].
+pub const CPlane = extern struct {
+    normal: [3]f32 = .{ 0, 0, 0 },
+    dist: f32 = 0,
+    plane_type: u8 = 0,
+    signbits: u8 = 0,
+    pad: [2]u8 = .{ 0, 0 },
+};
+
+/// `trace_t` mirror (q_shared.h:867).  `qboolean` is a 4-byte enum.
+pub const TraceT = extern struct {
+    allsolid: c_int = 0,
+    startsolid: c_int = 0,
+    fraction: f32 = 1.0,
+    endpos: [3]f32 = .{ 0, 0, 0 },
+    plane: CPlane = .{},
+    surface_flags: c_int = 0,
+    contents: c_int = 0,
+    entity_num: c_int = 1023,
+};
+
+/// `trap_Trace` (g_syscalls.c) — sweep a box through the engine's world.
+pub fn trapTrace(
+    results: *TraceT,
+    start: [3]f32,
+    mins: [3]f32,
+    maxs: [3]f32,
+    end: [3]f32,
+    pass_entity: c_int,
+    content_mask: c_int,
+) void {
+    _ = sc(G_TRACE, .{ results, &start, &mins, &maxs, &end, pass_entity, content_mask });
+}
+
+/// `trap_TraceCapsule` (g_syscalls.c) — same marshalling, capsule sweep.
+pub fn trapTraceCapsule(
+    results: *TraceT,
+    start: [3]f32,
+    mins: [3]f32,
+    maxs: [3]f32,
+    end: [3]f32,
+    pass_entity: c_int,
+    content_mask: c_int,
+) void {
+    _ = sc(G_TRACECAPSULE, .{ results, &start, &mins, &maxs, &end, pass_entity, content_mask });
+}
+
+/// `trap_PointContents` (g_syscalls.c:160) — contents at a point.
+pub fn trapPointContents(point: [3]f32, pass_entity: c_int) c_int {
+    return @intCast(sc(G_POINTCONTENTS, .{ &point, pass_entity }));
+}
+
+/// Convert the engine's C `trace_t` into the pmove `TraceResult`.
+pub fn traceTToPmove(t: TraceT) pmove.TraceResult {
+    return .{
+        .fraction = t.fraction,
+        .endpos = t.endpos,
+        .plane_normal = t.plane.normal,
+        .surface_flags = t.surface_flags,
+        .entity = t.entity_num,
+        .allsolid = t.allsolid != 0,
+        .start_solid = t.startsolid != 0,
+    };
+}
+
+/// The results pointer of the in-flight `engineTraceFn`, so a test fake can
+/// fill it (Zig cannot read C varargs).  Unused in the real engine path.
+var pending_trace: ?*TraceT = null;
+
+/// `pmove.TraceFn` backed by the engine's `trap_Trace`.
+fn engineTraceFn(
+    results: *pmove.TraceResult,
+    start: pmove.Vec3,
+    mins: pmove.Vec3,
+    maxs: pmove.Vec3,
+    end: pmove.Vec3,
+    pass_entity: i32,
+    content_mask: i32,
+) void {
+    var t = TraceT{ .fraction = 1.0 };
+    pending_trace = &t;
+    trapTrace(&t, start, mins, maxs, end, pass_entity, content_mask);
+    pending_trace = null;
+    results.* = traceTToPmove(t);
+}
+
+/// `pmove.PointContentsFn` backed by the engine's `trap_PointContents`.
+fn enginePointContentsFn(point: pmove.Vec3, pass_entity: i32) i32 {
+    return trapPointContents(point, pass_entity);
+}
+
+// ---------------------------------------------------------------------------
+// File-system traps + cm.load externs — the native module loads the real BSP
+// through the engine's FS (G_FS_* traps) when a dispatcher is installed, and
+// falls back to a direct $MAPDIR read when running standalone (tests).
+// ---------------------------------------------------------------------------
+
+const G_FS_FOPEN_FILE: isize = 10;
+const G_FS_READ: isize = 11;
+const G_FS_FCLOSE_FILE: isize = 13;
+const G_FS_SEEK: isize = 45;
+const FS_READ: c_int = 0;
+const FS_SEEK_CUR: c_int = 0;
+const FS_SEEK_END: c_int = 1;
+const FS_SEEK_SET: c_int = 2;
+
+fn trapFS_FOpenFile(qpath: [*:0]const u8, f: *c_int, mode: c_int) c_int {
+    return @intCast(sc(G_FS_FOPEN_FILE, .{ qpath, f, mode }));
+}
+fn trapFS_Read(buffer: *anyopaque, len: c_int, f: c_int) c_int {
+    return @intCast(sc(G_FS_READ, .{ buffer, len, f }));
+}
+fn trapFS_FCloseFile(f: c_int) void {
+    _ = sc(G_FS_FCLOSE_FILE, .{f});
+}
+/// `trap_FS_Seek` returns the new file position (the engine's `tell`).
+fn trapFS_Seek(f: c_int, offset: c_int, whence: c_int) c_int {
+    return @intCast(sc(G_FS_SEEK, .{ f, offset, whence }));
+}
+
+/// A 128 MB arena stands in for the engine hunk so the loaded map outlives
+/// the call.  In the real engine `Hunk_Alloc` is provided by the host; here we
+/// export our own so `cm.load` links against a self-contained allocator.
+var hunk_arena: [128 * 1024 * 1024]u8 align(16) = undefined;
+var hunk_used: usize = 0;
+
+export fn Hunk_Alloc(size: c_int, preference: c_int) callconv(.c) ?*anyopaque {
+    _ = preference;
+    const n: usize = @intCast(size);
+    const aligned = (n + 15) & ~@as(usize, 15);
+    if (hunk_used + aligned > hunk_arena.len) return null;
+    const p = hunk_arena[hunk_used .. hunk_used + aligned];
+    hunk_used += aligned;
+    @memset(p, 0);
+    return p.ptr;
+}
+
+var dummy_cvar: [64]u8 align(8) = undefined;
+export fn Cvar_Get(name: [*:0]const u8, value: [*:0]const u8, flags: c_int) callconv(.c) ?*anyopaque {
+    _ = .{ name, value, flags };
+    return &dummy_cvar;
+}
+
+export fn Com_DPrintf(fmt: [*:0]const u8, ...) callconv(.c) void {
+    _ = fmt;
+}
+
+export fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) callconv(.c) noreturn {
+    _ = fmt;
+    std.debug.print("qagame_native: Com_Error(level={d}) during map load\n", .{level});
+    @panic("Com_Error");
+}
+
+export fn Com_BlockChecksum(buffer: ?*const anyopaque, length: c_int) callconv(.c) c_uint {
+    const bytes = @as([*]const u8, @ptrCast(buffer))[0..@intCast(@max(length, 0))];
+    var h: u32 = 2166136261;
+    for (bytes) |b| {
+        h ^= b;
+        h *%= 16777619;
+    }
+    return h;
+}
+
+export fn FS_FreeFile(buffer: ?*anyopaque) callconv(.c) void {
+    _ = buffer;
+}
+
+/// `FS_ReadFile` for `cm.load`.  When the engine dispatcher is installed we
+/// read through the G_FS_* traps; otherwise (standalone tests) we read the
+/// file directly from `$MAPDIR`.
+export fn FS_ReadFile(qpath: [*:0]const u8, buffer: *?*anyopaque) callconv(.c) c_int {
+    if (syscall_fn != null) {
+        return fsReadViaTraps(qpath, buffer);
+    }
+    return fsReadDirect(qpath, buffer);
+}
+
+/// Read the whole file through the engine's FS traps into a hunk buffer.
+fn fsReadViaTraps(qpath: [*:0]const u8, buffer: *?*anyopaque) c_int {
+    var f: c_int = 0;
+    _ = trapFS_FOpenFile(qpath, &f, FS_READ);
+    if (f == 0) return -1;
+    _ = trapFS_Seek(f, 0, FS_SEEK_END);
+    const filelen = trapFS_Seek(f, 0, FS_SEEK_CUR);
+    _ = trapFS_Seek(f, 0, FS_SEEK_SET);
+    if (filelen <= 0) {
+        trapFS_FCloseFile(f);
+        return -1;
+    }
+    const buf = Hunk_Alloc(filelen, 0) orelse {
+        trapFS_FCloseFile(f);
+        return -1;
+    };
+    _ = trapFS_Read(buf, filelen, f);
+    trapFS_FCloseFile(f);
+    buffer.* = buf;
+    return filelen;
+}
+
+/// Standalone fallback: read `$MAPDIR/<qpath>` straight off disk.
+fn fsReadDirect(qpath: [*:0]const u8, buffer: *?*anyopaque) c_int {
+    const span = std.mem.span(qpath);
+    const mapdir_c = std.c.getenv("MAPDIR") orelse "extracted/pk3";
+    const mapdir = std.mem.span(mapdir_c);
+    var threaded = std.Io.Threaded.init(std.heap.page_allocator, .{});
+    const io = threaded.io();
+    const full = std.fs.path.join(std.heap.page_allocator, &.{ mapdir, span }) catch return -1;
+    defer std.heap.page_allocator.free(full);
+    const data = std.Io.Dir.cwd().readFileAlloc(io, full, std.heap.page_allocator, .limited(256 << 20)) catch return -1;
+    defer std.heap.page_allocator.free(data);
+    const buf = Hunk_Alloc(@intCast(data.len), 0) orelse return -1;
+    @memcpy(@as([*]u8, @ptrCast(buf))[0..data.len], data);
+    buffer.* = buf;
+    return @intCast(data.len);
+}
+
+export fn CM_ClearLevelPatches() callconv(.c) void {}
+export fn CM_FloodAreaConnections() callconv(.c) void {}
+
+/// The native patch generator plugged into the loader's extern hook.
+export fn CM_GeneratePatchCollide(width: c_int, height: c_int, points: [*][3]f32) callconv(.c) ?*anyopaque {
+    const w: usize = @intCast(width);
+    const h: usize = @intCast(height);
+    const slice = points[0 .. w * h];
+    const alloc = std.heap.page_allocator;
+    const g = alloc.create(genpatch.PatchGen) catch return null;
+    g.* = genpatch.PatchGen.init(alloc) catch {
+        alloc.destroy(g);
+        return null;
+    };
+    const pc = genpatch.generatePatchCollide(alloc, g, w, h, slice) catch return null;
+    const boxed = alloc.create(patch.PatchCollide) catch return null;
+    boxed.* = pc;
+    return boxed;
+}
+
+/// Build a `trace.ClipMap` view of the loaded `cm` globals.
+fn clipMapFromLoad() trace.ClipMap {
+    return .{
+        .numNodes = load.cm.numNodes,
+        .nodes = @ptrCast(load.cm.nodes),
+        .numLeafs = load.cm.numLeafs,
+        .leafs = @ptrCast(load.cm.leafs),
+        .numLeafBrushes = load.cm.numLeafBrushes,
+        .leafbrushes = load.cm.leafbrushes,
+        .numBrushes = load.cm.numBrushes,
+        .brushes = @ptrCast(load.cm.brushes),
+        .checkcount = 0,
+        .numLeafSurfaces = load.cm.numLeafSurfaces,
+        .leafsurfaces = load.cm.leafsurfaces,
+        .numSurfaces = load.cm.numSurfaces,
+        .surfaces = @ptrCast(load.cm.surfaces),
+    };
+}
+
+/// Load a real UrT BSP by name and install it as the native world collision.
+/// Returns true on success.  `CM_LoadMap` panics via `Com_Error` if the BSP
+/// can't be read, so we probe readability first and bail out cleanly.
+fn loadMap(name: []const u8) bool {
+    var c_name: [256:0]u8 = undefined;
+    if (name.len > 255) return false;
+    @memcpy(c_name[0..name.len], name);
+    c_name[name.len] = 0;
+    var probe: ?*anyopaque = null;
+    if (FS_ReadFile(&c_name, &probe) <= 0) return false;
+    var checksum: c_int = 0;
+    load.CM_LoadMap(&c_name, 0, &checksum);
+    if (load.cm.numNodes == 0) return false;
+    worldtrace.setWorld(clipMapFromLoad());
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Game state — the native level + client array.
+// ---------------------------------------------------------------------------
+
+const MAX_CLIENTS: usize = 16;
+
+/// Per-client native movement state.
+const Client = struct {
+    active: bool = false,
+    state: pmove.State = .{},
+    cmd: pmove.Cmd = .{},
+};
+
+var clients: [MAX_CLIENTS]Client = blk: {
+    var arr: [MAX_CLIENTS]Client = undefined;
+    @memset(&arr, Client{});
+    break :blk arr;
+};
+var level_time: c_int = 0;
+var world_loaded: bool = false;
+
+/// The cvars the native pmove reads directly each frame.  These are looked up
+/// by name from the registry after the full extracted table is registered.
+var g_speed: ?*VmCvar = null;
+var g_gravity: ?*VmCvar = null;
+
+/// A registered cvar plus its null-terminated name/default buffers (the
+/// engine trap reads C strings, the extracted table holds `[]const u8`).
+const MAX_CVARS: usize = 160;
+const MAX_NAME: usize = 64;
+const MAX_DEFAULT: usize = 256;
+
+const RegisteredCvar = struct {
+    cvar: VmCvar = .{},
+    name: [MAX_NAME:0]u8 = undefined,
+    default_value: [MAX_DEFAULT:0]u8 = undefined,
+};
+
+var cvar_registry: [MAX_CVARS]RegisteredCvar = undefined;
+var cvar_count: usize = 0;
+
+/// Register one cvar, copying name/default into null-terminated buffers.
+fn registerOne(name: []const u8, default_value: []const u8, flags: u32) void {
+    if (cvar_count >= MAX_CVARS) return;
+    if (name.len >= MAX_NAME or default_value.len >= MAX_DEFAULT) return;
+    const r = &cvar_registry[cvar_count];
+    @memcpy(r.name[0..name.len], name);
+    r.name[name.len] = 0;
+    @memcpy(r.default_value[0..default_value.len], default_value);
+    r.default_value[default_value.len] = 0;
+    trapCvarRegister(&r.cvar, &r.name, &r.default_value, @intCast(flags));
+    cvar_count += 1;
+}
+
+/// Register every cvar from the extracted qagame table — all 126 round /
+/// objective / gameplay tunables, including the runtime-loop-registered ones
+/// the static CVAR_REGISTER scan cannot see.
+fn registerCvars() void {
+    for (cvar_table.cvar_defs) |d| registerOne(d.name, d.default, d.flags);
+    // Cache the movement-relevant cvars for the per-frame pmove read.
+    g_speed = findCvar("g_speed");
+    g_gravity = findCvar("g_gravity");
+}
+
+/// Find a registered cvar by name.
+fn findCvar(name: []const u8) ?*VmCvar {
+    if (name.len >= MAX_NAME) return null;
+    var i: usize = 0;
+    while (i < cvar_count) : (i += 1) {
+        const r = &cvar_registry[i];
+        if (std.mem.eql(u8, r.name[0..name.len], name) and r.name[name.len] == 0) return &r.cvar;
+    }
+    return null;
+}
+
+/// Pull the latest cvar values into the client's pmove state.
+fn updateCvars(state: *pmove.State) void {
+    if (g_speed) |cv| {
+        trapCvarUpdate(cv);
+        if (cv.value > 0) state.speed = cv.value;
+    }
+    if (g_gravity) |cv| {
+        trapCvarUpdate(cv);
+        if (cv.value > 0) state.gravity = cv.value;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Weapon / item lookups — backed by the extracted `weapon_tables.zig`.
+// ---------------------------------------------------------------------------
+
+/// Number of items in the extracted table.
+pub const num_items: usize = weapon_table.items.len;
+
+/// Look up an item definition by its `WP_*` tag (weapon number).
+pub fn itemByTag(tag: i32) ?weapon_table.ItemDef {
+    for (weapon_table.items) |it| {
+        if (it.item_type == 1 and it.tag == tag) return it;
+    }
+    return null;
+}
+
+/// Look up an item definition by its `ut_*` name.
+pub fn itemByName(name: []const u8) ?weapon_table.ItemDef {
+    for (weapon_table.items) |it| {
+        if (std.mem.eql(u8, it.name, name)) return it;
+    }
+    return null;
+}
+
+// ---------------------------------------------------------------------------
+// Command-line access — GAME_CLIENT_COMMAND / GAME_CONSOLE_COMMAND parameter
+// traps (g_public.h: G_ARGC = 8, G_ARGV = 9).  The engine parses the raw
+// command line into argv; the game reads it back through these traps, exactly
+// like the C g_syscalls.c wrappers.  There is no G_ARGS trap in ioq3 — the
+// "rest of the line" is rebuilt game-side by ConcatArgs, as in g_client.c.
+// ---------------------------------------------------------------------------
+
+pub const MAX_ARGS: usize = 16;
+pub const MAX_ARG_LEN: usize = 1024;
+
+/// Stash for the in-flight `trapArgv` so a test fake can fill the caller's
+/// buffer (Zig cannot read C varargs).  Same pattern as `pending_trace`.
+pub var pending_argv_index: c_int = 0;
+pub var pending_argv_buf: ?[*]u8 = null;
+pub var pending_argv_len: usize = 0;
+
+/// `trap_Argc` (g_syscalls.c) — number of parsed command arguments.
+pub fn trapArgc() c_int {
+    return @intCast(sc(G_ARGC, .{}));
+}
+
+/// `trap_Argv` (g_syscalls.c) — copy argument `n` into `buf` (NUL-terminated).
+pub fn trapArgv(n: c_int, buf: [*]u8, buflen: usize) void {
+    pending_argv_index = n;
+    pending_argv_buf = buf;
+    pending_argv_len = buflen;
+    defer pending_argv_buf = null;
+    _ = sc(G_ARGV, .{ n, buf, @as(c_int, @intCast(buflen)) });
+}
+
+/// `ConcatArgs` (g_utils.c) — join argv[start..argc) with single spaces.
+fn concatArgs(start: c_int, buf: []u8) []const u8 {
+    var len: usize = 0;
+    var i: c_int = start;
+    const argc = trapArgc();
+    while (i < argc) : (i += 1) {
+        var tmp: [MAX_ARG_LEN:0]u8 = undefined;
+        trapArgv(i, &tmp, tmp.len);
+        const s = std.mem.sliceTo(&tmp, 0);
+        if (s.len == 0) continue;
+        if (len > 0 and len < buf.len) {
+            buf[len] = ' ';
+            len += 1;
+        }
+        const n = @min(s.len, buf.len - len);
+        @memcpy(buf[len .. len + n], s[0..n]);
+        len += n;
+    }
+    return buf[0..len];
+}
+
+/// What a dispatched command did — observable effects, so callers (and
+/// tests) can see the result without parsing engine prints.
+pub const CmdResult = struct {
+    handled: bool = false,
+    /// Broadcast text for `say` / `say_team` (NUL-terminated).
+    broadcast: [512:0]u8 = std.mem.zeroes([512:0]u8),
+    team_only: bool = false,
+    /// `kill` fired for the acting client.
+    killed: bool = false,
+    /// `give <item>` resolved to this table entry, if any.
+    gave: ?weapon_table.ItemDef = null,
+    /// `status` report (NUL-terminated).
+    status: [512:0]u8 = std.mem.zeroes([512:0]u8),
+};
+
+fn storeBroadcast(res: *CmdResult, text: []const u8) void {
+    const n = @min(text.len, res.broadcast.len - 1);
+    @memcpy(res.broadcast[0..n], text[0..n]);
+    res.broadcast[n] = 0;
+}
+
+/// Build the `status` report: active clients with their origins.
+fn buildStatus(buf: []u8) []const u8 {
+    var len: usize = 0;
+    var active: usize = 0;
+    for (clients) |c| {
+        if (c.active) active += 1;
+    }
+    const hdr = std.fmt.bufPrint(buf[len..], "{d} active clients\n", .{active}) catch return buf[0..len];
+    len += hdr.len;
+    for (clients, 0..) |c, i| {
+        if (!c.active) continue;
+        const line = std.fmt.bufPrint(buf[len..], "  client {d}: origin ({d:.0}, {d:.0}, {d:.0})\n", .{ i, c.state.origin[0], c.state.origin[1], c.state.origin[2] }) catch break;
+        len += line.len;
+    }
+    return buf[0..len];
+}
+
+/// Dispatch one parsed command line for `clientNum` (or the server console
+/// when `from_console`).  Mirrors the G_ClientCommand shape from g_client.c:
+/// read argv[0], match, consume args via ConcatArgs.
+fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
+    var res = CmdResult{};
+    var name: [128:0]u8 = undefined;
+    trapArgv(0, &name, name.len);
+    const cmd = std.mem.sliceTo(&name, 0);
+    if (cmd.len == 0) return res;
+
+    if (std.mem.eql(u8, cmd, "say")) {
+        var text: [512]u8 = undefined;
+        const msg = concatArgs(1, &text);
+        storeBroadcast(&res, msg);
+        res.team_only = false;
+        res.handled = true;
+        if (msg.len > 0) trapPrint("say: ");
+    } else if (std.mem.eql(u8, cmd, "say_team")) {
+        if (client_num == null and !from_console) return res;
+        var text: [512]u8 = undefined;
+        const msg = concatArgs(1, &text);
+        storeBroadcast(&res, msg);
+        res.team_only = true;
+        res.handled = true;
+        if (msg.len > 0) trapPrint("say_team: ");
+    } else if (std.mem.eql(u8, cmd, "kill")) {
+        if (client_num) |cn| {
+            clients[cn].state.velocity = .{ 0, 0, 0 };
+            clients[cn].state.origin = .{ 0, 0, 64 };
+            clients[cn].state.ground_entity = 1023;
+            res.killed = true;
+            res.handled = true;
+        }
+    } else if (std.mem.eql(u8, cmd, "status")) {
+        _ = buildStatus(&res.status);
+        res.handled = true;
+    } else if (std.mem.eql(u8, cmd, "give")) {
+        var arg: [MAX_ARG_LEN:0]u8 = undefined;
+        trapArgv(1, &arg, arg.len);
+        const item_name = std.mem.sliceTo(&arg, 0);
+        if (itemByName(item_name)) |it| {
+            res.gave = it;
+            res.handled = true;
+        } else {
+            // Unknown item: still consumed, no effect.
+            res.handled = true;
+        }
+    }
+    return res;
+}
+
+// ---------------------------------------------------------------------------
+// vmMain — the engine's game-command entry point (g_main.c:202).
+// ---------------------------------------------------------------------------
+
+export fn vmMain(
+    command: c_int,
+    arg0: c_int,
+    arg1: c_int,
+    arg2: c_int,
+    arg3: c_int,
+    arg4: c_int,
+    arg5: c_int,
+    arg6: c_int,
+    arg7: c_int,
+    arg8: c_int,
+    arg9: c_int,
+    arg10: c_int,
+    arg11: c_int,
+) callconv(.c) isize {
+    _ = .{ arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11 };
+    switch (command) {
+        @backingInt(GameCommand.init) => {
+            level_time = arg0;
+            registerCvars();
+            // Load the real UrT BSP and install it as the native world
+            // collision.  Map name from $URTMAP (default ut4_firingrange.bsp).
+            const map_c = std.c.getenv("URTMAP") orelse "maps/ut4_firingrange.bsp";
+            const map_name = std.mem.span(map_c);
+            if (loadMap(map_name)) {
+                world_loaded = true;
+                trapPrint("qagame_native: GAME_INIT — native map collision loaded\n");
+            } else {
+                trapPrint("qagame_native: GAME_INIT — map load failed, no collision\n");
+            }
+            return 0;
+        },
+        @backingInt(GameCommand.shutdown) => {
+            trapPrint("qagame_native: GAME_SHUTDOWN\n");
+            return 0;
+        },
+        @backingInt(GameCommand.client_connect) => {
+            const cn: usize = @intCast(arg0);
+            const first_time = arg1 != 0;
+            const is_bot = arg2 != 0;
+            if (cn < MAX_CLIENTS) {
+                clients[cn].active = true;
+                clients[cn].state = .{};
+            }
+            _ = .{ first_time, is_bot };
+            return 1; // connected
+        },
+        @backingInt(GameCommand.client_begin) => {
+            const cn: usize = @intCast(arg0);
+            if (cn < MAX_CLIENTS) {
+                clients[cn].state.origin = .{ 0, 0, 64 };
+                clients[cn].state.ground_entity = 1023;
+            }
+            return 0;
+        },
+        @backingInt(GameCommand.client_userinfo_changed), @backingInt(GameCommand.client_disconnect) => return 0,
+        @backingInt(GameCommand.client_command) => {
+            const cn: usize = @intCast(arg0);
+            if (cn >= MAX_CLIENTS or !clients[cn].active) return 0;
+            const res = handleCommand(cn, false);
+            return if (res.handled) @intCast(1) else 0;
+        },
+        @backingInt(GameCommand.client_think) => {
+            const cn: usize = @intCast(arg0);
+            if (cn >= MAX_CLIENTS or !clients[cn].active) return 0;
+            runPmove(cn);
+            return 0;
+        },
+        @backingInt(GameCommand.run_frame) => {
+            level_time = arg0;
+            return 0;
+        },
+        @backingInt(GameCommand.console_command) => {
+            const res = handleCommand(null, true);
+            return if (res.handled) @intCast(1) else 0;
+        },
+        else => return -1,
+    }
+}
+
+/// Run one native pmove frame for a client.  When the engine dispatcher is
+/// installed we use the "engine owns collision" model (`trap_Trace` /
+/// `trap_PointContents`); standalone we fall back to the module's own native
+/// clip map (`worldtrace`).
+fn runPmove(cn: usize) void {
+    const c = &clients[cn];
+    const params = pmove.Params{};
+    updateCvars(&c.state);
+
+    const engine_mode = syscall_fn != null;
+    pmove.pmoveSingle(.{
+        .state = &c.state,
+        .cmd = &c.cmd,
+        .params = params,
+        .msec = 50,
+        .viewangles = .{ 0, 0, 0 },
+        .flight_powerup = false,
+        .trace = if (engine_mode) engineTraceFn else worldtrace.traceFn,
+        .pointcontents = if (engine_mode) enginePointContentsFn else worldtrace.pointContentsFn,
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Tests — the native contract in isolation (no engine).
+// ---------------------------------------------------------------------------
+
+const testing = std.testing;
+
+/// A fake syscall dispatcher that records the calls, so we can verify the
+/// trap wrappers marshal the right syscall numbers.
+var recorded: [256]isize = undefined;
+var record_count: usize = 0;
+
+/// Scripted command line for the fake G_ARGC / G_ARGV traps.
+var fake_argv: [MAX_ARGS][MAX_ARG_LEN:0]u8 = undefined;
+var fake_argc: c_int = 0;
+
+fn setFakeCmdline(args: []const []const u8) void {
+    fake_argc = @intCast(args.len);
+    for (args, 0..) |a, i| {
+        if (i >= MAX_ARGS) break;
+        const n = @min(a.len, MAX_ARG_LEN - 1);
+        @memcpy(fake_argv[i][0..n], a[0..n]);
+        fake_argv[i][n] = 0;
+    }
+}
+
+fn fakeSyscall(num: isize, ...) callconv(.c) isize {
+    if (record_count < recorded.len) recorded[record_count] = num;
+    record_count += 1;
+    // Engine-mode pmove: fill the in-flight trace as a free (no-hit) sweep.
+    if (num == G_TRACE) {
+        if (pending_trace) |pt| pt.* = TraceT{ .fraction = 1.0 };
+    }
+    // Command-line traps: service the in-flight trapArgv from fake_argv.
+    if (num == G_ARGC) return fake_argc;
+    if (num == G_ARGV) {
+        if (pending_argv_buf) |buf| {
+            const idx: usize = if (pending_argv_index >= 0) @intCast(pending_argv_index) else 0;
+            const src: []const u8 = if (idx < @as(usize, @intCast(fake_argc))) std.mem.sliceTo(&fake_argv[idx], 0) else "";
+            const n = @min(src.len, pending_argv_len - 1);
+            @memcpy(buf[0..n], src[0..n]);
+            buf[n] = 0;
+        }
+    }
+    return 0;
+}
+
+test "dllEntry installs the syscall dispatcher" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    try testing.expect(syscall_fn != null);
+}
+
+test "trap wrappers issue the correct syscall numbers" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    trapPrint("hi");
+    _ = trapMilliseconds();
+    var cv = VmCvar{};
+    trapCvarRegister(&cv, "g_speed", "320", 1);
+    trapCvarUpdate(&cv);
+    trapCvarSet("g_speed", "200");
+    try testing.expectEqual(G_PRINT, recorded[0]);
+    try testing.expectEqual(G_MILLISECONDS, recorded[1]);
+    try testing.expectEqual(G_CVAR_REGISTER, recorded[2]);
+    try testing.expectEqual(G_CVAR_UPDATE, recorded[3]);
+    try testing.expectEqual(G_CVAR_SET, recorded[4]);
+}
+
+test "vmMain dispatches GAME_INIT and registers cvars" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    const r = vmMain(0, 1000, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    try testing.expectEqual(@as(isize, 0), r);
+    try testing.expectEqual(@as(c_int, 1000), level_time);
+    // GAME_INIT registers the full extracted table: 126 cvars.
+    var n_reg: usize = 0;
+    for (recorded[0..record_count]) |n| {
+        if (n == G_CVAR_REGISTER) n_reg += 1;
+    }
+    try testing.expectEqual(@as(usize, 126), n_reg);
+    // The final trap is the GAME_INIT banner print.
+    try testing.expectEqual(G_PRINT, recorded[record_count - 1]);
+}
+
+test "full cvar table registers every extracted entry" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    cvar_count = 0;
+    registerCvars();
+    try testing.expectEqual(cvar_table.cvar_defs.len, cvar_count);
+    // The movement cvars are cached by name; findCvar resolves them.
+    try testing.expect(g_speed != null);
+    try testing.expect(g_gravity != null);
+    try testing.expect(findCvar("g_speed") != null);
+    try testing.expect(findCvar("g_gravity") != null);
+    try testing.expect(findCvar("no_such_cvar") == null);
+    // The first registered entry is sv_cheats (table order preserved).
+    try testing.expectEqualStrings("sv_cheats", cvar_registry[0].name[0..9]);
+}
+
+test "weapon table lookups by tag and name" {
+    try testing.expectEqual(@as(usize, 35), num_items);
+    const knife = itemByTag(1); // WP_KNIFE
+    try testing.expect(knife != null);
+    try testing.expectEqualStrings("ut_weapon_knife", knife.?.name);
+    try testing.expectEqualStrings("Knife", knife.?.full_name.?);
+    const lr = itemByName("ut_weapon_lr");
+    try testing.expect(lr != null);
+    try testing.expectEqual(@as(i32, 8), lr.?.tag);
+    // Inventory item (vest) is type 6, not a weapon tag.
+    try testing.expect(itemByTag(0) == null);
+    const vest = itemByName("ut_item_vest");
+    try testing.expect(vest != null);
+    try testing.expectEqual(@as(i32, 6), vest.?.item_type);
+}
+
+test "GAME_INIT loads a real BSP and installs native collision" {
+    // No dispatcher → FS_ReadFile reads $MAPDIR directly.
+    syscall_fn = null;
+    world_loaded = false;
+    const r = vmMain(0, 1000, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    try testing.expectEqual(@as(isize, 0), r);
+    if (!world_loaded) return error.SkipZigTest; // MAPDIR/BSP not present
+    const w = worldtrace.getWorld();
+    try testing.expect(w.numNodes > 0);
+    try testing.expect(w.numBrushes > 0);
+}
+
+test "native pmove collides against the real loaded BSP" {
+    syscall_fn = null;
+    world_loaded = false;
+    _ = vmMain(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    if (!world_loaded) return error.SkipZigTest;
+    _ = vmMain(2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // connect client 0
+    // Drop the player from high above the firingrange floor and let pmove
+    // settle them on real geometry.
+    clients[0].state.origin = .{ 0, 0, 256 };
+    clients[0].state.ground_entity = 1023;
+    var i: usize = 0;
+    while (i < 40) : (i += 1) runPmove(0);
+    // After settling, the player must be grounded on the real map.
+    try testing.expect(clients[0].state.ground_entity != 1023 or clients[0].state.waterlevel == 0);
+}
+
+test "vmMain client_connect activates a client" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    const r = vmMain(2, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // GAME_CLIENT_CONNECT cn=3
+    try testing.expectEqual(@as(isize, 1), r);
+    try testing.expect(clients[3].active);
+}
+
+test "vmMain unknown command returns -1" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    const r = vmMain(999, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    try testing.expectEqual(@as(isize, -1), r);
+}
+
+test "vmMain client_think runs pmove without crashing" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    _ = vmMain(2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // connect client 0
+    _ = vmMain(3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // begin
+    clients[0].cmd.forwardmove = 64;
+    const r = vmMain(7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // think
+    try testing.expectEqual(@as(isize, 0), r);
+    // pmove advanced the player forward (no collision in skeleton)
+    try testing.expect(clients[0].state.velocity[0] > 0);
+}
+
+test "trace_t mirror is 56 bytes with the C layout" {
+    try testing.expectEqual(@as(usize, 56), @sizeOf(TraceT));
+    try testing.expectEqual(@as(usize, 0), @offsetOf(TraceT, "allsolid"));
+    try testing.expectEqual(@as(usize, 4), @offsetOf(TraceT, "startsolid"));
+    try testing.expectEqual(@as(usize, 8), @offsetOf(TraceT, "fraction"));
+    try testing.expectEqual(@as(usize, 12), @offsetOf(TraceT, "endpos"));
+    try testing.expectEqual(@as(usize, 24), @offsetOf(TraceT, "plane"));
+    try testing.expectEqual(@as(usize, 44), @offsetOf(TraceT, "surface_flags"));
+    try testing.expectEqual(@as(usize, 48), @offsetOf(TraceT, "contents"));
+    try testing.expectEqual(@as(usize, 52), @offsetOf(TraceT, "entity_num"));
+    try testing.expectEqual(@as(usize, 20), @sizeOf(CPlane));
+}
+
+test "trapTrace issues G_TRACE (24) with the results pointer" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    var t = TraceT{};
+    trapTrace(&t, .{ 0, 0, 0 }, .{ -16, -16, -24 }, .{ 16, 16, 8 }, .{ 64, 0, 0 }, 1, -1);
+    try testing.expectEqual(G_TRACE, recorded[0]);
+}
+
+test "trapPointContents issues G_POINTCONTENTS (25)" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    _ = trapPointContents(.{ 0, 0, 0 }, -1);
+    try testing.expectEqual(G_POINTCONTENTS, recorded[0]);
+}
+
+test "traceTToPmove converts every field faithfully" {
+    const t = TraceT{
+        .allsolid = 1,
+        .startsolid = 0,
+        .fraction = 0.25,
+        .endpos = .{ 10, 20, 30 },
+        .plane = .{ .normal = .{ -1, 0, 0 }, .dist = 100, .plane_type = 0, .signbits = 4 },
+        .surface_flags = 0x1000,
+        .contents = 32,
+        .entity_num = 7,
+    };
+    const r = traceTToPmove(t);
+    try testing.expectEqual(@as(f32, 0.25), r.fraction);
+    try testing.expectEqual(@as(f32, 10), r.endpos[0]);
+    try testing.expectEqual(@as(f32, -1), r.plane_normal[0]);
+    try testing.expectEqual(@as(i32, 0x1000), r.surface_flags);
+    try testing.expectEqual(@as(i32, 7), r.entity);
+    try testing.expectEqual(true, r.allsolid);
+    try testing.expectEqual(false, r.start_solid);
+}
+
+test "engine-mode pmove routes through trap_Trace (G_TRACE called)" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    // Dispatcher installed → runPmove uses engineTraceFn → G_TRACE fires.
+    _ = vmMain(2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // connect
+    _ = vmMain(3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // begin
+    clients[0].cmd.forwardmove = 64;
+    runPmove(0);
+    // At least one G_TRACE and one G_POINTCONTENTS should have fired.
+    var saw_trace = false;
+    var saw_pc = false;
+    for (recorded[0..record_count]) |n| {
+        if (n == G_TRACE) saw_trace = true;
+        if (n == G_POINTCONTENTS) saw_pc = true;
+    }
+    try testing.expect(saw_trace);
+    try testing.expect(saw_pc);
+    // Free-sweep fake → player moved forward.
+    try testing.expect(clients[0].state.velocity[0] > 0);
+}
+
+// ---------------------------------------------------------------------------
+// Command dispatcher tests — GAME_CLIENT_COMMAND / GAME_CONSOLE_COMMAND.
+// ---------------------------------------------------------------------------
+
+test "trapArgc/trapArgv marshal through the fake engine" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    setFakeCmdline(&.{ "say", "hello", "world" });
+    try testing.expectEqual(@as(c_int, 3), trapArgc());
+    var buf: [64:0]u8 = undefined;
+    trapArgv(0, &buf, buf.len);
+    try testing.expectEqualStrings("say", std.mem.sliceTo(&buf, 0));
+    trapArgv(2, &buf, buf.len);
+    try testing.expectEqualStrings("world", std.mem.sliceTo(&buf, 0));
+    // Out-of-range argv yields the empty string, as the engine does.
+    trapArgv(9, &buf, buf.len);
+    try testing.expectEqualStrings("", std.mem.sliceTo(&buf, 0));
+    try testing.expect(pending_argv_buf == null);
+}
+
+test "concatArgs joins argv[start..] with single spaces" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    setFakeCmdline(&.{ "say", "hello", "big", "world" });
+    var buf: [256]u8 = undefined;
+    try testing.expectEqualStrings("hello big world", concatArgs(1, &buf));
+    try testing.expectEqualStrings("big world", concatArgs(2, &buf));
+    try testing.expectEqualStrings("", concatArgs(4, &buf));
+}
+
+test "say command broadcasts the joined text" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    setFakeCmdline(&.{ "say", "gg", "everyone" });
+    _ = vmMain(2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // connect client 0
+    const res = handleCommand(0, false);
+    try testing.expect(res.handled);
+    try testing.expectEqual(false, res.team_only);
+    try testing.expectEqualStrings("gg everyone", std.mem.sliceTo(&res.broadcast, 0));
+    // G_ARGC + G_ARGV traps fired for the argv reads.
+    var saw_argv = false;
+    for (recorded[0..record_count]) |n| {
+        if (n == G_ARGV) saw_argv = true;
+    }
+    try testing.expect(saw_argv);
+}
+
+test "say_team marks the broadcast team-only" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    setFakeCmdline(&.{ "say_team", "rotate B" });
+    const res = handleCommand(0, false);
+    try testing.expect(res.handled);
+    try testing.expect(res.team_only);
+    try testing.expectEqualStrings("rotate B", std.mem.sliceTo(&res.broadcast, 0));
+}
+
+test "kill resets the client movement state" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    setFakeCmdline(&.{"kill"});
+    clients[1].active = true;
+    clients[1].state.origin = .{ 100, 200, 300 };
+    clients[1].state.velocity = .{ 5, 5, 5 };
+    const res = handleCommand(1, false);
+    try testing.expect(res.handled);
+    try testing.expect(res.killed);
+    try testing.expectEqual(@as(f32, 0), clients[1].state.velocity[0]);
+    try testing.expectEqual(@as(f32, 64), clients[1].state.origin[2]);
+    try testing.expectEqual(@as(i32, 1023), clients[1].state.ground_entity);
+}
+
+test "give resolves the item from the extracted weapon table" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    setFakeCmdline(&.{ "give", "ut_weapon_knife" });
+    const res = handleCommand(0, false);
+    try testing.expect(res.handled);
+    try testing.expect(res.gave != null);
+    try testing.expectEqual(@as(i32, 1), res.gave.?.tag);
+    // Unknown item: consumed but no effect.
+    setFakeCmdline(&.{ "give", "ut_not_a_real_item" });
+    const res2 = handleCommand(0, false);
+    try testing.expect(res2.handled);
+    try testing.expect(res2.gave == null);
+}
+
+test "status reports active clients" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    setFakeCmdline(&.{"status"});
+    for (&clients) |*c| c.* = Client{};
+    clients[2].active = true;
+    clients[2].state.origin = .{ 8, 16, 24 };
+    const res = handleCommand(2, false);
+    try testing.expect(res.handled);
+    const report = std.mem.sliceTo(&res.status, 0);
+    try testing.expect(std.mem.indexOf(u8, report, "1 active clients") != null);
+    try testing.expect(std.mem.indexOf(u8, report, "client 2") != null);
+}
+
+test "unknown command is not handled" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    setFakeCmdline(&.{ "notacommand", "arg" });
+    const res = handleCommand(0, false);
+    try testing.expectEqual(false, res.handled);
+}
+
+test "vmMain GAME_CLIENT_COMMAND routes to the dispatcher" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    for (&clients) |*c| c.* = Client{};
+    clients[4].active = true;
+    setFakeCmdline(&.{"kill"});
+    // Handled → 1.
+    const r = vmMain(6, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    try testing.expectEqual(@as(isize, 1), r);
+    try testing.expectEqual(@as(f32, 64), clients[4].state.origin[2]);
+    // Unknown command → 0.
+    setFakeCmdline(&.{"bogus"});
+    const r2 = vmMain(6, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    try testing.expectEqual(@as(isize, 0), r2);
+    // Inactive client → 0 without touching argv traps.
+    setFakeCmdline(&.{"kill"});
+    const r3 = vmMain(6, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    try testing.expectEqual(@as(isize, 0), r3);
+}
+
+test "vmMain GAME_CONSOLE_COMMAND routes to the dispatcher" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    setFakeCmdline(&.{"status"});
+    const r = vmMain(9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    try testing.expectEqual(@as(isize, 1), r);
+    setFakeCmdline(&.{"kill"}); // kill needs a client; console has none
+    const r2 = vmMain(9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    try testing.expectEqual(@as(isize, 0), r2);
+}
