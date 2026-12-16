@@ -487,6 +487,61 @@ subdivision (`tr_curve.c`) and LoD crack stitching (now
   of `r_vertexLight 1` match the old build's within noise, with the same
   messages and stitched cracks; bots play and demos play back.
 
+Shaders (`src/render/shader.zig`): replaces `code/renderer/tr_shader.c`
+(now only built as the test's reference). `R_InitShaders` reads the
+`scripts/*.shader` text and indexes it by shader name; `R_FindShader` and
+the `RE_RegisterShader*` calls parse a shader from that text, or make one
+from an image, optimize it (the multitexture and vertex-light collapses,
+the fast stage iterators) and keep it in `tr.shaders` and
+`tr.sortedShaders`. The text is read with the engine's own tokenizer
+(`COM_ParseExt` in `q_shared.c`). What touches the rest of the renderer
+(`tr`, cvars, `glConfig`, images, cinematics, the sky, the render command
+list, `ri`) is C in `code/renderer/tr_shader_glue.c`.
+* The same text gives the same shaders, asking for the same images, with
+  the same messages, in the same order. Where `tr_shader.c` could be sent
+  out of bounds, the result is now defined:
+  * names are cut to 63 characters when their extension is stripped (a
+    long name, such as a skin file or a worldspawn `remapshader` can give,
+    overran a stack buffer);
+  * a `tcMod` line keeps the words that fit its 1024-byte buffer (they were
+    appended without a bound);
+  * a lightmap number below `LIGHTMAP_2D` means no lightmap (it indexed
+    `tr.lightmaps`);
+  * with no shader files, names are just not found (a NULL table was
+    read), and `R_InitShaders` forgets the previous text;
+  * a color out of a byte's range gets the value x86 gives it (undefined
+    in C), and an `rgbGen const` cut short by a line break has 0 for the
+    components it lacks (they were uninitialized);
+  * stages without an image are skipped where `tr_shader.c` followed them
+    (the flare shader, and the 3Dfx multitexture check).
+* When shaders are sorted again after a new one, the draw surfaces already
+  queued are given the new sort keys. That code put each surface's entity
+  number in the low bits (the shift was missing), over its fog and
+  dynamic-light bits, so for that frame those surfaces, the world's
+  included, could be drawn with the wrong entity, fog and dynamic lights.
+  It now shifts the number (fixed in `tr_shader.c` too). This only
+  happens when a shader is made while a frame is being queued.
+* `zig build test` generates shader files (every keyword, with parameters
+  good, missing and unknown; comments; quoted words; line breaks that cut
+  a command short; the same name in several files) and runs a script of
+  calls both ways (finding shaders with every kind of lightmap,
+  registering, from images, remapping, by name and handle, `shaderlist`)
+  under varied settings (`r_vertexLight`, `r_detailTextures`,
+  `r_ignoreFastPath`, multitexture and `GL_ADD`, 3Dfx, SMP, the number of
+  lightmaps). What each call returns, the log of what each asked of the
+  renderer, and every field of every shader (pointers as names or indexes,
+  the sorted order, the queued sort keys) must match. The test fills the
+  stack with a pattern before each call into `tr_shader.c`, so a read of a
+  variable it never set fails every time instead of matching by luck.
+  Damaged text (`SHADER_FUZZ=n` runs n: 20,000 pass), long names and the
+  other cases above go through the Zig side alone and must leave shaders
+  that pass an invariant check. `BSP_CORPUS=dir` loads the 208 shader
+  files of UrT 4.3.4 both ways, then registers the 4,793 shaders they
+  define and the 6,847 shaders the 36 maps name: all match. In the game,
+  `shaderlist` and `r_printShaders` output on three maps is the same as
+  the old build's, and screenshots of four maps and of `r_vertexLight 1`
+  match within noise.
+
 C sources and defines mirror the legacy Makefile (deliberate differences:
 no `-ffast-math`/`-funroll-loops` tuning flags; clang needs `-fgnu89-inline`). Engine modules are being
 ported to Zig one at a time under `src/`, each exporting the same C ABI as
@@ -505,6 +560,7 @@ the file it replaces and checked against it by a differential test:
 | `src/net/msg.zig`, `msg_c.zig` | `code/qcommon/msg.c`, `huffman.c` (network messages, Huffman coding, deltas) |
 | `src/cm/load.zig`, `src/bsp/bsp.zig` | `code/qcommon/cm_load.c` (collision map loading from BSP files) |
 | `src/render/bsp.zig` | `code/renderer/tr_bsp.c` (world map loading for the renderer; stitching moved to `tr_stitch.c`) |
+| `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |
 | `src/platform/video.zig` | `code/unix/sdl_glimp.c` (window, GL context) |
 | `src/platform/input.zig` | `code/unix/sdl_glimp.c` (keyboard, mouse, joystick) |
 | `src/platform/audio.zig` | `code/unix/sdl_snd.c` |

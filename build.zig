@@ -108,7 +108,7 @@ const renderer_src = [_][]const u8{
     "code/renderer/tr_light.c",     "code/renderer/tr_main.c",       "code/renderer/tr_marks.c",
     "code/renderer/tr_mesh.c",      "code/renderer/tr_model.c",      "code/renderer/tr_noise.c",
     "code/renderer/tr_scene.c",     "code/renderer/tr_shade.c",      "code/renderer/tr_rhi_gl.c",
-    "code/renderer/tr_rhi_gpu.c",   "code/renderer/tr_shade_calc.c", "code/renderer/tr_shader.c",
+    "code/renderer/tr_rhi_gpu.c",   "code/renderer/tr_shade_calc.c", "code/renderer/tr_shader_glue.c",
     "code/renderer/tr_shadows.c",   "code/renderer/tr_sky.c",        "code/renderer/tr_stitch.c",
     "code/renderer/tr_surface.c",   "code/renderer/tr_world.c",
 };
@@ -435,6 +435,33 @@ pub fn build(b: *std.Build) void {
         r_bsp_test_run.has_side_effects = true;
     };
     test_step.dependOn(&r_bsp_test_run.step);
+
+    // The shader system (src/render/shader.zig with tr_shader_glue.c) vs.
+    // tr_shader.c, which stays in the tree as the reference
+    // (test/r_shader_ref.c).  BSP_CORPUS=dir also loads the shader files of
+    // dir/*.pk3 both ways; SHADER_FUZZ=n runs n damaged texts (1,500).
+    const r_shader_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/render/shader_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "bsp", .module = bsp_mod },
+            .{ .name = "pk3", .module = pk3_mod },
+        },
+    });
+    r_shader_test_mod.addIncludePath(b.path("test/glstub"));
+    r_shader_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/r_shader_ref.c", "code/renderer/tr_shader_glue.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-Wno-self-assign" }) });
+    for (common_defines) |d| r_shader_test_mod.addCMacro(d[0], d[1]);
+    r_shader_test_mod.addCMacro("NDEBUG", "1");
+    const r_shader_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_shader_test_mod }));
+    inline for (.{ "BSP_CORPUS", "SHADER_FUZZ" }) |name| if (b.graph.environ_map.get(name)) |v| {
+        r_shader_test_run.setEnvironmentVariable(name, v);
+        r_shader_test_run.has_side_effects = true;
+    };
+    test_step.dependOn(&r_shader_test_run.step);
 
     const ts_mod = b.createModule(.{
         .root_source_file = b.path("src/net/timesync.zig"),

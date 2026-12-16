@@ -4,5 +4,6 @@ comptime {
     _ = @import("platform/root.zig");
     _ = @import("render/gpu.zig");
     _ = @import("render/bsp.zig"); // world map loading (was tr_bsp.c)
+    _ = @import("render/shader.zig"); // the shader system (was tr_shader.c)
     _ = @import("image"); // src/image: JPEG, TGA, BMP, PCX and PNG decoding
 }

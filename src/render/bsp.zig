@@ -208,9 +208,17 @@ const BSP_VERSION = 46;
 /// The map file, freed before a refusal (ri.Error does not return).
 var file_buffer: ?[*]u8 = null;
 
+/// The message, cut short if it does not fit.
+fn format(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
+    return std.fmt.bufPrintSentinel(buf, fmt, args, 0) catch {
+        buf[buf.len - 1] = 0;
+        return buf[0 .. buf.len - 1 :0];
+    };
+}
+
 fn fail(comptime fmt: []const u8, args: anytype) noreturn {
     var buf: [1024]u8 = undefined;
-    const msg = std.fmt.bufPrintSentinel(&buf, fmt, args, 0) catch buf[0 .. buf.len - 1 :0];
+    const msg = format(&buf, fmt, args);
     if (file_buffer) |b| R_BspFreeFile(b);
     file_buffer = null;
     R_BspError(msg.ptr);
@@ -218,7 +226,7 @@ fn fail(comptime fmt: []const u8, args: anytype) noreturn {
 
 fn print(warning: bool, comptime fmt: []const u8, args: anytype) void {
     var buf: [1024]u8 = undefined;
-    const msg = std.fmt.bufPrintSentinel(&buf, fmt, args, 0) catch buf[0 .. buf.len - 1 :0];
+    const msg = format(&buf, fmt, args);
     R_BspPrint(@intFromBool(warning), msg.ptr);
 }
 
