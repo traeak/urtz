@@ -106,7 +106,7 @@ const renderer_src = [_][]const u8{
     "code/renderer/tr_cmds.c",      "code/renderer/tr_curve.c",      "code/renderer/tr_flares.c",
     "code/renderer/tr_font.c",      "code/renderer/tr_image.c",      "code/renderer/tr_init.c",
     "code/renderer/tr_light.c",     "code/renderer/tr_main.c",       "code/renderer/tr_marks.c",
-    "code/renderer/tr_mesh.c",      "code/renderer/tr_model_glue.c", "code/renderer/tr_noise.c",
+    "code/renderer/tr_mesh_glue.c", "code/renderer/tr_model_glue.c", "code/renderer/tr_noise.c",
     "code/renderer/tr_scene.c",     "code/renderer/tr_shade.c",      "code/renderer/tr_rhi_gl.c",
     "code/renderer/tr_rhi_gpu.c",   "code/renderer/tr_shade_calc.c", "code/renderer/tr_shader_glue.c",
     "code/renderer/tr_shadows.c",   "code/renderer/tr_sky.c",        "code/renderer/tr_stitch.c",
@@ -486,6 +486,28 @@ pub fn build(b: *std.Build) void {
         r_model_test_run.has_side_effects = true;
     };
     test_step.dependOn(&r_model_test_run.step);
+
+    // MD3 drawing (src/render/mesh.zig with tr_mesh_glue.c) vs. tr_mesh.c,
+    // which stays in the tree as the reference (test/r_mesh_ref.c).
+    // MESH_CASES=n sets the number of entities (4,000).
+    const r_mesh_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/render/mesh_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    r_mesh_test_mod.addIncludePath(b.path("test/glstub"));
+    r_mesh_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/r_mesh_ref.c", "code/renderer/tr_mesh_glue.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
+    for (common_defines) |d| r_mesh_test_mod.addCMacro(d[0], d[1]);
+    r_mesh_test_mod.addCMacro("NDEBUG", "1");
+    const r_mesh_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_mesh_test_mod }));
+    if (b.graph.environ_map.get("MESH_CASES")) |v| {
+        r_mesh_test_run.setEnvironmentVariable("MESH_CASES", v);
+        r_mesh_test_run.has_side_effects = true;
+    }
+    test_step.dependOn(&r_mesh_test_run.step);
 
     const ts_mod = b.createModule(.{
         .root_source_file = b.path("src/net/timesync.zig"),

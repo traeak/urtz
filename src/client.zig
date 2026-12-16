@@ -6,5 +6,6 @@ comptime {
     _ = @import("render/bsp.zig"); // world map loading (was tr_bsp.c)
     _ = @import("render/shader.zig"); // the shader system (was tr_shader.c)
     _ = @import("render/model.zig"); // model loading (was tr_model.c)
+    _ = @import("render/mesh.zig"); // MD3 drawing (was tr_mesh.c)
     _ = @import("image"); // src/image: JPEG, TGA, BMP, PCX and PNG decoding
 }

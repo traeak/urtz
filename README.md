@@ -609,6 +609,49 @@ loader was never built (`RAVENMD4` is not defined) and is not ported.
   screenshots of four maps and one with `r_vertexLight 1` match within
   noise.
 
+MD3 drawing (`src/render/mesh.zig`): replaces `code/renderer/tr_mesh.c`
+(now only built as the test's reference). `R_AddMD3Surfaces` checks an
+entity's frames, picks its level of detail, culls it against the view,
+finds the fog it is in, and adds each surface with its shader (the
+entity's own, its skin's, or the model's by skin number) and its shadows
+to the scene; `R_ComputeLOD` is exported for `tr_animation.c`. The view,
+fogs, shaders, skins, lighting, counters and `ri` are reached through
+`code/renderer/tr_mesh_glue.c`. The MD3 types moved to `src/render/md3.zig`,
+shared with model loading.
+* The same entities add the same surfaces, with these differences:
+  * a skin number below 0 picks from the surface's shaders counting from
+    the end; `tr_mesh.c`'s `%` kept the sign and read before them;
+  * a level of detail too large for an int (a projection that divides by
+    0, or an absurd `r_lodscale`) is clamped like any other, so a huge one
+    gives the least detailed level: C's conversion was undefined, and on
+    x86 gave the most detailed;
+  * `r_lodbias` is added without overflowing;
+  * no more of a skin's surfaces are read than `skin_t` holds;
+  * with no world loaded no fog is looked for (`RE_RenderScene` already
+    refuses that case).
+
+  What model loading guarantees is relied on: every level of detail is
+  there with at least the most detailed one's frames, and frames, surfaces
+  and shader indexes lie inside the model.
+* `zig build test` adds generated entities (frames in and out of range,
+  wrapped frames, render flags, skins and custom shaders, scaled axes) of
+  generated models (one to three levels of detail, parts unaligned) to
+  generated scenes (views, fogs, portals, `r_lodscale`, `r_lodbias`,
+  `r_shadows`; some all whole numbers, so fog edges and the eye's plane
+  are met exactly) both ways, over stubs whose culling answers come from
+  a hash of the question. What each side asks of the renderer (culls,
+  lighting, draw surfaces with their shaders and fogs, messages), the cull
+  counters and the entity's frames after must match; `MESH_CASES=n` runs n
+  entities (50,000 pass). A sweep along the view compares the level of
+  detail near and far. Negative skin numbers, a skin claiming more
+  surfaces than `skin_t` holds, and views and cvars C gave no answer for
+  run on the Zig side alone. 27 bugs planted in the port (in its
+  conditions, bounds, clamps and counters) were each caught. In the game,
+  screenshots of five maps (with the view weapon and arms, which are MD3
+  models) match the old build's within noise; in a local game with six
+  bots, `r_speeds 2` showed models culled in, clipped and out on most
+  frames, with no errors.
+
 C sources and defines mirror the legacy Makefile (deliberate differences:
 no `-ffast-math`/`-funroll-loops` tuning flags; clang needs `-fgnu89-inline`). Engine modules are being
 ported to Zig one at a time under `src/`, each exporting the same C ABI as
@@ -629,6 +672,7 @@ the file it replaces and checked against it by a differential test:
 | `src/render/bsp.zig` | `code/renderer/tr_bsp.c` (world map loading for the renderer; stitching moved to `tr_stitch.c`) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |
 | `src/render/model.zig` | `code/renderer/tr_model.c` (MD3 model loading, tags, bounds; renderer glue in `tr_model_glue.c`) |
+| `src/render/mesh.zig` | `code/renderer/tr_mesh.c` (adding MD3 models to the scene: frames, level of detail, culling, fog, shaders; renderer glue in `tr_mesh_glue.c`) |
 | `src/platform/video.zig` | `code/unix/sdl_glimp.c` (window, GL context) |
 | `src/platform/input.zig` | `code/unix/sdl_glimp.c` (keyboard, mouse, joystick) |
 | `src/platform/audio.zig` | `code/unix/sdl_snd.c` |
