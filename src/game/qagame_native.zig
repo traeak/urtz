@@ -1191,12 +1191,14 @@ test "vmMain dispatches GAME_INIT and registers cvars" {
     const r = vmMain(0, 1000, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     try testing.expectEqual(@as(isize, 0), r);
     try testing.expectEqual(@as(c_int, 1000), level_time);
-    // GAME_INIT registers the full extracted table: 126 cvars.
+    // GAME_INIT registers the full extracted table: 131 cvars (126 from the
+    // stride-7 loop + 5 boot-registered via wrappers/static calls, captured
+    // from the oracle trace).
     var n_reg: usize = 0;
     for (recorded[0..record_count]) |n| {
         if (n == G_CVAR_REGISTER) n_reg += 1;
     }
-    try testing.expectEqual(@as(usize, 126), n_reg);
+    try testing.expectEqual(@as(usize, 131), n_reg);
     // The final trap is the GAME_INIT banner print.
     try testing.expectEqual(G_PRINT, recorded[record_count - 1]);
 }

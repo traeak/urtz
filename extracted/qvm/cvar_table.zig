@@ -137,4 +137,9 @@ pub const cvar_defs = [_]CvarDef{
     .{ .name = "auth_cmds_friend", .default = "bigtext say", .flags = 0x1 },
     .{ .name = "auth_cmds_member", .default = "bigtext say map restart", .flags = 0x1 },
     .{ .name = "auth_cmds_referee", .default = "bigtext say map restart swapteams shuffleteams slap reload", .flags = 0x1 },
+    .{ .name = "c_debugAnim", .default = "0", .flags = 0x200 },
+    .{ .name = "c_noPlayerAnims", .default = "0", .flags = 0x200 },
+    .{ .name = "c_animSpeed", .default = "1", .flags = 0x200 },
+    .{ .name = "sv_master1", .default = "master.urbanterror.info", .flags = 0x40 },
+    .{ .name = "g_modversion", .default = "4.3.4", .flags = 0x44 },
 };

@@ -46,7 +46,18 @@ fn callNative(rec: *Recorder, callnum: c_int, a: [10]c_int) isize {
     rec.line("=== vmMain {s}({d}) ===", .{ callName(callnum), callnum });
     const r = native.vmMain(
         callnum,
-        a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], 0, 0,
+        a[0],
+        a[1],
+        a[2],
+        a[3],
+        a[4],
+        a[5],
+        a[6],
+        a[7],
+        a[8],
+        a[9],
+        0,
+        0,
     );
     rec.line("=== -> {d} ===", .{r});
     return r;

@@ -282,6 +282,7 @@ pub const Engine = struct {
         const name = self.str(trapNum("G_CVAR_REGISTER"), args[2]);
         const default = self.str(trapNum("G_CVAR_REGISTER"), args[3]);
         const flags: i32 = @truncate(args[4]);
+        self.rec.line("    cvar: {s} = \"{s}\" flags={d}", .{ name, default, flags });
         const idx = self.findCvar(name) orelse blk: {
             if (self.ncvars >= MAX_CVARS) return 0;
             const i = self.ncvars;
