@@ -447,6 +447,14 @@ subdivision (`tr_curve.c`) and LoD crack stitching (now
   `tr.lightmaps` with it) or a fog's bad visible side is set to nothing
   with a warning, as `tr_bsp.c` already did for faces of too many points.
   The map file is now freed when a load fails.
+  The world's size (for listing) is how far the hunk moved over the load,
+  as in `tr_bsp.c`. While temporary memory is in use, as the map file is,
+  the hunk keeps whichever side it last chose for permanent memory, which
+  can be the high side, growing down; the size is then below 0. The first
+  version of the port took it as unsigned, and a Debug or ReleaseSafe
+  build stopped with an overflow loading ut4_casa (ReleaseFast does not
+  check, and got the same size as `tr_bsp.c`); a test now loads maps with
+  a hunk that grows down.
 * `tr_stitch.c` gets two fixes (made in `tr_bsp.c` too, which stays as the
   reference the tests load maps with):
   * `R_TryStitchingPatch` kept a pointer to its patch across a stitch that

@@ -32,6 +32,7 @@ extern fn r_error() [*:0]const u8;
 extern fn r_log() [*:0]const u8;
 extern fn r_files_out() c_int;
 extern fn r_hunk_reset() void;
+extern fn r_hunk_down(on: c_int) void;
 extern fn r_tr_world() ?*const anyopaque;
 extern fn r_compare() ?[*:0]const u8;
 extern fn r_compare_models(half: c_int) ?[*:0]const u8;
@@ -491,6 +492,21 @@ test "generated maps load as tr_bsp.c loads them, under varied settings" {
     // Some maps had cracks to stitch.
     std.debug.print("generated maps: {d} of 400 stitched cracks\n", .{stitched});
     try testing.expect(0 < stitched);
+}
+
+test "a hunk that grows down, as the engine's high side" {
+    // The world's size is how far the hunk moved over the load: below 0
+    // here, as in tr_bsp.c.
+    defer defaultSettings();
+    r_hunk_down(1);
+    defer r_hunk_down(0);
+    for (0..40) |i| {
+        const map = try makeMap(i);
+        defer gpa.free(map);
+        errdefer std.debug.print("map {d}\n", .{i});
+        try testing.expectEqual(Outcome.loaded, try compareLoad(map, "maps/test.bsp"));
+        try testing.expect(r.s_worldData.dataSize < 0);
+    }
 }
 
 /// Edits the generated map's records.

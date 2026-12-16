@@ -130,6 +130,8 @@ static void QDECL stub_Printf( int level, const char *fmt, ... ) {
 static byte *hunk;
 static size_t hunk_used, hunk_size = (size_t)1 << 28;
 
+static int hunk_down;
+
 static void *stub_Hunk_Alloc( int size, ha_pref pref ) {
 	void *p;
 	(void)pref;
@@ -140,7 +142,9 @@ static void *stub_Hunk_Alloc( int size, ha_pref pref ) {
 	if ( hunk_used + size > hunk_size ) {
 		stub_Error( ERR_DROP, "Hunk_Alloc failed on %i", size );
 	}
-	p = hunk + hunk_used;
+	/* (the engine's hunk gives the high side, which grows down, when
+	   temporary memory is in use, as the map file is) */
+	p = hunk_down ? hunk + hunk_size - hunk_used - size : hunk + hunk_used;
 	hunk_used += size;
 	return p;
 }
@@ -351,9 +355,15 @@ int r_files_out( void ) {
 
 void r_hunk_reset( void ) {
 	if ( hunk ) {
-		memset( hunk, 0, hunk_used );
+		memset( hunk_down ? hunk + hunk_size - hunk_used : hunk, 0, hunk_used );
 	}
 	hunk_used = 0;
+}
+
+/* Allocations from the top down (after a reset). */
+void r_hunk_down( int on ) {
+	r_hunk_reset();
+	hunk_down = on;
 }
 
 size_t r_hunk_used( void ) {

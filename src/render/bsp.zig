@@ -962,7 +962,9 @@ export fn RE_LoadWorldMap(map_name: [*:0]const u8) void {
     l.entities();
     l.lightGrid();
 
-    s_worldData.dataSize = @intCast(@intFromPtr(R_BspAlloc(0)) - @intFromPtr(start));
+    // (As tr_bsp.c: with temporary memory in use, as the map file is, the
+    // hunk may give the high side, which grows down, so this can be below 0.)
+    s_worldData.dataSize = @truncate(@as(isize, @bitCast(@intFromPtr(R_BspAlloc(0)) -% @intFromPtr(start))));
 
     // only set tr.world now that we know the entire level has loaded properly
     R_BspSetWorld(&s_worldData);
