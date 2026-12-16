@@ -28,6 +28,23 @@ const GAME_CLIENT_BEGIN: c_int = 3;
 const GAME_CLIENT_THINK: c_int = 7;
 const GAME_RUN_FRAME: c_int = 8;
 
+/// Traps the QVM routes through the engine for libc / floating-point
+/// consistency across platforms (the bytecode can't safely do these
+/// inline).  A compiled native module does them with the platform's own
+/// memcpy / @sin / @sqrt, so these never appear as traps on the native
+/// side.  They are implementation noise, not porting TODOs, so the
+/// differential reports them separately from the logic gap.
+fn isStructuralTrap(name: []const u8) bool {
+    const structural = [_][]const u8{
+        "TRAP_MEMCPY",   "TRAP_MEMSET",  "TRAP_STRNCPY",
+        "TRAP_SIN",      "TRAP_COS",     "TRAP_ATAN2",
+        "TRAP_SQRT",     "TRAP_FLOOR",   "TRAP_CEIL",
+        "TRAP_ANGLEVECTORS", "TRAP_PERPENDICULARVECTOR", "TRAP_MATRIXMULTIPLY",
+    };
+    for (structural) |s| if (std.mem.eql(u8, name, s)) return true;
+    return false;
+}
+
 fn callName(c: c_int) []const u8 {
     return switch (c) {
         0 => "GAME_INIT",
@@ -162,15 +179,22 @@ pub fn main(init: std.process.Init) !void {
     // Traps in oracle but missing/short in native.
     std.debug.print("\n-- missing in native (oracle fired, native didn't) --\n", .{});
     var missing: usize = 0;
+    var struct_missing: usize = 0;
     var oit = ocount.iterator();
     while (oit.next()) |e| {
         const nc = ncount.get(e.key_ptr.*) orelse 0;
         if (nc < e.value_ptr.*) {
-            std.debug.print("  {s}: oracle {d}, native {d}\n", .{ e.key_ptr.*, e.value_ptr.*, nc });
-            missing += e.value_ptr.* - nc;
+            if (isStructuralTrap(e.key_ptr.*)) {
+                struct_missing += e.value_ptr.* - nc;
+            } else {
+                std.debug.print("  {s}: oracle {d}, native {d}\n", .{ e.key_ptr.*, e.value_ptr.*, nc });
+                missing += e.value_ptr.* - nc;
+            }
         }
     }
     if (missing == 0) std.debug.print("  (none)\n", .{});
+    if (struct_missing > 0)
+        std.debug.print("  [structural libc/math traps not counted as logic gap: {d}]\n", .{struct_missing});
 
     // Traps in native but not in oracle (extra).
     std.debug.print("\n-- extra in native (not in oracle) --\n", .{});
