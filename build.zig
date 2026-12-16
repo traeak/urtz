@@ -326,44 +326,10 @@ pub fn build(b: *std.Build) void {
     });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = pmove_test_mod })).step);
 
-    // clip-model box trace (src/cm/trace.zig) — box-vs-brush + BVH traversal.
-    const trace_test_mod = b.createModule(.{
-        .root_source_file = b.path("src/cm/trace.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = &.{
-            .{ .name = "bsp", .module = bsp_mod },
-            .{ .name = "pk3", .module = pk3_mod },
-        },
-    });
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = trace_test_mod })).step);
-
-    // curved-surface patch trace (src/cm/patch.zig) — box-vs-patch tests.
-    const patch_test_mod = b.createModule(.{
-        .root_source_file = b.path("src/cm/patch.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = patch_test_mod })).step);
-
-    // patch-collide generator (src/cm/genpatch.zig) — control points → PatchCollide.
-    const genpatch_test_mod = b.createModule(.{
-        .root_source_file = b.path("src/cm/genpatch.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = genpatch_test_mod })).step);
-
-    // oriented-capsule collision (src/cm/capsule.zig) — sphere/cylinder/capsule traces.
-    const capsule_test_mod = b.createModule(.{
-        .root_source_file = b.path("src/cm/capsule.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = capsule_test_mod })).step);
-
-    // pmove ↔ clip-map bridge (src/game/worldtrace.zig) — movement against a
-    // real (synthetic) loaded world: brushes + patches via the TraceFn.
+    // The collision model as a package for code outside the engine (the
+    // native qagame module, the QVM shim, src/game/worldtrace.zig): the
+    // engine's own src/cm ports, cm.host for the engine services they call,
+    // and q_math.c for the vector math they share with the C.
     const cm_mod = b.createModule(.{
         .root_source_file = b.path("src/cm/cm.zig"),
         .target = target,
@@ -374,6 +340,8 @@ pub fn build(b: *std.Build) void {
             .{ .name = "pk3", .module = pk3_mod },
         },
     });
+    cm_mod.addCSourceFiles(.{ .files = &.{"code/qcommon/q_math.c"}, .flags = &c_flags });
+    for (common_defines) |d| cm_mod.addCMacro(d[0], d[1]);
 
     // Grey-box engine shim (phase 1): runs the real qagame QVM under a
     // recorder.  Tests use a synthetic VM data segment.
@@ -413,7 +381,6 @@ pub fn build(b: *std.Build) void {
     const qvmrec_exe = b.addExecutable(.{ .name = "qvmrec", .root_module = qvmrec_mod });
     qvmrec_step.dependOn(&b.addInstallArtifact(qvmrec_exe, .{}).step);
 
-
     // `zig build qagame_native`: build the native Zig qagame module as a
     // shared library exporting dllEntry + vmMain, for the engine's
     // vm_game 1 / Sys_LoadDll path.  Output: libqagame.so (or .dll/.dylib).
@@ -451,12 +418,16 @@ pub fn build(b: *std.Build) void {
     const qagame_native_install = b.addInstallArtifact(qagame_native_lib, .{});
     qagame_native_step.dependOn(&qagame_native_install.step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = qagame_native_mod })).step);
+    // pmove against hand-built worlds (src/game/worldtrace.zig); the
+    // recorder's stubs give it Com_Error, Com_Printf and a hunk.
     const worldtrace_test_mod = b.createModule(.{
         .root_source_file = b.path("src/game/worldtrace.zig"),
         .target = target,
         .optimize = optimize,
+        .link_libc = true,
         .imports = &.{.{ .name = "cm", .module = cm_mod }},
     });
+    worldtrace_test_mod.addCSourceFiles(.{ .files = &.{"tools/qvmrec/stubs.c"} });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = worldtrace_test_mod })).step);
 
     // Real-map end-to-end (src/game/realload_test.zig): load a UrT BSP via

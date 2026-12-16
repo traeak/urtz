@@ -1,25 +1,21 @@
-//! End-to-end test: load a REAL UrT BSP through `cm.load`, generate the patch
-//! collides with the native Zig generator (plugged in via the extern
-//! `CM_GeneratePatchCollide`), install the world into `worldtrace`, and run
-//! `pmove` against actual level geometry.
+//! End-to-end test: load a REAL UrT BSP through `cm.load` (its patches
+//! through cm.patchcollide), and run `pmove` against actual level geometry
+//! through `worldtrace`.
 //!
-//! The engine C symbols `load.zig` declares `extern` are satisfied here with
-//! minimal Zig stubs (arena allocator, on-disk file read, no-op flood/clear).
-//! This keeps the whole pipeline in Zig for the test.
+//! cm.host provides the engine services the collision code calls (cvars,
+//! file reads from $MAPDIR); this provides the hunk and Com_Error, as a
+//! host does.
 //!
 //! Run with: `MAPDIR=extracted/pk3 zig build test` (defaults to that dir).
 
 const std = @import("std");
 const cm = @import("cm");
 const load = cm.load;
-const trace = cm.trace;
-const patch = cm.patch;
-const genpatch = cm.genpatch;
 const worldtrace = @import("worldtrace.zig");
 const pmove = @import("pmove.zig");
 
 // ---------------------------------------------------------------------------
-// Engine C stubs (satisfy load.zig's extern declarations)
+// The host's part of the engine (cm.host has the rest)
 // ---------------------------------------------------------------------------
 
 // A 128 MB arena stands in for the engine hunk.  Static so it outlives the map.
@@ -37,102 +33,14 @@ export fn Hunk_Alloc(size: c_int, preference: c_int) callconv(.c) ?*anyopaque {
     return p.ptr;
 }
 
-var dummy_cvar: [64]u8 align(8) = undefined;
-export fn Cvar_Get(name: [*:0]const u8, value: [*:0]const u8, flags: c_int) callconv(.c) ?*anyopaque {
-    _ = name;
-    _ = value;
-    _ = flags;
-    return &dummy_cvar;
-}
-
-export fn Com_DPrintf(fmt: [*:0]const u8, ...) callconv(.c) void {
-    _ = fmt;
-}
-
 export fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) callconv(.c) noreturn {
     _ = fmt;
     std.debug.print("Com_Error(level={d})\n", .{level});
     @panic("Com_Error");
 }
 
-export fn Com_BlockChecksum(buffer: ?*const anyopaque, length: c_int) callconv(.c) c_uint {
-    const bytes = @as([*]const u8, @ptrCast(buffer))[0..@intCast(@max(length, 0))];
-    var h: u32 = 2166136261;
-    for (bytes) |b| {
-        h ^= b;
-        h *%= 16777619;
-    }
-    return h;
-}
-
-export fn FS_FreeFile(buffer: ?*anyopaque) callconv(.c) void {
-    _ = buffer;
-}
-
-/// Read `qpath` from `$MAPDIR` (default `extracted/pk3`) into an arena buffer.
-export fn FS_ReadFile(qpath: [*:0]const u8, buffer: *?*anyopaque) callconv(.c) c_int {
-    const span = std.mem.span(qpath);
-    const mapdir_c = std.c.getenv("MAPDIR") orelse "extracted/pk3";
-    const mapdir = std.mem.span(mapdir_c);
-    const io = testing.io;
-    const full = std.fs.path.join(std.heap.page_allocator, &.{ mapdir, span }) catch return -1;
-    defer std.heap.page_allocator.free(full);
-
-    const data = std.Io.Dir.cwd().readFileAlloc(io, full, std.heap.page_allocator, .limited(256 << 20)) catch {
-        std.debug.print("FS_ReadFile: cannot open {s}\n", .{full});
-        return -1;
-    };
-    defer std.heap.page_allocator.free(data);
-
-    const buf = Hunk_Alloc(@intCast(data.len), 0) orelse return -1;
-    @memcpy(@as([*]u8, @ptrCast(buf))[0..data.len], data);
-    buffer.* = buf;
-    return @intCast(data.len);
-}
-
-export fn CM_ClearLevelPatches() callconv(.c) void {}
-export fn CM_FloodAreaConnections() callconv(.c) void {}
-
-/// The native generator plugged into the loader's extern hook.  Allocates the
-/// PatchGen from the page allocator and leaks it (lives for the whole test).
-export fn CM_GeneratePatchCollide(width: c_int, height: c_int, points: [*][3]f32) callconv(.c) ?*anyopaque {
-    const w: usize = @intCast(width);
-    const h: usize = @intCast(height);
-    const slice = points[0 .. w * h];
-    const alloc = std.heap.page_allocator;
-    const g = alloc.create(genpatch.PatchGen) catch return null;
-    g.* = genpatch.PatchGen.init(alloc) catch {
-        alloc.destroy(g);
-        return null;
-    };
-    const pc = genpatch.generatePatchCollide(alloc, g, w, h, slice) catch {
-        return null; // bad sizes → no collide, like the C
-    };
-    const boxed = alloc.create(patch.PatchCollide) catch return null;
-    boxed.* = pc;
-    return boxed;
-}
-
-// ---------------------------------------------------------------------------
-// Build a trace.ClipMap from the loaded cm
-// ---------------------------------------------------------------------------
-
-fn clipMapFromLoad() trace.ClipMap {
-    return .{
-        .numNodes = load.cm.numNodes,
-        .nodes = @ptrCast(load.cm.nodes),
-        .numLeafs = load.cm.numLeafs,
-        .leafs = @ptrCast(load.cm.leafs),
-        .numLeafBrushes = load.cm.numLeafBrushes,
-        .leafbrushes = load.cm.leafbrushes,
-        .numBrushes = load.cm.numBrushes,
-        .brushes = @ptrCast(load.cm.brushes),
-        .checkcount = 0,
-        .numLeafSurfaces = load.cm.numLeafSurfaces,
-        .leafsurfaces = load.cm.leafsurfaces,
-        .numSurfaces = load.cm.numSurfaces,
-        .surfaces = @ptrCast(load.cm.surfaces),
-    };
+export fn Com_Printf(fmt: [*:0]const u8, ...) callconv(.c) void {
+    _ = fmt;
 }
 
 // ---------------------------------------------------------------------------
@@ -140,6 +48,11 @@ fn clipMapFromLoad() trace.ClipMap {
 // ---------------------------------------------------------------------------
 
 const testing = std.testing;
+
+/// The world's contents at a point, within a mask.
+fn contents(p: [3]f32, mask: i32) i32 {
+    return cm.query.CM_PointContents(&p, 0) & mask;
+}
 
 /// Loads `name` from `$MAPDIR`; skips the test when the map isn't there
 /// (extracted/pk3 is a local unpack of the game's pk3s, not in git).
@@ -168,7 +81,6 @@ test "load real UrT firingrange BSP" {
 
 test "pmove collides with real firingrange geometry" {
     try loadMap("maps/ut4_firingrange.bsp");
-    worldtrace.setWorld(clipMapFromLoad());
 
     // Drop a player at the map origin area and walk forward; they must not pass
     // through solid world geometry.  We trace a long forward sweep and assert
@@ -187,7 +99,6 @@ test "pmove collides with real firingrange geometry" {
 
 test "pmove full frame on real map does not tunnel" {
     try loadMap("maps/ut4_firingrange.bsp");
-    worldtrace.setWorld(clipMapFromLoad());
 
     // Find an open spawn: a point where a small box has room to move in +x
     // (fraction > 0.5 over a 200-unit sweep) and is not startsolid.
@@ -248,12 +159,10 @@ test "pmove full frame on real map does not tunnel" {
 
 test "pointContents on real firingrange map" {
     try loadMap("maps/ut4_firingrange.bsp");
-    worldtrace.setWorld(clipMapFromLoad());
-    const map = worldtrace.getWorld();
     const water_mask: i32 = 32;
 
     // A point far outside the map should be empty (0 contents).
-    const empty = cm.pointcontents.pointContents(map, .{ 99999, 99999, 99999 }, -1);
+    const empty = contents(.{ 99999, 99999, 99999 }, -1);
     std.debug.print("pointContents far-outside: {d}\n", .{empty});
     try testing.expectEqual(@as(i32, 0), empty);
 
@@ -272,12 +181,12 @@ test "pointContents on real firingrange map" {
             if (r.fraction < 1.0 and !r.start_solid) {
                 // probe 50 units below the box-bottom contact point: clearly inside the floor
                 const floor_z = r.endpos[2] - 50;
-                const c = cm.pointcontents.pointContents(map, .{ fx, fy, floor_z }, -1);
+                const c = contents(.{ fx, fy, floor_z }, -1);
                 if (c & 1 != 0) found_solid = true; // CONTENTS_SOLID
                 if (found_solid) std.debug.print("solid at ({d:.0},{d:.0},{d:.0})\n", .{ fx, fy, floor_z });
             }
             // probe for water at mid-height
-            const cw = cm.pointcontents.pointContents(map, .{ fx, fy, -100 }, water_mask);
+            const cw = contents(.{ fx, fy, -100 }, water_mask);
             if (cw & water_mask != 0) found_water = true;
         }
     }
@@ -288,8 +197,6 @@ test "pointContents on real firingrange map" {
 test "pmove water level from real map pointcontents" {
     // cascade has a waterfall/pool; try it, fall back to firingrange if absent.
     loadMap("maps/ut4_cascade.bsp") catch try loadMap("maps/ut4_firingrange.bsp");
-    worldtrace.setWorld(clipMapFromLoad());
-    const map = worldtrace.getWorld();
 
     // Probe the map for a CONTENTS_WATER point (water_mask = 32).
     const water_mask: i32 = 32;
@@ -303,7 +210,7 @@ test "pmove water level from real map pointcontents" {
                 const fx: f32 = @floatFromInt(gx);
                 const fy: f32 = @floatFromInt(gy);
                 const fz: f32 = @floatFromInt(gz);
-                const c = cm.pointcontents.pointContents(map, .{ fx, fy, fz }, water_mask);
+                const c = contents(.{ fx, fy, fz }, water_mask);
                 if (c & water_mask != 0) water_pt = .{ fx, fy, fz };
             }
         }

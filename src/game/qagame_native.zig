@@ -19,9 +19,6 @@ const pmove = @import("pmove.zig");
 const cm = @import("cm");
 const worldtrace = @import("worldtrace.zig");
 const load = cm.load;
-const trace = cm.trace;
-const patch = cm.patch;
-const genpatch = cm.genpatch;
 const cvar_table = @import("cvar_table");
 const weapon_table = @import("weapon_table");
 const msg = @import("msg");
@@ -256,9 +253,10 @@ fn enginePointContentsFn(point: pmove.Vec3, pass_entity: i32) i32 {
 }
 
 // ---------------------------------------------------------------------------
-// File-system traps + cm.load externs — the native module loads the real BSP
-// through the engine's FS (G_FS_* traps) when a dispatcher is installed, and
-// falls back to a direct $MAPDIR read when running standalone (tests).
+// File-system traps + the host's part of the engine for cm (cm.host has the
+// rest) — the native module loads the real BSP through the engine's FS
+// (G_FS_* traps) when a dispatcher is installed, and falls back to a direct
+// $MAPDIR read when running standalone (tests).
 // ---------------------------------------------------------------------------
 
 const G_FS_FOPEN_FILE: isize = 10;
@@ -301,43 +299,21 @@ export fn Hunk_Alloc(size: c_int, preference: c_int) callconv(.c) ?*anyopaque {
     return p.ptr;
 }
 
-var dummy_cvar: [64]u8 align(8) = undefined;
-export fn Cvar_Get(name: [*:0]const u8, value: [*:0]const u8, flags: c_int) callconv(.c) ?*anyopaque {
-    _ = .{ name, value, flags };
-    return &dummy_cvar;
-}
-
-export fn Com_DPrintf(fmt: [*:0]const u8, ...) callconv(.c) void {
-    _ = fmt;
-}
-
 export fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) callconv(.c) noreturn {
     _ = fmt;
     std.debug.print("qagame_native: Com_Error(level={d}) during map load\n", .{level});
     @panic("Com_Error");
 }
 
-export fn Com_BlockChecksum(buffer: ?*const anyopaque, length: c_int) callconv(.c) c_uint {
-    const bytes = @as([*]const u8, @ptrCast(buffer))[0..@intCast(@max(length, 0))];
-    var h: u32 = 2166136261;
-    for (bytes) |b| {
-        h ^= b;
-        h *%= 16777619;
-    }
-    return h;
+/// The collision code's warnings (a degenerate patch, say); unshown.
+export fn Com_Printf(fmt: [*:0]const u8, ...) callconv(.c) void {
+    _ = fmt;
 }
 
-export fn FS_FreeFile(buffer: ?*anyopaque) callconv(.c) void {
-    _ = buffer;
-}
-
-/// `FS_ReadFile` for `cm.load`.  When the engine dispatcher is installed we
-/// read through the G_FS_* traps; otherwise (standalone tests) we read the
-/// file directly from `$MAPDIR`.
-export fn FS_ReadFile(qpath: [*:0]const u8, buffer: *?*anyopaque) callconv(.c) c_int {
-    if (syscall_fn != null) {
-        return fsReadViaTraps(qpath, buffer);
-    }
+/// FS_ReadFile for cm.load (through cm.host): the engine's FS traps when
+/// the dispatcher is installed, else $MAPDIR (standalone tests).
+fn readMapFile(qpath: [*:0]const u8, buffer: *?*anyopaque) c_int {
+    if (syscall_fn != null) return fsReadViaTraps(qpath, buffer);
     return fsReadDirect(qpath, buffer);
 }
 
@@ -380,45 +356,6 @@ fn fsReadDirect(qpath: [*:0]const u8, buffer: *?*anyopaque) c_int {
     return @intCast(data.len);
 }
 
-export fn CM_ClearLevelPatches() callconv(.c) void {}
-export fn CM_FloodAreaConnections() callconv(.c) void {}
-
-/// The native patch generator plugged into the loader's extern hook.
-export fn CM_GeneratePatchCollide(width: c_int, height: c_int, points: [*][3]f32) callconv(.c) ?*anyopaque {
-    const w: usize = @intCast(width);
-    const h: usize = @intCast(height);
-    const slice = points[0 .. w * h];
-    const alloc = std.heap.page_allocator;
-    const g = alloc.create(genpatch.PatchGen) catch return null;
-    g.* = genpatch.PatchGen.init(alloc) catch {
-        alloc.destroy(g);
-        return null;
-    };
-    const pc = genpatch.generatePatchCollide(alloc, g, w, h, slice) catch return null;
-    const boxed = alloc.create(patch.PatchCollide) catch return null;
-    boxed.* = pc;
-    return boxed;
-}
-
-/// Build a `trace.ClipMap` view of the loaded `cm` globals.
-fn clipMapFromLoad() trace.ClipMap {
-    return .{
-        .numNodes = load.cm.numNodes,
-        .nodes = @ptrCast(load.cm.nodes),
-        .numLeafs = load.cm.numLeafs,
-        .leafs = @ptrCast(load.cm.leafs),
-        .numLeafBrushes = load.cm.numLeafBrushes,
-        .leafbrushes = load.cm.leafbrushes,
-        .numBrushes = load.cm.numBrushes,
-        .brushes = @ptrCast(load.cm.brushes),
-        .checkcount = 0,
-        .numLeafSurfaces = load.cm.numLeafSurfaces,
-        .leafsurfaces = load.cm.leafsurfaces,
-        .numSurfaces = load.cm.numSurfaces,
-        .surfaces = @ptrCast(load.cm.surfaces),
-    };
-}
-
 /// Load a real UrT BSP by name and install it as the native world collision.
 /// Returns true on success.  `CM_LoadMap` panics via `Com_Error` if the BSP
 /// can't be read, so we probe readability first and bail out cleanly.
@@ -428,12 +365,11 @@ fn loadMap(name: []const u8) bool {
     @memcpy(c_name[0..name.len], name);
     c_name[name.len] = 0;
     var probe: ?*anyopaque = null;
-    if (FS_ReadFile(&c_name, &probe) <= 0) return false;
+    cm.host.readFile = readMapFile;
+    if (readMapFile(&c_name, &probe) <= 0) return false;
     var checksum: c_int = 0;
     load.CM_LoadMap(&c_name, 0, &checksum);
-    if (load.cm.numNodes == 0) return false;
-    worldtrace.setWorld(clipMapFromLoad());
-    return true;
+    return load.cm.numNodes != 0;
 }
 
 // ---------------------------------------------------------------------------

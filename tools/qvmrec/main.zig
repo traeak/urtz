@@ -225,7 +225,7 @@ pub fn main(init: std.process.Init) !void {
 
     // Install an empty world so trap_Trace returns fraction 1.0 rather
     // than faulting.  (A map-loaded scenario would set a real clip map.)
-    qvm_engine.world.setWorld(.{});
+    qvm_engine.world.clearWorld();
 
     std.debug.print("qvmrec: running '{s}' scenario...\n", .{scenario});
 

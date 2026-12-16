@@ -1,65 +1,43 @@
-//! Bridge between the native clip-model trace (`cm/trace.zig` + `cm/patch.zig`)
-//! and `pmove`'s `TraceFn` callback interface.
-//!
-//! `pmove` calls a context-free `TraceFn`.  The active world is held in a
-//! module-global (mirroring the C's `cm` global), installed once after the map
-//! is loaded via `setWorld`.  Each trace walks the BVH, clipping against both
-//! brushes and (when present) generated patch-collides, and fills a
-//! `pmove.TraceResult`.
+//! Bridge between the collision model (src/cm: the world is load.cm, as
+//! CM_LoadMap leaves it; boxtrace.zig and patchcollide.zig trace it) and
+//! pmove's TraceFn and PointContentsFn callbacks.  Brush models
+//! (func_static, platforms) are inline models registered with where they
+//! stand; a trace keeps the nearest hit of the world and all of them, as
+//! the engine combines world and entity traces.
 
 const std = @import("std");
 const cm = @import("cm");
-const trace = cm.trace;
-const patch = cm.patch;
+const load = cm.load;
+const boxtrace = cm.boxtrace;
+const query = cm.query;
 const pmove = @import("pmove.zig");
 
 pub const Vec3 = [3]f32;
 
-/// The active world clip map.  Installed by `setWorld` after load.
-var world: trace.ClipMap = .{};
+const ENTITYNUM_NONE = 1023;
+const ENTITYNUM_WORLD = 1022;
 
-/// Patch tracer: cast the opaque `pc` (a `*patch.PatchCollide`) and run the
-/// box-vs-patch clip.
-fn patchTrace(sw: *trace.BoxSweep, pc: *const anyopaque) void {
-    const coll = @as(*const patch.PatchCollide, @ptrCast(@alignCast(pc)));
-    patch.traceThroughPatchCollide(sw, coll);
+/// The world: the loaded map.
+pub fn getWorld() *load.ClipMap {
+    return &load.cm;
 }
 
-/// Patch position tester: cast the opaque `pc` and run the box-vs-patch
-/// position test (pointcontents path).
-fn patchPosTest(sw: *trace.BoxSweep, pc: *const anyopaque) bool {
-    const coll = @as(*const patch.PatchCollide, @ptrCast(@alignCast(pc)));
-    return patch.positionTestInPatchCollide(sw, coll);
+/// Forgets the world and the brush models, as before any map is loaded.
+pub fn clearWorld() void {
+    load.cm = std.mem.zeroes(load.ClipMap);
+    clearBModels();
 }
 
-/// Install a world clip map for subsequent `traceFn` calls.  The caller must
-/// have populated `leafsurfaces`/`surfaces` (with `pc` pointing at generated
-/// `PatchCollide`s) and set `patch_trace = patchTrace` if curves should be
-/// collided against.
-pub fn setWorld(map: trace.ClipMap) void {
-    world = map;
-    world.patch_trace = patchTrace;
-    world.patch_pos_test = patchPosTest;
-}
-
-pub fn getWorld() *trace.ClipMap {
-    return &world;
-}
-
-/// A brush model (func_static / moving platform) registered for tracing.
-/// Its geometry lives in `leaf` (the cmodel's leaf); `origin`/`angles` place
-/// it in the world.
+/// A brush model registered for tracing: an inline model (its clip
+/// handle), moved to origin and turned by angles.
 pub const BModel = struct {
-    leaf: *const trace.Leaf,
+    model: c_int,
     origin: Vec3,
     angles: Vec3,
     contents: i32,
     entity: i32,
 };
 
-/// Active brush models.  `traceFn` traces the world plus each of these and
-/// keeps the nearest hit (mirrors how the engine combines world + entity
-/// traces for func_static / platforms).
 var bmodels: [16]BModel = undefined;
 var num_bmodels: usize = 0;
 
@@ -74,9 +52,8 @@ pub fn clearBModels() void {
     num_bmodels = 0;
 }
 
-/// `pmove.TraceFn` implementation backed by the loaded clip map plus any
-/// registered brush models.  The nearest hit across the world and all bmodels
-/// wins.
+/// pmove.TraceFn: the world, then each registered brush model; the
+/// nearest hit wins.  With no map loaded, nothing is hit.
 pub fn traceFn(
     results: *pmove.TraceResult,
     start: Vec3,
@@ -87,115 +64,127 @@ pub fn traceFn(
     content_mask: i32,
 ) void {
     _ = pass_entity;
+    results.* = .{ .endpos = end };
+    if (load.cm.numNodes == 0) return;
 
-    // world trace
-    var best = trace.boxTrace(&world, start, end, mins, maxs, content_mask);
-    var best_entity: i32 = if (best.fraction < 1.0) 0 else 1023;
+    var best: boxtrace.Trace = undefined;
+    boxtrace.CM_BoxTrace(&best, &start, &end, &mins, &maxs, 0, content_mask, 0);
+    var best_entity: i32 = if (best.fraction < 1.0) ENTITYNUM_WORLD else ENTITYNUM_NONE;
 
-    // bmodel traces — keep the nearest
-    var i: usize = 0;
-    while (i < num_bmodels) : (i += 1) {
-        const bm = bmodels[i];
+    for (bmodels[0..num_bmodels]) |bm| {
         if (bm.contents & content_mask == 0) continue;
-        const sw = trace.transformedBoxTrace(&world, start, end, mins, maxs, bm.leaf, bm.origin, bm.angles, bm.contents);
-        if (sw.fraction < best.fraction) {
-            best = sw;
+        var t: boxtrace.Trace = undefined;
+        boxtrace.CM_TransformedBoxTrace(&t, &start, &end, &mins, &maxs, bm.model, content_mask, &bm.origin, &bm.angles, 0);
+        if (t.fraction < best.fraction) {
+            best = t;
             best_entity = bm.entity;
         }
     }
 
-    results.* = .{};
-    results.fraction = best.fraction;
-    results.plane_normal = best.plane.normal;
-    results.surface_flags = best.surface_flags;
-    results.allsolid = best.allsolid;
-    results.start_solid = best.startsolid;
-    if (best.fraction < 1.0) {
-        results.endpos = .{
-            start[0] + best.fraction * (end[0] - start[0]),
-            start[1] + best.fraction * (end[1] - start[1]),
-            start[2] + best.fraction * (end[2] - start[2]),
-        };
-        results.entity = best_entity;
-    } else {
-        results.endpos = end;
-        results.entity = 1023; // ENTITYNUM_NONE
-    }
+    results.* = .{
+        .fraction = best.fraction,
+        .endpos = best.endpos,
+        .plane_normal = best.plane.normal,
+        .surface_flags = best.surfaceFlags,
+        .entity = best_entity,
+        .allsolid = best.allsolid != 0,
+        .start_solid = best.startsolid != 0,
+    };
 }
 
-/// `pmove.PointContentsFn` implementation: point-vs-world contents via the
-/// native position-test path (`CM_PointContents`).  Returns the contents
-/// bitmask (CONTENTS_SOLID / CONTENTS_WATER / ...) at `point`.
+/// pmove.PointContentsFn: the contents of the world at a point
+/// (CONTENTS_SOLID, CONTENTS_WATER, ...).
 pub fn pointContentsFn(point: Vec3, pass_entity: i32) i32 {
     _ = pass_entity;
-    return cm.pointcontents.pointContents(&world, point, -1);
+    if (load.cm.numNodes == 0) return 0;
+    return query.CM_PointContents(&point, 0);
 }
 
 // ---------------------------------------------------------------------------
-// Tests — pmove colliding against a synthetic world (wall brush + patch).
+// Tests: pmove against small hand-built worlds.
 // ---------------------------------------------------------------------------
 
 const testing = std.testing;
 
-/// Build a synthetic world: a wall brush at x∈[50,60] in leaf 0, plus a flat
-/// patch wall at x=150 in leaf 1.  Returns the ClipMap.
-fn synthWorld(brushes: *[1]trace.Brush, leaf_arr: *const [2]trace.Leaf, leafbrushes: *const [1]c_int, nodes: *const [1]trace.Node, surfaces: *const [1]?*anyopaque, leafsurfaces: *const [1]c_int) trace.ClipMap {
-    return .{
-        .numNodes = 1,
-        .nodes = nodes,
-        .numLeafs = 2,
-        .leafs = leaf_arr,
-        .numLeafBrushes = 1,
-        .leafbrushes = leafbrushes,
-        .numBrushes = 1,
-        .brushes = brushes,
-        .numSurfaces = 1,
-        .surfaces = surfaces,
-        .numLeafSurfaces = 1,
-        .leafsurfaces = leafsurfaces,
-    };
-}
+/// A world in load.cm: one node splitting the world at x = 25 into a leaf
+/// holding a box brush (x in [50, 60], or none) and an empty leaf, and an
+/// inline model 1 holding a second box brush, which a test places.
+const TestWorld = struct {
+    planes: [13]load.Plane = undefined,
+    sides: [12]load.BrushSide = undefined,
+    brushes: [2]load.Brush = undefined,
+    leafs: [2]load.Leaf = undefined,
+    leafbrushes: [2]c_int = .{ 0, 1 },
+    nodes: [1]load.Node = undefined,
+    models: [2]load.Model = undefined,
+
+    fn box(w: *TestWorld, b: usize, mins: Vec3, maxs: Vec3) load.Brush {
+        for (0..3) |axis| {
+            for (0..2) |s| {
+                const k = b * 6 + axis * 2 + s;
+                var n: Vec3 = .{ 0, 0, 0 };
+                n[axis] = if (s == 0) -1 else 1;
+                w.planes[k] = .{
+                    .normal = n,
+                    .dist = if (s == 0) -mins[axis] else maxs[axis],
+                    .type = if (s == 0) 3 else @intCast(axis),
+                    .signbits = if (s == 0) @as(u8, 1) << @intCast(axis) else 0,
+                    .pad = .{ 0, 0 },
+                };
+                w.sides[k] = .{ .plane = &w.planes[k], .surfaceFlags = 0, .shaderNum = 0 };
+            }
+        }
+        return .{ .shaderNum = 0, .contents = 1, .bounds = .{ mins, maxs }, .numsides = 6, .sides = w.sides[b * 6 ..].ptr, .checkcount = 0 };
+    }
+
+    /// Installs the world as load.cm; wall: whether the world leaf has
+    /// its brush.
+    fn install(w: *TestWorld, wall: bool) void {
+        w.brushes[0] = w.box(0, .{ 50, -100, -100 }, .{ 60, 100, 100 });
+        // inline model 1's brush, about its own origin
+        w.brushes[1] = w.box(1, .{ 50, -100, -100 }, .{ 60, 100, 100 });
+        const empty: load.Leaf = .{ .cluster = 0, .area = 0, .firstLeafBrush = 0, .numLeafBrushes = 0, .firstLeafSurface = 0, .numLeafSurfaces = 0 };
+        w.leafs = .{ empty, empty };
+        w.leafs[0].numLeafBrushes = @intFromBool(wall);
+        w.planes[12] = .{ .normal = .{ 1, 0, 0 }, .dist = 25, .type = 0, .signbits = 0, .pad = .{ 0, 0 } };
+        // front (x > 25): leaf 0, back: leaf 1
+        w.nodes[0] = .{ .plane = &w.planes[12], .children = .{ -1, -2 } };
+        w.models[0] = .{ .mins = .{ -4096, -4096, -4096 }, .maxs = .{ 4096, 4096, 4096 }, .leaf = empty };
+        w.models[1] = .{ .mins = .{ 50, -100, -100 }, .maxs = .{ 60, 100, 100 }, .leaf = empty };
+        w.models[1].leaf.firstLeafBrush = 1;
+        w.models[1].leaf.numLeafBrushes = 1;
+
+        load.cm = std.mem.zeroes(load.ClipMap);
+        load.cm.numPlanes = w.planes.len;
+        load.cm.planes = &w.planes;
+        load.cm.numNodes = 1;
+        load.cm.nodes = &w.nodes;
+        load.cm.numLeafs = 2;
+        load.cm.leafs = &w.leafs;
+        load.cm.numLeafBrushes = 2;
+        load.cm.leafbrushes = &w.leafbrushes;
+        load.cm.numBrushes = 2;
+        load.cm.brushes = &w.brushes;
+        load.cm.numSubModels = 2;
+        load.cm.cmodels = &w.models;
+        clearBModels();
+    }
+};
 
 test "traceFn stops a box at a world brush" {
-    var sides: [6]trace.BrushSide = undefined;
-    var planes: [6]trace.Plane = undefined;
-    const wall = trace.makeBoxBrush(.{ 50, -100, -100 }, .{ 60, 100, 100 }, &sides, &planes);
-    var brushes = [1]trace.Brush{wall};
-    const leaf_arr = [2]trace.Leaf{
-        .{ .cluster = 0, .area = 0, .firstLeafBrush = 0, .numLeafBrushes = 1, .firstLeafSurface = 0, .numLeafSurfaces = 0 },
-        .{ .cluster = 0, .area = 0, .firstLeafBrush = 0, .numLeafBrushes = 0, .firstLeafSurface = 0, .numLeafSurfaces = 0 },
-    };
-    const leafbrushes = [1]c_int{0};
-    const node_plane = trace.Plane{ .normal = .{ 1, 0, 0 }, .dist = 25, .type = 0, .signbits = 0, .pad = .{ 0, 0 } };
-    const nodes = [1]trace.Node{.{ .plane = &node_plane, .children = .{ -1, -2 } }};
-    const surfaces = [1]?*anyopaque{null};
-    const leafsurfaces = [1]c_int{0};
-
-    setWorld(synthWorld(&brushes, &leaf_arr, &leafbrushes, &nodes, &surfaces, &leafsurfaces));
-
+    var w: TestWorld = .{};
+    w.install(true);
     var res = pmove.TraceResult{};
     traceFn(&res, .{ 0, 0, 0 }, .{ -16, -16, -24 }, .{ 16, 16, 32 }, .{ 70, 0, 0 }, 0, -1);
-    try testing.expect(res.fraction < 1.0);
-    try testing.expectEqual(@as(i32, 0), res.entity);
-    try testing.expectApproxEqAbs(@as(f32, 34.0 - trace.SURFACE_CLIP_EPSILON) / 70.0, res.fraction, 1e-3);
+    try testing.expectEqual(@as(i32, ENTITYNUM_WORLD), res.entity);
+    try testing.expectEqual(@as(f32, (34.0 - 0.125) / 70.0), res.fraction);
+    try testing.expectEqual(Vec3{ -1, 0, 0 }, res.plane_normal);
 }
 
 test "pmove slides along a world wall" {
     // A player moving diagonally into a wall should slide along it, not stop.
-    var sides: [6]trace.BrushSide = undefined;
-    var planes: [6]trace.Plane = undefined;
-    const wall = trace.makeBoxBrush(.{ 50, -100, -100 }, .{ 60, 100, 100 }, &sides, &planes);
-    var brushes = [1]trace.Brush{wall};
-    const leaf_arr = [2]trace.Leaf{
-        .{ .cluster = 0, .area = 0, .firstLeafBrush = 0, .numLeafBrushes = 1, .firstLeafSurface = 0, .numLeafSurfaces = 0 },
-        .{ .cluster = 0, .area = 0, .firstLeafBrush = 0, .numLeafBrushes = 0, .firstLeafSurface = 0, .numLeafSurfaces = 0 },
-    };
-    const leafbrushes = [1]c_int{0};
-    const node_plane = trace.Plane{ .normal = .{ 1, 0, 0 }, .dist = 25, .type = 0, .signbits = 0, .pad = .{ 0, 0 } };
-    const nodes = [1]trace.Node{.{ .plane = &node_plane, .children = .{ -1, -2 } }};
-    const surfaces = [1]?*anyopaque{null};
-    const leafsurfaces = [1]c_int{0};
-    setWorld(synthWorld(&brushes, &leaf_arr, &leafbrushes, &nodes, &surfaces, &leafsurfaces));
+    var w: TestWorld = .{};
+    w.install(true);
 
     var state = pmove.State{};
     state.origin = .{ 30, 0, 0 }; // box front at x=46, reaches the wall this frame
@@ -213,35 +202,26 @@ test "pmove slides along a world wall" {
 }
 
 test "traceFn hits a registered bmodel (func_static)" {
-    // Empty world (no nodes) so only the bmodel can be hit.
-    setWorld(.{});
-    clearBModels();
-
-    var sides: [6]trace.BrushSide = undefined;
-    var planes: [6]trace.Plane = undefined;
-    const wall = trace.makeBoxBrush(.{ 50, -100, -100 }, .{ 60, 100, 100 }, &sides, &planes);
-    var brushes = [1]trace.Brush{wall};
-    const leafbrushes = [1]c_int{0};
-    const leaf = trace.Leaf{ .cluster = 0, .area = 0, .firstLeafBrush = 0, .numLeafBrushes = 1, .firstLeafSurface = 0, .numLeafSurfaces = 0 };
-
-    // bmodel placed at origin (100,0,0): wall at world x in [150,160]
-    registerBModel(.{
-        .leaf = &leaf,
-        .origin = .{ 100, 0, 0 },
-        .angles = .{ 0, 0, 0 },
-        .contents = 1,
-        .entity = 7,
-    });
-    // point the world's brush arrays at the bmodel's leaf brushes so the
-    // transformed trace can resolve them.
-    world.brushes = &brushes;
-    world.numBrushes = 1;
-    world.leafbrushes = &leafbrushes;
-    world.numLeafBrushes = 1;
+    // No wall in the world, so only the brush model can be hit.
+    var w: TestWorld = .{};
+    w.install(false);
+    // model 1 at (100,0,0): its brush at world x in [150,160]
+    registerBModel(.{ .model = 1, .origin = .{ 100, 0, 0 }, .angles = .{ 0, 0, 0 }, .contents = 1, .entity = 7 });
 
     var res = pmove.TraceResult{};
     traceFn(&res, .{ 0, 0, 0 }, .{ -16, -16, -24 }, .{ 16, 16, 32 }, .{ 200, 0, 0 }, 0, -1);
-    try testing.expect(res.fraction < 1.0);
     try testing.expectEqual(@as(i32, 7), res.entity); // the bmodel, not the world
-    try testing.expectApproxEqAbs(@as(f32, (134.0 - trace.SURFACE_CLIP_EPSILON) / 200.0), res.fraction, 1e-3);
+    try testing.expectApproxEqAbs(@as(f32, (134.0 - 0.125) / 200.0), res.fraction, 1e-6);
+    // and nothing where it was not put
+    clearBModels();
+    traceFn(&res, .{ 0, 0, 0 }, .{ -16, -16, -24 }, .{ 16, 16, 32 }, .{ 200, 0, 0 }, 0, -1);
+    try testing.expectEqual(@as(f32, 1), res.fraction);
+}
+
+test "nothing is hit before a map is loaded" {
+    load.cm = std.mem.zeroes(load.ClipMap);
+    var res = pmove.TraceResult{};
+    traceFn(&res, .{ 0, 0, 0 }, .{ -16, -16, -24 }, .{ 16, 16, 32 }, .{ 200, 0, 0 }, 0, -1);
+    try testing.expectEqual(@as(f32, 1), res.fraction);
+    try testing.expectEqual(@as(i32, 0), pointContentsFn(.{ 0, 0, 0 }, 0));
 }
