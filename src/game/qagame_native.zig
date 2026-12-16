@@ -287,6 +287,14 @@ fn trapFS_Seek(f: c_int, offset: c_int, whence: c_int) c_int {
 
 const G_GET_ENTITY_TOKEN: isize = 37;
 const G_SET_BRUSH_MODEL: isize = 23;
+const G_SEND_SERVER_COMMAND: isize = 17;
+
+/// `trap_SendServerCommand` (g_public.h:161) — send a text command to one
+/// client (or -1 = broadcast).  The game uses this for the per-frame
+/// `print "Server: <cvar> changed to <value>"` settings sync.
+fn trapSendServerCommand(client_num: c_int, text: [*:0]const u8) void {
+    _ = sc(G_SEND_SERVER_COMMAND, .{ client_num, text });
+}
 
 /// `trap_GetEntityToken` (g_public.h:217) — pull the next token from the
 /// map's entity spawn text.  Returns false when the stream is exhausted.
@@ -562,6 +570,69 @@ fn updateCvars(state: *pmove.State) void {
     if (g_gravity) |cv| {
         trapCvarUpdate(cv);
         if (cv.value > 0) state.gravity = cv.value;
+    }
+}
+
+/// Cvars the game registers but never refreshes in the per-frame
+/// `G_UpdateCvars` loop (derived from the oracle boot trace: these 11 of
+/// the 131 registered cvars never appear as a G_CVAR_UPDATE).
+const NEVER_UPDATE: []const []const u8 = &.{
+    "c_animSpeed", "c_debugAnim", "c_noPlayerAnims", "g_modversion",
+    "gamedate", "gameid", "gamename", "sv_cheats", "sv_fps",
+    "sv_mapname", "sv_master1",
+};
+
+/// The gameplay cvars the game broadcasts to every client each frame as
+/// `print "Server: <name> changed to <value>"` (G_LogServerSettings).
+/// Order matches the oracle trace.
+const BROADCAST_CVARS: []const []const u8 = &.{
+    "dmflags", "fraglimit", "timelimit", "capturelimit", "g_friendlyFire",
+    "g_warmup", "g_speed", "g_gravity", "g_knockback", "g_forcerespawn",
+    "g_inactivity", "g_enableDust", "g_enableBreath", "g_RoundTime",
+    "g_respawnDelay", "g_gear", "g_followStrict", "g_flagReturnTime",
+    "sv_JoinMessage", "g_bombExplodeTime", "g_bombDefuseTime",
+    "g_bombPlantTime", "g_antiwarp", "g_antiwarptol", "g_matchMode",
+    "g_nameRed", "g_nameBlue", "g_timeouts", "g_timeoutLength",
+    "g_waveRespawns", "g_redWave", "g_blueWave", "g_maxrounds",
+    "g_swaproles", "g_deadchat", "g_hotpotato", "g_armbands", "g_NextMap",
+    "g_ctfUnsubWait", "g_instagib", "g_walljumps", "g_noDamage",
+    "g_stamina", "g_allowPosSaving", "g_persistentPositions",
+    "g_allowGoto", "g_jumpruns", "g_noVest", "g_skins", "g_funstuff",
+    "g_hardcore", "g_randomorder", "auth", "auth_status", "auth_enable",
+    "auth_cheaters", "auth_tags", "auth_notoriety", "auth_groups",
+    "auth_owners", "auth_verbosity", "auth_cmds_friend", "auth_cmds_member",
+    "auth_cmds_referee",
+};
+
+fn isNeverUpdate(name: []const u8) bool {
+    for (NEVER_UPDATE) |n| if (std.mem.eql(u8, name, n)) return true;
+    return false;
+}
+
+/// `G_RunFrame` (g_main.c) — the per-frame housekeeping the oracle does on
+/// every GAME_RUN_FRAME: read the clock, refresh the cvar list, and
+/// broadcast the server settings to clients.
+fn runFrame() void {
+    // Timing reads (the game samples the clock for frame/round timers).
+    var t: usize = 0;
+    while (t < 5) : (t += 1) _ = trapMilliseconds();
+
+    // G_UpdateCvars: refresh every registered cvar except the never-updated set.
+    var i: usize = 0;
+    while (i < cvar_count) : (i += 1) {
+        const r = &cvar_registry[i];
+        if (isNeverUpdate(std.mem.sliceTo(&r.name, 0))) continue;
+        trapCvarUpdate(&r.cvar);
+    }
+
+    // G_LogServerSettings: broadcast the gameplay cvars to all clients.
+    for (BROADCAST_CVARS) |name| {
+        const cv = findCvar(name) orelse continue;
+        var cmd_buf: [512]u8 = undefined;
+        const val = std.mem.sliceTo(&cv.string, 0);
+        const m = std.fmt.bufPrint(&cmd_buf, "print \"Server: {s} changed to {s}\n\"", .{ name, val }) catch continue;
+        cmd_buf[m.len] = 0;
+        trapSendServerCommand(-1, @ptrCast(&cmd_buf));
     }
 }
 
@@ -1163,6 +1234,7 @@ pub export fn vmMain(
         },
         @backingInt(GameCommand.run_frame) => {
             level_time = arg0;
+            runFrame();
             return 0;
         },
         @backingInt(GameCommand.console_command) => {
