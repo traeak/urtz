@@ -528,6 +528,98 @@ pub fn itemByName(name: []const u8) ?weapon_table.ItemDef {
 }
 
 // ---------------------------------------------------------------------------
+// Weapon → movement modifiers — the extracted table carries no physics
+// fields, so weapons are classified by their `ut_weapon_*` name and mapped
+// through an explicit modifier table.  `speed_scale` multiplies the
+// g_speed-derived run speed; `waterjump_time` follows the Q3-lineage rule
+// that launchers/grenades get the short, strong water-jump (500 ms) while
+// everything else gets the standard 2000 ms.
+// ---------------------------------------------------------------------------
+
+pub const WeaponClass = enum {
+    knife,
+    handgun,
+    smg,
+    shotgun,
+    rifle,
+    sniper,
+    launcher,
+    grenade,
+    none,
+};
+
+/// Name-suffix → class map, checked in order (longest/most specific first).
+const class_map = [_]struct { suffix: []const u8, cls: WeaponClass }{
+    .{ .suffix = "knife", .cls = .knife },
+    .{ .suffix = "grenade_he", .cls = .grenade },
+    .{ .suffix = "grenade_frag", .cls = .grenade },
+    .{ .suffix = "grenade_flash", .cls = .grenade },
+    .{ .suffix = "grenade_smoke", .cls = .grenade },
+    .{ .suffix = "bomb", .cls = .launcher },
+    .{ .suffix = "hk69", .cls = .launcher },
+    .{ .suffix = "beretta", .cls = .handgun },
+    .{ .suffix = "deagle", .cls = .handgun },
+    .{ .suffix = "glock", .cls = .handgun },
+    .{ .suffix = "colt1911", .cls = .handgun },
+    .{ .suffix = "magnum", .cls = .handgun },
+    .{ .suffix = "mp5k", .cls = .smg },
+    .{ .suffix = "ump45", .cls = .smg },
+    .{ .suffix = "mac11", .cls = .smg },
+    .{ .suffix = "p90", .cls = .smg },
+    .{ .suffix = "spas12", .cls = .shotgun },
+    .{ .suffix = "benelli", .cls = .shotgun },
+    .{ .suffix = "psg1", .cls = .sniper },
+    .{ .suffix = "sr8", .cls = .sniper },
+    .{ .suffix = "frf1", .cls = .sniper },
+    .{ .suffix = "tod50", .cls = .sniper },
+    .{ .suffix = "lr", .cls = .rifle },
+    .{ .suffix = "g36", .cls = .rifle },
+    .{ .suffix = "ak103", .cls = .rifle },
+    .{ .suffix = "m4", .cls = .rifle },
+    .{ .suffix = "negev", .cls = .rifle },
+};
+
+/// Classify a `WP_*` tag via the extracted item table.
+pub fn classifyWeapon(tag: i32) WeaponClass {
+    const it = itemByTag(tag) orelse return .none;
+    for (class_map) |e| {
+        if (std.mem.endsWith(u8, it.name, e.suffix)) return e.cls;
+    }
+    return .none;
+}
+
+pub const WeaponModifiers = struct {
+    /// Multiplier on the g_speed-derived run speed.
+    speed_scale: f32,
+    /// pm_time set when a waterjump starts (Q3-lineage: 2000 normal, 500 strong).
+    waterjump_time: i32,
+};
+
+/// Movement modifiers for a weapon class.
+pub fn modifiersFor(cls: WeaponClass) WeaponModifiers {
+    return switch (cls) {
+        .knife => .{ .speed_scale = 1.00, .waterjump_time = 2000 },
+        .handgun => .{ .speed_scale = 1.00, .waterjump_time = 2000 },
+        .smg => .{ .speed_scale = 0.98, .waterjump_time = 2000 },
+        .shotgun => .{ .speed_scale = 0.97, .waterjump_time = 2000 },
+        .rifle => .{ .speed_scale = 0.95, .waterjump_time = 2000 },
+        .sniper => .{ .speed_scale = 0.93, .waterjump_time = 2000 },
+        .launcher => .{ .speed_scale = 0.95, .waterjump_time = 500 },
+        .grenade => .{ .speed_scale = 1.00, .waterjump_time = 500 },
+        .none => .{ .speed_scale = 1.00, .waterjump_time = 2000 },
+    };
+}
+
+/// Apply the held weapon's speed modifier on top of the cvar base speed.
+/// Called after `updateCvars` each frame; only acts when g_speed is live.
+fn applyWeapon(state: *pmove.State) void {
+    const m = modifiersFor(classifyWeapon(state.weapon));
+    if (g_speed) |cv| {
+        if (cv.value > 0) state.speed = cv.value * m.speed_scale;
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Command-line access — GAME_CLIENT_COMMAND / GAME_CONSOLE_COMMAND parameter
 // traps (g_public.h: G_ARGC = 8, G_ARGV = 9).  The engine parses the raw
 // command line into argv; the game reads it back through these traps, exactly
@@ -659,6 +751,11 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
         const item_name = std.mem.sliceTo(&arg, 0);
         if (itemByName(item_name)) |it| {
             res.gave = it;
+            // Giving a weapon switches the client's held weapon, so the
+            // movement modifiers take effect on the next pmove.
+            if (it.item_type == 1) {
+                if (client_num) |cn| clients[cn].state.weapon = it.tag;
+            }
             res.handled = true;
         } else {
             // Unknown item: still consumed, no effect.
@@ -760,6 +857,7 @@ fn runPmove(cn: usize) void {
     const c = &clients[cn];
     const params = pmove.Params{};
     updateCvars(&c.state);
+    applyWeapon(&c.state);
 
     const engine_mode = syscall_fn != null;
     pmove.pmoveSingle(.{
@@ -1153,4 +1251,98 @@ test "vmMain GAME_CONSOLE_COMMAND routes to the dispatcher" {
     setFakeCmdline(&.{"kill"}); // kill needs a client; console has none
     const r2 = vmMain(9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     try testing.expectEqual(@as(isize, 0), r2);
+}
+
+// ---------------------------------------------------------------------------
+// Weapon → pmove modifier tests (K).
+// ---------------------------------------------------------------------------
+
+test "every extracted weapon tag classifies to a real class" {
+    for (weapon_table.items) |it| {
+        if (it.item_type != 1) continue;
+        const cls = classifyWeapon(it.tag);
+        try testing.expect(cls != WeaponClass.none);
+    }
+    // Non-weapon tags classify as none.
+    try testing.expectEqual(WeaponClass.none, classifyWeapon(0));
+    try testing.expectEqual(WeaponClass.none, classifyWeapon(999));
+}
+
+test "weapon classes match the UrT roster" {
+    try testing.expectEqual(WeaponClass.knife, classifyWeapon(1)); // knife
+    try testing.expectEqual(WeaponClass.handgun, classifyWeapon(2)); // beretta
+    try testing.expectEqual(WeaponClass.handgun, classifyWeapon(21)); // colt1911
+    try testing.expectEqual(WeaponClass.shotgun, classifyWeapon(4)); // spas12
+    try testing.expectEqual(WeaponClass.shotgun, classifyWeapon(24)); // benelli
+    try testing.expectEqual(WeaponClass.smg, classifyWeapon(5)); // mp5k
+    try testing.expectEqual(WeaponClass.smg, classifyWeapon(25)); // p90
+    try testing.expectEqual(WeaponClass.rifle, classifyWeapon(8)); // lr
+    try testing.expectEqual(WeaponClass.rifle, classifyWeapon(17)); // negev
+    try testing.expectEqual(WeaponClass.sniper, classifyWeapon(10)); // psg1
+    try testing.expectEqual(WeaponClass.sniper, classifyWeapon(27)); // tod50
+    try testing.expectEqual(WeaponClass.launcher, classifyWeapon(7)); // hk69
+    try testing.expectEqual(WeaponClass.launcher, classifyWeapon(16)); // bomb
+    try testing.expectEqual(WeaponClass.grenade, classifyWeapon(11)); // he
+    try testing.expectEqual(WeaponClass.grenade, classifyWeapon(13)); // smoke
+}
+
+test "modifiers order weapons from fast to slow" {
+    const knife = modifiersFor(.knife).speed_scale;
+    const smg = modifiersFor(.smg).speed_scale;
+    const rifle = modifiersFor(.rifle).speed_scale;
+    const sniper = modifiersFor(.sniper).speed_scale;
+    try testing.expectEqual(@as(f32, 1.0), knife);
+    try testing.expect(knife > smg and smg > rifle and rifle > sniper);
+    // Q3-lineage waterjump: launchers/grenades get the short strong hop.
+    try testing.expectEqual(@as(i32, 500), modifiersFor(.launcher).waterjump_time);
+    try testing.expectEqual(@as(i32, 500), modifiersFor(.grenade).waterjump_time);
+    try testing.expectEqual(@as(i32, 2000), modifiersFor(.rifle).waterjump_time);
+}
+
+test "give weapon switches the held weapon" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    for (&clients) |*c| c.* = Client{};
+    clients[0].active = true;
+    setFakeCmdline(&.{ "give", "ut_weapon_psg1" });
+    const res = handleCommand(0, false);
+    try testing.expect(res.handled);
+    try testing.expectEqual(@as(i32, 10), clients[0].state.weapon);
+    // Inventory items do NOT change the held weapon.
+    setFakeCmdline(&.{ "give", "ut_item_vest" });
+    const res2 = handleCommand(0, false);
+    try testing.expect(res2.handled);
+    try testing.expectEqual(@as(i32, 10), clients[0].state.weapon);
+}
+
+test "applyWeapon scales g_speed by the held weapon's modifier" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    cvar_count = 0;
+    registerCvars();
+    // Simulate the engine having settled g_speed at its table default.
+    g_speed.?.value = 240;
+    var st = pmove.State{};
+    st.weapon = 1; // knife
+    applyWeapon(&st);
+    try testing.expectEqual(@as(f32, 240), st.speed);
+    st.weapon = 10; // psg1 sniper
+    applyWeapon(&st);
+    try testing.expectApproxEqAbs(@as(f32, 240 * 0.93), st.speed, 0.001);
+    st.weapon = 5; // mp5k
+    applyWeapon(&st);
+    try testing.expectApproxEqAbs(@as(f32, 240 * 0.98), st.speed, 0.001);
+}
+
+test "runPmove applies the weapon modifier end to end" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    cvar_count = 0;
+    registerCvars();
+    g_speed.?.value = 240;
+    for (&clients) |*c| c.* = Client{};
+    clients[0].active = true;
+    clients[0].state.weapon = 8; // rifle → 0.95
+    runPmove(0);
+    try testing.expectApproxEqAbs(@as(f32, 240 * 0.95), clients[0].state.speed, 0.001);
 }

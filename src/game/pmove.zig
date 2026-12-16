@@ -100,6 +100,8 @@ pub const State = struct {
     event_sequence: i32 = 0,
     xyspeed: f32 = 0,
     no_footsteps: bool = false,
+    /// Held weapon, a `WP_*` tag from the extracted item table (1 = knife).
+    weapon: i32 = 1,
 };
 
 /// Mirrors `pml_t` (the per-frame movement locals).
