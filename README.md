@@ -360,10 +360,10 @@ and the delta compression of usercmds, entities and player states.
 Collision maps (`src/cm/load.zig`, reading BSP files through
 `src/bsp/bsp.zig`): replaces `code/qcommon/cm_load.c` (now only built as the
 test's reference), which builds the collision map (`cm`) from a `.bsp` for
-the traces, point and leaf queries, PVS and area portals of `cm_test.c` and
-`cm_trace.c` on the server and the client. `cm_patch.c` (patch collision
-facets), `cm_trace.c` and `cm_test.c` stay in C; the renderer's map loading
-follows.
+the traces, point and leaf queries, PVS and area portals of
+`src/cm/query.zig` (below) and `cm_trace.c` on the server and the client.
+`cm_patch.c` (patch collision facets) and `cm_trace.c` stay in C; the
+renderer's map loading follows.
 * The same maps load into the same structures with the same checksum and
   the same errors. What `cm_load.c` took on trust is now checked, so a map
   cannot send the collision code, the PVS or the area bits out of bounds
@@ -412,6 +412,26 @@ follows.
   together with bots, the new server loads every map, a listen server's
   screenshots match the old build's within noise, and demos play in
   both clients.
+
+Collision queries (`src/cm/query.zig`): replaces `code/qcommon/cm_test.c`
+(now only built as the test's reference): the leaf a point is in, the
+leaves and brushes a box touches, the contents at a point (also for a moved
+and turned model), a cluster's PVS row, and the area flood that area
+portals open and close, with the area bits of snapshots. `cm_trace.c`
+calls its leaf listing and bounds tests.
+* The answers are `cm_test.c`'s, bit for bit, with its errors. Its bounds
+  tests add `SURFACE_CLIP_EPSILON`, a double, so they compute in double, as
+  the C did; float arithmetic differs near the edges of large boxes.
+* With no `cm_noAreas` cvar yet (no map ever loaded), the area queries read
+  it as 0 instead of dereferencing NULL.
+* The collision map test above now runs these against `cm_test.c`, adding
+  transformed point contents, brushes in a box (with lists of 1 to 64),
+  areas connected, and runs with `cm_noAreas` set. Some queries start on a
+  brush's face or take a box touching one, where `<` and `<=` part; and
+  200,000 bounds tests near their edges (sizes up to 2^24) must answer as
+  the C does. The C side is built with `-ffp-contract=off`. The 36 UrT
+  maps match. Bugs planted in the port (a test done in float, a `<` for
+  `<=`, a missed flag, a skipped flood, a wrong sign) fail it.
 
 World maps for the renderer (`src/render/bsp.zig`, through the same
 `src/bsp/bsp.zig`): replaces `code/renderer/tr_bsp.c` (now only built as
@@ -726,6 +746,7 @@ the file it replaces and checked against it by a differential test:
 | `src/fs/pk3.zig` | `code/qcommon/unzip.c` (pk3 reading; `files.c` uses it through `code/qcommon/pk3.h`) |
 | `src/net/msg.zig`, `msg_c.zig` | `code/qcommon/msg.c`, `huffman.c` (network messages, Huffman coding, deltas) |
 | `src/cm/load.zig`, `src/bsp/bsp.zig` | `code/qcommon/cm_load.c` (collision map loading from BSP files) |
+| `src/cm/query.zig` | `code/qcommon/cm_test.c` (leaf, contents, PVS and area queries) |
 | `src/render/bsp.zig` | `code/renderer/tr_bsp.c` (world map loading for the renderer) |
 | `src/render/curve.zig`, `stitch.zig` | `code/renderer/tr_curve.c`, `tr_stitch.c` (patch subdivision, LoD crack stitching; renderer glue in `tr_curve_glue.c`) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |

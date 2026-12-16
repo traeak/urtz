@@ -261,6 +261,8 @@ clipHandle_t CM_TempBoxModel( const vec3_t mins, const vec3_t maxs, int capsule 
 void CM_BoxTrace( trace_t *results, const vec3_t start, const vec3_t end, vec3_t mins, vec3_t maxs, clipHandle_t model, int brushmask, int capsule );
 void CM_TransformedBoxTrace( trace_t *results, const vec3_t start, const vec3_t end, vec3_t mins, vec3_t maxs, clipHandle_t model, int brushmask, const vec3_t origin, const vec3_t angles, int capsule );
 int CM_PointContents( const vec3_t p, clipHandle_t model );
+int CM_TransformedPointContents( const vec3_t p, clipHandle_t model, const vec3_t origin, const vec3_t angles );
+int CM_BoxBrushes( const vec3_t mins, const vec3_t maxs, cbrush_t **list, int listsize );
 int CM_PointLeafnum( const vec3_t p );
 int CM_BoxLeafnums( const vec3_t mins, const vec3_t maxs, int *list, int listsize, int *lastLeaf );
 byte *CM_ClusterPVS( int cluster );
@@ -535,6 +537,15 @@ const char *cm_compare_queries( unsigned seed, int n, int both ) {
 			origin[j] = frand( -64, 64 );
 			angles[j] = frand( -180, 180 );
 		}
+		/* Now and then a start on a brush's face (the brushes of generated
+		   maps have axial sides at their bounds), where the point tests'
+		   < and <= part. */
+		if ( 0 < m->numBrushes && irand( 4 ) == 0 ) {
+			const cbrush_t *b = &m->brushes[irand( m->numBrushes )];
+			for ( j = 0; j < 3; j++ ) start[j] = frand( b->bounds[0][j], b->bounds[1][j] );
+			j = irand( 3 );
+			start[j] = b->bounds[irand( 2 )][j];
+		}
 		if ( kind < 2 && 1 < m->numSubModels ) {
 			model = 1 + irand( m->numSubModels - 1 );
 			if ( CM_InlineModel( model ) != ( both ? ref_CM_InlineModel( model ) : model ) ) DIFF( "inline model %d", model );
@@ -560,6 +571,8 @@ const char *cm_compare_queries( unsigned seed, int n, int both ) {
 		if ( both && !sameTrace( &tz, &tr ) ) DIFF( "trace %d (model %d, capsule %d): fraction %g vs %g", i, model, capsule, tz.fraction, tr.fraction );
 		j = CM_PointContents( start, model );
 		if ( both && j != ref_CM_PointContents( start, model ) ) DIFF( "point contents %d", i );
+		j = CM_TransformedPointContents( start, model, origin, angles );
+		if ( both && j != ref_CM_TransformedPointContents( start, model, origin, angles ) ) DIFF( "transformed point contents %d", i );
 
 		leaf = CM_PointLeafnum( start );
 		if ( both && leaf != ref_CM_PointLeafnum( start ) ) DIFF( "point leaf %d", i );
@@ -580,10 +593,41 @@ const char *cm_compare_queries( unsigned seed, int n, int both ) {
 			mins[j] = start[j] - frand( 0, 512 );
 			maxs[j] = start[j] + frand( 0, 512 );
 		}
+		/* Or a box around a brush, touching one of its faces. */
+		if ( 0 < m->numBrushes && irand( 4 ) == 0 ) {
+			const cbrush_t *b = &m->brushes[irand( m->numBrushes )];
+			for ( j = 0; j < 3; j++ ) {
+				mins[j] = b->bounds[0][j] - frand( 0, 32 );
+				maxs[j] = b->bounds[1][j] + frand( 0, 32 );
+			}
+			j = irand( 3 );
+			if ( irand( 2 ) ) {
+				mins[j] = b->bounds[1][j];
+			} else {
+				maxs[j] = b->bounds[0][j];
+			}
+		}
 		nz = CM_BoxLeafnums( mins, maxs, lz, 128, &lastz );
 		if ( both ) {
 			nr = ref_CM_BoxLeafnums( mins, maxs, lr, 128, &lastr );
 			if ( nz != nr || lastz != lastr || memcmp( lz, lr, nz * sizeof( int ) ) ) DIFF( "box leaves %d", i );
+		}
+		{
+			cbrush_t *bz[64], *br[64];
+			int k, size = 1 + irand( 64 );
+			nz = CM_BoxBrushes( mins, maxs, bz, size );
+			if ( both ) {
+				nr = ref_CM_BoxBrushes( mins, maxs, br, size );
+				if ( nz != nr ) DIFF( "box brushes %d: %d vs %d", i, nz, nr );
+				for ( k = 0; k < nz; k++ ) {
+					if ( bz[k] - cm.brushes != br[k] - ref_cm.brushes ) DIFF( "box brush %d of %d", k, i );
+				}
+			}
+		}
+		{
+			int a1 = irand( m->numAreas + 1 ) - 1, a2 = irand( m->numAreas + 1 ) - 1;
+			j = CM_AreasConnected( a1, a2 );
+			if ( both && j != ref_CM_AreasConnected( a1, a2 ) ) DIFF( "areas %d and %d connected", a1, a2 );
 		}
 	}
 	return NULL;
@@ -612,6 +656,17 @@ const int cm_layout[] = {
 	sizeof( cbrush_t ), offsetof( cbrush_t, sides ), offsetof( cbrush_t, checkcount ), sizeof( cPatch_t ),
 	offsetof( cPatch_t, pc ), sizeof( cArea_t ), sizeof( dshader_t ),
 };
+
+/* For checking src/cm/query.zig's view of cm_local.h and q_shared.h. */
+const int cm_query_layout[] = {
+	sizeof( leafList_t ), offsetof( leafList_t, list ), offsetof( leafList_t, bounds ), offsetof( leafList_t, lastLeaf ),
+	offsetof( leafList_t, storeLeafs ), sizeof( cvar_t ), offsetof( cvar_t, integer ),
+};
+
+/* Sets cm_noAreas, which both sides read through the same Cvar_Get. */
+void cm_set_no_areas( int on ) {
+	Cvar_Get( "cm_noAreas", "0", 0 )->integer = on;
+}
 
 /* The Zig side's patch collision data indexes only its own planes and
    arrays (checked for damaged maps: cm_patch.c reads them on every trace). */

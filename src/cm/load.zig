@@ -167,11 +167,11 @@ extern fn CM_FloodAreaConnections() void;
 // ---- the globals of cm_load.c -----------------------------------------------
 
 pub export var cm: ClipMap = std.mem.zeroes(ClipMap);
-export var c_pointcontents: c_int = 0;
+pub export var c_pointcontents: c_int = 0;
 export var c_traces: c_int = 0;
 export var c_brush_traces: c_int = 0;
 export var c_patch_traces: c_int = 0;
-export var cm_noAreas: ?*anyopaque = null;
+pub export var cm_noAreas: ?*anyopaque = null;
 export var cm_noCurves: ?*anyopaque = null;
 export var cm_playerCurveClip: ?*anyopaque = null;
 var box_model: Model = std.mem.zeroes(Model);
@@ -602,7 +602,7 @@ export fn CM_ClearMap() void {
     CM_ClearLevelPatches();
 }
 
-export fn CM_ClipHandleToModel(handle: c_int) *Model {
+pub export fn CM_ClipHandleToModel(handle: c_int) *Model {
     if (handle < 0) Com_Error(ERR_DROP, "CM_ClipHandleToModel: bad handle %i", handle);
     if (handle < cm.numSubModels) return &cm.cmodels.?[@intCast(handle)];
     if (handle == BOX_MODEL_HANDLE) return &box_model;

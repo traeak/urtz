@@ -1,12 +1,13 @@
-//! Differential test: the Zig collision map loader (load.zig) against
-//! code/qcommon/cm_load.c (test/cm_ref.c), each read by its own copy of
-//! cm_test.c, cm_trace.c and cm_patch.c.
+//! Differential test: the Zig collision map loader (load.zig) and queries
+//! (query.zig) against code/qcommon/cm_load.c and cm_test.c
+//! (test/cm_ref.c), each read by its own copy of cm_trace.c and cm_patch.c.
 //!
 //! Generated maps (axial and slanted brushes, a random BSP tree over them,
 //! areas, clusters with and without visibility data, patches, inline
 //! models) load both ways: the structures must match (pointers as indexes)
 //! and so must thousands of random traces, point and leaf queries, PVS
-//! rows and area bits, before and after area portals open.  Maps cm_load.c
+//! rows, area bits and brushes in a box, before and after area portals
+//! open, and with cm_noAreas set.  Maps cm_load.c
 //! refused must be refused with its message.  Damaged maps (which
 //! cm_load.c read out of bounds) go through the Zig loader alone: each one
 //! it accepts must pass an invariant check of every index the collision
@@ -16,6 +17,7 @@
 const std = @import("std");
 const bsp = @import("bsp");
 const load = @import("load.zig");
+const query = @import("query.zig");
 const pk3 = @import("pk3");
 
 const testing = std.testing;
@@ -28,7 +30,11 @@ extern fn cm_compare() ?[*:0]const u8;
 extern fn cm_compare_queries(seed: c_uint, n: c_int, both: c_int) ?[*:0]const u8;
 extern fn cm_adjust_portal(a1: c_int, a2: c_int, open: c_int) ?[*:0]const u8;
 extern fn cm_check_patches() ?[*:0]const u8;
+extern fn cm_set_no_areas(on: c_int) void;
 extern const cm_layout: [25]c_int;
+extern const cm_query_layout: [7]c_int;
+extern fn ref_CM_BoundsIntersect(mins: *const [3]f32, maxs: *const [3]f32, mins2: *const [3]f32, maxs2: *const [3]f32) c_int;
+extern fn ref_CM_BoundsIntersectPoint(mins: *const [3]f32, maxs: *const [3]f32, point: *const [3]f32) c_int;
 extern var ref_cm: load.ClipMap;
 
 const cm = &load.cm;
@@ -48,6 +54,83 @@ test "layout of cm_local.h" {
         errdefer std.debug.print("layout entry {d}\n", .{i});
         try testing.expectEqual(w, @as(usize, @intCast(c)));
     }
+}
+
+comptime {
+    _ = query;
+}
+
+test "layout of leafList_t and cvar_t" {
+    const L = query.LeafList;
+    const want = [_]usize{
+        @sizeOf(L),                 @offsetOf(L, "list"), @offsetOf(L, "bounds"),           @offsetOf(L, "lastLeaf"),
+        @offsetOf(L, "storeLeafs"), @sizeOf(query.Cvar),  @offsetOf(query.Cvar, "integer"),
+    };
+    for (want, cm_query_layout, 0..) |w, c, i| {
+        errdefer std.debug.print("layout entry {d}\n", .{i});
+        try testing.expectEqual(w, @as(usize, @intCast(c)));
+    }
+}
+
+/// A float of any size the maps have, nudged by a few ulps.
+fn edgeFloat(r: std.Random) f32 {
+    var v = std.math.ldexp(r.float(f32) * 2 - 1, r.intRangeAtMost(i32, -3, 24));
+    for (0..r.uintLessThan(u8, 4)) |_| v = std.math.nextAfter(f32, v, if (r.boolean()) std.math.inf(f32) else -std.math.inf(f32));
+    return v;
+}
+
+/// `v` moved by 0.125 (in f32) and a few ulps.
+fn nearEdge(r: std.Random, v: f32, by: f32) f32 {
+    var x = v + by;
+    for (0..r.uintLessThan(u8, 4)) |_| x = std.math.nextAfter(f32, x, if (r.boolean()) std.math.inf(f32) else -std.math.inf(f32));
+    return x;
+}
+
+test "bounds tests round as cm_test.c's, in double" {
+    var prng: std.Random.DefaultPrng = .init(5);
+    const r = prng.random();
+    var differ: [2]usize = .{ 0, 0 };
+    for (0..200_000) |_| {
+        var mins: [3]f32 = undefined;
+        var maxs: [3]f32 = undefined;
+        var p: [3]f32 = undefined;
+        var mins2: [3]f32 = undefined;
+        var maxs2: [3]f32 = undefined;
+        for (0..3) |i| {
+            mins[i] = edgeFloat(r);
+            maxs[i] = mins[i] + @abs(edgeFloat(r));
+            // Each axis near one side or the other, or well inside.
+            switch (r.uintLessThan(u8, 3)) {
+                0 => {
+                    p[i] = nearEdge(r, maxs[i], 0.125);
+                    mins2[i] = p[i];
+                    maxs2[i] = p[i] + 1;
+                },
+                1 => {
+                    p[i] = nearEdge(r, mins[i], -0.125);
+                    maxs2[i] = p[i];
+                    mins2[i] = p[i] - 1;
+                },
+                else => {
+                    p[i] = mins[i];
+                    mins2[i] = mins[i];
+                    maxs2[i] = maxs[i];
+                },
+            }
+        }
+        const a = query.CM_BoundsIntersectPoint(&mins, &maxs, &p);
+        try testing.expectEqual(ref_CM_BoundsIntersectPoint(&mins, &maxs, &p), a);
+        const b = query.CM_BoundsIntersect(&mins, &maxs, &mins2, &maxs2);
+        try testing.expectEqual(ref_CM_BoundsIntersect(&mins, &maxs, &mins2, &maxs2), b);
+        // How often f32 arithmetic would have answered otherwise.
+        for (0..3) |i| {
+            const f = maxs[i] < p[i] - 0.125 or p[i] + 0.125 < mins[i];
+            const d = @as(f64, maxs[i]) < @as(f64, p[i]) - 0.125 or @as(f64, p[i]) + 0.125 < @as(f64, mins[i]);
+            differ[@intFromBool(f != d)] += 1;
+        }
+    }
+    // The cases are near enough the edges that f32 would differ.
+    try testing.expect(1000 < differ[1]);
 }
 
 // ---- a map generator ----------------------------------------------------------
@@ -333,6 +416,12 @@ test "generated maps load as cm_load.c loads them, and answer the same" {
                 }
             }
             try queries(i + 1000, 100);
+        }
+        // Every area connected to every other.
+        if (i % 10 == 0) {
+            cm_set_no_areas(1);
+            defer cm_set_no_areas(0);
+            try queries(i + 2000, 100);
         }
     }
 }
