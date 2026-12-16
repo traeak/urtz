@@ -34,94 +34,28 @@
 const std = @import("std");
 
 const MAX_QPATH = 64;
-pub const MD3_MAX_LODS = 3;
-pub const MAX_MOD_KNOWN = 1024;
+pub const MD3_MAX_LODS = md3.MD3_MAX_LODS;
+pub const MAX_MOD_KNOWN = md3.MAX_MOD_KNOWN;
 const SHADER_MAX_VERTEXES = 1000;
 const SHADER_MAX_INDEXES = 6 * SHADER_MAX_VERTEXES;
 const MD3_IDENT: i32 = ('3' << 24) + ('P' << 16) + ('D' << 8) + 'I';
 const MD3_VERSION = 15;
 const MD4_IDENT: i32 = ('4' << 24) + ('P' << 16) + ('D' << 8) + 'I';
-pub const SF_MD3: i32 = 6;
+pub const SF_MD3 = md3.SF_MD3;
 
 const PRINT_ALL = 0;
 const PRINT_WARNING = 2;
 
-pub const ModType = struct {
-    pub const bad: c_int = 0;
-    pub const brush: c_int = 1;
-    pub const mesh: c_int = 2;
-    pub const md4: c_int = 3;
-};
-
-pub const Md3Frame = extern struct {
-    bounds: [2][3]f32,
-    localOrigin: [3]f32,
-    radius: f32,
-    name: [16]u8,
-};
-
-pub const Md3Tag = extern struct {
-    name: [MAX_QPATH]u8,
-    origin: [3]f32,
-    axis: [3][3]f32,
-};
-
-pub const Md3Surface = extern struct {
-    ident: i32,
-    name: [MAX_QPATH]u8,
-    flags: i32,
-    numFrames: i32,
-    numShaders: i32,
-    numVerts: i32,
-    numTriangles: i32,
-    ofsTriangles: i32,
-    ofsShaders: i32,
-    ofsSt: i32,
-    ofsXyzNormals: i32,
-    ofsEnd: i32,
-};
-
-pub const Md3Shader = extern struct {
-    name: [MAX_QPATH]u8,
-    shaderIndex: i32,
-};
-
-pub const Md3Header = extern struct {
-    ident: i32,
-    version: i32,
-    name: [MAX_QPATH]u8,
-    flags: i32,
-    numFrames: i32,
-    numTags: i32,
-    numSurfaces: i32,
-    numSkins: i32,
-    ofsFrames: i32,
-    ofsTags: i32,
-    ofsSurfaces: i32,
-    ofsEnd: i32,
-};
-
-pub const BModel = extern struct {
-    bounds: [2][3]f32,
-    firstSurface: ?*anyopaque,
-    numSurfaces: c_int,
-};
-
-pub const Model = extern struct {
-    name: [MAX_QPATH]u8,
-    type: c_int,
-    index: c_int,
-    dataSize: c_int,
-    bmodel: ?*BModel,
-    md3: [MD3_MAX_LODS]?*Md3Header,
-    md4: ?*anyopaque,
-    numLods: c_int,
-};
-
-pub const Orientation = extern struct {
-    origin: [3]f32,
-    axis: [3][3]f32,
-};
+const md3 = @import("md3.zig");
+pub const ModType = md3.ModType;
+pub const Md3Frame = md3.Md3Frame;
+pub const Md3Tag = md3.Md3Tag;
+pub const Md3Surface = md3.Md3Surface;
+pub const Md3Shader = md3.Md3Shader;
+pub const Md3Header = md3.Md3Header;
+pub const BModel = md3.BModel;
+pub const Model = md3.Model;
+pub const Orientation = md3.Orientation;
 
 extern fn R_ModelTable() [*]?*Model;
 extern fn R_ModelCount() *c_int;

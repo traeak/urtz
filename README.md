@@ -606,8 +606,8 @@ loader was never built (`RAVENMD4` is not defined) and is not ported.
   turn to see the tests fail without it. `BSP_CORPUS=dir` registers all 573
   models of UrT 4.3.4 both ways, with their tags and bounds: all match. In
   the game, `modellist` on two maps is the same as the old build's, and
-  screenshots (a third-person view of the player and its weapon, four
-  maps, `r_vertexLight 1`) match within noise.
+  screenshots of four maps and one with `r_vertexLight 1` match within
+  noise.
 
 C sources and defines mirror the legacy Makefile (deliberate differences:
 no `-ffast-math`/`-funroll-loops` tuning flags; clang needs `-fgnu89-inline`). Engine modules are being
