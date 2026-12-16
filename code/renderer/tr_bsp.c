@@ -1146,7 +1146,7 @@ int R_TryStitchingPatch( int grid1num ) {
 
 	numstitches = 0;
 	for ( j = 0; j < s_worldData.numsurfaces; j++ ) {
-		// (read again each time: see tr_stitch.c)
+		// (read again each time: see src/render/stitch.zig)
 		grid1 = (srfGridMesh_t *) s_worldData.surfaces[grid1num].data;
 		//
 		grid2 = (srfGridMesh_t *) s_worldData.surfaces[j].data;

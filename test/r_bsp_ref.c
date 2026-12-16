@@ -1,8 +1,9 @@
 /*
  * The renderer's world map loader, two ways, for src/render/bsp_test.zig:
  * the original code/renderer/tr_bsp.c (its symbols renamed ref_*) and the
- * Zig port (src/render/bsp.zig and curve.zig with code/renderer/tr_bsp_glue.c,
- * tr_curve_glue.c and tr_stitch.c), over stubs of the rest of the renderer.  The reference subdivides with tr_curve.c, compiled
+ * Zig port (src/render/bsp.zig, curve.zig and stitch.zig with
+ * code/renderer/tr_bsp_glue.c and tr_curve_glue.c), over stubs of the rest
+ * of the renderer.  The reference subdivides with tr_curve.c, compiled
  * with its functions renamed ref_* (build.zig).
  *
  * The stubs log what a loader asks of the renderer (shaders found, images

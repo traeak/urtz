@@ -24,6 +24,7 @@
 const std = @import("std");
 const bsp = @import("bsp");
 const curve = @import("curve.zig");
+const stitch = @import("stitch.zig");
 
 const vec3 = [3]f32;
 
@@ -166,9 +167,6 @@ extern fn R_BspDefaultShader() ?*anyopaque;
 extern fn R_BspFog(name: [*:0]const u8, out: *Fog) void;
 extern fn R_BspSubmodel(i: c_int, bmodel: *BModel) c_int;
 extern fn R_BspWorldspawn(p: [*:0]u8, light_grid_size: *vec3) void;
-extern fn R_StitchAllPatches() void;
-extern fn R_FixSharedVertexLodError() void;
-extern fn R_MovePatchSurfacesToHunk() void;
 extern fn COM_SkipPath(path: [*:0]u8) [*:0]u8;
 extern fn COM_StripExtension(in: [*:0]const u8, out: [*]u8) void;
 
@@ -654,9 +652,9 @@ const Loader = struct {
             }
         }
 
-        R_StitchAllPatches();
-        R_FixSharedVertexLodError();
-        R_MovePatchSurfacesToHunk();
+        stitch.stitchAllPatches();
+        stitch.fixSharedVertexLodError();
+        stitch.movePatchSurfacesToHunk();
 
         print(false, "...loaded {d} faces, {d} meshes, {d} trisurfs, {d} flares\n", .{ faces, meshes, tris, flares });
         if (l.bad_fogs != 0) print(true, "WARNING: {d} surfaces with bad fog numbers\n", .{l.bad_fogs});

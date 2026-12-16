@@ -113,8 +113,8 @@ const renderer_src = [_][]const u8{
     "code/renderer/tr_rhi_gl.c",     "code/renderer/tr_rhi_gpu.c",
     "code/renderer/tr_shade_calc.c", "code/renderer/tr_shader_glue.c",
     "code/renderer/tr_shadows.c",    "code/renderer/tr_skin.c",
-    "code/renderer/tr_sky.c",        "code/renderer/tr_stitch.c",
-    "code/renderer/tr_surface.c",    "code/renderer/tr_world.c",
+    "code/renderer/tr_sky.c",        "code/renderer/tr_surface.c",
+    "code/renderer/tr_world.c",
 };
 
 // The IJG JPEG library 6, replaced by src/image/jpeg.zig and kept as the
@@ -419,8 +419,8 @@ pub fn build(b: *std.Build) void {
         "-DR_CreateSurfaceGridMesh=ref_R_CreateSurfaceGridMesh",
     };
 
-    // The renderer's world map loading (src/render/bsp.zig and curve.zig
-    // with tr_bsp_glue.c, tr_curve_glue.c and tr_stitch.c) vs. tr_bsp.c and
+    // The renderer's world map loading (src/render/bsp.zig, curve.zig and
+    // stitch.zig with tr_bsp_glue.c and tr_curve_glue.c) vs. tr_bsp.c and
     // tr_curve.c, which stay in the tree
     // as the reference (test/r_bsp_ref.c, over stubs of the rest of the
     // renderer; GL from test/glstub).  BSP_CORPUS=dir also loads every map
@@ -438,8 +438,8 @@ pub fn build(b: *std.Build) void {
     r_bsp_test_mod.addIncludePath(b.path("test/glstub"));
     // Without contraction, so the C's float sums round as the Zig's do.
     r_bsp_test_mod.addCSourceFiles(.{ .files = &.{
-        "test/r_bsp_ref.c",          "code/renderer/tr_bsp_glue.c", "code/renderer/tr_curve_glue.c",
-        "code/renderer/tr_stitch.c", "code/qcommon/q_shared.c",     "code/qcommon/q_math.c",
+        "test/r_bsp_ref.c",        "code/renderer/tr_bsp_glue.c", "code/renderer/tr_curve_glue.c",
+        "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
     }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-Wno-self-assign" }) });
     // tr_curve.c for the reference, its functions renamed ref_* (as
     // test/r_bsp_ref.c renames tr_bsp.c's calls to them).

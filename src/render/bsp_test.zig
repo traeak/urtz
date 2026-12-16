@@ -78,6 +78,7 @@ test "layout of tr_local.h" {
 
 const Gen = struct {
     r: std.Random,
+    thin_pair: bool = false,
     shaders: std.ArrayList(bsp.Shader) = .empty,
     planes: std.ArrayList(bsp.Plane) = .empty,
     nodes: std.ArrayList(bsp.Node) = .empty,
@@ -199,6 +200,118 @@ const Gen = struct {
         }
     }
 
+    /// Patches cut from one sheet of control points, so neighbours share
+    /// whole edges along both rows and columns, each stored turned and
+    /// reversed at random and added in shuffled order; some in another LoD
+    /// group. The sheet's steps are sometimes 0 (repeated points), or
+    /// exactly 0.1f or 0.01f from 0, where comparing the difference in
+    /// float rather than double changes which points count as the same.
+    fn patchCluster(g: *Gen) !void {
+        const rr = g.r;
+        const cols = rr.intRangeAtMost(usize, 1, 3);
+        const rows = rr.intRangeAtMost(usize, 1, 3);
+        var cw: [3]usize = undefined;
+        var rh: [3]usize = undefined;
+        var sw: usize = 1;
+        var sh: usize = 1;
+        for (cw[0..cols]) |*c| {
+            c.* = 2 * rr.intRangeAtMost(usize, 1, 3) + 1;
+            sw += c.* - 1;
+        }
+        for (rh[0..rows]) |*c| {
+            c.* = 2 * rr.intRangeAtMost(usize, 1, 3) + 1;
+            sh += c.* - 1;
+        }
+        const tricky = rr.boolean();
+        const origin: [3]f32 = if (tricky) .{ 0, 0, 0 } else g.point();
+        const steps = [_]f32{ 0, 0.1, 0.01, -0.1, 0.05, 32, 16 };
+        const step = struct {
+            fn f(rnd: std.Random, t: bool) f32 {
+                if (t and rnd.uintLessThan(u8, 3) == 0) return steps[rnd.uintLessThan(usize, steps.len)];
+                return 32;
+            }
+        }.f;
+        var xs: [32]f32 = undefined;
+        var ys: [32]f32 = undefined;
+        xs[0] = origin[0];
+        ys[0] = origin[1];
+        for (1..sw) |i| xs[i] = xs[i - 1] + step(rr, tricky);
+        for (1..sh) |i| ys[i] = ys[i - 1] + step(rr, tricky);
+        const bump = rr.float(f32) * 200;
+        const sheet = try gpa.alloc([3]f32, sw * sh);
+        defer gpa.free(sheet);
+        for (0..sh) |y| for (0..sw) |x| {
+            var z = origin[2];
+            if (x % 2 == 1 or y % 2 == 1) z += if (tricky and rr.uintLessThan(u8, 4) == 0) steps[rr.uintLessThan(usize, steps.len)] else bump * rr.float(f32);
+            sheet[y * sw + x] = .{ xs[x], ys[y], z };
+        };
+        var lod: [2][3]f32 = .{ origin, origin };
+        lod[1][0] += 400;
+        const first = g.surfaces.items.len;
+        var y0: usize = 0;
+        for (rh[0..rows]) |h| {
+            var x0: usize = 0;
+            for (cw[0..cols]) |cwid| {
+                const turn = rr.boolean();
+                const flip_x = rr.boolean();
+                const flip_y = rr.boolean();
+                const pw = if (turn) h else cwid;
+                const ph = if (turn) cwid else h;
+                var s = g.surfaceBase(.patch);
+                s.first_vert = @intCast(g.verts.items.len);
+                s.num_verts = @intCast(pw * ph);
+                s.patch_width = @intCast(pw);
+                s.patch_height = @intCast(ph);
+                s.lightmap_vecs[0] = lod[0];
+                s.lightmap_vecs[1] = lod[1];
+                // another group: another origin, or the same origin and
+                // another radius
+                switch (rr.uintLessThan(u8, 10)) {
+                    0 => s.lightmap_vecs[1][2] += 1,
+                    1 => {
+                        s.lightmap_vecs[0][2] -= 1;
+                        s.lightmap_vecs[1][2] += 1;
+                    },
+                    else => {},
+                }
+                for (0..ph) |j| for (0..pw) |i| {
+                    var u = if (turn) j else i;
+                    var v = if (turn) i else j;
+                    if (flip_x) u = cwid - 1 - u;
+                    if (flip_y) v = h - 1 - v;
+                    try g.verts.append(gpa, g.vert(sheet[(y0 + v) * sw + x0 + u]));
+                };
+                try g.surfaces.append(gpa, s);
+                x0 += cwid - 1;
+            }
+            y0 += h - 1;
+        }
+        rr.shuffle(bsp.Surface, g.surfaces.items[first..]);
+    }
+
+    /// Two patches in one group sharing an edge whose ends are exactly
+    /// 0.01f apart in x: a flat one 0.01f wide, which subdivides to its
+    /// four corners, and a bent one that keeps a vertex between them.
+    /// Stitching takes points less than 0.01 apart (in double) as one and
+    /// inserts nothing there; in float, 0.01f is not below 0.01f.
+    fn thinPair(g: *Gen) !void {
+        const xs = [3]f32{ 0, 0.005, 0.01 };
+        for (0..2) |n| {
+            var s = g.surfaceBase(.patch);
+            s.first_vert = @intCast(g.verts.items.len);
+            s.num_verts = 9;
+            s.patch_width = 3;
+            s.patch_height = 3;
+            s.lightmap_vecs[0] = .{ -100, -100, -100 };
+            s.lightmap_vecs[1] = .{ 100, 100, 100 };
+            for (0..3) |y| for (0..3) |x| {
+                const z: f32 = if (n == 1 and x == 1 and y == 1) 4 else 0;
+                try g.verts.append(gpa, g.vert(.{ xs[x], @as(f32, @floatFromInt(y)) * 16, z }));
+            };
+            try g.surfaces.append(gpa, s);
+        }
+    }
+
     fn triangleSoup(g: *Gen) !void {
         const rr = g.r;
         var s = g.surfaceBase(.triangle_soup);
@@ -287,12 +400,14 @@ const Gen = struct {
             try g.fogs.append(gpa, f);
         }
 
+        if (g.thin_pair) try g.thinPair();
         const n = rr.intRangeAtMost(usize, 1, 24);
         while (g.surfaces.items.len < n) {
             switch (rr.uintLessThan(u8, 10)) {
                 0...3 => try g.face(rr.intRangeAtMost(usize, 3, 10)),
                 4 => try g.face(if (rr.boolean()) 65 else 70),
-                5...6 => try g.patchStrip(),
+                5 => try g.patchStrip(),
+                6 => try g.patchCluster(),
                 7...8 => try g.triangleSoup(),
                 else => {
                     var s = g.surfaceBase(.flare);
@@ -409,6 +524,22 @@ fn makeMap(seed: u64) ![]u8 {
     defer g.deinit();
     try g.generate();
     return g.bytes();
+}
+
+test "stitching takes points under 0.01 apart, in double, as one" {
+    defer defaultSettings();
+    var loaded: usize = 0;
+    for (0..40) |seed| {
+        var prng: std.Random.DefaultPrng = .init(seed);
+        var g: Gen = .{ .r = prng.random(), .thin_pair = true };
+        defer g.deinit();
+        try g.generate();
+        const m = try g.bytes();
+        defer gpa.free(m);
+        errdefer std.debug.print("seed {d}\n", .{seed});
+        if (try compareLoad(m, "maps/test.bsp") == .loaded) loaded += 1;
+    }
+    try testing.expect(10 < loaded);
 }
 
 // ---- loading both ways ----------------------------------------------------------
@@ -547,6 +678,8 @@ test "refusals, with tr_bsp.c's messages" {
 
     const Case = struct { []const u8, *const fn (Edit) bool };
     const funny = "LoadMap: funny lump size in maps/test.bsp";
+    // (a lump is only shortened if it has something to lose: an empty one
+    // would go below 0, which the two refuse with different messages)
     const cases = [_]Case{
         .{ "RE_LoadWorldMap: maps/test.bsp has wrong version number (45 should be 46)", struct {
             fn f(e: Edit) bool {
@@ -556,48 +689,56 @@ test "refusals, with tr_bsp.c's messages" {
         }.f },
         .{ funny, struct {
             fn f(e: Edit) bool {
+                if (e.lumpDesc(.shaders).filelen == 0) return false;
                 e.lumpDesc(.shaders).filelen -= 1;
                 return true;
             }
         }.f },
         .{ funny, struct {
             fn f(e: Edit) bool {
+                if (e.lumpDesc(.planes).filelen == 0) return false;
                 e.lumpDesc(.planes).filelen -= 4;
                 return true;
             }
         }.f },
         .{ funny, struct {
             fn f(e: Edit) bool {
+                if (e.lumpDesc(.surfaces).filelen == 0) return false;
                 e.lumpDesc(.surfaces).filelen -= 4;
                 return true;
             }
         }.f },
         .{ funny, struct {
             fn f(e: Edit) bool {
+                if (e.lumpDesc(.draw_verts).filelen == 0) return false;
                 e.lumpDesc(.draw_verts).filelen -= 4;
                 return true;
             }
         }.f },
         .{ funny, struct {
             fn f(e: Edit) bool {
+                if (e.lumpDesc(.draw_indexes).filelen == 0) return false;
                 e.lumpDesc(.draw_indexes).filelen -= 1;
                 return true;
             }
         }.f },
         .{ funny, struct {
             fn f(e: Edit) bool {
+                if (e.lumpDesc(.leaf_surfaces).filelen == 0) return false;
                 e.lumpDesc(.leaf_surfaces).filelen -= 1;
                 return true;
             }
         }.f },
         .{ funny, struct {
             fn f(e: Edit) bool {
+                if (e.lumpDesc(.leafs).filelen == 0) return false;
                 e.lumpDesc(.leafs).filelen -= 4;
                 return true;
             }
         }.f },
         .{ funny, struct {
             fn f(e: Edit) bool {
+                if (e.lumpDesc(.models).filelen == 0) return false;
                 e.lumpDesc(.models).filelen -= 4;
                 return true;
             }
@@ -605,6 +746,7 @@ test "refusals, with tr_bsp.c's messages" {
         .{ funny, struct {
             fn f(e: Edit) bool {
                 if (e.count(bsp.Fog, .fogs) == 0) return false;
+                if (e.lumpDesc(.fogs).filelen == 0) return false;
                 e.lumpDesc(.fogs).filelen -= 4;
                 return true;
             }

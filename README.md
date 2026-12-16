@@ -421,8 +421,7 @@ surfaces (faces, patches, triangle soups, flares), leaf surface lists, the
 node tree, inline models, visibility, the entity string and the light grid.
 What touches the rest of the renderer (`tr`, shaders, cvars, images, models,
 `ri`, the worldspawn's keys) is C in `code/renderer/tr_bsp_glue.c`. Patch
-subdivision is Zig too (below); LoD crack stitching (now
-`code/renderer/tr_stitch.c`, moved out of `tr_bsp.c`) stays C.
+subdivision and LoD crack stitching are Zig too (below).
 * The same maps give the same world, registering the same shaders, images
   and models in the same order, with the same messages. What `tr_bsp.c`
   took on trust is now checked, so a map cannot send the renderer out of
@@ -455,8 +454,9 @@ subdivision is Zig too (below); LoD crack stitching (now
   build stopped with an overflow loading ut4_casa (ReleaseFast does not
   check, and got the same size as `tr_bsp.c`); a test now loads maps with
   a hunk that grows down.
-* `tr_stitch.c` gets two fixes (made in `tr_bsp.c` too, which stays as the
-  reference the tests load maps with):
+* Stitching (first moved to `tr_stitch.c`, now `src/render/stitch.zig`)
+  gets two fixes (made in `tr_bsp.c` too, which stays as the reference the
+  tests load maps with):
   * `R_TryStitchingPatch` kept a pointer to its patch across a stitch that
     could replace and free it (a patch stitched to itself), then read the
     freed grid, which `Z_Free` fills with `0xaa`.
@@ -472,7 +472,10 @@ subdivision is Zig too (below); LoD crack stitching (now
 
   The stock maps stitch the same number of cracks as before.
 * `zig build test` generates maps (faces, including ones of too many
-  points; patches in strips that share edges, so stitching runs; triangle
+  points; patches in strips that share edges, so stitching runs, and
+  patches cut from one sheet, turned, reversed and shuffled, some in
+  another LoD group, some with repeated points or points exactly 0.1 or
+  0.01 apart; triangle
   soups; flares; fogs; lightmaps; visibility; a light grid; `gridsize` and
   `remapshader` keys) and loads them both ways under varied settings
   (overbright shifts up and down, `r_vertexLight`, `r_lightmap 2`,
@@ -503,8 +506,9 @@ vertexes, subdividing each row and column until it is within
 normals (across the seam of a patch that wraps), bounds and the LoD
 errors; `R_GridInsertColumn` and `R_GridInsertRow` give a grid the vertex
 a stitch adds. `ri.Malloc`, `ri.Free` and `r_subdivisions` are reached
-through `code/renderer/tr_curve_glue.c`; stitching (`tr_stitch.c`) calls
-the insertions.
+through `code/renderer/tr_curve_glue.c`. Stitching (`src/render/stitch.zig`,
+called by map loading) replaces `tr_stitch.c`, which is gone; `tr_bsp.c`
+keeps its own copy as the reference.
 * The same patches give the same grids. Patches with a side below 3 or
   even are now refused when the map loads ("bad patch size"): subdividing
   one read control points it did not have, and collision loading already
@@ -521,9 +525,12 @@ the insertions.
   the grid being replaced, until one would pass the limit. Every vertex,
   bound, origin, radius and LoD error must match (NaN by class), over an
   `ri.Malloc` that puts guard bytes after each block; `CURVE_CASES=n` runs
-  n patches. Map loading compares the stitched grids (above). 25 bugs
-  planted in the port (in subdivision, wrapping, normals, culling,
-  flipping, the size limit and each insert) were each caught.
+  n patches. Map loading compares the stitched grids (above). Of 45 bugs
+  planted in the two ports (in subdivision, wrapping, normals, culling,
+  flipping, the size limit, each insert, the edge walks, LoD groups and
+  the shared errors), 43 were caught; the other two cannot change what
+  is drawn (clearing a flag a new grid already has clear, and fixing a
+  grid's errors twice).
 
 Shaders (`src/render/shader.zig`): replaces `code/renderer/tr_shader.c`
 (now only built as the test's reference). `R_InitShaders` reads the
@@ -719,8 +726,8 @@ the file it replaces and checked against it by a differential test:
 | `src/fs/pk3.zig` | `code/qcommon/unzip.c` (pk3 reading; `files.c` uses it through `code/qcommon/pk3.h`) |
 | `src/net/msg.zig`, `msg_c.zig` | `code/qcommon/msg.c`, `huffman.c` (network messages, Huffman coding, deltas) |
 | `src/cm/load.zig`, `src/bsp/bsp.zig` | `code/qcommon/cm_load.c` (collision map loading from BSP files) |
-| `src/render/bsp.zig` | `code/renderer/tr_bsp.c` (world map loading for the renderer; stitching moved to `tr_stitch.c`) |
-| `src/render/curve.zig` | `code/renderer/tr_curve.c` (patch subdivision; renderer glue in `tr_curve_glue.c`) |
+| `src/render/bsp.zig` | `code/renderer/tr_bsp.c` (world map loading for the renderer) |
+| `src/render/curve.zig`, `stitch.zig` | `code/renderer/tr_curve.c`, `tr_stitch.c` (patch subdivision, LoD crack stitching; renderer glue in `tr_curve_glue.c`) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |
 | `src/render/model.zig` | `code/renderer/tr_model.c` (MD3 model loading, tags, bounds; renderer glue in `tr_model_glue.c`) |
 | `src/render/mesh.zig` | `code/renderer/tr_mesh.c` (adding MD3 models to the scene: frames, level of detail, culling, fog, shaders; renderer glue in `tr_mesh_glue.c`) |
