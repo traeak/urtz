@@ -1,7 +1,7 @@
 //! Differential test: the Zig collision map loader (load.zig), queries
-//! (query.zig) and traces (boxtrace.zig) against code/qcommon/cm_load.c,
-//! cm_test.c and cm_trace.c (test/cm_ref.c), each side with its own copy of
-//! cm_patch.c and cm_polylib.c.
+//! (query.zig), traces (boxtrace.zig) and curved surfaces (patchcollide.zig)
+//! against code/qcommon/cm_load.c, cm_test.c, cm_trace.c, cm_patch.c and
+//! cm_polylib.c (test/cm_ref.c).
 //!
 //! Generated maps (axial and slanted brushes, a random BSP tree over them,
 //! areas, clusters with and without visibility data, patches, inline
@@ -20,6 +20,11 @@ const bsp = @import("bsp");
 const load = @import("load.zig");
 const query = @import("query.zig");
 const boxtrace = @import("boxtrace.zig");
+const patchcollide = @import("patchcollide.zig");
+
+comptime {
+    _ = patchcollide;
+}
 const pk3 = @import("pk3");
 
 const testing = std.testing;
@@ -1075,4 +1080,268 @@ test "patches with wild control points load the same both ways" {
         try queries(i, 100);
     }
     std.debug.print("wild patches: {d} maps, {d} refused\n", .{ tested, refused });
+}
+
+// ---- curved surfaces ----------------------------------------------------------
+
+extern fn cm_try_patch(ref: c_int, width: c_int, height: c_int, points: [*][3]f32, out: *?*patchcollide.PatchCollide) c_int;
+extern fn cm_compare_patch_collide(p: *const patchcollide.PatchCollide, q: *const patchcollide.PatchCollide) ?[*:0]const u8;
+extern fn cm_set_curve_clip(on: c_int) void;
+extern fn cm_set_debug_surface(value: c_int) void;
+extern fn cm_clear_level_patches() void;
+extern fn ref_CM_TraceThroughPatchCollide(tw: *boxtrace.TraceWork, pc: *const patchcollide.PatchCollide) void;
+extern fn ref_CM_PositionTestInPatchCollide(tw: *boxtrace.TraceWork, pc: *const patchcollide.PatchCollide) c_int;
+extern fn ref_CM_DrawDebugSurface(drawPoly: *const fn (c_int, c_int, [*]f32) callconv(.c) void) void;
+
+/// What CM_DrawDebugSurface drew: a running hash of every polygon but the
+/// "debug block" (color 2), the first grid square each side found with
+/// mixed border sides since it started, which the damaged maps loaded on
+/// the Zig side alone make differ.
+var drawn: struct { polys: usize = 0, hash: std.hash.Wyhash = .init(0) } = .{};
+
+fn drawPoly(color: c_int, numPoints: c_int, points: [*]f32) callconv(.c) void {
+    drawn.polys += 1;
+    if (color == 2) return;
+    drawn.hash.update(std.mem.asBytes(&color));
+    drawn.hash.update(std.mem.sliceAsBytes(points[0..@intCast(numPoints * 3)]));
+}
+
+fn drawDebug(ref: bool) struct { usize, u64 } {
+    drawn = .{};
+    if (ref) ref_CM_DrawDebugSurface(&drawPoly) else patchcollide.CM_DrawDebugSurface(&drawPoly);
+    return .{ drawn.polys, drawn.hash.final() };
+}
+
+/// A value near an epsilon of cm_patch.c: on it as a float, an ulp or
+/// two either side, or a little off.
+fn nearEpsilon(r: std.Random, eps: f32) f32 {
+    const e = if (r.boolean()) eps else -eps;
+    return switch (r.uintLessThan(u8, 4)) {
+        0 => e,
+        1 => std.math.nextAfter(f32, e, std.math.inf(f32)),
+        2 => std.math.nextAfter(f32, e, -std.math.inf(f32)),
+        else => e * (1 + (r.float(f32) - 0.5) * 0.01),
+    };
+}
+
+/// width by height control points, packed as rows, of a random patch
+/// shaped to reach cm_patch.c's edge cases: flat and axial, curved, at
+/// the subdivision threshold, wrapped (first and last columns or rows
+/// within 0.1), with repeated columns or rows, or with points on a line.
+fn randomPatch(r: std.Random, pts: *[33 * 33][3]f32) [2]c_int {
+    const sizes = [_]c_int{ 3, 3, 3, 5, 5, 7, 9, 17, 33 };
+    const w = sizes[r.uintLessThan(usize, sizes.len)];
+    const h = sizes[r.uintLessThan(usize, sizes.len - 2)];
+    const W: usize = @intCast(w);
+    const H: usize = @intCast(h);
+
+    // Steps along the rows and columns, and the way bumps go: axial
+    // (with the patch on a whole-numbered plane) or slanted.
+    const axial = r.boolean();
+    var su: [3]f32 = .{ 0, 0, 0 };
+    var sv: [3]f32 = .{ 0, 0, 0 };
+    var n: [3]f32 = .{ 0, 0, 0 };
+    if (axial) {
+        const a = r.uintLessThan(usize, 3);
+        su[(a + 1) % 3] = @round(4 + r.float(f32) * 60);
+        sv[(a + 2) % 3] = @round(4 + r.float(f32) * 60);
+        n[a] = if (r.boolean()) 1 else -1;
+    } else {
+        su = boxtraceScale(randomDir(r), 4 + r.float(f32) * 60);
+        sv = boxtraceScale(randomDir(r), 4 + r.float(f32) * 60);
+        n = randomDir(r);
+    }
+    var origin: [3]f32 = undefined;
+    for (0..3) |k| origin[k] = if (axial) @round((r.float(f32) * 2 - 1) * 1024) else (r.float(f32) * 2 - 1) * 1024;
+    if (axial and r.boolean()) origin = .{ 0, 0, 0 };
+
+    const kind = r.uintLessThan(u8, 6);
+    const amp: f32 = switch (kind) {
+        0 => 0, // flat
+        1 => @round(r.float(f32) * 96), // curved
+        // at the threshold: a bump of 32 puts the curve 16 off its chord
+        2 => nudge(r, 32),
+        else => r.float(f32) * 48,
+    };
+    for (0..H) |j| {
+        for (0..W) |i| {
+            // control points between the interpolating ones bulge
+            const odd = (i & 1) == 1 or (j & 1) == 1;
+            const bump: f32 = switch (kind) {
+                0 => 0,
+                1, 2 => if (odd) amp else 0,
+                else => if (r.uintLessThan(u8, 3) == 0) amp * (r.float(f32) * 2 - 1) else 0,
+            };
+            const fi: f32 = @floatFromInt(i);
+            const fj: f32 = @floatFromInt(j);
+            for (0..3) |k| pts[j * W + i][k] = origin[k] + su[k] * fi + sv[k] * fj + n[k] * bump;
+        }
+    }
+
+    // Wrapped: the last column (or row) on the first, or within an
+    // epsilon of it on one axis.
+    if (r.uintLessThan(u8, 3) == 0) {
+        const cols = r.boolean();
+        const k = r.uintLessThan(usize, 3);
+        const d = if (r.boolean()) 0 else nearEpsilon(r, 0.1);
+        for (0..(if (cols) H else W)) |m| {
+            const first = if (cols) m * W else m;
+            const last = if (cols) m * W + W - 1 else (H - 1) * W + m;
+            pts[last] = pts[first];
+            pts[last][k] += d;
+        }
+    }
+    // Repeated columns or rows (one to three), or within an epsilon.
+    if (r.uintLessThan(u8, 3) == 0) {
+        const cols = r.boolean();
+        const at = r.uintLessThan(usize, (if (cols) W else H) - 1);
+        const reps = 1 + r.uintLessThan(usize, 3);
+        const k = r.uintLessThan(usize, 3);
+        for (1..reps + 1) |rep| {
+            const to = at + rep;
+            if ((if (cols) W else H) <= to) break;
+            for (0..(if (cols) H else W)) |m| {
+                const src = if (cols) m * W + at else at * W + m;
+                const dst = if (cols) m * W + to else to * W + m;
+                pts[dst] = pts[src];
+                if (r.boolean()) pts[dst][k] += nearEpsilon(r, 0.1);
+            }
+        }
+    }
+    // Points on a line: a row, a column, or the whole patch.
+    if (r.uintLessThan(u8, 5) == 0) {
+        const all = r.uintLessThan(u8, 3) == 0;
+        const row = r.uintLessThan(usize, H);
+        for (0..H) |j| {
+            if (!all and j != row) continue;
+            for (0..W) |i| {
+                const t: f32 = @floatFromInt(i + j);
+                for (0..3) |k| pts[j * W + i][k] = origin[k] + su[k] * t;
+            }
+        }
+    }
+    // Now and then a point moved by an ulp or more.
+    if (r.boolean()) {
+        for (0..r.uintLessThan(usize, 4)) |_| {
+            const p = r.uintLessThan(usize, W * H);
+            const k = r.uintLessThan(usize, 3);
+            pts[p][k] = nudge(r, pts[p][k]);
+        }
+    }
+    return .{ w, h };
+}
+
+test "curved surfaces: facets, traces and the debug surface match cm_patch.c" {
+    var prng: std.Random.DefaultPrng = .init(11);
+    const r = prng.random();
+    var pts: [33 * 33][3]f32 = undefined;
+    var made: usize = 0;
+    var refused: usize = 0;
+    var hits: usize = 0;
+    var solid: usize = 0;
+    var point_hits: usize = 0;
+    cm_reset();
+    defer cm_reset();
+    for (0..fuzzCount(3000) * 2) |iter| {
+        errdefer std.debug.print("patch {d}\n", .{iter});
+        if (iter % 64 == 0) {
+            cm_clear_level_patches();
+            cm_reset();
+        }
+        const size = randomPatch(r, &pts);
+        var zpc: ?*patchcollide.PatchCollide = null;
+        var rpc: ?*patchcollide.PatchCollide = null;
+        const zr = cm_try_patch(0, size[0], size[1], &pts, &zpc);
+        var zerr: [256]u8 = undefined;
+        const zmsg = try std.fmt.bufPrint(&zerr, "{s}", .{std.mem.span(cm_error())});
+        const rr = cm_try_patch(1, size[0], size[1], &pts, &rpc);
+        try std.testing.expectEqual(rr, zr);
+        if (rr != 0) {
+            try std.testing.expectEqualStrings(std.mem.span(cm_error()), zmsg);
+            refused += 1;
+            continue;
+        }
+        made += 1;
+        if (cm_compare_patch_collide(zpc.?, rpc.?)) |d| {
+            std.debug.print("{d}x{d}: {s}\n", .{ size[0], size[1], d });
+            return error.PatchesDiffer;
+        }
+
+        // Traces and position tests in and around the patch: boxes,
+        // points and capsules, from near a control point along its
+        // normal-ish, or anywhere in its bounds.
+        cm_set_curve_clip(@intFromBool(iter % 7 != 3));
+        const pc = zpc.?;
+        const W: usize = @intCast(size[0]);
+        const H: usize = @intCast(size[1]);
+        for (0..24) |_| {
+            var tw = randomWork(r);
+            if (r.uintLessThan(u8, 4) == 0) {
+                tw.size = @splat(@splat(0));
+                tw.offsets = @splat(@splat(0));
+                tw.isPoint = 1;
+                tw.sphere.use = 0;
+            }
+            const p = pts[r.uintLessThan(usize, W * H)];
+            switch (r.uintLessThan(u8, 4)) {
+                // near a control point
+                0 => {
+                    const d = randomDir(r);
+                    for (0..3) |k| tw.start[k] = nudge(r, p[k] + d[k] * r.float(f32) * 48);
+                },
+                // on one (a point exactly on the patch's planes), or a
+                // box flush with them on an axis, or a little off
+                1 => {
+                    tw.start = p;
+                    const a = r.uintLessThan(usize, 3);
+                    const off = tw.size[r.uintLessThan(usize, 2)][a];
+                    tw.start[a] = p[a] - off + switch (r.uintLessThan(u8, 3)) {
+                        0 => 0,
+                        1 => nearEpsilon(r, 0.125),
+                        else => (r.float(f32) * 2 - 1) * 0.125,
+                    };
+                },
+                // anywhere about it
+                else => for (0..3) |k| {
+                    tw.start[k] = pc.bounds[0][k] - 16 + r.float(f32) * (pc.bounds[1][k] - pc.bounds[0][k] + 32);
+                },
+            }
+            switch (r.uintLessThan(u8, 5)) {
+                0 => tw.end = tw.start,
+                1 => for (0..3) |k| {
+                    tw.end[k] = tw.start[k] + nudge(r, (r.float(f32) * 2 - 1) * 4);
+                },
+                // along one axis: parallel to the axial planes of the others
+                2 => {
+                    tw.end = tw.start;
+                    const a = r.uintLessThan(usize, 3);
+                    tw.end[a] += (r.float(f32) * 2 - 1) * 128;
+                },
+                else => {
+                    const d = randomDir(r);
+                    for (0..3) |k| tw.end[k] = tw.start[k] + d[k] * r.float(f32) * 256;
+                },
+            }
+            setBounds(&tw);
+            var a = tw;
+            var b = tw;
+            if (std.mem.eql(f32, &tw.start, &tw.end)) {
+                const za = patchcollide.CM_PositionTestInPatchCollide(&a, pc);
+                const rb = ref_CM_PositionTestInPatchCollide(&b, rpc.?);
+                try std.testing.expectEqual(rb, za);
+                solid += @intCast(za);
+            }
+            patchcollide.CM_TraceThroughPatchCollide(&a, pc);
+            ref_CM_TraceThroughPatchCollide(&b, rpc.?);
+            try expectSameWork(&a, &b, "patch trace");
+            hits += @intFromBool(a.trace.fraction < tw.trace.fraction);
+            point_hits += @intFromBool(a.trace.fraction < tw.trace.fraction and tw.isPoint != 0);
+        }
+
+        // The debug surface of the patch last hit, both ways.
+        cm_set_debug_surface(if (iter % 5 == 0) 2 else 1);
+        try std.testing.expectEqual(drawDebug(true), drawDebug(false));
+    }
+    cm_set_debug_surface(0);
+    std.debug.print("patches: {d} made, {d} refused; {d} traces hit ({d} points), {d} started inside\n", .{ made, refused, hits, point_hits, solid });
 }

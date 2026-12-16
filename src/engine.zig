@@ -7,6 +7,7 @@ comptime {
     _ = @import("cm/load.zig"); // replaces code/qcommon/cm_load.c (BSP collision maps)
     _ = @import("cm/query.zig"); // replaces code/qcommon/cm_test.c (leaf, contents, PVS and area queries)
     _ = @import("cm/boxtrace.zig"); // replaces code/qcommon/cm_trace.c (box, point and capsule traces)
+    _ = @import("cm/patchcollide.zig"); // replaces code/qcommon/cm_patch.c and cm_polylib.c (curved surfaces)
     _ = @import("vm"); // replaces code/qcommon/vm.c and vm_interpreted.c
     _ = @import("net/netsim.zig"); // replaces the packet queue in net_chan.c
     _ = @import("net/netstats.zig"); // cl_netstats / sv_netstats telemetry

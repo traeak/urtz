@@ -2,8 +2,7 @@
    original code/qcommon/cm_load.c, with the cm_test.c, cm_trace.c,
    cm_patch.c and cm_polylib.c that read what it builds, every global
    renamed ref_*, so that they link beside the Zig side (src/cm/load.zig,
-   query.zig and boxtrace.zig), which the test pairs with unrenamed copies
-   of cm_patch.c and cm_polylib.c.
+   query.zig, boxtrace.zig and patchcollide.zig).
 
    Both sides share the engine stand-ins below: a bump-allocated hunk,
    FS_ReadFile from memory, Com_Error longjmping back to cm_try_load.
@@ -253,7 +252,7 @@
 #undef cmod_base
 #undef pw
 
-/* ---- the Zig side: src/cm/*.zig and the unrenamed cm_patch.c, cm_polylib.c */
+/* ---- the Zig side (src/cm) ------------------------------------------------ */
 
 extern clipMap_t cm;
 void CM_LoadMap( const char *name, qboolean clientload, int *checksum );
@@ -772,4 +771,59 @@ const char *cm_check_patches( void ) {
 		}
 	}
 	return NULL;
+}
+
+/* ---- curved surfaces, for the patch test ------------------------------------ */
+
+void ref_CM_DrawDebugSurface( void (*drawPoly)(int color, int numPoints, float *points) );
+struct patchCollide_s *CM_GeneratePatchCollide( int width, int height, vec3_t *points );
+void CM_ClearLevelPatches( void );
+extern cvar_t *cm_playerCurveClip;
+
+/* Generates a patch's collision data on one side (ref: the C).  0, or -1
+   with cm_error() saying why. */
+int cm_try_patch( int ref, int width, int height, vec3_t *points, patchCollide_t **out ) {
+	jmp_buf jb;
+	cm_jmp = &jb;
+	cm_err[0] = 0;
+	*out = NULL;
+	if ( setjmp( jb ) ) {
+		return -1;
+	}
+	*out = ref ? ref_CM_GeneratePatchCollide( width, height, points ) : CM_GeneratePatchCollide( width, height, points );
+	return 0;
+}
+
+/* NULL if the two sides' patches are the same. */
+const char *cm_compare_patch_collide( const patchCollide_t *p, const patchCollide_t *q ) {
+	if ( memcmp( p->bounds, q->bounds, sizeof( p->bounds ) ) ) {
+		DIFF( "bounds" );
+	}
+	if ( p->numPlanes != q->numPlanes || memcmp( p->planes, q->planes, p->numPlanes * sizeof( *p->planes ) ) ) {
+		DIFF( "planes (%d vs %d)", p->numPlanes, q->numPlanes );
+	}
+	if ( p->numFacets != q->numFacets || memcmp( p->facets, q->facets, p->numFacets * sizeof( *p->facets ) ) ) {
+		DIFF( "facets (%d vs %d)", p->numFacets, q->numFacets );
+	}
+	return NULL;
+}
+
+/* Both sides read cm_playerCurveClip; a map load sets it, this does
+   without one. */
+void cm_set_curve_clip( int on ) {
+	cvar_t *v = Cvar_Get( "cm_playerCurveClip", "1", 0 );
+	v->integer = on;
+	ref_cm_playerCurveClip = v;
+	cm_playerCurveClip = v;
+}
+
+/* r_debugSurface: 1 draws the patch last hit. */
+void cm_set_debug_surface( int value ) {
+	Cvar_Get( "r_debugSurface", "0", 0 )->integer = value;
+}
+
+/* Forgets the patches last hit, before the hunk holding them goes. */
+void cm_clear_level_patches( void ) {
+	ref_CM_ClearLevelPatches();
+	CM_ClearLevelPatches();
 }

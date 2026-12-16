@@ -361,9 +361,8 @@ Collision maps (`src/cm/load.zig`, reading BSP files through
 `src/bsp/bsp.zig`): replaces `code/qcommon/cm_load.c` (now only built as the
 test's reference), which builds the collision map (`cm`) from a `.bsp` for
 the traces, point and leaf queries, PVS and area portals of
-`src/cm/query.zig` and `src/cm/boxtrace.zig` (below) on the server and
-the client. `cm_patch.c` (patch collision facets) and `cm_polylib.c` stay
-in C; the renderer's map loading follows.
+`src/cm/query.zig`, `src/cm/boxtrace.zig` and `src/cm/patchcollide.zig`
+(below) on the server and the client; the renderer's map loading follows.
 * The same maps load into the same structures with the same checksum and
   the same errors. What `cm_load.c` took on trust is now checked, so a map
   cannot send the collision code, the PVS or the area bits out of bounds
@@ -438,7 +437,8 @@ Collision traces (`src/cm/boxtrace.zig`): replaces `code/qcommon/cm_trace.c`
 `CM_TransformedBoxTrace`, sweeping a box, point or capsule through the
 world's BSP tree or a model, with position tests (a move that goes nowhere)
 and the capsule model handle's sphere, cylinder and capsule shapes.
-`cm_patch.c` still traces patches, reading the same `traceWork_t`.
+Patches are traced by `src/cm/patchcollide.zig` (below), through the same
+`traceWork_t`.
 * The traces are `cm_trace.c`'s, bit for bit. Where its expressions mix
   floats with double constants (`SURFACE_CLIP_EPSILON`, `1.0`, `fabs`)
   they are computed in double and rounded as C stores them; the rest is
@@ -466,6 +466,47 @@ and the capsule model handle's sphere, cylinder and capsule shapes.
 * In game, bots on casa, abbey, turnpike and algiers play as with the C,
   and a recorded casa bot game plays back the same in every frame (all
   479, but for the HUD clock).
+
+Curved surfaces (`src/cm/patchcollide.zig`): replaces `code/qcommon/cm_patch.c`
+and the parts of `cm_polylib.c` it used (both now only built as the test's
+reference). `CM_GeneratePatchCollide` flattens a Bezier patch into facets
+(a surface plane bounded by border and bevel planes) as a map loads;
+`CM_TraceThroughPatchCollide` and `CM_PositionTestInPatchCollide` sweep a
+box, point or capsule against them; `CM_DrawDebugSurface` draws the facets
+last hit (`r_debugSurface 1`).
+* The facets and traces are `cm_patch.c`'s, bit for bit. Where it compares
+  a float with a double constant (the 0.1 and 0.0001 epsilons,
+  `SURFACE_CLIP_EPSILON`), halves with `0.5` or adds `fabs()` of one, the
+  port works in double as C did; the rest is float in the C's order. The
+  windings `cm_polylib.c` took from the zone live on the stack.
+* Changed, where the C read or wrote outside its arrays (degenerate or
+  damaged patches only), in the reference too, so both sides agree:
+  * the edge plane of a grid square with no plane at all (its points on a
+    line) is none; the C built it from `planes[-1]`, whatever lay before
+    the array;
+  * a facet with all 26 border slots used is refused ("too many bevels")
+    rather than given its back plane one slot past the end;
+  * a winding chopped into more points than it holds is refused before it
+    is written, not after;
+  * a point trace before any map was loaded reads `cm_playerCurveClip` as
+    0 instead of dereferencing NULL.
+* Beyond the maps (the 36 UrT maps' 7,555 patches match), a direct test
+  generates 6,000 patches shaped for `cm_patch.c`'s edge cases: flat and
+  axial, curved, bulging exactly to the subdivision threshold, wrapped
+  (first and last columns within 0.1, an ulp either side), with repeated
+  columns or rows, with points on a line, from 3x3 to 33x17. Both sides
+  must build the same facets or refuse with the same message (63 are);
+  then boxes, points and capsules are traced and position-tested against
+  both (from control points, flush with axial planes, along one axis, with
+  `cm_playerCurveClip` on and off), and both draw the same debug surface.
+  Of 27 bugs planted in the port, 20 fail it. Of the 7 that pass, four
+  cannot change a result (a float rounding where C rounds a double: the
+  same float within map bounds; a `<=` against an epsilon no float
+  difference can equal), two differ only for a NaN distance or a capsule
+  exactly square to a plane, and one (a third repeated column) is not
+  reached, as subdivision collapses such columns first.
+* In game, the same bot games run as with the C, and the recorded casa
+  game plays back the same in every frame.
 
 World maps for the renderer (`src/render/bsp.zig`, through the same
 `src/bsp/bsp.zig`): replaces `code/renderer/tr_bsp.c` (now only built as
@@ -782,6 +823,7 @@ the file it replaces and checked against it by a differential test:
 | `src/cm/load.zig`, `src/bsp/bsp.zig` | `code/qcommon/cm_load.c` (collision map loading from BSP files) |
 | `src/cm/query.zig` | `code/qcommon/cm_test.c` (leaf, contents, PVS and area queries) |
 | `src/cm/boxtrace.zig` | `code/qcommon/cm_trace.c` (box, point and capsule traces) |
+| `src/cm/patchcollide.zig` | `code/qcommon/cm_patch.c`, `cm_polylib.c` (curved surface collision) |
 | `src/render/bsp.zig` | `code/renderer/tr_bsp.c` (world map loading for the renderer) |
 | `src/render/curve.zig`, `stitch.zig` | `code/renderer/tr_curve.c`, `tr_stitch.c` (patch subdivision, LoD crack stitching; renderer glue in `tr_curve_glue.c`) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |
