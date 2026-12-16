@@ -812,6 +812,7 @@ the file it replaces and checked against it by a differential test:
 | Zig module     | Replaces               |
 |----------------|------------------------|
 | `src/md4.zig`  | `code/qcommon/md4.c`   |
+| `src/md5.zig`  | `code/qcommon/md5.c`   |
 | `src/vm/vm.zig` | `code/qcommon/vm.c` (QVM loading, VM table; the variadic `VM_Call` / `VM_DllSyscall` stay in C, `code/qcommon/vm_call.c`) |
 | `src/vm/interp.zig` | `code/qcommon/vm_interpreted.c` (bytecode interpreter) |
 | `src/vm/jit.zig`, `jit_x64.zig`, `jit_a64.zig` | `code/qcommon/vm_x86_64.c`, `vm_x86_64_assembler.c` (JIT; adds Windows x64 and arm64) |

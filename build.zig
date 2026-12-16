@@ -96,7 +96,6 @@ const client_src = [_][]const u8{
     "code/client/snd_mix.c",     "code/client/snd_wavelet.c",   "code/client/snd_main.c",
     "code/client/snd_codec.c",   "code/client/snd_codec_wav.c", "code/client/snd_codec_ogg.c",
     "code/client/qal.c",         "code/client/snd_openal.c",    "code/client/cl_curl.c",
-    "code/qcommon/md5.c",
 };
 
 const renderer_src = [_][]const u8{
@@ -502,6 +501,17 @@ pub fn build(b: *std.Build) void {
         image_test_run.has_side_effects = true;
     }
     test_step.dependOn(&image_test_run.step);
+
+    // Com_MD5File (src/md5.zig) vs. md5.c, which stays as the reference.
+    const md5_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/md5.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    md5_test_mod.addCSourceFiles(.{ .files = &.{"test/md5_ref.c"}, .flags = &c_flags });
+    for (common_defines) |d| md5_test_mod.addCMacro(d[0], d[1]);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = md5_test_mod })).step);
 
     // pk3 reading (src/fs/pk3.zig) vs. unzip.c, which stays in the tree
     // as the reference.  PK3_CORPUS=dir also compares dir/*.pk3.

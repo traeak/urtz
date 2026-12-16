@@ -2,6 +2,7 @@
 //! symbols that replace a legacy C translation unit.
 comptime {
     _ = @import("md4.zig"); // replaces code/qcommon/md4.c
+    _ = @import("md5.zig"); // replaces code/qcommon/md5.c
     _ = @import("pk3"); // src/fs/pk3.zig, replaces code/qcommon/unzip.c
     _ = @import("msg"); // src/net/msg_c.zig, replaces code/qcommon/msg.c and huffman.c
     _ = @import("cm/load.zig"); // replaces code/qcommon/cm_load.c (BSP collision maps)
