@@ -8,8 +8,9 @@
 //! tests are done in f64), and the same errors with their messages.  It
 //! reads `cm` as src/cm/load.zig builds it, relying on the checks made
 //! there (node tree, leaf brush ranges, clusters and areas in range); like
-//! the C, it does not check them again.  cm_trace.c calls CM_StoreLeafs,
-//! CM_BoxLeafnums_r and the bounds tests through cm_local.h.
+//! the C, it does not check them again.  src/cm/boxtrace.zig uses
+//! CM_StoreLeafs, CM_BoxLeafnums_r and the bounds tests, and cm_patch.c
+//! reaches the bounds tests through cm_local.h.
 //!
 //! One change: with no cm_noAreas cvar yet (no map was ever loaded) the
 //! area queries read it as 0 rather than dereferencing NULL.

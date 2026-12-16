@@ -1,8 +1,9 @@
 /* Reference for the collision map test (src/cm/load_test.zig): the
    original code/qcommon/cm_load.c, with the cm_test.c, cm_trace.c,
    cm_patch.c and cm_polylib.c that read what it builds, every global
-   renamed ref_*, so that they link beside the Zig loader (src/cm/load.zig),
-   which the test pairs with the unrenamed copies of the same four files.
+   renamed ref_*, so that they link beside the Zig side (src/cm/load.zig,
+   query.zig and boxtrace.zig), which the test pairs with unrenamed copies
+   of cm_patch.c and cm_polylib.c.
 
    Both sides share the engine stand-ins below: a bump-allocated hunk,
    FS_ReadFile from memory, Com_Error longjmping back to cm_try_load.

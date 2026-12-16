@@ -1,7 +1,7 @@
 //! Collision map loading, replacing code/qcommon/cm_load.c: CM_LoadMap
-//! builds `cm` (code/qcommon/cm_local.h) from a BSP for cm_test.c,
-//! cm_trace.c and the server, plus the box hull and the small accessors
-//! that lived beside it.
+//! builds `cm` (code/qcommon/cm_local.h) from a BSP for src/cm/query.zig,
+//! src/cm/boxtrace.zig, cm_patch.c and the server, plus the box hull and
+//! the small accessors that lived beside it.
 //!
 //! The result is cm_load.c's, with its errors and their messages.  What
 //! cm_load.c took on trust is checked as it is loaded, so that a map

@@ -417,8 +417,8 @@ Collision queries (`src/cm/query.zig`): replaces `code/qcommon/cm_test.c`
 (now only built as the test's reference): the leaf a point is in, the
 leaves and brushes a box touches, the contents at a point (also for a moved
 and turned model), a cluster's PVS row, and the area flood that area
-portals open and close, with the area bits of snapshots. `cm_trace.c`
-calls its leaf listing and bounds tests.
+portals open and close, with the area bits of snapshots. The traces
+(`src/cm/boxtrace.zig`, below) use its leaf listing and bounds tests.
 * The answers are `cm_test.c`'s, bit for bit, with its errors. Its bounds
   tests add `SURFACE_CLIP_EPSILON`, a double, so they compute in double, as
   the C did; float arithmetic differs near the edges of large boxes.
@@ -446,7 +446,8 @@ and the capsule model handle's sphere, cylinder and capsule shapes.
   model 254 (so only maps of over 254 models can use it, with that model's
   bounds), and a box traced against it keeps the bounds of its unshifted
   move. The C's Debug-only assert that a hit plane has a unit normal is
-  left out, as a damaged map can break it.
+  left out, as a damaged map can break it. Like the area queries, it reads
+  a missing `cm_noCurves` cvar (no map ever loaded) as 0.
 * The collision map test compares them with `cm_trace.c` over the same
   maps, now with slanted node planes and, in one map of six, 255 or 256
   models (model 254 about the origin, for the capsule handle). Its queries
@@ -457,10 +458,14 @@ and the capsule model handle's sphere, cylinder and capsule shapes.
   120,000 brush, sphere and cylinder cases at their edges (faces nudged by
   ulps, spheres grazed at their radius, slanted sides, turned capsules)
   compare the primitives directly. The 36 UrT maps match, 3,000 queries
-  each. Of 20 bugs planted in the port, 13 fail it; of the rest, two cannot
-  change any result (an f32 division where C rounds a double one: the same
-  float) and five move a value by an ulp or at an exact tie that random
-  maps hardly reach (an earlier run caught one).
+  each. Of 20 bugs planted in the port, 13 fail it. The 7 that pass are
+  doing in float four of the fractions and bounds that C rounds from
+  double, and three comparisons that differ only at an exact tie (`<` for
+  `<=`, a sign test at zero): at most an ulp or a tie, which random maps
+  do not reach. They are left uncovered.
+* In game, bots on casa, abbey, turnpike and algiers play as with the C,
+  and a recorded casa bot game plays back the same in every frame (all
+  479, but for the HUD clock).
 
 World maps for the renderer (`src/render/bsp.zig`, through the same
 `src/bsp/bsp.zig`): replaces `code/renderer/tr_bsp.c` (now only built as

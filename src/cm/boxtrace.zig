@@ -12,6 +12,7 @@
 //! order.  Patches are still traced by cm_patch.c, which reads TraceWork,
 //! so its layout is traceWork_t's.  The C's assert that a hit plane has a
 //! unit normal (Debug builds only) is left out: a damaged map can break it.
+//! With no cm_noCurves cvar yet it reads 0 rather than dereferencing NULL.
 const std = @import("std");
 const load = @import("load.zig");
 const query = @import("query.zig");

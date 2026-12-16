@@ -1,6 +1,7 @@
-//! Differential test: the Zig collision map loader (load.zig) and queries
-//! (query.zig) against code/qcommon/cm_load.c and cm_test.c
-//! (test/cm_ref.c), each read by its own copy of cm_trace.c and cm_patch.c.
+//! Differential test: the Zig collision map loader (load.zig), queries
+//! (query.zig) and traces (boxtrace.zig) against code/qcommon/cm_load.c,
+//! cm_test.c and cm_trace.c (test/cm_ref.c), each side with its own copy of
+//! cm_patch.c and cm_polylib.c.
 //!
 //! Generated maps (axial and slanted brushes, a random BSP tree over them,
 //! areas, clusters with and without visibility data, patches, inline
