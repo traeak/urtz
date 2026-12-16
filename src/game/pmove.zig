@@ -65,6 +65,10 @@ pub const Params = struct {
     spectator_friction: f32 = 5.0,
     duck_scale: f32 = 0.25,
     swim_scale: f32 = 0.5,
+    /// pm_time assigned when a waterjump launches.  The game layer sets this
+    /// from the held weapon's modifier (Q3-lineage: 500 strong for
+    /// launchers/grenades, 2000 otherwise).
+    waterjump_time: i32 = 2000,
 };
 
 /// Mirrors the subset of `playerState_t` the core math touches.  The real port
@@ -1140,6 +1144,69 @@ pub fn setWaterLevel(state: *State, pc: PointContentsFn) void {
     }
 }
 
+/// `PM_CheckWaterJump` — leap from chest-deep water onto a low ledge ahead.
+/// Returns true when the jump was launched.  Q3-lineage conditions: chest-
+/// deep water (waterlevel 2), jump pressed (upmove > 10), swimming toward
+/// the shore (forwardmove > 0), not already jumping, water at the take-off
+/// spot 3 units ahead, a solid ledge within 5 units ahead, and at least 24
+/// units of headroom above the ledge impact.
+pub fn checkWaterJump(
+    state: *State,
+    cmd: Cmd,
+    forward: Vec3,
+    p: Params,
+    tf: TraceFn,
+    pc: PointContentsFn,
+) bool {
+    if (state.waterlevel != 2) return false;
+    if (cmd.upmove <= 10) return false;
+    if (cmd.forwardmove <= 0) return false;
+    if (state.pm_flags & PMF_TIME_WATERJUMP != 0) return false;
+
+    // Flat forward — pitch must not push the launch into the floor/ceiling.
+    var ff: Vec3 = .{ forward[0], forward[1], 0 };
+    if (normalize(&ff) < 0.001) return false;
+
+    // Take-off spot just ahead of the player.
+    const point: Vec3 = .{
+        state.origin[0] + 3 * ff[0],
+        state.origin[1] + 3 * ff[1],
+        state.origin[2],
+    };
+
+    // Water must be present at the take-off spot's feet.
+    const foot: Vec3 = .{ point[0], point[1], point[2] + MINS_Z + 1 };
+    if (pc(foot, state.client_num) & MASK_WATER == 0) return false;
+
+    // A solid ledge within 5 units ahead — otherwise it is open water.
+    var wall = TraceResult{};
+    const wall_end: Vec3 = .{ point[0] + 5 * ff[0], point[1] + 5 * ff[1], point[2] };
+    tf(&wall, point, state.mins, state.maxs, wall_end, state.client_num, CONTENTS_SOLID);
+    if (wall.fraction >= 1.0) return false;
+
+    // Headroom: the bbox must be able to rise 24 units from the impact.
+    var up = TraceResult{};
+    const up_end: Vec3 = .{ wall.endpos[0], wall.endpos[1], wall.endpos[2] + 24 };
+    tf(&up, wall.endpos, state.mins, state.maxs, up_end, state.client_num, CONTENTS_SOLID);
+    if (up.fraction < 1.0) return false;
+
+    // Launch: 250 u/s flat forward + 250 u/s up.
+    state.velocity[0] = ff[0] * 250;
+    state.velocity[1] = ff[1] * 250;
+    state.velocity[2] = 250;
+    state.pm_flags |= PMF_TIME_WATERJUMP;
+    state.pm_time = p.waterjump_time;
+    return true;
+}
+
+/// `PM_WaterJump` — the airborne arc after a waterjump launch: gravity plus
+/// bounce-slide, no user control.  Hitting solid ground clears the flag in
+/// `groundTrace`; the timer is the backstop via `dropTimers`.
+fn waterJumpMove(state: *State, tf: TraceFn, frametime: f32) void {
+    var impact_speed: f32 = 0;
+    _ = slideMove(state, tf, frametime, true, false, zero3, &impact_speed);
+}
+
 /// `PM_CheckDuck` (bg_pmove.c:1248) — sets mins/maxs/viewheight.
 pub fn checkDuck(state: *State, cmd: Cmd, tf: TraceFn) void {
     if (state.invulnerability) {
@@ -1281,9 +1348,14 @@ pub fn pmoveSingle(ctx: Context) void {
     // set groundentity / groundPlane / walking
     groundTrace(st, &pml, ctx.cmd.*, ctx.trace);
 
+    // check for water jump — launched here so the velocity takes effect this frame
+    _ = checkWaterJump(st, ctx.cmd.*, forward, ctx.params, ctx.trace, ctx.pointcontents);
+
     // mode selection by powerup / water / ground state
     if (ctx.flight_powerup) {
         flyMove(st, ctx.cmd.*, ctx.params, pml.frametime, forward, right, ctx.trace);
+    } else if (st.pm_flags & PMF_TIME_WATERJUMP != 0) {
+        waterJumpMove(st, ctx.trace, pml.frametime);
     } else if (st.waterlevel > 1) {
         waterMove(st, ctx.cmd.*, ctx.params, pml.frametime, forward, right, pml.ground_plane, pml.ground_trace.plane_normal, ctx.trace);
     } else if (pml.walking) {
@@ -1867,4 +1939,152 @@ test "footstepForSurface: metal and nosteps" {
     try testing.expectEqual(Event.footstep_metal, footstepForSurface(SURF_METALSTEPS));
     try testing.expectEqual(@as(i32, 0), footstepForSurface(SURF_NOSTEPS));
     try testing.expectEqual(Event.footstep, footstepForSurface(0));
+}
+
+// ---------------------------------------------------------------------------
+// Waterjump tests — scripted wall/headroom/water fakes.
+// ---------------------------------------------------------------------------
+
+var wj_wall_fraction: f32 = 0.5;
+var wj_head_fraction: f32 = 1.0;
+var wj_water_at_foot: i32 = CONTENTS_WATER;
+
+fn wjLerp(a: Vec3, b: Vec3, t: f32) Vec3 {
+    return .{ a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t };
+}
+
+fn wjTrace(res: *TraceResult, start: Vec3, _: Vec3, _: Vec3, end: Vec3, _: i32, _: i32) void {
+    res.* = .{ .fraction = 1.0, .endpos = end };
+    if (@abs(end[2] - start[2]) < 0.001) {
+        // horizontal sweep — the ledge ahead
+        res.fraction = wj_wall_fraction;
+        res.endpos = wjLerp(start, end, wj_wall_fraction);
+        res.plane_normal = .{ -1, 0, 0 };
+    } else if (end[2] > start[2]) {
+        // upward sweep — headroom above the ledge
+        res.fraction = wj_head_fraction;
+        res.endpos = wjLerp(start, end, wj_head_fraction);
+        res.plane_normal = .{ 0, 0, -1 };
+    }
+}
+
+fn wjContents(point: Vec3, _: i32) i32 {
+    // Water surface at z = 2: feet/mid samples are water, head is dry —
+    // exactly the chest-deep (waterlevel 2) geometry a waterjump needs.
+    if (point[2] <= 2) return wj_water_at_foot;
+    return 0;
+}
+
+fn wjSetup() void {
+    wj_wall_fraction = 0.5;
+    wj_head_fraction = 1.0;
+    wj_water_at_foot = CONTENTS_WATER;
+}
+
+test "waterjump launches from chest-deep water at a low ledge" {
+    wjSetup();
+    var st = State{};
+    st.waterlevel = 2;
+    const cmd = Cmd{ .forwardmove = 50, .upmove = 12 };
+    const launched = checkWaterJump(&st, cmd, .{ 1, 0, 0 }, Params{}, wjTrace, wjContents);
+    try testing.expect(launched);
+    try testing.expectApproxEqAbs(@as(f32, 250), st.velocity[0], 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 250), st.velocity[2], 0.001);
+    try testing.expect(st.pm_flags & PMF_TIME_WATERJUMP != 0);
+    try testing.expectEqual(@as(i32, 2000), st.pm_time);
+}
+
+test "waterjump honors the params waterjump_time (weapon strength)" {
+    wjSetup();
+    var st = State{};
+    st.waterlevel = 2;
+    var p = Params{};
+    p.waterjump_time = 500; // launcher-grade hop
+    const cmd = Cmd{ .forwardmove = 50, .upmove = 12 };
+    try testing.expect(checkWaterJump(&st, cmd, .{ 1, 0, 0 }, p, wjTrace, wjContents));
+    try testing.expectEqual(@as(i32, 500), st.pm_time);
+}
+
+test "waterjump refused: open water (no ledge ahead)" {
+    wjSetup();
+    wj_wall_fraction = 1.0;
+    var st = State{};
+    st.waterlevel = 2;
+    const cmd = Cmd{ .forwardmove = 50, .upmove = 12 };
+    try testing.expect(!checkWaterJump(&st, cmd, .{ 1, 0, 0 }, Params{}, wjTrace, wjContents));
+    try testing.expect(st.pm_flags & PMF_TIME_WATERJUMP == 0);
+}
+
+test "waterjump refused: ceiling above the ledge" {
+    wjSetup();
+    wj_head_fraction = 0.5;
+    var st = State{};
+    st.waterlevel = 2;
+    const cmd = Cmd{ .forwardmove = 50, .upmove = 12 };
+    try testing.expect(!checkWaterJump(&st, cmd, .{ 1, 0, 0 }, Params{}, wjTrace, wjContents));
+}
+
+test "waterjump refused: no water at the take-off spot" {
+    wjSetup();
+    wj_water_at_foot = CONTENTS_SOLID;
+    var st = State{};
+    st.waterlevel = 2;
+    const cmd = Cmd{ .forwardmove = 50, .upmove = 12 };
+    try testing.expect(!checkWaterJump(&st, cmd, .{ 1, 0, 0 }, Params{}, wjTrace, wjContents));
+}
+
+test "waterjump refused: wrong waterlevel, button, or already jumping" {
+    wjSetup();
+    var st = State{};
+    const cmd = Cmd{ .forwardmove = 50, .upmove = 12 };
+    st.waterlevel = 1;
+    try testing.expect(!checkWaterJump(&st, cmd, .{ 1, 0, 0 }, Params{}, wjTrace, wjContents));
+    st.waterlevel = 3;
+    try testing.expect(!checkWaterJump(&st, cmd, .{ 1, 0, 0 }, Params{}, wjTrace, wjContents));
+    st.waterlevel = 2;
+    // jump button barely tapped
+    try testing.expect(!checkWaterJump(&st, .{ .forwardmove = 50, .upmove = 10 }, .{ 1, 0, 0 }, Params{}, wjTrace, wjContents));
+    // treading water, not swimming at the shore
+    try testing.expect(!checkWaterJump(&st, .{ .forwardmove = 0, .upmove = 12 }, .{ 1, 0, 0 }, Params{}, wjTrace, wjContents));
+    // already mid-jump
+    st.pm_flags |= PMF_TIME_WATERJUMP;
+    try testing.expect(!checkWaterJump(&st, cmd, .{ 1, 0, 0 }, Params{}, wjTrace, wjContents));
+}
+
+test "pmoveSingle routes a launched waterjump through the arc" {
+    wjSetup();
+    var st = State{};
+    st.waterlevel = 2;
+    st.origin = .{ 0, 0, 0 };
+    var cmd = Cmd{ .forwardmove = 50, .upmove = 12 };
+    // One frame: checkWaterJump inside pmoveSingle launches, then the
+    // waterjump arc runs with gravity (no waterMove swim).
+    pmoveSingle(.{
+        .state = &st,
+        .cmd = &cmd,
+        .params = Params{},
+        .msec = 50,
+        .viewangles = .{ 0, 0, 0 },
+        .flight_powerup = false,
+        .trace = wjTrace,
+        .pointcontents = wjContents,
+    });
+    try testing.expect(st.pm_flags & PMF_TIME_WATERJUMP != 0);
+    // Launched upward and forward; gravity ate a little of the vertical.
+    try testing.expect(st.velocity[0] > 200);
+    try testing.expect(st.velocity[2] < 250);
+    try testing.expect(st.origin[2] > 0);
+    try testing.expect(st.origin[0] > 0);
+}
+
+test "waterjump arc decelerates vertically under gravity" {
+    wjSetup();
+    var st = State{};
+    st.pm_flags |= PMF_TIME_WATERJUMP;
+    st.pm_time = 2000;
+    st.velocity = .{ 250, 0, 250 };
+    var impact: f32 = 0;
+    const before = st.velocity[2];
+    _ = slideMove(&st, wjTrace, 0.05, true, false, zero3, &impact);
+    try testing.expect(st.velocity[2] < before);
 }

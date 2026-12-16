@@ -855,9 +855,11 @@ export fn vmMain(
 /// clip map (`worldtrace`).
 fn runPmove(cn: usize) void {
     const c = &clients[cn];
-    const params = pmove.Params{};
+    var params = pmove.Params{};
     updateCvars(&c.state);
     applyWeapon(&c.state);
+    // The held weapon decides the waterjump strength (500 vs 2000 ms).
+    params.waterjump_time = modifiersFor(classifyWeapon(c.state.weapon)).waterjump_time;
 
     const engine_mode = syscall_fn != null;
     pmove.pmoveSingle(.{
