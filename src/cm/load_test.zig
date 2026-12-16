@@ -18,6 +18,7 @@ const std = @import("std");
 const bsp = @import("bsp");
 const load = @import("load.zig");
 const query = @import("query.zig");
+const boxtrace = @import("boxtrace.zig");
 const pk3 = @import("pk3");
 
 const testing = std.testing;
@@ -31,6 +32,15 @@ extern fn cm_compare_queries(seed: c_uint, n: c_int, both: c_int) ?[*:0]const u8
 extern fn cm_adjust_portal(a1: c_int, a2: c_int, open: c_int) ?[*:0]const u8;
 extern fn cm_check_patches() ?[*:0]const u8;
 extern fn cm_set_no_areas(on: c_int) void;
+extern fn cm_set_no_curves(on: c_int) void;
+extern const cm_trace_layout: [11]c_int;
+extern fn ref_CM_TraceThroughBrush(tw: *boxtrace.TraceWork, brush: *const load.Brush) void;
+extern fn ref_CM_TestBoxInBrush(tw: *boxtrace.TraceWork, brush: *const load.Brush) void;
+extern fn ref_CM_TraceThroughSphere(tw: *boxtrace.TraceWork, origin: *const [3]f32, radius: f32, start: *const [3]f32, end: *const [3]f32) void;
+extern fn ref_CM_TraceThroughVerticalCylinder(tw: *boxtrace.TraceWork, origin: *const [3]f32, radius: f32, halfheight: f32, start: *const [3]f32, end: *const [3]f32) void;
+extern fn ref_CM_DistanceFromLineSquared(p: *const [3]f32, lp1: *const [3]f32, lp2: *const [3]f32, dir: *const [3]f32) f32;
+extern fn ref_SquareRootFloat(number: f32) f32;
+extern fn VectorNormalize(v: *[3]f32) f32;
 extern const cm_layout: [25]c_int;
 extern const cm_query_layout: [7]c_int;
 extern fn ref_CM_BoundsIntersect(mins: *const [3]f32, maxs: *const [3]f32, mins2: *const [3]f32, maxs2: *const [3]f32) c_int;
@@ -58,6 +68,21 @@ test "layout of cm_local.h" {
 
 comptime {
     _ = query;
+    _ = boxtrace;
+}
+
+test "layout of traceWork_t, trace_t and sphere_t" {
+    const W = boxtrace.TraceWork;
+    const T = boxtrace.Trace;
+    const want = [_]usize{
+        @sizeOf(W),              @offsetOf(W, "offsets"),   @offsetOf(W, "maxOffset"), @offsetOf(W, "modelOrigin"),
+        @offsetOf(W, "isPoint"), @offsetOf(W, "trace"),     @offsetOf(W, "sphere"),    @sizeOf(T),
+        @offsetOf(T, "plane"),   @offsetOf(T, "entityNum"), @sizeOf(boxtrace.Sphere),
+    };
+    for (want, cm_trace_layout, 0..) |w, c, i| {
+        errdefer std.debug.print("layout entry {d}\n", .{i});
+        try testing.expectEqual(w, @as(usize, @intCast(c)));
+    }
 }
 
 test "layout of leafList_t and cvar_t" {
@@ -131,6 +156,182 @@ test "bounds tests round as cm_test.c's, in double" {
     }
     // The cases are near enough the edges that f32 would differ.
     try testing.expect(1000 < differ[1]);
+}
+
+/// `v`, or `v` nudged by a little: under the epsilons, or by a few ulps.
+fn nudge(r: std.Random, v: f32) f32 {
+    return switch (r.uintLessThan(u8, 5)) {
+        0 => v,
+        1 => v + (r.float(f32) - 0.5) * 0.5,
+        2 => v + (r.float(f32) - 0.5) * 1e-3,
+        3 => v + (r.float(f32) - 0.5) * 4,
+        else => blk: {
+            var x = v;
+            for (0..1 + r.uintLessThan(u8, 3)) |_| x = std.math.nextAfter(f32, x, if (r.boolean()) std.math.inf(f32) else -std.math.inf(f32));
+            break :blk x;
+        },
+    };
+}
+
+fn randomDir(r: std.Random) [3]f32 {
+    var d: [3]f32 = .{ r.float(f32) * 2 - 1, r.float(f32) * 2 - 1, r.float(f32) * 2 - 1 };
+    if (VectorNormalize(&d) == 0) d = .{ 0, 0, 1 };
+    return d;
+}
+
+/// A trace's work as CM_Trace sets it up, for a box (or capsule) of
+/// random size at `start` moving to `end` (set later).
+fn randomWork(r: std.Random) boxtrace.TraceWork {
+    var tw = std.mem.zeroes(boxtrace.TraceWork);
+    for (0..3) |i| {
+        const s: f32 = if (r.uintLessThan(u8, 4) == 0) 0 else @round(r.float(f32) * 48) * if (r.boolean()) @as(f32, 1) else r.float(f32);
+        tw.size[0][i] = -s;
+        tw.size[1][i] = s;
+    }
+    for (0..8) |k| {
+        for (0..3) |j| tw.offsets[k][j] = tw.size[(k >> @intCast(j)) & 1][j];
+    }
+    tw.isPoint = @intFromBool(tw.size[1][0] == 0 and tw.size[1][1] == 0 and tw.size[1][2] == 0);
+    tw.sphere.use = @intFromBool(r.uintLessThan(u8, 3) == 0);
+    tw.sphere.radius = @min(tw.size[1][0], tw.size[1][2]);
+    tw.sphere.halfheight = tw.size[1][2];
+    const t = tw.sphere.halfheight - tw.sphere.radius;
+    // Upright, or turned (as a rotated model's).
+    tw.sphere.offset = if (r.boolean()) .{ 0, 0, t } else boxtraceScale(randomDir(r), t);
+    tw.contents = -1;
+    tw.trace.fraction = if (r.boolean()) 1 else r.float(f32);
+    tw.modelOrigin = .{ r.float(f32) * 64, r.float(f32) * 64, r.float(f32) * 64 };
+    return tw;
+}
+
+fn boxtraceScale(v: [3]f32, s: f32) [3]f32 {
+    return .{ v[0] * s, v[1] * s, v[2] * s };
+}
+
+/// The bounds of start..end, as CM_Trace computes them.
+fn setBounds(tw: *boxtrace.TraceWork) void {
+    for (0..3) |i| {
+        const lo = @min(tw.start[i], tw.end[i]);
+        const hi = @max(tw.start[i], tw.end[i]);
+        if (tw.sphere.use != 0) {
+            const off: f64 = @abs(tw.sphere.offset[i]);
+            tw.bounds[0][i] = @floatCast(@as(f64, lo) - off - @as(f64, tw.sphere.radius));
+            tw.bounds[1][i] = @floatCast(@as(f64, hi) + off + @as(f64, tw.sphere.radius));
+        } else {
+            tw.bounds[0][i] = lo + tw.size[0][i];
+            tw.bounds[1][i] = hi + tw.size[1][i];
+        }
+    }
+}
+
+fn expectSameWork(a: *const boxtrace.TraceWork, b: *const boxtrace.TraceWork, what: []const u8) !void {
+    if (!std.mem.eql(u8, std.mem.asBytes(a), std.mem.asBytes(b))) {
+        std.debug.print("{s}: fraction {d} vs {d}, startsolid {d} vs {d}, allsolid {d} vs {d}\n", .{ what, a.trace.fraction, b.trace.fraction, a.trace.startsolid, b.trace.startsolid, a.trace.allsolid, b.trace.allsolid });
+        return error.TraceWorkDiffers;
+    }
+}
+
+test "brush, sphere and cylinder tests match cm_trace.c at their edges" {
+    var prng: std.Random.DefaultPrng = .init(6);
+    const r = prng.random();
+    var planes: [9]load.Plane = undefined;
+    var sides: [9]load.BrushSide = undefined;
+    for (0..fuzzCount(3000) * 40) |iter| {
+        errdefer std.debug.print("case {d}\n", .{iter});
+        // A box brush with up to three slanted sides; its faces have
+        // fractional coordinates now and then.
+        var lo: [3]f32 = undefined;
+        var hi: [3]f32 = undefined;
+        for (0..3) |j| {
+            lo[j] = nudge(r, @round((r.float(f32) * 2 - 1) * 512));
+            hi[j] = lo[j] + nudge(r, 1 + @round(r.float(f32) * 256));
+        }
+        var n: usize = 0;
+        for (0..3) |axis| {
+            for ([_]f32{ -1, 1 }) |sign| {
+                var normal: [3]f32 = .{ 0, 0, 0 };
+                normal[axis] = sign;
+                planes[n] = .{ .normal = normal, .dist = if (sign < 0) -lo[axis] else hi[axis], .type = if (sign < 0) 3 + @as(u8, @intCast(axis)) else @intCast(axis), .signbits = if (sign < 0) @as(u8, 1) << @intCast(axis) else 0, .pad = .{ 0, 0 } };
+                n += 1;
+            }
+        }
+        for (0..r.uintLessThan(usize, 4)) |_| {
+            const normal = randomDir(r);
+            var corner: [3]f32 = undefined;
+            var bits: u8 = 0;
+            for (0..3) |j| {
+                corner[j] = if (0 < normal[j]) hi[j] else lo[j];
+                if (normal[j] < 0) bits |= @as(u8, 1) << @intCast(j);
+            }
+            const dist = nudge(r, normal[0] * corner[0] + normal[1] * corner[1] + normal[2] * corner[2] - r.float(f32) * 16);
+            planes[n] = .{ .normal = normal, .dist = dist, .type = 3, .signbits = bits, .pad = .{ 0, 0 } };
+            n += 1;
+        }
+        for (0..n) |k| sides[k] = .{ .plane = &planes[k], .surfaceFlags = @intCast(k), .shaderNum = 0 };
+        const brush: load.Brush = .{ .shaderNum = 0, .contents = 1, .bounds = .{ lo, hi }, .numsides = @intCast(n), .sides = &sides, .checkcount = 0 };
+
+        // A box touching one of its faces (or near it), moving a little,
+        // across, or not at all.
+        var tw = randomWork(r);
+        for (0..3) |j| tw.start[j] = lo[j] - 8 + r.float(f32) * (hi[j] - lo[j] + 16);
+        const axis = r.uintLessThan(usize, 3);
+        tw.start[axis] = nudge(r, if (r.boolean()) hi[axis] - tw.size[0][axis] else lo[axis] - tw.size[1][axis]);
+        switch (r.uintLessThan(u8, 3)) {
+            0 => tw.end = tw.start,
+            1 => for (0..3) |j| {
+                tw.end[j] = tw.start[j] + nudge(r, (r.float(f32) * 2 - 1) * 4);
+            },
+            else => for (0..3) |j| {
+                tw.end[j] = lo[j] - 64 + r.float(f32) * (hi[j] - lo[j] + 128);
+            },
+        }
+        setBounds(&tw);
+        var a = tw;
+        var b = tw;
+        boxtrace.traceThroughBrush(&a, &brush);
+        ref_CM_TraceThroughBrush(&b, &brush);
+        try expectSameWork(&a, &b, "brush trace");
+        a = tw;
+        b = tw;
+        boxtrace.testBoxInBrush(&a, &brush);
+        ref_CM_TestBoxInBrush(&b, &brush);
+        try expectSameWork(&a, &b, "box in brush");
+
+        // A sphere or cylinder grazed: start and end at about its radius.
+        const origin: [3]f32 = .{ (r.float(f32) * 2 - 1) * 512, (r.float(f32) * 2 - 1) * 512, (r.float(f32) * 2 - 1) * 512 };
+        const radius = nudge(r, 1 + @round(r.float(f32) * 48));
+        const halfheight = nudge(r, @round(r.float(f32) * 40));
+        var start: [3]f32 = undefined;
+        var end: [3]f32 = undefined;
+        const d1 = randomDir(r);
+        const d2 = randomDir(r);
+        const k1 = nudge(r, radius + ([_]f32{ 0, 0.125, 1, 8 })[r.uintLessThan(usize, 4)]);
+        const k2 = nudge(r, radius * ([_]f32{ 0, 0.5, 1, 3 })[r.uintLessThan(usize, 4)]);
+        for (0..3) |j| {
+            start[j] = origin[j] + d1[j] * k1;
+            end[j] = origin[j] + d2[j] * k2;
+        }
+        if (r.uintLessThan(u8, 4) == 0) end = .{ nudge(r, start[0]), nudge(r, start[1]), start[2] };
+        a = tw;
+        b = tw;
+        boxtrace.traceThroughSphere(&a, origin, radius, start, end);
+        ref_CM_TraceThroughSphere(&b, &origin, radius, &start, &end);
+        try expectSameWork(&a, &b, "sphere");
+        a = tw;
+        b = tw;
+        boxtrace.traceThroughVerticalCylinder(&a, origin, radius, halfheight, start, end);
+        ref_CM_TraceThroughVerticalCylinder(&b, &origin, radius, halfheight, &start, &end);
+        try expectSameWork(&a, &b, "cylinder");
+
+        // The helpers.
+        var dir: [3]f32 = .{ end[0] - start[0], end[1] - start[1], end[2] - start[2] };
+        _ = VectorNormalize(&dir);
+        const dz = boxtrace.distanceFromLineSquared(origin, start, end, dir);
+        const dr = ref_CM_DistanceFromLineSquared(&origin, &start, &end, &dir);
+        try testing.expectEqual(@as(u32, @bitCast(dr)), @as(u32, @bitCast(dz)));
+        const x = std.math.ldexp(r.float(f32), r.intRangeAtMost(i32, -40, 40));
+        try testing.expectEqual(@as(u32, @bitCast(ref_SquareRootFloat(x))), @as(u32, @bitCast(boxtrace.squareRootFloat(x))));
+    }
 }
 
 // ---- a map generator ----------------------------------------------------------
@@ -248,6 +449,12 @@ const Gen = struct {
         const cut = @round(lo + (hi - lo) * (0.25 + g.r.float(f32) * 0.5));
         var n: [3]f32 = .{ 0, 0, 0 };
         n[axis] = 1;
+        // Some planes slanted (the leaves' brush lists still follow the
+        // axial cut: any tree serves for comparing the two sides).
+        if (g.r.uintLessThan(u8, 4) == 0) {
+            n[axis] = 0.8;
+            n[(axis + 1) % 3] = 0.6;
+        }
         const index = g.nodes.items.len;
         try g.nodes.append(gpa, std.mem.zeroes(bsp.Node));
         g.nodes.items[index].plane_num = try g.plane(n, cut);
@@ -301,6 +508,34 @@ const Gen = struct {
                 .first_brush = first_brush,
                 .num_brushes = @as(i32, @intCast(g.brushes.items.len)) - first_brush,
             });
+        }
+        // Now and then over 254 models, so that model 254 is a real one:
+        // the capsule model handle traces against its bounds.
+        // (At most MAX_SUBMODELS, 256, in all.)
+        if (r.uintLessThan(u8, 6) == 0) {
+            for (g.models.items.len..255 + r.uintLessThan(usize, 2)) |_| {
+                const first_brush: i32 = @intCast(g.brushes.items.len);
+                var b = g.randomBox(32);
+                // Model 254 about the origin: a box traced against the
+                // capsule handle keeps the bounds of its unshifted move, so
+                // it only meets the temporary box (at the origin) there.
+                if (g.models.items.len == 254) {
+                    for (0..3) |j| {
+                        const c = @round((b[0][j] + b[1][j]) / 2) - @round(g.r.float(f32) * 16);
+                        b[0][j] -= c;
+                        b[1][j] -= c;
+                    }
+                }
+                try g.brush(b[0], b[1]);
+                try g.models.append(gpa, .{
+                    .mins = b[0],
+                    .maxs = b[1],
+                    .first_surface = @intCast(g.surfaces.items.len),
+                    .num_surfaces = 0,
+                    .first_brush = first_brush,
+                    .num_brushes = 1,
+                });
+            }
         }
         // A planar face too, which the collision map leaves out.
         var face = std.mem.zeroes(bsp.Surface);
@@ -422,6 +657,12 @@ test "generated maps load as cm_load.c loads them, and answer the same" {
             cm_set_no_areas(1);
             defer cm_set_no_areas(0);
             try queries(i + 2000, 100);
+        }
+        // Patches left out of traces.
+        if (i % 10 == 5) {
+            cm_set_no_curves(1);
+            defer cm_set_no_curves(0);
+            try queries(i + 3000, 100);
         }
     }
 }

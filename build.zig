@@ -55,11 +55,11 @@ const server_src = [_][]const u8{
 
 const qcommon_src = [_][]const u8{
     "code/qcommon/cm_patch.c", "code/qcommon/cm_polylib.c",
-    "code/qcommon/cm_trace.c", "code/qcommon/cmd.c",
-    "code/qcommon/common.c",   "code/qcommon/cvar.c",
-    "code/qcommon/files.c",    "code/qcommon/net_chan.c",
-    "code/qcommon/net_ip.c",   "code/qcommon/q_math.c",
-    "code/qcommon/q_shared.c", "code/qcommon/vm_call.c",
+    "code/qcommon/cmd.c",      "code/qcommon/common.c",
+    "code/qcommon/cvar.c",     "code/qcommon/files.c",
+    "code/qcommon/net_chan.c", "code/qcommon/net_ip.c",
+    "code/qcommon/q_math.c",   "code/qcommon/q_shared.c",
+    "code/qcommon/vm_call.c",
 };
 
 const botlib_src = [_][]const u8{
@@ -521,10 +521,10 @@ pub fn build(b: *std.Build) void {
     }
     test_step.dependOn(&msg_test_run.step);
 
-    // Collision map loading and queries (src/cm/load.zig, query.zig) vs.
-    // cm_load.c and cm_test.c, which stay in the tree as the reference
-    // (test/cm_ref.c builds them with its own copies of the cm_*.c files that
-    // read their result).  BSP_CORPUS=dir also loads every map in dir/*.pk3
+    // Collision map loading, queries and traces (src/cm/load.zig, query.zig,
+    // boxtrace.zig) vs. cm_load.c, cm_test.c and cm_trace.c, which stay in
+    // the tree as the reference (test/cm_ref.c builds them with its own
+    // copies of the cm_*.c files that read their result).  BSP_CORPUS=dir also loads every map in dir/*.pk3
     // both ways.
     const cm_test_mod = b.createModule(.{
         .root_source_file = b.path("src/cm/load_test.zig"),
@@ -537,8 +537,8 @@ pub fn build(b: *std.Build) void {
         },
     });
     cm_test_mod.addCSourceFiles(.{ .files = &.{
-        "test/cm_ref.c",             "code/qcommon/cm_trace.c", "code/qcommon/cm_patch.c",
-        "code/qcommon/cm_polylib.c", "code/qcommon/q_math.c",   "code/qcommon/md4.c",
+        "test/cm_ref.c",         "code/qcommon/cm_patch.c", "code/qcommon/cm_polylib.c",
+        "code/qcommon/q_math.c", "code/qcommon/md4.c",
     }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
     for (common_defines) |d| cm_test_mod.addCMacro(d[0], d[1]);
     // As release builds: cm_trace.c asserts that the plane a trace hit has a

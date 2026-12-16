@@ -56,9 +56,14 @@ pub const Cvar = extern struct {
     hashNext: ?*Cvar,
 };
 
+/// A cvar's integer value; 0 before the cvar exists.
+pub fn cvarInteger(cvar: ?*anyopaque) c_int {
+    const v: *const Cvar = @ptrCast(@alignCast(cvar orelse return 0));
+    return v.integer;
+}
+
 fn noAreas() bool {
-    const v: *const Cvar = @ptrCast(@alignCast(load.cm_noAreas orelse return false));
-    return v.integer != 0;
+    return cvarInteger(load.cm_noAreas) != 0;
 }
 
 /// DotProduct, in its order.

@@ -168,11 +168,11 @@ extern fn CM_FloodAreaConnections() void;
 
 pub export var cm: ClipMap = std.mem.zeroes(ClipMap);
 pub export var c_pointcontents: c_int = 0;
-export var c_traces: c_int = 0;
-export var c_brush_traces: c_int = 0;
-export var c_patch_traces: c_int = 0;
+pub export var c_traces: c_int = 0;
+pub export var c_brush_traces: c_int = 0;
+pub export var c_patch_traces: c_int = 0;
 pub export var cm_noAreas: ?*anyopaque = null;
-export var cm_noCurves: ?*anyopaque = null;
+pub export var cm_noCurves: ?*anyopaque = null;
 export var cm_playerCurveClip: ?*anyopaque = null;
 var box_model: Model = std.mem.zeroes(Model);
 var box_planes: ?[*]Plane = null;
@@ -679,7 +679,7 @@ export fn CM_InitBoxHull() void {
     }
 }
 
-export fn CM_TempBoxModel(mins: *const vec3, maxs: *const vec3, capsule: c_int) c_int {
+pub export fn CM_TempBoxModel(mins: *const vec3, maxs: *const vec3, capsule: c_int) c_int {
     box_model.mins = mins.*;
     box_model.maxs = maxs.*;
     if (capsule != 0) return 254; // CAPSULE_MODEL_HANDLE
@@ -700,7 +700,7 @@ export fn CM_TempBoxModel(mins: *const vec3, maxs: *const vec3, capsule: c_int) 
     return BOX_MODEL_HANDLE;
 }
 
-export fn CM_ModelBounds(model: c_int, mins: *vec3, maxs: *vec3) void {
+pub export fn CM_ModelBounds(model: c_int, mins: *vec3, maxs: *vec3) void {
     const m = CM_ClipHandleToModel(model);
     mins.* = m.mins;
     maxs.* = m.maxs;

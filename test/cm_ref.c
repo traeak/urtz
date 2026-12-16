@@ -252,7 +252,7 @@
 #undef cmod_base
 #undef pw
 
-/* ---- the Zig side: src/cm/load.zig and the unrenamed cm_*.c ------------- */
+/* ---- the Zig side: src/cm/*.zig and the unrenamed cm_patch.c, cm_polylib.c */
 
 extern clipMap_t cm;
 void CM_LoadMap( const char *name, qboolean clientload, int *checksum );
@@ -269,6 +269,7 @@ byte *CM_ClusterPVS( int cluster );
 int CM_WriteAreaBits( byte *buffer, int area );
 qboolean CM_AreasConnected( int area1, int area2 );
 void CM_AdjustAreaPortalState( int area1, int area2, qboolean open );
+void CM_ModelBounds( clipHandle_t model, vec3_t mins, vec3_t maxs );
 
 /* ---- the engine, for both ------------------------------------------------- */
 
@@ -496,6 +497,14 @@ static int irand( int n ) {
 	return (int)( ( rng >> 8 ) % (unsigned)n );
 }
 
+/* A point in or near a box. */
+static void nearBox( const vec3_t lo, const vec3_t hi, float pad, vec3_t out ) {
+	int j;
+	for ( j = 0; j < 3; j++ ) {
+		out[j] = frand( lo[j] - pad, hi[j] + pad );
+	}
+}
+
 static int sameTrace( const trace_t *a, const trace_t *b ) {
 	return a->allsolid == b->allsolid && a->startsolid == b->startsolid &&
 		!memcmp( &a->fraction, &b->fraction, sizeof( float ) ) && !memcmp( a->endpos, b->endpos, sizeof( a->endpos ) ) &&
@@ -528,7 +537,7 @@ const char *cm_compare_queries( unsigned seed, int n, int both ) {
 		vec3_t start, end, mins, maxs, origin, angles;
 		trace_t tz, tr;
 		int model = 0, capsule = irand( 4 ) == 0, mask = irand( 3 ) ? -1 : 1, kind = irand( 10 );
-		int lz[128], lr[128], lastz, lastr, nz, nr, leaf;
+		int lz[128], lr[128], lastz, lastr, nz, nr, leaf, nullBox;
 		for ( j = 0; j < 3; j++ ) {
 			start[j] = frand( lo[j], hi[j] );
 			end[j] = irand( 2 ) ? frand( lo[j], hi[j] ) : start[j] + frand( -256, 256 );
@@ -545,11 +554,27 @@ const char *cm_compare_queries( unsigned seed, int n, int both ) {
 			for ( j = 0; j < 3; j++ ) start[j] = frand( b->bounds[0][j], b->bounds[1][j] );
 			j = irand( 3 );
 			start[j] = b->bounds[irand( 2 )][j];
+			/* Or the box flush with the face, perhaps just off it. */
+			if ( irand( 2 ) ) {
+				start[j] = irand( 2 ) ? b->bounds[1][j] - mins[j] : b->bounds[0][j] - maxs[j];
+				if ( irand( 2 ) ) {
+					start[j] += frand( -0.25f, 0.25f );
+				}
+			}
 		}
-		if ( kind < 2 && 1 < m->numSubModels ) {
+		/* Position tests (no move), points, and NULL for a zero box. */
+		if ( irand( 6 ) == 0 ) {
+			VectorCopy( start, end );
+		}
+		if ( irand( 8 ) == 0 ) {
+			VectorClear( mins );
+			VectorClear( maxs );
+		}
+		nullBox = irand( 16 ) == 0;
+		if ( ( kind < 2 || kind == 3 ) && 1 < m->numSubModels ) {
 			model = 1 + irand( m->numSubModels - 1 );
 			if ( CM_InlineModel( model ) != ( both ? ref_CM_InlineModel( model ) : model ) ) DIFF( "inline model %d", model );
-		} else if ( kind == 2 ) {
+		} else if ( kind == 2 || kind == 4 ) {
 			vec3_t bmin, bmax;
 			for ( j = 0; j < 3; j++ ) {
 				bmin[j] = start[j] - frand( 1, 64 );
@@ -558,15 +583,48 @@ const char *cm_compare_queries( unsigned seed, int n, int both ) {
 			model = CM_TempBoxModel( bmin, bmax, capsule );
 			if ( both && model != ref_CM_TempBoxModel( bmin, bmax, capsule ) ) DIFF( "temp box model" );
 			/* A capsule handle reaches CM_ClipHandleToModel, which takes it
-			   only in maps of over 254 models: trace the box's instead. */
-			model = BOX_MODEL_HANDLE;
+			   only in maps of over 254 models (with model 254's bounds as
+			   the capsule's): else trace the box's instead. */
+			model = m->numSubModels <= CAPSULE_MODEL_HANDLE || irand( 2 ) ? BOX_MODEL_HANDLE : CAPSULE_MODEL_HANDLE;
 		}
-		if ( kind == 3 && model ) {
-			CM_TransformedBoxTrace( &tz, start, end, mins, maxs, model, mask, origin, angles, capsule );
-			if ( both ) ref_CM_TransformedBoxTrace( &tr, start, end, mins, maxs, model, mask, origin, angles, capsule );
+		/* In maps of over 254 models, half the model traces take model
+		   254 as the capsule handle. */
+		if ( model && CAPSULE_MODEL_HANDLE < m->numSubModels && irand( 2 ) ) {
+			model = CAPSULE_MODEL_HANDLE;
+		}
+		/* Most traces against a model start and end near it (random ones
+		   would miss its few brushes), and some against the world near a
+		   patch. */
+		if ( model && irand( 4 ) ) {
+			vec3_t bmins, bmaxs;
+			CM_ModelBounds( model, bmins, bmaxs );
+			nearBox( bmins, bmaxs, 64, start );
+			if ( irand( 3 ) ) {
+				nearBox( bmins, bmaxs, 64, end );
+			} else {
+				VectorCopy( start, end );
+			}
+			if ( kind == 3 || kind == 4 ) {
+				VectorAdd( start, origin, start );
+				VectorAdd( end, origin, end );
+			}
+		} else if ( !model && 0 < m->numSurfaces && irand( 4 ) == 0 ) {
+			const cPatch_t *p = m->surfaces[irand( m->numSurfaces )];
+			if ( p && p->pc ) {
+				nearBox( p->pc->bounds[0], p->pc->bounds[1], 32, start );
+				if ( irand( 2 ) ) {
+					nearBox( p->pc->bounds[0], p->pc->bounds[1], 32, end );
+				} else {
+					VectorCopy( start, end );
+				}
+			}
+		}
+		if ( ( kind == 3 || kind == 4 ) && model ) {
+			CM_TransformedBoxTrace( &tz, start, end, nullBox ? NULL : mins, nullBox ? NULL : maxs, model, mask, origin, angles, capsule );
+			if ( both ) ref_CM_TransformedBoxTrace( &tr, start, end, nullBox ? NULL : mins, nullBox ? NULL : maxs, model, mask, origin, angles, capsule );
 		} else {
-			CM_BoxTrace( &tz, start, end, mins, maxs, model, mask, capsule );
-			if ( both ) ref_CM_BoxTrace( &tr, start, end, mins, maxs, model, mask, capsule );
+			CM_BoxTrace( &tz, start, end, nullBox ? NULL : mins, nullBox ? NULL : maxs, model, mask, capsule );
+			if ( both ) ref_CM_BoxTrace( &tr, start, end, nullBox ? NULL : mins, nullBox ? NULL : maxs, model, mask, capsule );
 		}
 		if ( both && !sameTrace( &tz, &tr ) ) DIFF( "trace %d (model %d, capsule %d): fraction %g vs %g", i, model, capsule, tz.fraction, tr.fraction );
 		j = CM_PointContents( start, model );
@@ -667,6 +725,19 @@ const int cm_query_layout[] = {
 void cm_set_no_areas( int on ) {
 	Cvar_Get( "cm_noAreas", "0", 0 )->integer = on;
 }
+
+/* Sets cm_noCurves, likewise. */
+void cm_set_no_curves( int on ) {
+	Cvar_Get( "cm_noCurves", "0", 0 )->integer = on;
+}
+
+/* For checking src/cm/boxtrace.zig's view of cm_local.h and q_shared.h. */
+const int cm_trace_layout[] = {
+	sizeof( traceWork_t ), offsetof( traceWork_t, offsets ), offsetof( traceWork_t, maxOffset ),
+	offsetof( traceWork_t, modelOrigin ), offsetof( traceWork_t, isPoint ), offsetof( traceWork_t, trace ),
+	offsetof( traceWork_t, sphere ), sizeof( trace_t ), offsetof( trace_t, plane ), offsetof( trace_t, entityNum ),
+	sizeof( sphere_t ),
+};
 
 /* The Zig side's patch collision data indexes only its own planes and
    arrays (checked for damaged maps: cm_patch.c reads them on every trace). */

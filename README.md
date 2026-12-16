@@ -361,9 +361,9 @@ Collision maps (`src/cm/load.zig`, reading BSP files through
 `src/bsp/bsp.zig`): replaces `code/qcommon/cm_load.c` (now only built as the
 test's reference), which builds the collision map (`cm`) from a `.bsp` for
 the traces, point and leaf queries, PVS and area portals of
-`src/cm/query.zig` (below) and `cm_trace.c` on the server and the client.
-`cm_patch.c` (patch collision facets) and `cm_trace.c` stay in C; the
-renderer's map loading follows.
+`src/cm/query.zig` and `src/cm/boxtrace.zig` (below) on the server and
+the client. `cm_patch.c` (patch collision facets) and `cm_polylib.c` stay
+in C; the renderer's map loading follows.
 * The same maps load into the same structures with the same checksum and
   the same errors. What `cm_load.c` took on trust is now checked, so a map
   cannot send the collision code, the PVS or the area bits out of bounds
@@ -432,6 +432,35 @@ calls its leaf listing and bounds tests.
   the C does. The C side is built with `-ffp-contract=off`. The 36 UrT
   maps match. Bugs planted in the port (a test done in float, a `<` for
   `<=`, a missed flag, a skipped flood, a wrong sign) fail it.
+
+Collision traces (`src/cm/boxtrace.zig`): replaces `code/qcommon/cm_trace.c`
+(now only built as the test's reference): `CM_BoxTrace` and
+`CM_TransformedBoxTrace`, sweeping a box, point or capsule through the
+world's BSP tree or a model, with position tests (a move that goes nowhere)
+and the capsule model handle's sphere, cylinder and capsule shapes.
+`cm_patch.c` still traces patches, reading the same `traceWork_t`.
+* The traces are `cm_trace.c`'s, bit for bit. Where its expressions mix
+  floats with double constants (`SURFACE_CLIP_EPSILON`, `1.0`, `fabs`)
+  they are computed in double and rounded as C stores them; the rest is
+  float, in the C's order. Its quirks are kept: the capsule handle is
+  model 254 (so only maps of over 254 models can use it, with that model's
+  bounds), and a box traced against it keeps the bounds of its unshifted
+  move. The C's Debug-only assert that a hit plane has a unit normal is
+  left out, as a damaged map can break it.
+* The collision map test compares them with `cm_trace.c` over the same
+  maps, now with slanted node planes and, in one map of six, 255 or 256
+  models (model 254 about the origin, for the capsule handle). Its queries
+  add position tests, point traces, NULL boxes, transformed traces of
+  inline models and temporary boxes, traces starting and ending near the
+  model traced against or near a patch, boxes flush with brush faces (and
+  a quarter unit off), the capsule handle, and runs with `cm_noCurves`.
+  120,000 brush, sphere and cylinder cases at their edges (faces nudged by
+  ulps, spheres grazed at their radius, slanted sides, turned capsules)
+  compare the primitives directly. The 36 UrT maps match, 3,000 queries
+  each. Of 20 bugs planted in the port, 13 fail it; of the rest, two cannot
+  change any result (an f32 division where C rounds a double one: the same
+  float) and five move a value by an ulp or at an exact tie that random
+  maps hardly reach (an earlier run caught one).
 
 World maps for the renderer (`src/render/bsp.zig`, through the same
 `src/bsp/bsp.zig`): replaces `code/renderer/tr_bsp.c` (now only built as
@@ -747,6 +776,7 @@ the file it replaces and checked against it by a differential test:
 | `src/net/msg.zig`, `msg_c.zig` | `code/qcommon/msg.c`, `huffman.c` (network messages, Huffman coding, deltas) |
 | `src/cm/load.zig`, `src/bsp/bsp.zig` | `code/qcommon/cm_load.c` (collision map loading from BSP files) |
 | `src/cm/query.zig` | `code/qcommon/cm_test.c` (leaf, contents, PVS and area queries) |
+| `src/cm/boxtrace.zig` | `code/qcommon/cm_trace.c` (box, point and capsule traces) |
 | `src/render/bsp.zig` | `code/renderer/tr_bsp.c` (world map loading for the renderer) |
 | `src/render/curve.zig`, `stitch.zig` | `code/renderer/tr_curve.c`, `tr_stitch.c` (patch subdivision, LoD crack stitching; renderer glue in `tr_curve_glue.c`) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |
