@@ -614,6 +614,33 @@ pub const Engine = struct {
 
     // -- dispatch -----------------------------------------------------------
 
+    // UrT extension: trap100(dest, fill, size) — clears a VM buffer.
+    // The game uses it to zero model/entity scratch buffers during load.
+    fn hMemset(self: *Engine, args: [*]const isize) isize {
+        const call = 100;
+        const size: usize = @intCast(@max(args[3], 0));
+        if (size == 0) return 0;
+        const dst: [*]u8 = @ptrCast(vmargs.block(self.vm, call, args[1], @intCast(size)) orelse return 0);
+        @memset(dst[0..size], @intCast(@as(u8, @bitCast(@as(i8, @intCast(args[2] & 0xff))))));
+        return 0;
+    }
+
+    // UrT extension: trap101(dest, src, len) — copies a VM buffer.
+    // The game builds its contiguous spawn-var string pool with this: each
+    // key/value token is copied from the G_GET_ENTITY_TOKEN buffer into the
+    // pool, dest advancing by the previous len (NUL included).  Without a
+    // real copy the pool stays empty and SP_worldspawn's G_SpawnString
+    // ("classname") returns the default, tripping the worldspawn check.
+    fn hMemcpy(self: *Engine, args: [*]const isize) isize {
+        const call = 101;
+        const len: usize = @intCast(@max(args[3], 0));
+        if (len == 0) return 0;
+        const src: [*]const u8 = @ptrCast(vmargs.block(self.vm, call, args[2], @intCast(len)) orelse return 0);
+        const dst: [*]u8 = @ptrCast(vmargs.block(self.vm, call, args[1], @intCast(len)) orelse return 0);
+        @memcpy(dst[0..len], src[0..len]);
+        return 0;
+    }
+
     pub fn dispatch(self: *Engine, args: [*]const isize) isize {
         const num: i32 = @intCast(args[0]);
         const name = trap_names.name(num);
@@ -627,7 +654,7 @@ pub const Engine = struct {
             const src: []const u8 = if (n < self.argc) std.mem.sliceTo(&self.argv[n], 0) else "";
             self.copyOut(num, args[2], args[3], src);
             return 0;
-        } else if (num == trapNum("G_SEND_CONSOLE_COMMAND")) return 0 else if (num == trapNum("G_LOCATE_GAME_DATA")) return 0 else if (num == trapNum("G_DROP_CLIENT")) return 0 else if (num == trapNum("G_SEND_SERVER_COMMAND")) return 0 else if (num == trapNum("G_SET_CONFIGSTRING")) return self.hSetConfigstring(args) else if (num == trapNum("G_GET_CONFIGSTRING")) return self.hGetConfigstring(args) else if (num == trapNum("G_GET_USERINFO")) return self.hGetUserinfo(args) else if (num == trapNum("G_SET_USERINFO")) return self.hSetUserinfo(args) else if (num == trapNum("G_GET_SERVERINFO")) return self.hGetServerinfo(args) else if (num == trapNum("G_TRACE") or num == trapNum("G_TRACECAPSULE")) return self.hTrace(args) else if (num == trapNum("G_POINT_CONTENTS")) return self.hPointContents(args) else if (num == trapNum("G_LINKENTITY")) return self.hLinkEntity(args) else if (num == trapNum("G_UNLINKENTITY")) return self.hUnlinkEntity(args) else if (num == trapNum("G_SNAPVECTOR")) return self.hSnapVector(args) else if (num == trapNum("G_GET_USERCMD")) return self.hGetUsercmd(args) else if (num == trapNum("G_FS_FOPEN_FILE")) return self.hFsOpen(args) else if (num == trapNum("G_FS_READ")) return self.hFsRead(args) else if (num == trapNum("G_FS_WRITE")) return self.hFsWrite(args) else if (num == trapNum("G_FS_FCLOSE_FILE")) return self.hFsClose(args) else if (num == trapNum("G_FS_SEEK")) return self.hFsSeek(args) else if (num == trapNum("G_GET_ENTITY_TOKEN")) return self.hGetEntityToken(args) else if (num >= 200) return 0; // botlib + extensions: logged, stubbed
+        } else if (num == trapNum("G_SEND_CONSOLE_COMMAND")) return 0 else if (num == trapNum("G_LOCATE_GAME_DATA")) return 0 else if (num == trapNum("G_DROP_CLIENT")) return 0 else if (num == trapNum("G_SEND_SERVER_COMMAND")) return 0 else if (num == trapNum("G_SET_CONFIGSTRING")) return self.hSetConfigstring(args) else if (num == trapNum("G_GET_CONFIGSTRING")) return self.hGetConfigstring(args) else if (num == trapNum("G_GET_USERINFO")) return self.hGetUserinfo(args) else if (num == trapNum("G_SET_USERINFO")) return self.hSetUserinfo(args) else if (num == trapNum("G_GET_SERVERINFO")) return self.hGetServerinfo(args) else if (num == trapNum("G_TRACE") or num == trapNum("G_TRACECAPSULE")) return self.hTrace(args) else if (num == trapNum("G_POINT_CONTENTS")) return self.hPointContents(args) else if (num == trapNum("G_LINKENTITY")) return self.hLinkEntity(args) else if (num == trapNum("G_UNLINKENTITY")) return self.hUnlinkEntity(args) else if (num == trapNum("G_SNAPVECTOR")) return self.hSnapVector(args) else if (num == trapNum("G_GET_USERCMD")) return self.hGetUsercmd(args) else if (num == trapNum("G_FS_FOPEN_FILE")) return self.hFsOpen(args) else if (num == trapNum("G_FS_READ")) return self.hFsRead(args) else if (num == trapNum("G_FS_WRITE")) return self.hFsWrite(args) else if (num == trapNum("G_FS_FCLOSE_FILE")) return self.hFsClose(args) else if (num == trapNum("G_FS_SEEK")) return self.hFsSeek(args) else if (num == trapNum("G_GET_ENTITY_TOKEN")) return self.hGetEntityToken(args) else if (num == 100) return self.hMemset(args) else if (num == 101) return self.hMemcpy(args) else if (num >= 200) return 0; // botlib + extensions: logged, stubbed
         return 0;
     }
 };
@@ -838,4 +865,25 @@ test "recorder captures the trap name for every call" {
     const t2 = rec.text();
     try testing.expect(std.mem.indexOf(u8, t2, "G_MILLISECONDS") != null);
     try testing.expect(std.mem.indexOf(u8, t2, "syscall999") != null);
+}
+
+test "trap101 memcpy builds the spawn-var pool, trap100 memset clears" {
+    var fake = FakeVm{};
+    try fake.init();
+    defer testing.allocator.free(fake.raw);
+    var rec = Recorder{ .buf = try testing.allocator.alloc(u8, 65536) };
+    defer testing.allocator.free(rec.buf);
+    var eng = Engine{ .vm = &fake.vm, .rec = &rec };
+
+    // src holds a token; dest is the spawn-var pool slot.
+    fake.writeStr(200, "worldspawn"); // 10 chars + NUL = 11
+    // trap101(dest=100, src=200, len=11) copies the token into the pool.
+    _ = eng.dispatch(&[_]isize{ 101, 100, 200, 11, 0, 0 });
+    try testing.expectEqualStrings("worldspawn", std.mem.sliceTo(fake.data[100..111], 0));
+
+    // trap100(dest=300, fill=0, size=8) zeroes the region.
+    fake.writeStr(300, "AAAAAAAA");
+    _ = eng.dispatch(&[_]isize{ 100, 300, 0, 8, 0, 0 });
+    try testing.expectEqual(@as(u8, 0), fake.data[300]);
+    try testing.expectEqual(@as(u8, 0), fake.data[307]);
 }

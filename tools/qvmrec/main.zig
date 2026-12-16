@@ -14,7 +14,9 @@ const std = @import("std");
 const harness = @import("vm_harness");
 const t = harness.types;
 const interp = harness.interp;
-comptime { _ = interp; } // force interp.zig (and its exports) into the binary
+comptime {
+    _ = interp;
+} // force interp.zig (and its exports) into the binary
 const qvm_engine = @import("qvm_engine");
 const trap_names = @import("trap_names");
 
@@ -147,7 +149,7 @@ fn loadQvm(io: std.Io, path: []const u8, gpa: std.mem.Allocator) !*Vm {
     // Pass the file buffer itself as the header: the interpreter indexes
     // code as (header + codeOffset), exactly as the C loader does.  The
     // buffer's header words are little-endian, which is native here.
-    VM_PrepareInterpreter(vm, @alignCast(@ptrCast(data.ptr)));
+    VM_PrepareInterpreter(vm, @ptrCast(@alignCast(data.ptr)));
     gpa.free(data);
 
     vm.programStack = vm.dataMask + 1;
@@ -238,7 +240,7 @@ pub fn main(init: std.process.Init) !void {
         while (ok and frame < 10) : (frame += 1) {
             eng.tick(50);
             ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
-            ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{@intCast(frame * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(frame * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }
         _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
     } else if (std.mem.eql(u8, scenario, "shot")) {
@@ -252,7 +254,7 @@ pub fn main(init: std.process.Init) !void {
             cmd.buttons = 1; // BUTTON_ATTACK
             eng.setUsercmd(0, cmd);
             ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
-            ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{@intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }
         _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
     } else {
@@ -273,7 +275,10 @@ fn parseEntityLump(io: std.Io, gpa: std.mem.Allocator, bsp_path: []const u8) ![]
     // header: ident(4) version(4) then 18 lumps of (offset:i32, length:i32)
     const off = std.mem.readInt(i32, bsp[8..12], .little);
     const len = std.mem.readInt(i32, bsp[12..16], .little);
-    const text = bsp[@intCast(off)..@intCast(off + len)];
+    var text = bsp[@intCast(off)..@intCast(off + len)];
+    // The lump is a NUL-terminated C string; COM_Parse stops at the NUL,
+    // so trim it off rather than emitting it as a trailing token.
+    if (std.mem.indexOfScalar(u8, text, 0)) |z| text = text[0..z];
 
     var list = std.ArrayList([]const u8).empty;
     var i: usize = 0;
