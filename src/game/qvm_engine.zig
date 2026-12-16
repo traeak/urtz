@@ -26,6 +26,19 @@ const vmargs = @import("vm_harness").args;
 const pmove = @import("pmove.zig");
 const worldtrace = @import("worldtrace.zig");
 
+const zero_mat = [9]f32{ 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+
+/// Pack an f32 into the isize arg slot the QVM uses for float bits.
+fn fbits(f: f32) isize {
+    const bits: i32 = @bitCast(f);
+    return @as(isize, bits);
+}
+
+/// Unpack an f32 from a returned isize arg slot.
+fn fval(v: isize) f32 {
+    return @bitCast(@as(i32, @truncate(v)));
+}
+
 /// Re-export the shim's bundled worldtrace so a host (tools/qvmrec) sets
 /// the SAME clip map the trap handlers trace against, rather than a
 /// second copy of the module.
@@ -614,10 +627,25 @@ pub const Engine = struct {
 
     // -- dispatch -----------------------------------------------------------
 
-    // UrT extension: trap100(dest, fill, size) — clears a VM buffer.
-    // The game uses it to zero model/entity scratch buffers during load.
+    // ---- idTech3 shared VM traps (qcommon.h sharedTraps_t, 100-114) ----
+    // These are not UrT-specific: every module (cgame/ui/qagame) routes
+    // libc-style memory ops and the transcendental/vector math the QVM can't
+    // do natively through them.  The game passes floats as their raw 32-bit
+    // pattern in the arg slot, so the float traps bitcast rather than
+    // numeric-convert.
+
+    fn farg(v: isize) f32 {
+        return @bitCast(@as(i32, @truncate(v)));
+    }
+
+    fn fret(f: f32) isize {
+        const bits: i32 = @bitCast(f);
+        return @as(isize, bits);
+    }
+
+    // TRAP_MEMSET(dest, fill, size)
     fn hMemset(self: *Engine, args: [*]const isize) isize {
-        const call = 100;
+        const call = trapNum("TRAP_MEMSET");
         const size: usize = @intCast(@max(args[3], 0));
         if (size == 0) return 0;
         const dst: [*]u8 = @ptrCast(vmargs.block(self.vm, call, args[1], @intCast(size)) orelse return 0);
@@ -625,20 +653,127 @@ pub const Engine = struct {
         return 0;
     }
 
-    // UrT extension: trap101(dest, src, len) — copies a VM buffer.
-    // The game builds its contiguous spawn-var string pool with this: each
-    // key/value token is copied from the G_GET_ENTITY_TOKEN buffer into the
-    // pool, dest advancing by the previous len (NUL included).  Without a
-    // real copy the pool stays empty and SP_worldspawn's G_SpawnString
-    // ("classname") returns the default, tripping the worldspawn check.
+    // TRAP_MEMCPY(dest, src, len) — the game builds its contiguous
+    // spawn-var string pool with this: each key/value token is copied from
+    // the G_GET_ENTITY_TOKEN buffer into the pool, dest advancing by the
+    // previous len (NUL included).  Without a real copy the pool stays
+    // empty and SP_worldspawn's G_SpawnString("classname") returns the
+    // default, tripping the worldspawn check.
     fn hMemcpy(self: *Engine, args: [*]const isize) isize {
-        const call = 101;
+        const call = trapNum("TRAP_MEMCPY");
         const len: usize = @intCast(@max(args[3], 0));
         if (len == 0) return 0;
         const src: [*]const u8 = @ptrCast(vmargs.block(self.vm, call, args[2], @intCast(len)) orelse return 0);
         const dst: [*]u8 = @ptrCast(vmargs.block(self.vm, call, args[1], @intCast(len)) orelse return 0);
         @memcpy(dst[0..len], src[0..len]);
         return 0;
+    }
+
+    // TRAP_STRNCPY(dest, src, n) — copies at most n bytes, NUL-terminating.
+    fn hStrncpy(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("TRAP_STRNCPY");
+        const n: usize = @intCast(@max(args[3], 0));
+        if (n == 0) return 0;
+        const src: [*]const u8 = @ptrCast(vmargs.block(self.vm, call, args[2], @intCast(n)) orelse return 0);
+        const dst: [*]u8 = @ptrCast(vmargs.block(self.vm, call, args[1], @intCast(n)) orelse return 0);
+        const slen = @min(std.mem.indexOfScalar(u8, src[0..n], 0) orelse n, n);
+        @memcpy(dst[0..slen], src[0..slen]);
+        // strncpy pads the remainder with NULs.
+        if (slen < n) @memset(dst[slen..n], 0);
+        return 0;
+    }
+
+    fn hSin(_: *Engine, args: [*]const isize) isize {
+        return fret(@sin(farg(args[1])));
+    }
+    fn hCos(_: *Engine, args: [*]const isize) isize {
+        return fret(@cos(farg(args[1])));
+    }
+    fn hAtan2(_: *Engine, args: [*]const isize) isize {
+        return fret(std.math.atan2(farg(args[1]), farg(args[2])));
+    }
+    fn hSqrt(_: *Engine, args: [*]const isize) isize {
+        return fret(@sqrt(@max(farg(args[1]), 0)));
+    }
+    fn hFloor(_: *Engine, args: [*]const isize) isize {
+        return fret(@floor(farg(args[1])));
+    }
+    fn hCeil(_: *Engine, args: [*]const isize) isize {
+        return fret(@ceil(farg(args[1])));
+    }
+
+    // TRAP_ANGLEVECTORS(angles, forward, right, up) — angles[3] -> three
+    // unit vectors (any of the outputs may be NULL).
+    fn hAngleVectors(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("TRAP_ANGLEVECTORS");
+        const ang = self.peekVec3(call, args[1]);
+        var fwd: pmove.Vec3 = .{ 0, 0, 0 };
+        var right: pmove.Vec3 = .{ 0, 0, 0 };
+        var up: pmove.Vec3 = .{ 0, 0, 0 };
+        pmove.angleVectors(ang, &fwd, &right, &up);
+        if (args[2] != 0) self.writeVec3(call, args[2], fwd);
+        if (args[3] != 0) self.writeVec3(call, args[3], right);
+        if (args[4] != 0) self.writeVec3(call, args[4], up);
+        return 0;
+    }
+
+    // TRAP_PERPENDICULARVECTOR(out, in) — out = a unit vector perpendicular
+    // to in (idTech3: pick the smallest axis to avoid degeneracy).
+    fn hPerpendicularVector(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("TRAP_PERPENDICULARVECTOR");
+        const v = self.peekVec3(call, args[2]);
+        var out: [3]f32 = undefined;
+        const ax = @abs(v[0]);
+        const ay = @abs(v[1]);
+        const az = @abs(v[2]);
+        if (ax >= ay and ax >= az) {
+            // x is largest -> perpendicular in the y/z plane
+            const inv = 1.0 / @sqrt(v[1] * v[1] + v[2] * v[2]);
+            out = .{ 0, v[2] * inv, -v[1] * inv };
+        } else if (ay >= az) {
+            const inv = 1.0 / @sqrt(v[0] * v[0] + v[2] * v[2]);
+            out = .{ -v[2] * inv, 0, v[0] * inv };
+        } else {
+            const inv = 1.0 / @sqrt(v[0] * v[0] + v[1] * v[1]);
+            out = .{ v[1] * inv, -v[0] * inv, 0 };
+        }
+        self.writeVec3(call, args[1], out);
+        return 0;
+    }
+
+    // TRAP_MATRIXMULTIPLY(a, b, out) — 3x3 row-major product (matrix3).
+    fn hMatrixMultiply(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("TRAP_MATRIXMULTIPLY");
+        const a = self.peekMat(call, args[1]);
+        const b = self.peekMat(call, args[2]);
+        var out: [9]f32 = undefined;
+        for (0..3) |i| for (0..3) |j| {
+            out[i * 3 + j] = a[i * 3 + 0] * b[0 * 3 + j] +
+                a[i * 3 + 1] * b[1 * 3 + j] +
+                a[i * 3 + 2] * b[2 * 3 + j];
+        };
+        self.writeMat(call, args[3], out);
+        return 0;
+    }
+
+    fn peekMat(self: *Engine, call: i32, addr: isize) [9]f32 {
+        const blk = vmargs.block(self.vm, call, addr, 36) orelse return zero_mat;
+        const p: [*]const f32 = @ptrCast(@alignCast(blk));
+        return .{ p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8] };
+    }
+
+    fn writeMat(self: *Engine, call: i32, addr: isize, m: [9]f32) void {
+        if (addr == 0) return;
+        const blk = vmargs.block(self.vm, call, addr, 36) orelse return;
+        const p: *align(4) [9]f32 = @ptrCast(@alignCast(blk));
+        p.* = m;
+    }
+
+    fn writeVec3(self: *Engine, call: i32, addr: isize, v: [3]f32) void {
+        if (addr == 0) return;
+        const blk = vmargs.block(self.vm, call, addr, 12) orelse return;
+        const p: *align(4) [3]f32 = @ptrCast(@alignCast(blk));
+        p.* = v;
     }
 
     pub fn dispatch(self: *Engine, args: [*]const isize) isize {
@@ -654,7 +789,7 @@ pub const Engine = struct {
             const src: []const u8 = if (n < self.argc) std.mem.sliceTo(&self.argv[n], 0) else "";
             self.copyOut(num, args[2], args[3], src);
             return 0;
-        } else if (num == trapNum("G_SEND_CONSOLE_COMMAND")) return 0 else if (num == trapNum("G_LOCATE_GAME_DATA")) return 0 else if (num == trapNum("G_DROP_CLIENT")) return 0 else if (num == trapNum("G_SEND_SERVER_COMMAND")) return 0 else if (num == trapNum("G_SET_CONFIGSTRING")) return self.hSetConfigstring(args) else if (num == trapNum("G_GET_CONFIGSTRING")) return self.hGetConfigstring(args) else if (num == trapNum("G_GET_USERINFO")) return self.hGetUserinfo(args) else if (num == trapNum("G_SET_USERINFO")) return self.hSetUserinfo(args) else if (num == trapNum("G_GET_SERVERINFO")) return self.hGetServerinfo(args) else if (num == trapNum("G_TRACE") or num == trapNum("G_TRACECAPSULE")) return self.hTrace(args) else if (num == trapNum("G_POINT_CONTENTS")) return self.hPointContents(args) else if (num == trapNum("G_LINKENTITY")) return self.hLinkEntity(args) else if (num == trapNum("G_UNLINKENTITY")) return self.hUnlinkEntity(args) else if (num == trapNum("G_SNAPVECTOR")) return self.hSnapVector(args) else if (num == trapNum("G_GET_USERCMD")) return self.hGetUsercmd(args) else if (num == trapNum("G_FS_FOPEN_FILE")) return self.hFsOpen(args) else if (num == trapNum("G_FS_READ")) return self.hFsRead(args) else if (num == trapNum("G_FS_WRITE")) return self.hFsWrite(args) else if (num == trapNum("G_FS_FCLOSE_FILE")) return self.hFsClose(args) else if (num == trapNum("G_FS_SEEK")) return self.hFsSeek(args) else if (num == trapNum("G_GET_ENTITY_TOKEN")) return self.hGetEntityToken(args) else if (num == 100) return self.hMemset(args) else if (num == 101) return self.hMemcpy(args) else if (num >= 200) return 0; // botlib + extensions: logged, stubbed
+        } else if (num == trapNum("G_SEND_CONSOLE_COMMAND")) return 0 else if (num == trapNum("G_LOCATE_GAME_DATA")) return 0 else if (num == trapNum("G_DROP_CLIENT")) return 0 else if (num == trapNum("G_SEND_SERVER_COMMAND")) return 0 else if (num == trapNum("G_SET_CONFIGSTRING")) return self.hSetConfigstring(args) else if (num == trapNum("G_GET_CONFIGSTRING")) return self.hGetConfigstring(args) else if (num == trapNum("G_GET_USERINFO")) return self.hGetUserinfo(args) else if (num == trapNum("G_SET_USERINFO")) return self.hSetUserinfo(args) else if (num == trapNum("G_GET_SERVERINFO")) return self.hGetServerinfo(args) else if (num == trapNum("G_TRACE") or num == trapNum("G_TRACECAPSULE")) return self.hTrace(args) else if (num == trapNum("G_POINT_CONTENTS")) return self.hPointContents(args) else if (num == trapNum("G_LINKENTITY")) return self.hLinkEntity(args) else if (num == trapNum("G_UNLINKENTITY")) return self.hUnlinkEntity(args) else if (num == trapNum("G_SNAPVECTOR")) return self.hSnapVector(args) else if (num == trapNum("G_GET_USERCMD")) return self.hGetUsercmd(args) else if (num == trapNum("G_FS_FOPEN_FILE")) return self.hFsOpen(args) else if (num == trapNum("G_FS_READ")) return self.hFsRead(args) else if (num == trapNum("G_FS_WRITE")) return self.hFsWrite(args) else if (num == trapNum("G_FS_FCLOSE_FILE")) return self.hFsClose(args) else if (num == trapNum("G_FS_SEEK")) return self.hFsSeek(args) else if (num == trapNum("G_GET_ENTITY_TOKEN")) return self.hGetEntityToken(args) else if (num == trapNum("TRAP_MEMSET")) return self.hMemset(args) else if (num == trapNum("TRAP_MEMCPY")) return self.hMemcpy(args) else if (num == trapNum("TRAP_STRNCPY")) return self.hStrncpy(args) else if (num == trapNum("TRAP_SIN")) return self.hSin(args) else if (num == trapNum("TRAP_COS")) return self.hCos(args) else if (num == trapNum("TRAP_ATAN2")) return self.hAtan2(args) else if (num == trapNum("TRAP_SQRT")) return self.hSqrt(args) else if (num == trapNum("TRAP_FLOOR")) return self.hFloor(args) else if (num == trapNum("TRAP_CEIL")) return self.hCeil(args) else if (num == trapNum("TRAP_ANGLEVECTORS")) return self.hAngleVectors(args) else if (num == trapNum("TRAP_PERPENDICULARVECTOR")) return self.hPerpendicularVector(args) else if (num == trapNum("TRAP_MATRIXMULTIPLY")) return self.hMatrixMultiply(args) else if (num >= 200) return 0; // botlib + extensions: logged, stubbed
         return 0;
     }
 };
@@ -883,7 +1018,46 @@ test "trap101 memcpy builds the spawn-var pool, trap100 memset clears" {
 
     // trap100(dest=300, fill=0, size=8) zeroes the region.
     fake.writeStr(300, "AAAAAAAA");
-    _ = eng.dispatch(&[_]isize{ 100, 300, 0, 8, 0, 0 });
+    _ = eng.dispatch(&[_]isize{ trapNum("TRAP_MEMSET"), 300, 0, 8, 0, 0 });
     try testing.expectEqual(@as(u8, 0), fake.data[300]);
     try testing.expectEqual(@as(u8, 0), fake.data[307]);
+}
+
+test "shared float traps round-trip the f32 bit pattern" {
+    var fake = FakeVm{};
+    try fake.init();
+    defer testing.allocator.free(fake.raw);
+    var rec = Recorder{ .buf = try testing.allocator.alloc(u8, 65536) };
+    defer testing.allocator.free(rec.buf);
+    var eng = Engine{ .vm = &fake.vm, .rec = &rec };
+
+    // sqrt(256) == 16
+    const r = eng.dispatch(&[_]isize{ trapNum("TRAP_SQRT"), fbits(256.0), 0, 0, 0, 0 });
+    try testing.expect(@abs(@as(f32, 16.0) - fval(r)) < 1e-5);
+
+    // sin(0) == 0, cos(0) == 1
+    try testing.expect(@abs(fval(eng.dispatch(&[_]isize{ trapNum("TRAP_SIN"), fbits(0.0), 0, 0, 0, 0 }))) < 1e-6);
+    try testing.expect(@abs(@as(f32, 1.0) - fval(eng.dispatch(&[_]isize{ trapNum("TRAP_COS"), fbits(0.0), 0, 0, 0, 0 }))) < 1e-6);
+
+    // atan2(1, 1) == pi/4
+    try testing.expect(@abs(@as(f32, std.math.pi / 4.0) - fval(eng.dispatch(&[_]isize{ trapNum("TRAP_ATAN2"), fbits(1.0), fbits(1.0), 0, 0, 0 }))) < 1e-5);
+
+    // floor(2.7) == 2, ceil(2.1) == 3
+    try testing.expect(@abs(@as(f32, 2.0) - fval(eng.dispatch(&[_]isize{ trapNum("TRAP_FLOOR"), fbits(2.7), 0, 0, 0, 0 }))) < 1e-6);
+    try testing.expect(@abs(@as(f32, 3.0) - fval(eng.dispatch(&[_]isize{ trapNum("TRAP_CEIL"), fbits(2.1), 0, 0, 0, 0 }))) < 1e-6);
+}
+
+test "TRAP_STRNCPY copies and NUL-pads to n" {
+    var fake = FakeVm{};
+    try fake.init();
+    defer testing.allocator.free(fake.raw);
+    var rec = Recorder{ .buf = try testing.allocator.alloc(u8, 65536) };
+    defer testing.allocator.free(rec.buf);
+    var eng = Engine{ .vm = &fake.vm, .rec = &rec };
+
+    fake.writeStr(200, "func_breakable");
+    // strncpy(dest=100, src=200, n=8): copies 7 chars + NUL, pads to 8.
+    _ = eng.dispatch(&[_]isize{ trapNum("TRAP_STRNCPY"), 100, 200, 8, 0, 0 });
+    try testing.expectEqualStrings("func_bre", fake.data[100..108]);
+    try testing.expectEqual(@as(u8, 0), fake.data[108]);
 }

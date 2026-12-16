@@ -9,7 +9,43 @@ import re
 import sys
 
 SRC = "code/game/g_public.h"
+SHARED_SRC = "code/qcommon/qcommon.h"
 OUT = "extracted/qvm/trap_names.zig"
+
+
+def parse_shared_entries():
+    """Parse the sharedTraps_t enum (TRAP_MEMSET = 100 ...) from qcommon.h.
+
+    These are the idTech3 shared VM traps every module (cgame/ui/qagame) can
+    call; they live in the 100-114 range that g_public.h leaves unnamed.
+    """
+    try:
+        with open(SHARED_SRC, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError as exc:
+        sys.exit(f"cannot read {SHARED_SRC}: {exc}")
+    start = next(i for i, line in enumerate(lines) if "TRAP_MEMSET = 100" in line)
+    entries = {}
+    order = []
+    cur = None
+    for line in lines[start:]:
+        if line.startswith("}"):
+            break
+        s = line.split("//")[0].strip()
+        if not s or s.startswith(("typedef", "#")):
+            continue
+        m = re.match(r"([A-Z][A-Z0-9_]*)\s*(?:=\s*(0x[0-9a-fA-F]+|\d+))?\s*,?\s*$", s)
+        if not m:
+            continue
+        name = m.group(1)
+        if m.group(2):
+            cur = int(m.group(2), 0)
+        elif cur is None:
+            cur = 0
+        entries[name] = cur
+        order.append((cur, name))
+        cur += 1
+    return entries, order
 
 
 def parse_entries():
@@ -75,10 +111,19 @@ def emit(entries, order):
 
 def main():
     entries, order = parse_entries()
+    shared_entries, shared_order = parse_shared_entries()
+    # shared traps fill the 100-114 gap g_public.h leaves unnamed.
+    for num, name in shared_order:
+        if num not in {n for n, _ in order}:
+            order.append((num, name))
+            entries[name] = num
     emit(entries, order)
     print(f"wrote {OUT}: {len(order)} traps")
     for want in ["G_PRINT", "G_ARGC", "G_LOCATE_GAME_DATA", "G_TRACE",
-                "G_LINKENTITY", "BOTLIB_SETUP", "G_FS_SEEK"]:
+                "G_LINKENTITY", "BOTLIB_SETUP", "G_FS_SEEK",
+                "TRAP_MEMSET", "TRAP_MEMCPY", "TRAP_STRNCPY", "TRAP_SIN",
+                "TRAP_COS", "TRAP_ATAN2", "TRAP_SQRT", "TRAP_ANGLEVECTORS",
+                "TRAP_FLOOR", "TRAP_CEIL"]:
         print(f"  {want} = {entries.get(want)}")
 
 
