@@ -652,6 +652,25 @@ shared with model loading.
   bots, `r_speeds 2` showed models culled in, clipped and out on most
   frames, with no errors.
 
+Skins (`code/renderer/tr_skin.c`, moved out of `tr_image.c` so a test can
+build it alone) stay C, with these fixes:
+* a skin file with more than 32 surfaces wrote past `skin_t` into the
+  hunk; the rest are now left out with a warning (as ioquake3 does);
+* a shader name used as a skin, and the default skin, got a surface the
+  size of a pointer, and its shader was written past it;
+* a name shorter than `.skin` was compared from before its start;
+* in the skin parser, a quoted token as long as the token buffer wrote its
+  0 past the end, and a quote left open at the end of a file went on
+  reading past it.
+
+`zig build test` runs `tr_skin.c` over a hunk that puts guard bytes after
+every allocation and files followed by bytes that would read as one more
+surface. Undoing the surface limit, either surface size, or the open
+quote fix makes a test fail; the short name's read and the token's extra
+byte only a memory checker would see. `BSP_CORPUS=dir`
+loads all 437 skins of UrT 4.3.4 and checks each against a plain reading
+of its lines (the most has 22 surfaces; none uses quotes).
+
 C sources and defines mirror the legacy Makefile (deliberate differences:
 no `-ffast-math`/`-funroll-loops` tuning flags; clang needs `-fgnu89-inline`). Engine modules are being
 ported to Zig one at a time under `src/`, each exporting the same C ABI as

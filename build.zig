@@ -109,8 +109,8 @@ const renderer_src = [_][]const u8{
     "code/renderer/tr_mesh_glue.c", "code/renderer/tr_model_glue.c", "code/renderer/tr_noise.c",
     "code/renderer/tr_scene.c",     "code/renderer/tr_shade.c",      "code/renderer/tr_rhi_gl.c",
     "code/renderer/tr_rhi_gpu.c",   "code/renderer/tr_shade_calc.c", "code/renderer/tr_shader_glue.c",
-    "code/renderer/tr_shadows.c",   "code/renderer/tr_sky.c",        "code/renderer/tr_stitch.c",
-    "code/renderer/tr_surface.c",   "code/renderer/tr_world.c",
+    "code/renderer/tr_shadows.c",   "code/renderer/tr_skin.c",       "code/renderer/tr_sky.c",
+    "code/renderer/tr_stitch.c",    "code/renderer/tr_surface.c",    "code/renderer/tr_world.c",
 };
 
 // The IJG JPEG library 6, replaced by src/image/jpeg.zig and kept as the
@@ -486,6 +486,29 @@ pub fn build(b: *std.Build) void {
         r_model_test_run.has_side_effects = true;
     };
     test_step.dependOn(&r_model_test_run.step);
+
+    // Skins (code/renderer/tr_skin.c) over stubs that catch writes past an
+    // allocation and reads past a file (test/r_skin_ref.c).
+    // BSP_CORPUS=dir also loads every .skin of dir/*.pk3.
+    const r_skin_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/render/skin_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "pk3", .module = pk3_mod }},
+    });
+    r_skin_test_mod.addIncludePath(b.path("test/glstub"));
+    r_skin_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/r_skin_ref.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+    }, .flags = &c_flags });
+    for (common_defines) |d| r_skin_test_mod.addCMacro(d[0], d[1]);
+    r_skin_test_mod.addCMacro("NDEBUG", "1");
+    const r_skin_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_skin_test_mod }));
+    if (b.graph.environ_map.get("BSP_CORPUS")) |v| {
+        r_skin_test_run.setEnvironmentVariable("BSP_CORPUS", v);
+        r_skin_test_run.has_side_effects = true;
+    }
+    test_step.dependOn(&r_skin_test_run.step);
 
     // MD3 drawing (src/render/mesh.zig with tr_mesh_glue.c) vs. tr_mesh.c,
     // which stays in the tree as the reference (test/r_mesh_ref.c).
