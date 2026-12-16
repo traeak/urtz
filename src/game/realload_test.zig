@@ -141,7 +141,13 @@ fn clipMapFromLoad() trace.ClipMap {
 
 const testing = std.testing;
 
+/// Loads `name` from `$MAPDIR`; skips the test when the map isn't there
+/// (extracted/pk3 is a local unpack of the game's pk3s, not in git).
 fn loadMap(name: []const u8) !void {
+    const mapdir = std.mem.span(std.c.getenv("MAPDIR") orelse "extracted/pk3");
+    const full = try std.fs.path.join(testing.allocator, &.{ mapdir, name });
+    defer testing.allocator.free(full);
+    std.Io.Dir.cwd().access(testing.io, full, .{}) catch return error.SkipZigTest;
     var c_name: [256:0]u8 = undefined;
     @memcpy(c_name[0..name.len], name);
     c_name[name.len] = 0;
