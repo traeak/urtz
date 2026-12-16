@@ -23,8 +23,8 @@ const std = @import("std");
 const trap_names = @import("trap_names");
 const t = @import("vm_harness").types;
 const vmargs = @import("vm_harness").args;
-const pmove = @import("pmove.zig");
-const worldtrace = @import("worldtrace.zig");
+const pmove = @import("pmove");
+const worldtrace = @import("worldtrace");
 
 const zero_mat = [9]f32{ 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 
@@ -281,7 +281,7 @@ pub const Engine = struct {
     fn hCvarRegister(self: *Engine, args: [*]const isize) isize {
         const name = self.str(trapNum("G_CVAR_REGISTER"), args[2]);
         const default = self.str(trapNum("G_CVAR_REGISTER"), args[3]);
-        const flags: i32 = @intCast(args[4]);
+        const flags: i32 = @truncate(args[4]);
         const idx = self.findCvar(name) orelse blk: {
             if (self.ncvars >= MAX_CVARS) return 0;
             const i = self.ncvars;
@@ -341,7 +341,7 @@ pub const Engine = struct {
         const maxs = self.peekVec3(call, args[4]);
         const end = self.peekVec3(call, args[5]);
         var res = pmove.TraceResult{ .fraction = 1.0, .endpos = end };
-        worldtrace.traceFn(&res, start, mins, maxs, end, @intCast(args[6]), @intCast(args[7]));
+        worldtrace.traceFn(&res, start, mins, maxs, end, @truncate(args[6]), @truncate(args[7]));
         // write the 56-byte trace_t (q_shared.h:867)
         const base = vmargs.block(self.vm, call, args[1], 56) orelse return 0;
         const b: [*]align(4) u8 = @ptrCast(@alignCast(base));
@@ -365,7 +365,7 @@ pub const Engine = struct {
     fn hPointContents(self: *Engine, args: [*]const isize) isize {
         const call = trapNum("G_POINT_CONTENTS");
         const p = self.peekVec3(call, args[1]);
-        return worldtrace.pointContentsFn(p, @intCast(args[2]));
+        return worldtrace.pointContentsFn(p, @truncate(args[2]));
     }
 
     fn hLinkEntity(self: *Engine, args: [*]const isize) isize {
@@ -469,7 +469,7 @@ pub const Engine = struct {
     fn hFsOpen(self: *Engine, args: [*]const isize) isize {
         const call = trapNum("G_FS_FOPEN_FILE");
         const qpath = self.str(call, args[1]);
-        const mode: i32 = @intCast(args[3]);
+        const mode: i32 = @truncate(args[3]);
         const io = self.io orelse return -1;
         // Resolve qpath under fs_root.  Read-only modes open existing files;
         // write modes create them.
@@ -554,7 +554,7 @@ pub const Engine = struct {
     fn hFsSeek(self: *Engine, args: [*]const isize) isize {
         const handle: usize = @intCast(args[1]);
         const offset: i64 = @intCast(args[2]);
-        const whence: i32 = @intCast(args[3]);
+        const whence: i32 = @truncate(args[3]);
         if (handle == 0 or handle > self.files.len) return -1;
         const f = &self.files[handle - 1];
         const file = f.f orelse return -1;
@@ -820,6 +820,26 @@ var g_engine: ?*Engine = null;
 pub fn engineSyscall(args: [*]const isize) callconv(.c) isize {
     const e = g_engine orelse return 0;
     return e.dispatch(args);
+}
+
+/// Variadic dispatcher handed to a native module's `dllEntry` — the C-ABI
+/// twin of `engineSyscall`.  The real engine's `VM_DllSyscall(int num, ...)`
+/// packs the varargs into the QVM arg buffer; here we collect them into a
+/// stack array and feed the same `dispatch`.  Traps use at most 8 args
+/// (G_TRACE), so we read that many; unused slots stay zero and the
+/// per-trap handler only touches the ones it needs.
+pub fn dllSyscall(num: isize, ...) callconv(.c) isize {
+    var args: [16]isize = undefined;
+    @memset(&args, 0);
+    args[0] = num;
+    var va = @cVaStart();
+    defer @cVaEnd(&va);
+    var i: usize = 1;
+    while (i < 16) : (i += 1) {
+        args[i] = @cVaArg(&va, isize);
+    }
+    const e = g_engine orelse return 0;
+    return e.dispatch(&args);
 }
 
 pub fn attach(e: *Engine) void {

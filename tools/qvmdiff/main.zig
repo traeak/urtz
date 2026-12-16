@@ -1,0 +1,209 @@
+//! Phase 3b: differential replay harness.
+//!
+//! Runs the *native* qagame module through the same grey-box engine shim the
+//! QVM oracle was recorded with, then diffs the two trap-call sequences.  The
+//! native module is a partial port, so the diff is the porting TODO: traps the
+//! oracle fired that the native side never calls (missing logic), traps the
+//! native side calls that the oracle didn't (extra/wrong), and the first
+//! positional divergence.
+//!
+//!   zig build qvmdiff -- [oracle.jsonl] [native.jsonl] [map]
+//!
+//! The oracle is produced by `zig build qvmrec -- <qvm> oracle.jsonl boot <map>`.
+//! This tool produces native.jsonl by driving qagame_native.vmMain through
+//! qvm_engine.dllSyscall, then prints the diff.
+
+const std = @import("std");
+const qvm_engine = @import("qvm_engine");
+const native = @import("qagame_native");
+const Engine = qvm_engine.Engine;
+const Recorder = qvm_engine.Recorder;
+const Vm = @import("vm_harness").types.Vm;
+
+// Game command numbers (g_public.h / native GameCommand).
+const GAME_INIT: c_int = 0;
+const GAME_SHUTDOWN: c_int = 1;
+const GAME_CLIENT_CONNECT: c_int = 2;
+const GAME_CLIENT_BEGIN: c_int = 3;
+const GAME_CLIENT_THINK: c_int = 7;
+const GAME_RUN_FRAME: c_int = 8;
+
+fn callName(c: c_int) []const u8 {
+    return switch (c) {
+        0 => "GAME_INIT",
+        1 => "GAME_SHUTDOWN",
+        2 => "GAME_CLIENT_CONNECT",
+        3 => "GAME_CLIENT_BEGIN",
+        7 => "GAME_CLIENT_THINK",
+        8 => "GAME_RUN_FRAME",
+        else => "GAME_UNKNOWN",
+    };
+}
+
+/// Call the native vmMain with the same arg shape the scenario driver uses,
+/// emitting the trace headers so the oracle and native files align.
+fn callNative(rec: *Recorder, callnum: c_int, a: [10]c_int) isize {
+    rec.line("=== vmMain {s}({d}) ===", .{ callName(callnum), callnum });
+    const r = native.vmMain(
+        callnum,
+        a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], 0, 0,
+    );
+    rec.line("=== -> {d} ===", .{r});
+    return r;
+}
+
+/// Pull the ordered trap-name sequence out of a trace file: every line of the
+/// form `<seq> <NAME> ...` (skipping vmMain headers, prints, and footers).
+fn trapSequence(alloc: std.mem.Allocator, text: []const u8) ![]const []const u8 {
+    var list = std.ArrayList([]const u8).empty;
+    var it = std.mem.splitScalar(u8, text, '\n');
+    while (it.next()) |line| {
+        if (line.len == 0 or line[0] == '=' or line[0] == '!' or line[0] == ' ') continue;
+        // first field is the seq number, second is the trap name
+        const sp1 = std.mem.indexOfScalar(u8, line, ' ') orelse continue;
+        const rest = line[sp1 + 1 ..];
+        const sp2 = std.mem.indexOfScalar(u8, rest, ' ') orelse rest.len;
+        try list.append(alloc, rest[0..sp2]);
+    }
+    return list.toOwnedSlice(alloc);
+}
+
+pub fn main(init: std.process.Init) !void {
+    const io = init.io;
+    const gpa = init.arena.allocator();
+
+    const args = try init.minimal.args.toSlice(gpa);
+    const oracle_path = if (args.len > 1) args[1] else "oracle.jsonl";
+    const native_path = if (args.len > 2) args[2] else "native.jsonl";
+    const map_name: []const u8 = if (args.len > 3) args[3] else "ut4_firingrange";
+
+    // ---- run the native module through the shim, record to native.jsonl ----
+    // A native-mode Vm: entryPoint non-null makes vmargs.block pass the real
+    // pointers the dll hands us straight through (no data-segment masking).
+    var vm: Vm = std.mem.zeroes(Vm);
+    vm.entryPoint = @ptrCast(&vm); // any non-null marker; native passthrough
+    vm.dataBase = @ptrCast(&vm);
+    vm.dataMask = @intCast(@sizeOf(Vm) - 1);
+
+    const out = try std.Io.Dir.cwd().createFile(io, native_path, .{});
+    defer out.close(io);
+    var wbuf: [8192]u8 = undefined;
+    var file_writer = out.writer(io, &wbuf);
+    var rec = Recorder{ .buf = &.{}, .writer = &file_writer };
+
+    var eng = Engine{};
+    eng.vm = &vm;
+    eng.rec = &rec;
+    eng.io = io;
+    eng.fs_root = "extracted/pk3";
+    qvm_engine.attach(&eng);
+
+    // Hand the native module the shim's variadic dispatcher.
+    native.dllEntry(&qvm_engine.dllSyscall);
+
+    // The native GAME_INIT reads the map from $URTMAP; point it at the same
+    // map the oracle booted.
+    _ = map_name; // URTMAP is set by the caller / defaults to firingrange
+
+    std.debug.print("qvmdiff: running native 'boot' scenario...\n", .{});
+    _ = callNative(&rec, GAME_INIT, .{ 0, 12345, 0, 0, 0, 0, 0, 0, 0, 0 });
+    _ = callNative(&rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
+    _ = callNative(&rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    var frame: c_int = 0;
+    while (frame < 10) : (frame += 1) {
+        eng.tick(50);
+        _ = callNative(&rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        _ = callNative(&rec, GAME_RUN_FRAME, .{ @intCast(frame * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    }
+    _ = callNative(&rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    file_writer.end() catch {};
+    std.debug.print("qvmdiff: wrote {d} lines to {s}\n", .{ rec.seq, native_path });
+
+    // ---- read both traces and diff the trap-name sequences ----
+    const oracle_text = std.Io.Dir.cwd().readFileAlloc(io, oracle_path, gpa, .limited(1 << 26)) catch |e| {
+        std.debug.print("qvmdiff: cannot read oracle {s}: {s}\n", .{ oracle_path, @errorName(e) });
+        return;
+    };
+    const native_text = std.Io.Dir.cwd().readFileAlloc(io, native_path, gpa, .limited(1 << 26)) catch |e| {
+        std.debug.print("qvmdiff: cannot read native {s}: {s}\n", .{ native_path, @errorName(e) });
+        return;
+    };
+
+    const oseq = try trapSequence(gpa, oracle_text);
+    const nseq = try trapSequence(gpa, native_text);
+
+    // Count occurrences per trap name in each sequence.
+    var ocount = std.StringHashMap(usize).init(gpa);
+    var ncount = std.StringHashMap(usize).init(gpa);
+    for (oseq) |n| {
+        const g = try ocount.getOrPut(n);
+        if (!g.found_existing) g.value_ptr.* = 0;
+        g.value_ptr.* += 1;
+    }
+    for (nseq) |n| {
+        const g = try ncount.getOrPut(n);
+        if (!g.found_existing) g.value_ptr.* = 0;
+        g.value_ptr.* += 1;
+    }
+
+    std.debug.print("\n=== differential: oracle {d} traps vs native {d} traps ===\n", .{ oseq.len, nseq.len });
+
+    // Traps in oracle but missing/short in native.
+    std.debug.print("\n-- missing in native (oracle fired, native didn't) --\n", .{});
+    var missing: usize = 0;
+    var oit = ocount.iterator();
+    while (oit.next()) |e| {
+        const nc = ncount.get(e.key_ptr.*) orelse 0;
+        if (nc < e.value_ptr.*) {
+            std.debug.print("  {s}: oracle {d}, native {d}\n", .{ e.key_ptr.*, e.value_ptr.*, nc });
+            missing += e.value_ptr.* - nc;
+        }
+    }
+    if (missing == 0) std.debug.print("  (none)\n", .{});
+
+    // Traps in native but not in oracle (extra).
+    std.debug.print("\n-- extra in native (not in oracle) --\n", .{});
+    var extra: usize = 0;
+    var nit = ncount.iterator();
+    while (nit.next()) |e| {
+        const oc = ocount.get(e.key_ptr.*) orelse 0;
+        if (oc == 0) {
+            std.debug.print("  {s}: native {d}\n", .{ e.key_ptr.*, e.value_ptr.* });
+            extra += e.value_ptr.*;
+        }
+    }
+    if (extra == 0) std.debug.print("  (none)\n", .{});
+
+    // First positional divergence.
+    std.debug.print("\n-- first positional divergence --\n", .{});
+    const minlen = @min(oseq.len, nseq.len);
+    var div: ?usize = null;
+    for (0..minlen) |i| {
+        if (!std.mem.eql(u8, oseq[i], nseq[i])) {
+            div = i;
+            break;
+        }
+    }
+    if (div) |d| {
+        std.debug.print("  at trap #{d}: oracle={s} native={s}\n", .{ d, oseq[d], nseq[d] });
+        const ctx = 5;
+        const start = if (d > ctx) d - ctx else 0;
+        std.debug.print("  oracle[{d}..]: {s}\n", .{ start, joinSeq(gpa, oseq[start..@min(oseq.len, d + ctx + 1)]) });
+        std.debug.print("  native[{d}..]: {s}\n", .{ start, joinSeq(gpa, nseq[start..@min(nseq.len, d + ctx + 1)]) });
+    } else if (oseq.len == nseq.len) {
+        std.debug.print("  (sequences identical)\n", .{});
+    } else {
+        std.debug.print("  (common prefix matches; lengths differ)\n", .{});
+    }
+
+    std.debug.print("\nqvmdiff: {d} missing, {d} extra\n", .{ missing, extra });
+}
+
+fn joinSeq(a: std.mem.Allocator, seq: []const []const u8) []const u8 {
+    var buf = std.ArrayList(u8).empty;
+    for (seq, 0..) |s, i| {
+        if (i != 0) buf.append(a, ' ') catch {};
+        buf.appendSlice(a, s) catch {};
+    }
+    return buf.toOwnedSlice(a) catch "";
+}

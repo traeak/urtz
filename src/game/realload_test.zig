@@ -11,8 +11,8 @@
 const std = @import("std");
 const cm = @import("cm");
 const load = cm.load;
-const worldtrace = @import("worldtrace.zig");
-const pmove = @import("pmove.zig");
+const worldtrace = @import("worldtrace");
+const pmove = @import("pmove");
 
 // ---------------------------------------------------------------------------
 // The host's part of the engine (cm.host has the rest)

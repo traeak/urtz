@@ -15,9 +15,9 @@
 //! Build: `zig build qagame_native` → `libqagame.so` exporting dllEntry/vmMain.
 
 const std = @import("std");
-const pmove = @import("pmove.zig");
+const pmove = @import("pmove");
 const cm = @import("cm");
-const worldtrace = @import("worldtrace.zig");
+const worldtrace = @import("worldtrace");
 const load = cm.load;
 const cvar_table = @import("cvar_table");
 const weapon_table = @import("weapon_table");
@@ -62,13 +62,13 @@ pub const GameCommand = enum(c_int) {
 // ---------------------------------------------------------------------------
 
 /// The engine's `VM_DllSyscall(int num, ...)` entry, as a variadic C pointer.
-const SyscallFn = *const fn (num: isize, ...) callconv(.c) isize;
+pub const SyscallFn = *const fn (num: isize, ...) callconv(.c) isize;
 
 var syscall_fn: ?SyscallFn = null;
 
 /// `dllEntry` — the engine calls this right after loading the module to give us
 /// the trap dispatcher.  Mirrors g_syscalls.c:34.
-export fn dllEntry(syscallptr: SyscallFn) void {
+pub export fn dllEntry(syscallptr: SyscallFn) void {
     syscall_fn = syscallptr;
 }
 
@@ -972,7 +972,7 @@ fn linkPlayer(cn: usize) void {
 // vmMain — the engine's game-command entry point (g_main.c:202).
 // ---------------------------------------------------------------------------
 
-export fn vmMain(
+pub export fn vmMain(
     command: c_int,
     arg0: c_int,
     arg1: c_int,

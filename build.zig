@@ -342,6 +342,25 @@ pub fn build(b: *std.Build) void {
     cm_mod.addCSourceFiles(.{ .files = &.{"code/qcommon/q_math.c"}, .flags = &c_flags });
     for (common_defines) |d| cm_mod.addCMacro(d[0], d[1]);
 
+    // Shared game modules as named modules so the shim and the native qagame
+    // module reference the SAME instance (a file imported by two roots that
+    // are later linked together otherwise trips "file exists in modules").
+    const pmove_mod = b.createModule(.{
+        .root_source_file = b.path("src/game/pmove.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const worldtrace_mod = b.createModule(.{
+        .root_source_file = b.path("src/game/worldtrace.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "cm", .module = cm_mod },
+            .{ .name = "pmove", .module = pmove_mod },
+        },
+    });
+
     // Grey-box engine shim (phase 1): runs the real qagame QVM under a
     // recorder.  Tests use a synthetic VM data segment.
     const vm_harness_mod = b.createModule(.{
@@ -357,12 +376,31 @@ pub fn build(b: *std.Build) void {
             .{ .name = "trap_names", .module = trap_names_mod },
             .{ .name = "vm_harness", .module = vm_harness_mod },
             .{ .name = "cm", .module = cm_mod },
+            .{ .name = "pmove", .module = pmove_mod },
+            .{ .name = "worldtrace", .module = worldtrace_mod },
         },
     });
     // The shim calls Com_Error through the extern in vm/types.zig; the
     // recorder's C stubs provide it (longjmp) for tests too.
     qvm_engine_mod.addCSourceFiles(.{ .files = &.{"tools/qvmrec/stubs.c"} });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = qvm_engine_mod })).step);
+
+    // Stub-free twin of the shim: same Zig source, but Com_Error / Hunk_Alloc
+    // / Com_Printf are left for the *consumer* to supply.  qvmdiff uses this
+    // so the native module's own exports satisfy the shim's externs without
+    // colliding with stubs.c.
+    const qvm_engine_nostub_mod = b.createModule(.{
+        .root_source_file = b.path("src/game/qvm_engine.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "trap_names", .module = trap_names_mod },
+            .{ .name = "vm_harness", .module = vm_harness_mod },
+            .{ .name = "cm", .module = cm_mod },
+            .{ .name = "pmove", .module = pmove_mod },
+            .{ .name = "worldtrace", .module = worldtrace_mod },
+        },
+    });
 
     // `zig build qvmrec`: the phase-2 scenario driver + trace writer.
     // Loads a real .qvm into the interpreter and records trap calls.
@@ -407,6 +445,8 @@ pub fn build(b: *std.Build) void {
             .{ .name = "cvar_table", .module = cvar_table_mod },
             .{ .name = "weapon_table", .module = weapon_table_mod },
             .{ .name = "msg", .module = msg_core_mod },
+            .{ .name = "pmove", .module = pmove_mod },
+            .{ .name = "worldtrace", .module = worldtrace_mod },
         },
     });
     const qagame_native_lib = b.addLibrary(.{
@@ -417,6 +457,29 @@ pub fn build(b: *std.Build) void {
     const qagame_native_install = b.addInstallArtifact(qagame_native_lib, .{});
     qagame_native_step.dependOn(&qagame_native_install.step);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = qagame_native_mod })).step);
+
+    // `zig build qvmdiff`: phase-3b differential replay.  Runs the native
+    // qagame module through the same shim the QVM oracle was recorded with
+    // and diffs the trap-call sequences.  Links the stub-free shim so the
+    // native module's own Com_Error/Hunk_Alloc/Com_Printf exports satisfy
+    // the shim's externs (no stubs.c collision).
+    const qvmdiff_step = b.step("qvmdiff", "Diff native qagame vs the QVM oracle trace (phase 3b)");
+    const qvmdiff_mod = b.createModule(.{
+        .root_source_file = b.path("tools/qvmdiff/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "qvm_engine", .module = qvm_engine_nostub_mod },
+            .{ .name = "qagame_native", .module = qagame_native_mod },
+            .{ .name = "trap_names", .module = trap_names_mod },
+            .{ .name = "vm_harness", .module = vm_harness_mod },
+            .{ .name = "cm", .module = cm_mod },
+            .{ .name = "msg", .module = msg_core_mod },
+        },
+    });
+    const qvmdiff_exe = b.addExecutable(.{ .name = "qvmdiff", .root_module = qvmdiff_mod });
+    qvmdiff_step.dependOn(&b.addInstallArtifact(qvmdiff_exe, .{}).step);
     // pmove against hand-built worlds (src/game/worldtrace.zig); the
     // recorder's stubs give it Com_Error, Com_Printf and a hunk.
     const worldtrace_test_mod = b.createModule(.{
@@ -424,7 +487,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{.{ .name = "cm", .module = cm_mod }},
+        .imports = &.{ .{ .name = "cm", .module = cm_mod }, .{ .name = "pmove", .module = pmove_mod } },
     });
     worldtrace_test_mod.addCSourceFiles(.{ .files = &.{"tools/qvmrec/stubs.c"} });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = worldtrace_test_mod })).step);
@@ -436,7 +499,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{.{ .name = "cm", .module = cm_mod }},
+        .imports = &.{ .{ .name = "cm", .module = cm_mod }, .{ .name = "pmove", .module = pmove_mod }, .{ .name = "worldtrace", .module = worldtrace_mod } },
     });
     const realload_run = b.addRunArtifact(b.addTest(.{ .root_module = realload_test_mod }));
     if (b.graph.environ_map.get("MAPDIR")) |v| {

@@ -10,7 +10,7 @@ const cm = @import("cm");
 const load = cm.load;
 const boxtrace = cm.boxtrace;
 const query = cm.query;
-const pmove = @import("pmove.zig");
+const pmove = @import("pmove");
 
 pub const Vec3 = [3]f32;
 
