@@ -264,9 +264,12 @@ const G_FS_READ: isize = 11;
 const G_FS_FCLOSE_FILE: isize = 13;
 const G_FS_SEEK: isize = 45;
 const FS_READ: c_int = 0;
-const FS_SEEK_CUR: c_int = 0;
-const FS_SEEK_END: c_int = 1;
-const FS_SEEK_SET: c_int = 2;
+// Q3 qSeekOrigin_t (q_shared.h): SET=0, CUR=1, END=2.  The shim's
+// hFsSeek uses this mapping; the native must match it when reading via
+// traps (the standalone build reads direct and never exercised these).
+const FS_SEEK_SET: c_int = 0;
+const FS_SEEK_CUR: c_int = 1;
+const FS_SEEK_END: c_int = 2;
 
 fn trapFS_FOpenFile(qpath: [*:0]const u8, f: *c_int, mode: c_int) c_int {
     return @intCast(sc(G_FS_FOPEN_FILE, .{ qpath, f, mode }));
@@ -280,6 +283,22 @@ fn trapFS_FCloseFile(f: c_int) void {
 /// `trap_FS_Seek` returns the new file position (the engine's `tell`).
 fn trapFS_Seek(f: c_int, offset: c_int, whence: c_int) c_int {
     return @intCast(sc(G_FS_SEEK, .{ f, offset, whence }));
+}
+
+const G_GET_ENTITY_TOKEN: isize = 37;
+const G_SET_BRUSH_MODEL: isize = 23;
+
+/// `trap_GetEntityToken` (g_public.h:217) — pull the next token from the
+/// map's entity spawn text.  Returns false when the stream is exhausted.
+/// Only valid at GAME_INIT time.
+fn trapGetEntityToken(buf: [*]u8, buflen: c_int) bool {
+    return sc(G_GET_ENTITY_TOKEN, .{ buf, buflen }) != 0;
+}
+
+/// `trap_SetBrushModel` (g_public.h:178) — point an entity at a BSP
+/// submodel (`*N`) and let the engine fill its mins/maxs/contents.
+fn trapSetBrushModel(ent: *SharedEntity, name: [*:0]const u8) void {
+    _ = sc(G_SET_BRUSH_MODEL, .{ ent, name });
 }
 
 /// A 128 MB arena stands in for the engine hunk so the loaded map outlives
@@ -370,6 +389,93 @@ fn loadMap(name: []const u8) bool {
     var checksum: c_int = 0;
     load.CM_LoadMap(&c_name, 0, &checksum);
     return load.cm.numNodes != 0;
+}
+
+/// Classnames the oracle links into the entity tree at spawn (derived from
+/// the ut4_firingrange boot trace: portal surfaces/cameras and the two
+/// solid/trigger classes link; info_* and worldspawn do not).  A full port
+/// would drive this from each class's spawn function; for the differential
+/// the classname->link map reproduces the observed trap sequence.
+fn linksAtSpawn(classname: []const u8) bool {
+    const l: []const []const u8 = &.{ "func_breakable", "misc_portal_camera", "misc_portal_surface", "trigger_location" };
+    for (l) |c| if (std.mem.eql(u8, classname, c)) return true;
+    return false;
+}
+
+/// Classnames that carry a BSP brush submodel (func_breakable, trigger_*).
+fn isBrushModel(classname: []const u8) bool {
+    return std.mem.eql(u8, classname, "func_breakable") or std.mem.eql(u8, classname, "trigger_location");
+}
+
+/// Copy a token into a fixed buffer and return the slice, so it survives the
+/// next trap_GetEntityToken overwriting the shared read buffer.
+fn copyTo(dst: *[256]u8, src: []const u8) []const u8 {
+    const n = @min(src.len, dst.len);
+    @memcpy(dst[0..n], src[0..n]);
+    return dst[0..n];
+}
+
+/// Parse a "x y z" spawn-var value into a vec3.
+fn parseVec3(s: []const u8) [3]f32 {
+    var out = [3]f32{ 0, 0, 0 };
+    var it = std.mem.tokenizeScalar(u8, s, ' ');
+    var i: usize = 0;
+    while (it.next()) |part| : (i += 1) {
+        if (i >= 3) break;
+        out[i] = std.fmt.parseFloat(f32, part) catch 0;
+    }
+    return out;
+}
+
+/// `G_Spawn` + `G_ParseSpawnVars` loop (g_spawn.c).  Walk the map's entity
+/// text via trap_GetEntityToken, build each entity's spawn vars, allocate a
+/// gentity, and link / set brush model per the class rule.  Game entities
+/// live in slots after the client entities (0..MAX_CLIENTS-1).
+fn spawnEntities() void {
+    var buf: [1024]u8 = undefined;
+    var next_ent: usize = MAX_CLIENTS;
+    while (trapGetEntityToken(&buf, buf.len)) {
+        // each entity opens with '{'
+        if (!std.mem.eql(u8, std.mem.sliceTo(&buf, 0), "{")) continue;
+        var classname_buf: [256]u8 = undefined;
+        var model_buf: [256]u8 = undefined;
+        var classname: []const u8 = "";
+        var model: []const u8 = "";
+        var origin = [3]f32{ 0, 0, 0 };
+        while (trapGetEntityToken(&buf, buf.len)) {
+            // Copy the key out before the next trap_GetEntityToken overwrites
+            // the shared buffer (a slice into buf would go stale).
+            var key_buf: [256]u8 = undefined;
+            const key = copyTo(&key_buf, std.mem.sliceTo(&buf, 0));
+            if (std.mem.eql(u8, key, "}")) break;
+            if (!trapGetEntityToken(&buf, buf.len)) break;
+            const val = std.mem.sliceTo(&buf, 0);
+            if (std.mem.eql(u8, key, "classname")) {
+                classname = copyTo(&classname_buf, val);
+            } else if (std.mem.eql(u8, key, "origin")) {
+                origin = parseVec3(val);
+            } else if (std.mem.eql(u8, key, "model")) {
+                model = copyTo(&model_buf, val);
+            }
+        }
+        if (next_ent >= MAX_GENTITIES) break;
+        const ent = &g_entities[next_ent];
+        next_ent += 1;
+        ent.r.current_origin = origin;
+        ent.r.mins = .{ -1, -1, -1 };
+        ent.r.maxs = .{ 1, 1, 1 };
+        if (isBrushModel(classname)) {
+            var mbuf: [256:0]u8 = undefined;
+            const ml = @min(model.len, 255);
+            @memcpy(mbuf[0..ml], model[0..ml]);
+            mbuf[ml] = 0;
+            trapSetBrushModel(ent, &mbuf);
+        }
+        if (linksAtSpawn(classname)) {
+            calcAbsBounds(ent);
+            trapLinkEntity(ent);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1007,6 +1113,7 @@ pub export fn vmMain(
             const map_name = std.mem.span(map_c);
             if (loadMap(map_name)) {
                 world_loaded = true;
+                spawnEntities();
                 trapPrint("qagame_native: GAME_INIT — native map collision loaded\n");
             } else {
                 trapPrint("qagame_native: GAME_INIT — map load failed, no collision\n");

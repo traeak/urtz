@@ -107,14 +107,14 @@ pub fn main(init: std.process.Init) !void {
     eng.rec = &rec;
     eng.io = io;
     eng.fs_root = "extracted/pk3";
+    // Load the map's entity spawn text so the native spawnEntities loop
+    // streams the same tokens the QVM oracle saw.
+    const bsp_path = try std.fmt.allocPrint(gpa, "{s}/maps/{s}.bsp", .{ eng.fs_root, map_name });
+    eng.entity_tokens = qvm_engine.loadEntityTokens(io, gpa, bsp_path) catch &.{};
     qvm_engine.attach(&eng);
 
     // Hand the native module the shim's variadic dispatcher.
     native.dllEntry(&qvm_engine.dllSyscall);
-
-    // The native GAME_INIT reads the map from $URTMAP; point it at the same
-    // map the oracle booted.
-    _ = map_name; // URTMAP is set by the caller / defaults to firingrange
 
     std.debug.print("qvmdiff: running native 'boot' scenario...\n", .{});
     _ = callNative(&rec, GAME_INIT, .{ 0, 12345, 0, 0, 0, 0, 0, 0, 0, 0 });

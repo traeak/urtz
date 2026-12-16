@@ -581,6 +581,7 @@ pub const Engine = struct {
         const tok = self.entity_tokens[self.entity_index];
         self.entity_index += 1;
         self.copyOut(call, args[1], args[2], tok);
+        self.rec.line("    tok[{d}]: {s}", .{ self.entity_index - 1, tok });
         return 1;
     }
 
@@ -845,6 +846,44 @@ pub fn dllSyscall(num: isize, ...) callconv(.c) isize {
 
 pub fn attach(e: *Engine) void {
     g_engine = e;
+}
+
+/// Tokenize a Q3 BSP's LUMP_ENTITIES (lump 0) the way COM_Parse does:
+/// whitespace-separated tokens with quoted strings unquoted and braces as
+/// standalone tokens.  The lump is a NUL-terminated C string, so we trim
+/// at the first NUL rather than emitting it as a trailing token.  Both the
+/// recorder (QVM oracle) and the differential (native module) load the
+/// map's entity tokens through here so trap_GetEntityToken streams the same
+/// spawn text to either side.
+pub fn loadEntityTokens(io: std.Io, gpa: std.mem.Allocator, bsp_path: []const u8) ![]const []const u8 {
+    const bsp = try std.Io.Dir.cwd().readFileAlloc(io, bsp_path, gpa, .limited(1 << 24));
+    const off = std.mem.readInt(i32, bsp[8..12], .little);
+    const len = std.mem.readInt(i32, bsp[12..16], .little);
+    var text = bsp[@intCast(off)..@intCast(off + len)];
+    if (std.mem.indexOfScalar(u8, text, 0)) |z| text = text[0..z];
+
+    var list = std.ArrayList([]const u8).empty;
+    var i: usize = 0;
+    while (i < text.len) {
+        while (i < text.len and std.ascii.isWhitespace(text[i])) i += 1;
+        if (i >= text.len) break;
+        const start = i;
+        if (text[i] == '"') {
+            i += 1;
+            const qstart = i;
+            while (i < text.len and text[i] != '"') i += 1;
+            const qend = i;
+            if (i < text.len) i += 1;
+            try list.append(gpa, text[qstart..qend]);
+            continue;
+        } else if (text[i] == '{' or text[i] == '}') {
+            i += 1;
+        } else {
+            while (i < text.len and !std.ascii.isWhitespace(text[i]) and text[i] != '{' and text[i] != '}') i += 1;
+        }
+        try list.append(gpa, text[start..i]);
+    }
+    return list.toOwnedSlice(gpa);
 }
 
 // Com_Error is provided by the host: the C stubs in tools/qvmrec/stubs.c
