@@ -734,6 +734,7 @@ dedicated server.
 * Improved windows dedicated console readability
 * Removed Snaps command so that clients always run at the correct rate for the desired sv_fps no client modifcations nessary 
 * Added `cvarsearch` command to lookup cvars by partial names
+* The server list falls back to the next master (`cl_master2`, `cl_master3`) when the one asked does not answer within 2 seconds, and takes lists only from the master it asked
 
 ## New CVARs
 

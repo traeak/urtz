@@ -1857,6 +1857,21 @@ void CL_InitServerInfo(serverInfo_t *server, serverAddress_t *address) {
 
 #define MAX_SERVERSPERPACKET 256
 
+/*
+ * The server list request, kept so that it can go to the next master when
+ * one does not answer: CL_GlobalServers_f asks the first master that
+ * resolves, and CL_CheckMasters (every frame) asks the next one after
+ * MASTER_TIMEOUT msec without a reply.  Only the master asked is listened
+ * to, so a slow one cannot add its list on top of the next one's.
+ */
+#define MASTER_TIMEOUT 2000
+static char     masterCommand[1024];
+static netadr_t masterAdr[CL_MAX_MASTER_SERVERS];
+static int      masterAsked = -1;   // the master asked, or -1
+static int      masterAskTime;
+
+static void CL_CheckMasters(void);
+
 /**
  * CL_ServersResponsePacket
  */
@@ -1869,6 +1884,11 @@ void CL_ServersResponsePacket(netadr_t from, msg_t *msg) {
     byte*            buffend;
 
     Com_Printf("CL_ServersResponsePacket\n");
+
+    if (masterAsked < 0 || !NET_CompareAdr(from, masterAdr[masterAsked])) {
+        Com_Printf("Ignoring a server list from %s: no list was asked of it\n", NET_AdrToString(from));
+        return;
+    }
 
     if (cls.numglobalservers == -1) {
         // state to detect lack of servers or lack of response
@@ -2240,6 +2260,8 @@ void CL_Frame (int msec) {
         }
     }
     #endif
+
+    CL_CheckMasters();
 
     if (cls.cddialog) {
         // bring up the cd error dialog if needed
@@ -3246,15 +3268,83 @@ void CL_LocalServers_f(void) {
 }
 
 /**
+ * CL_AskMaster
+ *
+ * Sends the request to the first master from first on that resolves.
+ */
+static qboolean CL_AskMaster(int first) {
+
+    int i;
+
+    for (i = first; i < CL_MAX_MASTER_SERVERS; i++) {
+
+        if (!cl_masters[i]->string[0]) {
+            continue;
+        }
+
+        if (cl_masters[i]->modified || !masterAdr[i].type) {
+            cl_masters[i]->modified = qfalse;
+
+            Com_Printf("Resolving %s\n", cl_masters[i]->string);
+            if (!NET_StringToAdr(cl_masters[i]->string, &masterAdr[i])) {
+                // if the address failed to resolve, clear it so we don't take repeated dns hits
+                Com_Printf("Couldn't resolve address: %s\n", cl_masters[i]->string);
+                Cvar_Set(cl_masters[i]->name, "");
+                cl_masters[i]->modified = qfalse;
+                continue;
+            }
+
+            masterAdr[i].type = NA_IP;
+            if (!strchr(cl_masters[i]->string, ':')) {
+                masterAdr[i].port = BigShort(PORT_MASTER);
+            }
+        }
+
+        Com_Printf("%s resolved to %i.%i.%i.%i:%i\n", cl_masters[i]->string, masterAdr[i].ip[0], masterAdr[i].ip[1],
+                                                       masterAdr[i].ip[2], masterAdr[i].ip[3], BigShort(masterAdr[i].port));
+
+        masterAsked = i;
+        masterAskTime = cls.realtime;
+        NET_OutOfBandPrint(NS_SERVER, masterAdr[i], masterCommand);
+        return qtrue;
+    }
+
+    masterAsked = -1;
+    return qfalse;
+}
+
+/**
+ * CL_CheckMasters
+ *
+ * Asks the next master if the one asked has not answered.
+ */
+static void CL_CheckMasters(void) {
+
+    int waiting;
+
+    if (masterAsked < 0) {
+        return;
+    }
+
+    waiting = (cls.masterNum == 1) ? cls.nummplayerservers : cls.numglobalservers;
+    if (waiting != -1 || cls.realtime - masterAskTime < MASTER_TIMEOUT) {
+        return;
+    }
+
+    Com_Printf("%s did not answer\n", cl_masters[masterAsked]->string);
+    if (!CL_AskMaster(masterAsked + 1)) {
+        Com_Printf("No master server answered\n");
+    }
+}
+
+/**
  * CL_GlobalServers_f
  */
 void CL_GlobalServers_f(void) {
 
-    int  i, j;
+    int  j;
     int  count;
     char *buffptr;
-    char command[1024];
-    static netadr_t adr[CL_MAX_MASTER_SERVERS];
 
     if (Cmd_Argc() < 3) {
         Com_Printf("usage: globalservers <master# 0-1> <protocol> [keywords]\n");
@@ -3263,36 +3353,6 @@ void CL_GlobalServers_f(void) {
 
     cls.masterNum = atoi(Cmd_Argv(1));
     Com_Printf("Requesting servers from the master...\n");
-
-    for (i = 0 ; i < CL_MAX_MASTER_SERVERS ; i++) {
-
-        if (!cl_masters[i]->string[0]) {
-            continue;
-        }
-
-        if (cl_masters[i]->modified || !adr[i].ip) {
-            cl_masters[i]->modified = qfalse;
-
-            Com_Printf("Resolving %s\n", cl_masters[i]->string);
-            if (!NET_StringToAdr(cl_masters[i]->string, &adr[i])) {
-                // if the address failed to resolve, clear it so we don't take repeated dns hits
-                Com_Printf("Couldn't resolve address: %s\n", cl_masters[i]->string);
-                Cvar_Set(cl_masters[i]->name, "");
-                cl_masters[i]->modified = qfalse;
-                continue;
-            }
-        }
-
-        adr[i].type = NA_IP;
-        if (!strchr(cl_masters[i]->string, ':')) {
-            adr[i].port = BigShort(PORT_MASTER);
-        }
-
-        Com_Printf("%s resolved to %i.%i.%i.%i:%i\n", cl_masters[i]->string, adr[i].ip[0], adr[i].ip[1],
-                                                       adr[i].ip[2], adr[i].ip[3], BigShort(adr[i].port));
-        break;
-
-    }
 
     // reset the list, waiting for response
     // -1 is used to distinguish a "no response"
@@ -3305,22 +3365,23 @@ void CL_GlobalServers_f(void) {
         cls.pingUpdateSource = AS_GLOBAL;
     }
 
-    sprintf(command, "getservers %s", Cmd_Argv(2));
+    Com_sprintf(masterCommand, sizeof(masterCommand), "getservers %s", Cmd_Argv(2));
 
     // tack on keywords
-    buffptr = command + strlen(command);
     count = Cmd_Argc();
     for (j = 3; j < count; j++) {
-        buffptr += sprintf(buffptr, " %s", Cmd_Argv(j));
+        Q_strcat(masterCommand, sizeof(masterCommand), " ");
+        Q_strcat(masterCommand, sizeof(masterCommand), Cmd_Argv(j));
     }
 
     // if we are a demo, automatically add a "demo" keyword
     if (Cvar_VariableValue("fs_restrict")) {
-        buffptr += sprintf(buffptr, " demo");
+        Q_strcat(masterCommand, sizeof(masterCommand), " demo");
     }
 
-    NET_OutOfBandPrint(NS_SERVER, adr[i], command);
-
+    if (!CL_AskMaster(0)) {
+        Com_Printf("No master server to ask\n");
+    }
 }
 
 /**
