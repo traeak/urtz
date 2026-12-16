@@ -1,0 +1,654 @@
+//! Grey-box engine shim — runs the REAL qagame QVM under a recorder.
+//!
+//! This is the oracle side of the trace-driven differential port (phase 1).
+//! The QVM's every trap call arrives here as `fn(args: [*]const isize) isize`
+//! (args[0] = trap number), fully inspectable.  The shim:
+//!
+//!   * implements the core G_* traps deterministically (cvars, config
+//!     strings, userinfo, argv, usercmds, virtual clock, FS, trace via
+//!     the native collision module, entity link tracking),
+//!   * logs every call — name, decoded args, return value — into a
+//!     fixed-buffer `Recorder` for later diffing against the native
+//!     Zig module's behavior,
+//!   * stubs botlib (200+) and unmapped traps with a logged zero.
+//!
+//! No real time, no network: scenarios drive everything through the
+//! setter API (`setArgv`, `setUsercmd`, `tick`).  Collision answers come
+//! from the same native `cm` the standalone module uses, so a trace of
+//! the real QVM validates our collision + the game's use of it.
+//!
+//! NOT linked into the shipping engine — this is test/recording tooling.
+
+const std = @import("std");
+const trap_names = @import("trap_names");
+const t = @import("vm_harness").types;
+const vmargs = @import("vm_harness").args;
+const pmove = @import("pmove.zig");
+const worldtrace = @import("worldtrace.zig");
+
+const Vm = t.Vm;
+
+/// Resolve a trap's number from the generated name table at comptime.
+fn trapNum(comptime name: []const u8) i32 {
+    return comptime blk: {
+        for (trap_names.traps) |tn| {
+            if (std.mem.eql(u8, tn.name, name)) break :blk tn.num;
+        }
+        @compileError("unknown trap: " ++ name);
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Recorder — append-only line log, fixed buffer (no allocation in hot path).
+// ---------------------------------------------------------------------------
+
+pub const Recorder = struct {
+    buf: []u8,
+    len: usize = 0,
+    seq: usize = 0,
+    overflow: bool = false,
+
+    pub fn line(self: *Recorder, comptime fmt: []const u8, args: anytype) void {
+        if (self.len >= self.buf.len) {
+            self.overflow = true;
+            return;
+        }
+        const s = std.fmt.bufPrint(self.buf[self.len..], fmt ++ "\n", args) catch {
+            self.overflow = true;
+            return;
+        };
+        self.len += s.len;
+        self.seq += 1;
+    }
+
+    pub fn text(self: *const Recorder) []const u8 {
+        return self.buf[0..self.len];
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Engine state.
+// ---------------------------------------------------------------------------
+
+pub const MAX_CVARS: usize = 512;
+pub const MAX_CONFIGSTRINGS: usize = 1024;
+pub const CS_SIZE: usize = 1024;
+pub const MAX_CLIENTS: usize = 16;
+pub const MAX_INFO_STRING: usize = 1024;
+pub const BIG_INFO_STRING: usize = 8192;
+
+/// `vmCvar_t` field offsets (q_shared.h:820): handle, modcount, value, integer, string[256].
+const VMCVAR_SIZE: usize = 272;
+
+/// `usercmd_t` mirror (q_shared.h:1098) — 24 bytes.
+pub const UserCmd = extern struct {
+    serverTime: i32 = 0,
+    angles: [3]i32 = .{ 0, 0, 0 },
+    buttons: i32 = 0,
+    weapon: u8 = 0,
+    forwardmove: i8 = 0,
+    rightmove: i8 = 0,
+    upmove: i8 = 0,
+};
+
+const Cvar = struct {
+    name: [64]u8 = undefined,
+    nlen: usize = 0,
+    vstr: [256]u8 = undefined,
+    slen: usize = 0,
+    value: f32 = 0,
+    integer: i32 = 0,
+    flags: i32 = 0,
+    modcount: i32 = 0,
+};
+
+pub const Engine = struct {
+    vm: *Vm = undefined,
+    rec: *Recorder = undefined,
+    clock_ms: i64 = 0,
+    error_flag: bool = false,
+    error_text: [256]u8 = undefined,
+    error_len: usize = 0,
+
+    cvars: [MAX_CVARS]Cvar = undefined,
+    ncvars: usize = 0,
+
+    cs: [MAX_CONFIGSTRINGS][CS_SIZE]u8 = undefined,
+    cs_len: [MAX_CONFIGSTRINGS]usize = @splat(0),
+
+    userinfo: [MAX_CLIENTS][MAX_INFO_STRING]u8 = undefined,
+    ui_len: [MAX_CLIENTS]usize = @splat(0),
+    serverinfo: [BIG_INFO_STRING]u8 = undefined,
+    si_len: usize = 0,
+
+    argv: [16][256]u8 = undefined,
+    argc: usize = 0,
+
+    usercmds: [MAX_CLIENTS]UserCmd = @splat(.{}),
+
+    links: usize = 0,
+    unlinks: usize = 0,
+
+    // -- scenario control ---------------------------------------------------
+
+    pub fn setArgv(self: *Engine, args: []const []const u8) void {
+        self.argc = @min(args.len, self.argv.len);
+        for (args[0..self.argc], 0..) |a, i| {
+            const n = @min(a.len, self.argv[i].len - 1);
+            @memcpy(self.argv[i][0..n], a[0..n]);
+            self.argv[i][n] = 0;
+        }
+    }
+
+    pub fn setUsercmd(self: *Engine, cn: usize, cmd: UserCmd) void {
+        self.usercmds[cn] = cmd;
+    }
+
+    pub fn tick(self: *Engine, ms: i64) void {
+        self.clock_ms += ms;
+    }
+
+    // -- VM memory helpers --------------------------------------------------
+
+    fn pokeInt(self: *Engine, call: i32, addr: isize, v: i32) void {
+        const p: *i32 = @ptrCast(@alignCast(vmargs.block(self.vm, call, addr, 4) orelse return));
+        p.* = v;
+    }
+
+    fn pokeFloat(self: *Engine, call: i32, addr: isize, v: f32) void {
+        const p: *f32 = @ptrCast(@alignCast(vmargs.block(self.vm, call, addr, 4) orelse return));
+        p.* = v;
+    }
+
+    fn peekInt(self: *Engine, call: i32, addr: isize) i32 {
+        const p: *align(4) const i32 = @ptrCast(@alignCast(vmargs.block(self.vm, call, addr, 4) orelse return 0));
+        return p.*;
+    }
+
+    fn peekFloat(self: *Engine, call: i32, addr: isize) f32 {
+        const p: *const f32 = @ptrCast(@alignCast(vmargs.block(self.vm, call, addr, 4) orelse return 0));
+        return p.*;
+    }
+
+    fn peekVec3(self: *Engine, call: i32, addr: isize) [3]f32 {
+        const p: [*]const f32 = @ptrCast(@alignCast(vmargs.block(self.vm, call, addr, 12) orelse return .{ 0, 0, 0 }));
+        return .{ p[0], p[1], p[2] };
+    }
+
+    fn str(self: *Engine, call: i32, addr: isize) []const u8 {
+        const p = vmargs.string(self.vm, call, addr) orelse return "";
+        return std.mem.sliceTo(p, 0);
+    }
+
+    // -- cvar store ---------------------------------------------------------
+
+    fn findCvar(self: *Engine, name: []const u8) ?usize {
+        for (self.cvars[0..self.ncvars], 0..) |cv, i| {
+            if (std.mem.eql(u8, cv.name[0..cv.nlen], name)) return i;
+        }
+        return null;
+    }
+
+    fn setCvarValue(cv: *Cvar, value: []const u8) void {
+        cv.slen = @min(value.len, cv.vstr.len - 1);
+        @memcpy(cv.vstr[0..cv.slen], value[0..cv.slen]);
+        cv.vstr[cv.slen] = 0;
+        cv.value = std.fmt.parseFloat(f32, value) catch 0;
+        cv.integer = @intFromFloat(@trunc(cv.value));
+    }
+
+    fn writeVmCvar(self: *Engine, call: i32, vmcvar_addr: isize, idx: usize) void {
+        const cv = &self.cvars[idx];
+        self.pokeInt(call, vmcvar_addr, @intCast(idx + 1)); // handle
+        self.pokeInt(call, vmcvar_addr + 4, cv.modcount);
+        self.pokeFloat(call, vmcvar_addr + 8, cv.value);
+        self.pokeInt(call, vmcvar_addr + 12, cv.integer);
+        // string[256] at offset 16
+        const dst: [*]u8 = @ptrCast(@alignCast(vmargs.block(self.vm, call, vmcvar_addr + 16, 256) orelse return));
+        @memcpy(dst[0..cv.slen], cv.vstr[0..cv.slen]);
+        dst[cv.slen] = 0;
+    }
+
+    // -- configstrings ------------------------------------------------------
+
+    fn setConfigstring(self: *Engine, num: usize, s: []const u8) void {
+        const n = @min(s.len, CS_SIZE - 1);
+        @memcpy(self.cs[num][0..n], s[0..n]);
+        self.cs[num][n] = 0;
+        self.cs_len[num] = n;
+    }
+
+    fn copyOut(self: *Engine, call: i32, addr: isize, size: isize, s: []const u8) void {
+        if (addr == 0 or size <= 0) return;
+        const dst: [*]u8 = @ptrCast(vmargs.block(self.vm, call, addr, size) orelse return);
+        const n = @min(s.len, @as(usize, @intCast(size)) - 1);
+        @memcpy(dst[0..n], s[0..n]);
+        dst[n] = 0;
+    }
+
+    // -- trap handlers ------------------------------------------------------
+
+    fn hCvarRegister(self: *Engine, args: [*]const isize) isize {
+        const name = self.str(trapNum("G_CVAR_REGISTER"), args[2]);
+        const default = self.str(trapNum("G_CVAR_REGISTER"), args[3]);
+        const flags: i32 = @intCast(args[4]);
+        const idx = self.findCvar(name) orelse blk: {
+            if (self.ncvars >= MAX_CVARS) return 0;
+            const i = self.ncvars;
+            self.ncvars += 1;
+            const cv = &self.cvars[i];
+            cv.* = .{ .name = undefined, .nlen = 0, .vstr = undefined, .slen = 0, .value = 0, .integer = 0, .flags = 0, .modcount = 0 };
+            cv.nlen = @min(name.len, 63);
+            @memcpy(cv.name[0..cv.nlen], name[0..cv.nlen]);
+            cv.name[cv.nlen] = 0;
+            break :blk i;
+        };
+        self.cvars[idx].flags = flags;
+        setCvarValue(&self.cvars[idx], default);
+        self.writeVmCvar(trapNum("G_CVAR_REGISTER"), args[1], idx);
+        return 0;
+    }
+
+    fn hCvarUpdate(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("G_CVAR_UPDATE");
+        const handle = self.peekInt(call, args[1]) - 1; // written back by REGISTER
+        if (handle < 0 or handle >= self.ncvars) return 0;
+        self.cvars[@intCast(handle)].modcount += 1;
+        self.writeVmCvar(call, args[1], @intCast(handle));
+        return 0;
+    }
+
+    fn hCvarSet(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("G_CVAR_SET");
+        const name = self.str(call, args[1]);
+        const value = self.str(call, args[2]);
+        if (self.findCvar(name)) |idx| setCvarValue(&self.cvars[idx], value);
+        return 0;
+    }
+
+    fn hCvarIntValue(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("G_CVAR_VARIABLE_INTEGER_VALUE");
+        const name = self.str(call, args[1]);
+        if (self.findCvar(name)) |idx| return self.cvars[idx].integer;
+        return 0;
+    }
+
+    fn hCvarStringBuffer(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("G_CVAR_VARIABLE_STRING_BUFFER");
+        const name = self.str(call, args[1]);
+        if (self.findCvar(name)) |idx| {
+            self.copyOut(call, args[2], args[3], self.cvars[idx].vstr[0..self.cvars[idx].slen]);
+        } else {
+            self.copyOut(call, args[2], args[3], "");
+        }
+        return 0;
+    }
+
+    fn hTrace(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("G_TRACE");
+        const start = self.peekVec3(call, args[2]);
+        const mins = self.peekVec3(call, args[3]);
+        const maxs = self.peekVec3(call, args[4]);
+        const end = self.peekVec3(call, args[5]);
+        var res = pmove.TraceResult{ .fraction = 1.0, .endpos = end };
+        worldtrace.traceFn(&res, start, mins, maxs, end, @intCast(args[6]), @intCast(args[7]));
+        // write the 56-byte trace_t (q_shared.h:867)
+        const base = vmargs.block(self.vm, call, args[1], 56) orelse return 0;
+        const b: [*]align(4) u8 = @ptrCast(@alignCast(base));
+        const fr = @as(*align(4) f32, @ptrCast(b + 8));
+        fr.* = res.fraction;
+        @as(*align(4) i32, @ptrCast(b + 0)).* = @intFromBool(res.allsolid);
+        @as(*align(4) i32, @ptrCast(b + 4)).* = @intFromBool(res.start_solid);
+        const ep: *align(4) [3]f32 = @ptrCast(b + 12);
+        ep.* = res.endpos;
+        const pn: *align(4) [3]f32 = @ptrCast(b + 24);
+        pn.* = res.plane_normal;
+        @as(*align(4) f32, @ptrCast(b + 36)).* = dotPlaneDist(res.endpos, res.plane_normal);
+        b[40] = planeType(res.plane_normal);
+        b[41] = signbits(res.plane_normal);
+        @as(*align(4) i32, @ptrCast(b + 44)).* = res.surface_flags;
+        @as(*align(4) i32, @ptrCast(b + 48)).* = 0; // contents: not carried in TraceResult
+        @as(*align(4) i32, @ptrCast(b + 52)).* = res.entity;
+        return 0;
+    }
+
+    fn hPointContents(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("G_POINT_CONTENTS");
+        const p = self.peekVec3(call, args[1]);
+        return worldtrace.pointContentsFn(p, @intCast(args[2]));
+    }
+
+    fn hLinkEntity(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("G_LINKENTITY");
+        self.links += 1;
+        // entityState_t.number is the first int of the sharedEntity
+        const num = self.peekInt(call, args[1]);
+        self.rec.line("    link ent {d}", .{num});
+        return 0;
+    }
+
+    fn hUnlinkEntity(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("G_UNLINKENTITY");
+        self.unlinks += 1;
+        const num = self.peekInt(call, args[1]);
+        self.rec.line("    unlink ent {d}", .{num});
+        return 0;
+    }
+
+    fn hSnapVector(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("G_SNAPVECTOR");
+        const v = self.peekVec3(call, args[1]);
+        var out: [3]f32 = undefined;
+        for (v, 0..) |c, i| {
+            // BG_SnapVector: truncate toward negative infinity to 1/4 unit
+            var j: i32 = @intFromFloat(@floor(c * 4.0));
+            if (@as(f32, @floatFromInt(j)) > c * 4.0) j -= 1;
+            out[i] = @as(f32, @floatFromInt(j)) / 4.0;
+        }
+        const p: [*]align(4) f32 = @ptrCast(@alignCast(vmargs.block(self.vm, call, args[1], 12) orelse return 0));
+        p[0] = out[0];
+        p[1] = out[1];
+        p[2] = out[2];
+        return 0;
+    }
+
+    fn hGetUsercmd(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("G_GET_USERCMD");
+        const cn: usize = @intCast(@max(args[1], 0));
+        if (cn >= MAX_CLIENTS) return 0;
+        const cmd = self.usercmds[cn];
+        const base = vmargs.block(self.vm, call, args[2], 24) orelse return 0;
+        const b: [*]align(4) u8 = @ptrCast(@alignCast(base));
+        @as(*align(4) i32, @ptrCast(b + 0)).* = cmd.serverTime;
+        @as(*align(4) [3]i32, @ptrCast(b + 4)).* = cmd.angles;
+        @as(*align(4) i32, @ptrCast(b + 16)).* = cmd.buttons;
+        b[20] = cmd.weapon;
+        b[21] = @bitCast(cmd.forwardmove);
+        b[22] = @bitCast(cmd.rightmove);
+        b[23] = @bitCast(cmd.upmove);
+        return 1;
+    }
+
+    fn hSetConfigstring(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("G_SET_CONFIGSTRING");
+        const num: usize = @intCast(@max(args[1], 0));
+        if (num >= MAX_CONFIGSTRINGS) return 0;
+        const s = self.str(call, args[2]);
+        self.setConfigstring(num, s);
+        self.rec.line("    cs[{d}] = \"{s}\"", .{ num, s });
+        return 0;
+    }
+
+    fn hGetConfigstring(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("G_GET_CONFIGSTRING");
+        const num: usize = @intCast(@max(args[1], 0));
+        if (num >= MAX_CONFIGSTRINGS) return 0;
+        self.copyOut(call, args[2], args[3], self.cs[num][0..self.cs_len[num]]);
+        return 0;
+    }
+
+    fn hGetUserinfo(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("G_GET_USERINFO");
+        const cn: usize = @intCast(@max(args[1], 0));
+        if (cn >= MAX_CLIENTS) return 0;
+        self.copyOut(call, args[2], args[3], self.userinfo[cn][0..self.ui_len[cn]]);
+        return 0;
+    }
+
+    fn hSetUserinfo(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("G_SET_USERINFO");
+        const cn: usize = @intCast(@max(args[1], 0));
+        if (cn >= MAX_CLIENTS) return 0;
+        const s = self.str(call, args[2]);
+        const n = @min(s.len, MAX_INFO_STRING - 1);
+        @memcpy(self.userinfo[cn][0..n], s[0..n]);
+        self.userinfo[cn][n] = 0;
+        self.ui_len[cn] = n;
+        return 0;
+    }
+
+    fn hGetServerinfo(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("G_GET_SERVERINFO");
+        self.copyOut(call, args[1], args[2], self.serverinfo[0..self.si_len]);
+        return 0;
+    }
+
+    fn hError(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("G_ERROR");
+        const s = self.str(call, args[1]);
+        self.error_flag = true;
+        self.error_len = @min(s.len, self.error_text.len);
+        @memcpy(self.error_text[0..self.error_len], s[0..self.error_len]);
+        return 0;
+    }
+
+    // -- dispatch -----------------------------------------------------------
+
+    pub fn dispatch(self: *Engine, args: [*]const isize) isize {
+        const num: i32 = @intCast(args[0]);
+        const name = trap_names.name(num);
+        self.rec.line("{d} {s} {d} {d} {d} {d} {d}", .{ self.rec.seq, name, args[1], args[2], args[3], args[4], args[5] });
+
+        if (num == trapNum("G_PRINT")) {
+            self.rec.line("    print: \"{s}\"", .{self.str(num, args[1])});
+            return 0;
+        } else if (num == trapNum("G_ERROR")) return self.hError(args) else if (num == trapNum("G_MILLISECONDS")) return @intCast(self.clock_ms) else if (num == trapNum("G_CVAR_REGISTER")) return self.hCvarRegister(args) else if (num == trapNum("G_CVAR_UPDATE")) return self.hCvarUpdate(args) else if (num == trapNum("G_CVAR_SET")) return self.hCvarSet(args) else if (num == trapNum("G_CVAR_VARIABLE_INTEGER_VALUE")) return self.hCvarIntValue(args) else if (num == trapNum("G_CVAR_VARIABLE_STRING_BUFFER")) return self.hCvarStringBuffer(args) else if (num == trapNum("G_ARGC")) return @intCast(self.argc) else if (num == trapNum("G_ARGV")) {
+            const n: usize = @intCast(@max(args[1], 0));
+            const src: []const u8 = if (n < self.argc) std.mem.sliceTo(&self.argv[n], 0) else "";
+            self.copyOut(num, args[2], args[3], src);
+            return 0;
+        } else if (num == trapNum("G_SEND_CONSOLE_COMMAND")) return 0 else if (num == trapNum("G_LOCATE_GAME_DATA")) return 0 else if (num == trapNum("G_DROP_CLIENT")) return 0 else if (num == trapNum("G_SEND_SERVER_COMMAND")) return 0 else if (num == trapNum("G_SET_CONFIGSTRING")) return self.hSetConfigstring(args) else if (num == trapNum("G_GET_CONFIGSTRING")) return self.hGetConfigstring(args) else if (num == trapNum("G_GET_USERINFO")) return self.hGetUserinfo(args) else if (num == trapNum("G_SET_USERINFO")) return self.hSetUserinfo(args) else if (num == trapNum("G_GET_SERVERINFO")) return self.hGetServerinfo(args) else if (num == trapNum("G_TRACE") or num == trapNum("G_TRACECAPSULE")) return self.hTrace(args) else if (num == trapNum("G_POINT_CONTENTS")) return self.hPointContents(args) else if (num == trapNum("G_LINKENTITY")) return self.hLinkEntity(args) else if (num == trapNum("G_UNLINKENTITY")) return self.hUnlinkEntity(args) else if (num == trapNum("G_SNAPVECTOR")) return self.hSnapVector(args) else if (num == trapNum("G_GET_USERCMD")) return self.hGetUsercmd(args) else if (num >= 200) return 0; // botlib + extensions: logged, stubbed
+        return 0;
+    }
+};
+
+fn dotPlaneDist(p: [3]f32, n: [3]f32) f32 {
+    return p[0] * n[0] + p[1] * n[1] + p[2] * n[2];
+}
+
+fn planeType(n: [3]f32) u8 {
+    if (@abs(n[0]) > 0.9) return 0; // PLANE_X
+    if (@abs(n[1]) > 0.9) return 1; // PLANE_Y
+    if (@abs(n[2]) > 0.9) return 2; // PLANE_Z
+    return 3; // PLANE_NON_AXIAL
+}
+
+fn signbits(n: [3]f32) u8 {
+    var s: u8 = 0;
+    if (n[0] < 0) s |= 1;
+    if (n[1] < 0) s |= 2;
+    if (n[2] < 0) s |= 4;
+    return s;
+}
+
+/// Process-global engine pointer so the C-ABI syscall can reach it (the VM
+/// calls traps reentrantly; one shim instance per process is by design).
+var g_engine: ?*Engine = null;
+
+pub fn engineSyscall(args: [*]const isize) callconv(.c) isize {
+    const e = g_engine orelse return 0;
+    return e.dispatch(args);
+}
+
+pub fn attach(e: *Engine) void {
+    g_engine = e;
+}
+
+/// Com_Error stub so the checked arg helpers can link in test builds.
+/// The real engine provides this; the shim never ships inside it.
+export fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) callconv(.c) noreturn {
+    _ = fmt;
+    std.debug.print("qvm_engine: Com_Error(level={d})\n", .{level});
+    if (g_engine) |e| e.error_flag = true;
+    @trap();
+}
+
+// ---------------------------------------------------------------------------
+// Tests — synthetic VM data segment, no real QVM required.
+// ---------------------------------------------------------------------------
+
+const testing = std.testing;
+
+const FakeVm = struct {
+    vm: Vm = std.mem.zeroes(Vm),
+    raw: []u8 = undefined,
+    data: []align(4) u8 = undefined,
+
+    fn init(self: *FakeVm) !void {
+        self.raw = try testing.allocator.alloc(u8, 16384);
+        self.data = @alignCast(self.raw);
+        errdefer testing.allocator.free(self.raw);
+        @memset(self.data, 0);
+        self.vm.dataBase = @ptrCast(self.data.ptr);
+        self.vm.dataMask = @intCast(self.data.len - 1);
+        self.vm.entryPoint = null;
+    }
+
+    fn addr(_: *FakeVm, off: usize) isize {
+        return @intCast(off);
+    }
+
+    fn writeStr(self: *FakeVm, off: usize, s: []const u8) void {
+        @memcpy(self.data[off .. off + s.len], s);
+        self.data[off + s.len] = 0;
+    }
+
+    fn writeF32x3(self: *FakeVm, off: usize, v: [3]f32) void {
+        const p: *align(4) [3]f32 = @ptrCast(@alignCast(self.data[off..]));
+        p.* = v;
+    }
+
+    fn readI32(self: *FakeVm, off: usize) i32 {
+        return @as(*align(4) const i32, @ptrCast(@alignCast(&self.data[off]))).*;
+    }
+
+    fn readF32(self: *FakeVm, off: usize) f32 {
+        return @as(*align(4) const f32, @ptrCast(@alignCast(&self.data[off]))).*;
+    }
+};
+
+test "cvar register + update roundtrip through the VM segment" {
+    var fake = FakeVm{};
+    try fake.init();
+    defer testing.allocator.free(fake.raw);
+
+    const rec_buf = try testing.allocator.alloc(u8, 65536);
+    defer testing.allocator.free(rec_buf);
+    var rec = Recorder{ .buf = rec_buf };
+
+    var eng = Engine{};
+    eng.vm = &fake.vm;
+    eng.rec = &rec;
+    attach(&eng);
+
+    // VM-side strings: name at 3800, default at 3810, vmCvar at 3900
+    fake.writeStr(3800, "g_speed");
+    fake.writeStr(3810, "320");
+    const args = [_]isize{ trapNum("G_CVAR_REGISTER"), fake.addr(3900), fake.addr(3800), fake.addr(3810), 1 };
+    _ = eng.dispatch(&args);
+
+    try testing.expectEqual(@as(usize, 1), eng.ncvars);
+    try testing.expectEqualStrings("g_speed", eng.cvars[0].name[0..eng.cvars[0].nlen]);
+    try testing.expectEqual(@as(f32, 320), fake.readF32(3908)); // value at +8
+    try testing.expectEqual(@as(i32, 320), fake.readI32(3912)); // integer at +12
+    try testing.expectEqual(@as(i32, 1), fake.readI32(3900)); // handle = idx+1
+
+    // set changes the store; update writes it back
+    fake.writeStr(3820, "500");
+    const setargs = [_]isize{ trapNum("G_CVAR_SET"), fake.addr(3800), fake.addr(3820), 0, 0, 0 };
+    _ = eng.dispatch(&setargs);
+    const upargs = [_]isize{ trapNum("G_CVAR_UPDATE"), fake.addr(3900), 0, 0, 0, 0 };
+    _ = eng.dispatch(&upargs);
+    try testing.expectEqual(@as(f32, 500), fake.readF32(3908));
+    try testing.expectEqual(@as(i32, 1), fake.readI32(3904)); // modcount incremented
+}
+
+test "configstring set/get" {
+    var fake = FakeVm{};
+    try fake.init();
+    defer testing.allocator.free(fake.raw);
+    var rec = Recorder{ .buf = try testing.allocator.alloc(u8, 65536) };
+    defer testing.allocator.free(rec.buf);
+    var eng = Engine{ .vm = &fake.vm, .rec = &rec };
+
+    fake.writeStr(100, "\\map\\ut4_firingrange");
+    _ = eng.dispatch(&[_]isize{ trapNum("G_SET_CONFIGSTRING"), 2, fake.addr(100), 0, 0, 0 });
+    _ = eng.dispatch(&[_]isize{ trapNum("G_GET_CONFIGSTRING"), 2, fake.addr(200), 64, 0, 0 });
+    try testing.expectEqualStrings("\\map\\ut4_firingrange", fake.data[200..220]);
+}
+
+test "argv serves the scripted command line" {
+    var fake = FakeVm{};
+    try fake.init();
+    defer testing.allocator.free(fake.raw);
+    var rec = Recorder{ .buf = try testing.allocator.alloc(u8, 65536) };
+    defer testing.allocator.free(rec.buf);
+    var eng = Engine{ .vm = &fake.vm, .rec = &rec };
+    eng.setArgv(&.{ "give", "ut_weapon_lr" });
+
+    try testing.expectEqual(@as(isize, 2), eng.dispatch(&[_]isize{ trapNum("G_ARGC"), 0, 0, 0, 0, 0 }));
+    _ = eng.dispatch(&[_]isize{ trapNum("G_ARGV"), 1, fake.addr(300), 64, 0, 0 });
+    try testing.expectEqualStrings("ut_weapon_lr", fake.data[300..312]);
+}
+
+test "usercmd is written into the VM segment" {
+    var fake = FakeVm{};
+    try fake.init();
+    defer testing.allocator.free(fake.raw);
+    var rec = Recorder{ .buf = try testing.allocator.alloc(u8, 65536) };
+    defer testing.allocator.free(rec.buf);
+    var eng = Engine{ .vm = &fake.vm, .rec = &rec };
+    eng.setUsercmd(3, .{ .serverTime = 1234, .angles = .{ 10, 20, 30 }, .forwardmove = 50, .upmove = 12 });
+    try testing.expectEqual(@as(isize, 1), eng.dispatch(&[_]isize{ trapNum("G_GET_USERCMD"), 3, fake.addr(500), 0, 0, 0 }));
+    try testing.expectEqual(@as(i32, 1234), fake.readI32(500));
+    try testing.expectEqual(@as(i32, 20), fake.readI32(508)); // angles[1]
+    try testing.expectEqual(@as(i8, 50), @as(i8, @bitCast(fake.data[521])));
+    try testing.expectEqual(@as(i8, 12), @as(i8, @bitCast(fake.data[523])));
+}
+
+test "trace writes a well-formed trace_t for a free sweep" {
+    var fake = FakeVm{};
+    try fake.init();
+    defer testing.allocator.free(fake.raw);
+    var rec = Recorder{ .buf = try testing.allocator.alloc(u8, 65536) };
+    defer testing.allocator.free(rec.buf);
+    var eng = Engine{ .vm = &fake.vm, .rec = &rec };
+    // start (0,0,0) mins (-16,-16,-24) maxs (16,16,32) end (64,0,0) at 100..
+    fake.writeF32x3(600, .{ 0, 0, 0 });
+    fake.writeF32x3(620, .{ -16, -16, -24 });
+    fake.writeF32x3(640, .{ 16, 16, 32 });
+    fake.writeF32x3(660, .{ 64, 0, 0 });
+    _ = eng.dispatch(&[_]isize{ trapNum("G_TRACE"), fake.addr(700), fake.addr(600), fake.addr(620), fake.addr(640), fake.addr(660) });
+    // No world loaded → free sweep: fraction 1, endpos = end
+    try testing.expectEqual(@as(f32, 1.0), fake.readF32(708));
+    try testing.expectEqual(@as(f32, 64), fake.readF32(712 + 24 - 24)); // endpos[0] at +12
+    try testing.expectEqual(@as(i32, 0), fake.readI32(700)); // allsolid
+}
+
+test "snapvector truncates to quarter units" {
+    var fake = FakeVm{};
+    try fake.init();
+    defer testing.allocator.free(fake.raw);
+    var rec = Recorder{ .buf = try testing.allocator.alloc(u8, 65536) };
+    defer testing.allocator.free(rec.buf);
+    var eng = Engine{ .vm = &fake.vm, .rec = &rec };
+    fake.writeF32x3(800, .{ 1.9, -1.9, 0.3 });
+    _ = eng.dispatch(&[_]isize{ trapNum("G_SNAPVECTOR"), fake.addr(800), 0, 0, 0, 0 });
+    try testing.expectEqual(@as(f32, 1.75), fake.readF32(800));
+    try testing.expectEqual(@as(f32, -2.0), fake.readF32(804));
+    try testing.expectEqual(@as(f32, 0.25), fake.readF32(808));
+}
+
+test "recorder captures the trap name for every call" {
+    var fake = FakeVm{};
+    try fake.init();
+    defer testing.allocator.free(fake.raw);
+    var rec = Recorder{ .buf = try testing.allocator.alloc(u8, 65536) };
+    defer testing.allocator.free(rec.buf);
+    var eng = Engine{ .vm = &fake.vm, .rec = &rec };
+    _ = eng.dispatch(&[_]isize{ trapNum("G_MILLISECONDS"), 0, 0, 0, 0, 0 });
+    _ = eng.dispatch(&[_]isize{ 999, 0, 0, 0, 0, 0 });
+    const t2 = rec.text();
+    try testing.expect(std.mem.indexOf(u8, t2, "G_MILLISECONDS") != null);
+    try testing.expect(std.mem.indexOf(u8, t2, "syscall999") != null);
+}

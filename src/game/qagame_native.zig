@@ -40,6 +40,9 @@ const G_ARGV: isize = 9;
 const G_TRACE: isize = 24;
 const G_LINKENTITY: isize = 30;
 const G_UNLINKENTITY: isize = 31;
+
+/// `CONTENTS_BODY` (surfaceflags.h:54) — player/entity bodies.
+pub const CONTENTS_BODY: i32 = 0x2000000;
 const G_SNAPVECTOR: isize = 42;
 const G_TRACECAPSULE: isize = 43;
 
@@ -942,6 +945,91 @@ fn clearClientState(cn: usize) void {
     g_pstates[cn] = std.mem.zeroes(msg.PlayerState);
     g_entities[cn] = std.mem.zeroes(SharedEntity);
     g_entities[cn].s.eType = ET_INVISIBLE;
+    g_entities[cn].r.linked = 0;
+    g_entities[cn].r.linkcount = 0;
+}
+
+// ---------------------------------------------------------------------------
+// Entity linking — trap_LinkEntity / trap_UnlinkEntity (G_LINKENTITY = 30,
+// G_UNLINKENTITY = 31).  In ioq3 the engine computes the absolute bounds
+// (SV_CalcBounds) and PVS cluster links from the sharedEntity_t we hand it;
+// the module sets currentOrigin / currentAngles / contents / mins / maxs
+// before the trap.  Standalone (no dispatcher) we perform the same bounds
+// math locally so the arrays stay consistent either way.
+// ---------------------------------------------------------------------------
+
+/// Stash of the in-flight linked entity for the test fake.
+var pending_link_ent: ?*SharedEntity = null;
+
+/// `trap_LinkEntity` (g_syscalls.c) — put the entity into the engine's
+/// active entity list for snapshot / PVS processing.
+pub fn trapLinkEntity(ent: *SharedEntity) void {
+    pending_link_ent = ent;
+    defer pending_link_ent = null;
+    _ = sc(G_LINKENTITY, .{ent});
+}
+
+/// `trap_UnlinkEntity` (g_syscalls.c) — remove the entity from the list.
+pub fn trapUnlinkEntity(ent: *SharedEntity) void {
+    pending_link_ent = ent;
+    defer pending_link_ent = null;
+    _ = sc(G_UNLINKENTITY, .{ent});
+}
+
+/// `SV_CalcBounds` (sv_game.c) — world-space AABB of the entity's oriented
+/// box: rotate the local mins/maxs by `currentAngles` (forward/right/up
+/// basis) and expand to the axis-aligned hull around `currentOrigin`.
+pub fn calcAbsBounds(ent: *SharedEntity) void {
+    const r = &ent.r;
+    if (r.current_angles[0] == 0 and r.current_angles[1] == 0 and r.current_angles[2] == 0) {
+        // fast path: no rotation, plain translate
+        for (0..3) |i| {
+            r.absmin[i] = r.current_origin[i] + r.mins[i];
+            r.absmax[i] = r.current_origin[i] + r.maxs[i];
+        }
+        return;
+    }
+    var forward: pmove.Vec3 = undefined;
+    var right: pmove.Vec3 = undefined;
+    var up: pmove.Vec3 = undefined;
+    pmove.angleVectors(r.current_angles, &forward, &right, &up);
+    const axes = [3]pmove.Vec3{ forward, right, up };
+    for (0..3) |i| {
+        // hull the 8 rotated box corners onto world axis i
+        var lo: f32 = std.math.floatMax(f32);
+        var hi: f32 = -std.math.floatMax(f32);
+        var corner: usize = 0;
+        while (corner < 8) : (corner += 1) {
+            const x = if (corner & 1 != 0) r.maxs[0] else r.mins[0];
+            const y = if (corner & 2 != 0) r.maxs[1] else r.mins[1];
+            const z = if (corner & 4 != 0) r.maxs[2] else r.mins[2];
+            const p = x * axes[0][i] + y * axes[1][i] + z * axes[2][i];
+            lo = @min(lo, p);
+            hi = @max(hi, p);
+        }
+        r.absmin[i] = r.current_origin[i] + lo;
+        r.absmax[i] = r.current_origin[i] + hi;
+    }
+}
+
+/// Prepare + link a client's player entity: currentOrigin tracks the
+/// pmove origin, the body contents mark it for collision exclusion, and
+/// the bbox is the player's standing box.
+fn linkPlayer(cn: usize) void {
+    const st = &clients[cn].state;
+    const ent = &g_entities[cn];
+    ent.r.current_origin = st.origin;
+    ent.r.current_angles = .{ 0, 0, 0 }; // players keep an axis-aligned body
+    ent.r.mins = st.mins;
+    ent.r.maxs = st.maxs;
+    ent.r.contents = CONTENTS_BODY;
+    if (syscall_fn != null) {
+        trapLinkEntity(ent);
+    } else {
+        calcAbsBounds(ent); // standalone: do the engine's bound math locally
+        ent.r.linked = 1;
+        ent.r.linkcount += 1;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1066,6 +1154,7 @@ fn runPmove(cn: usize) void {
         .pointcontents = if (engine_mode) enginePointContentsFn else worldtrace.pointContentsFn,
     });
     syncPlayerState(cn);
+    linkPlayer(cn);
 }
 
 // ---------------------------------------------------------------------------
@@ -1109,6 +1198,19 @@ fn fakeSyscall(num: isize, ...) callconv(.c) isize {
             const n = @min(s.len, last_console_cmd.len - 1);
             @memcpy(last_console_cmd[0..n], s[0..n]);
             last_console_cmd[n] = 0;
+        }
+    }
+    // Entity linking: mimic the engine's SV_LinkEntity bound math.
+    if (num == G_LINKENTITY) {
+        if (pending_link_ent) |ent| {
+            calcAbsBounds(ent);
+            ent.r.linked = 1;
+            ent.r.linkcount += 1;
+        }
+    }
+    if (num == G_UNLINKENTITY) {
+        if (pending_link_ent) |ent| {
+            ent.r.linked = 0;
         }
     }
     // Command-line traps: service the in-flight trapArgv from fake_argv.
@@ -1698,4 +1800,114 @@ test "client disconnect clears the playerState and hides the entity" {
     _ = vmMain(5, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // GAME_CLIENT_DISCONNECT cn=3
     try testing.expectEqual(@as(f32, 0), g_pstates[3].origin[2]);
     try testing.expectEqual(ET_INVISIBLE, g_entities[3].s.eType);
+}
+
+// ---------------------------------------------------------------------------
+// Entity linking tests — traps, bounds math, player link lifecycle.
+// ---------------------------------------------------------------------------
+
+test "trapLinkEntity/trapUnlinkEntity issue G_LINKENTITY (30) / G_UNLINKENTITY (31)" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    var ent = SharedEntity{};
+    trapLinkEntity(&ent);
+    trapUnlinkEntity(&ent);
+    try testing.expectEqual(G_LINKENTITY, recorded[0]);
+    try testing.expectEqual(G_UNLINKENTITY, recorded[1]);
+    try testing.expect(pending_link_ent == null);
+}
+
+test "calcAbsBounds: axis-aligned box is a plain translate" {
+    var ent = SharedEntity{};
+    ent.r.current_origin = .{ 100, 200, 300 };
+    ent.r.mins = .{ -16, -16, -24 };
+    ent.r.maxs = .{ 16, 16, 32 };
+    calcAbsBounds(&ent);
+    try testing.expectEqual(@as(f32, 84), ent.r.absmin[0]);
+    try testing.expectEqual(@as(f32, 116), ent.r.absmax[0]);
+    try testing.expectEqual(@as(f32, 184), ent.r.absmin[1]);
+    try testing.expectEqual(@as(f32, 216), ent.r.absmax[1]);
+    try testing.expectEqual(@as(f32, 276), ent.r.absmin[2]);
+    try testing.expectEqual(@as(f32, 332), ent.r.absmax[2]);
+}
+
+test "calcAbsBounds: yaw 90 swaps x/y extents of an asymmetric box" {
+    var ent = SharedEntity{};
+    ent.r.current_origin = .{ 100, 200, 0 };
+    ent.r.mins = .{ -10, -2, -24 };
+    ent.r.maxs = .{ 10, 6, 32 };
+    ent.r.current_angles = .{ 0, 90, 0 };
+    calcAbsBounds(&ent);
+    // forward = +y, right = -x: the x extent comes from |y| range [-2..6],
+    // the y extent from the x range [-10..10].
+    try testing.expectApproxEqAbs(@as(f32, 94), ent.r.absmin[0], 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 102), ent.r.absmax[0], 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 190), ent.r.absmin[1], 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 210), ent.r.absmax[1], 0.001);
+    try testing.expectApproxEqAbs(@as(f32, -24), ent.r.absmin[2], 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 32), ent.r.absmax[2], 0.001);
+}
+
+test "linkPlayer in engine mode routes through trap_LinkEntity and links" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    for (&clients) |*c| c.* = Client{};
+    clients[1].active = true;
+    clients[1].state.origin = .{ 5, 6, 7 };
+    linkPlayer(1);
+    var saw_link = false;
+    for (recorded[0..record_count]) |n| {
+        if (n == G_LINKENTITY) saw_link = true;
+    }
+    try testing.expect(saw_link);
+    const ent = g_entities[1];
+    try testing.expectEqual(@as(c_int, 1), ent.r.linked);
+    try testing.expectEqual(@as(i32, CONTENTS_BODY), ent.r.contents);
+    try testing.expectEqual(@as(f32, 5), ent.r.current_origin[0]);
+    // The fake engine computed the bounds like the real SV_LinkEntity would.
+    try testing.expectApproxEqAbs(@as(f32, 5 - 16), ent.r.absmin[0], 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 7 - 24), ent.r.absmin[2], 0.001);
+}
+
+test "linkPlayer standalone computes bounds without a dispatcher" {
+    syscall_fn = null;
+    for (&clients) |*c| c.* = Client{};
+    clients[0].active = true;
+    clients[0].state.origin = .{ 10, 20, 30 };
+    linkPlayer(0);
+    const ent = g_entities[0];
+    try testing.expectEqual(@as(c_int, 1), ent.r.linked);
+    try testing.expectApproxEqAbs(@as(f32, 10 - 16), ent.r.absmin[0], 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 30 + 32), ent.r.absmax[2], 0.001);
+}
+
+test "runPmove keeps the player entity linked and tracking the origin" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    for (&clients) |*c| c.* = Client{};
+    clients[4].active = true;
+    clients[4].state.origin = .{ 0, 0, 100 };
+    clients[4].cmd.forwardmove = 64;
+    runPmove(4);
+    try testing.expectEqual(@as(c_int, 1), g_entities[4].r.linked);
+    // The entity origin must equal the post-pmove player origin.
+    try testing.expectEqual(clients[4].state.origin[0], g_entities[4].r.current_origin[0]);
+    try testing.expectEqual(clients[4].state.origin[2], g_entities[4].r.current_origin[2]);
+    // And the bounds must be consistent with that origin.
+    try testing.expectApproxEqAbs(
+        g_entities[4].r.current_origin[0] - 15,
+        g_entities[4].r.absmin[0],
+        0.001,
+    );
+}
+
+test "disconnect unlinks the player entity" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    clients[5].active = true;
+    linkPlayer(5);
+    try testing.expectEqual(@as(c_int, 1), g_entities[5].r.linked);
+    _ = vmMain(5, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // GAME_CLIENT_DISCONNECT
+    try testing.expectEqual(@as(c_int, 0), g_entities[5].r.linked);
+    try testing.expectEqual(@as(c_int, 0), g_entities[5].r.linkcount);
 }

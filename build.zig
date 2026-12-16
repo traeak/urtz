@@ -312,6 +312,13 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run Zig-vs-C differential tests");
     test_step.dependOn(&run_tests.step);
 
+    // Trap name table (phase 0 of the recorder harness).
+    const trap_names_mod = b.createModule(.{
+        .root_source_file = b.path("extracted/qvm/trap_names.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
     // pmove core math (src/game/pmove.zig) — self-contained golden-value tests.
     const pmove_test_mod = b.createModule(.{
         .root_source_file = b.path("src/game/pmove.zig"),
@@ -368,6 +375,26 @@ pub fn build(b: *std.Build) void {
             .{ .name = "pk3", .module = pk3_mod },
         },
     });
+
+    // Grey-box engine shim (phase 1): runs the real qagame QVM under a
+    // recorder.  Tests use a synthetic VM data segment.
+    const vm_harness_mod = b.createModule(.{
+        .root_source_file = b.path("src/vm/harness.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const qvm_engine_mod = b.createModule(.{
+        .root_source_file = b.path("src/game/qvm_engine.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "trap_names", .module = trap_names_mod },
+            .{ .name = "vm_harness", .module = vm_harness_mod },
+            .{ .name = "cm", .module = cm_mod },
+        },
+    });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = qvm_engine_mod })).step);
+
 
     // `zig build qagame_native`: build the native Zig qagame module as a
     // shared library exporting dllEntry + vmMain, for the engine's
