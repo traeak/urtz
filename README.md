@@ -614,7 +614,8 @@ MD3 drawing (`src/render/mesh.zig`): replaces `code/renderer/tr_mesh.c`
 entity's frames, picks its level of detail, culls it against the view,
 finds the fog it is in, and adds each surface with its shader (the
 entity's own, its skin's, or the model's by skin number) and its shadows
-to the scene; `R_ComputeLOD` is exported for `tr_animation.c`. The view,
+to the scene. `tr_animation.c`, which drew MD4 models, is gone: the
+loader refuses them, and their surface type draws as a bad one. The view,
 fogs, shaders, skins, lighting, counters and `ri` are reached through
 `code/renderer/tr_mesh_glue.c`. The MD3 types moved to `src/render/md3.zig`,
 shared with model loading.

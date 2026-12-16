@@ -102,15 +102,19 @@ const client_src = [_][]const u8{
 };
 
 const renderer_src = [_][]const u8{
-    "code/renderer/tr_animation.c", "code/renderer/tr_backend.c",    "code/renderer/tr_bsp_glue.c",
-    "code/renderer/tr_cmds.c",      "code/renderer/tr_curve.c",      "code/renderer/tr_flares.c",
-    "code/renderer/tr_font.c",      "code/renderer/tr_image.c",      "code/renderer/tr_init.c",
-    "code/renderer/tr_light.c",     "code/renderer/tr_main.c",       "code/renderer/tr_marks.c",
-    "code/renderer/tr_mesh_glue.c", "code/renderer/tr_model_glue.c", "code/renderer/tr_noise.c",
-    "code/renderer/tr_scene.c",     "code/renderer/tr_shade.c",      "code/renderer/tr_rhi_gl.c",
-    "code/renderer/tr_rhi_gpu.c",   "code/renderer/tr_shade_calc.c", "code/renderer/tr_shader_glue.c",
-    "code/renderer/tr_shadows.c",   "code/renderer/tr_skin.c",       "code/renderer/tr_sky.c",
-    "code/renderer/tr_stitch.c",    "code/renderer/tr_surface.c",    "code/renderer/tr_world.c",
+    "code/renderer/tr_backend.c",    "code/renderer/tr_bsp_glue.c",
+    "code/renderer/tr_cmds.c",       "code/renderer/tr_curve.c",
+    "code/renderer/tr_flares.c",     "code/renderer/tr_font.c",
+    "code/renderer/tr_image.c",      "code/renderer/tr_init.c",
+    "code/renderer/tr_light.c",      "code/renderer/tr_main.c",
+    "code/renderer/tr_marks.c",      "code/renderer/tr_mesh_glue.c",
+    "code/renderer/tr_model_glue.c", "code/renderer/tr_noise.c",
+    "code/renderer/tr_scene.c",      "code/renderer/tr_shade.c",
+    "code/renderer/tr_rhi_gl.c",     "code/renderer/tr_rhi_gpu.c",
+    "code/renderer/tr_shade_calc.c", "code/renderer/tr_shader_glue.c",
+    "code/renderer/tr_shadows.c",    "code/renderer/tr_skin.c",
+    "code/renderer/tr_sky.c",        "code/renderer/tr_stitch.c",
+    "code/renderer/tr_surface.c",    "code/renderer/tr_world.c",
 };
 
 // The IJG JPEG library 6, replaced by src/image/jpeg.zig and kept as the

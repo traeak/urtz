@@ -186,7 +186,8 @@ fn computeLod(v: *const MeshView, model: *md3.Model, ent: *const RefEntity) c_in
     return @intCast(lod);
 }
 
-/// tr_mesh.c's R_ComputeLOD, for tr_animation.c.
+/// tr_mesh.c's R_ComputeLOD (exported for the test: nothing else calls it
+/// since tr_animation.c went).
 export fn R_ComputeLOD(ent: *RefEntity) callconv(.c) c_int {
     var v: MeshView = undefined;
     R_MeshView(&v);
