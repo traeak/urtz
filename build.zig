@@ -213,6 +213,13 @@ pub fn build(b: *std.Build) void {
         .optimize = if (optimize == .debug) .safe else optimize,
         .link_libc = true,
     });
+    // The pure Zig message types (PlayerState, EntityState) without the C ABI
+    // wrapper — the native game module mirrors the engine structs directly.
+    const msg_core_mod = b.createModule(.{
+        .root_source_file = b.path("src/net/msg.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
     // BSP files (src/bsp/bsp.zig): the collision map (src/cm) and, later,
     // the renderer read maps through it.
     const bsp_mod = b.createModule(.{
@@ -388,6 +395,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "cm", .module = cm_mod },
             .{ .name = "cvar_table", .module = cvar_table_mod },
             .{ .name = "weapon_table", .module = weapon_table_mod },
+            .{ .name = "msg", .module = msg_core_mod },
         },
     });
     const qagame_native_lib = b.addLibrary(.{

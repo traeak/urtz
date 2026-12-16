@@ -24,6 +24,7 @@ const patch = cm.patch;
 const genpatch = cm.genpatch;
 const cvar_table = @import("cvar_table");
 const weapon_table = @import("weapon_table");
+const msg = @import("msg");
 
 // ---------------------------------------------------------------------------
 // Syscall numbers (g_public.h gfunc_t) — must match the engine exactly.
@@ -751,19 +752,19 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
 
     if (std.mem.eql(u8, cmd, "say")) {
         var text: [512]u8 = undefined;
-        const msg = concatArgs(1, &text);
-        storeBroadcast(&res, msg);
+        const say_text = concatArgs(1, &text);
+        storeBroadcast(&res, say_text);
         res.team_only = false;
         res.handled = true;
-        if (msg.len > 0) trapPrint("say: ");
+        if (say_text.len > 0) trapPrint("say: ");
     } else if (std.mem.eql(u8, cmd, "say_team")) {
         if (client_num == null and !from_console) return res;
         var text: [512]u8 = undefined;
-        const msg = concatArgs(1, &text);
-        storeBroadcast(&res, msg);
+        const say_text = concatArgs(1, &text);
+        storeBroadcast(&res, say_text);
         res.team_only = true;
         res.handled = true;
-        if (msg.len > 0) trapPrint("say_team: ");
+        if (say_text.len > 0) trapPrint("say_team: ");
     } else if (std.mem.eql(u8, cmd, "kill")) {
         if (client_num) |cn| {
             clients[cn].state.velocity = .{ 0, 0, 0 };
@@ -823,6 +824,127 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
 }
 
 // ---------------------------------------------------------------------------
+// sharedEntity_t — the locate-game-data contract (g_public.h:96).  The
+// engine casts the array registered via trap_LocateGameData to
+// sharedEntity_t and reads `s` (entityState_t) and `r` (entityShared_t)
+// directly, without going through traps.  gentity_t extends this at offset
+// 0, so our arrays must match these layouts byte for byte.
+// ---------------------------------------------------------------------------
+
+/// `MAX_GENTITIES` (q_shared.h:946) — 1 << GENTITYNUM_BITS (10).
+pub const MAX_GENTITIES: usize = 1024;
+
+/// `entityShared_t` mirror (g_public.h:58).  `qboolean` is a 4-byte enum.
+pub const EntityShared = extern struct {
+    linked: c_int = 0,
+    linkcount: c_int = 0,
+    sv_flags: c_int = 0,
+    single_client: c_int = 0,
+    bmodel: c_int = 0,
+    mins: [3]f32 = .{ 0, 0, 0 },
+    maxs: [3]f32 = .{ 0, 0, 0 },
+    contents: c_int = 0,
+    absmin: [3]f32 = .{ 0, 0, 0 },
+    absmax: [3]f32 = .{ 0, 0, 0 },
+    current_origin: [3]f32 = .{ 0, 0, 0 },
+    current_angles: [3]f32 = .{ 0, 0, 0 },
+    owner_num: c_int = 0,
+};
+
+/// `sharedEntity_t` (g_public.h:96) — entityState_t + entityShared_t.
+pub const SharedEntity = extern struct {
+    s: msg.EntityState = std.mem.zeroes(msg.EntityState),
+    r: EntityShared = .{},
+};
+
+/// `entityType_t` values we use (bg_public.h:680).
+pub const ET_PLAYER: i32 = 1;
+pub const ET_INVISIBLE: i32 = 10;
+
+const G_LOCATE_GAME_DATA: isize = 15;
+
+/// The module-owned entity array handed to the engine.
+pub var g_entities: [MAX_GENTITIES]SharedEntity = std.mem.zeroes([MAX_GENTITIES]SharedEntity);
+
+/// The module-owned playerState array handed to the engine; the server reads
+/// these directly when building snapshots.
+pub var g_pstates: [MAX_CLIENTS]msg.PlayerState = std.mem.zeroes([MAX_CLIENTS]msg.PlayerState);
+
+/// Stash of the last locate args so tests can verify the marshalled sizes.
+var last_locate_args = struct {
+    num_ents: c_int = 0,
+    sizeof_ent: c_int = 0,
+    sizeof_client: c_int = 0,
+}{ .num_ents = 0, .sizeof_ent = 0, .sizeof_client = 0 };
+
+/// `trap_LocateGameData` (g_syscalls.c) — tell the server system where the
+/// gentity and playerState arrays live and how big each element is.
+pub fn trapLocateGameData(
+    ents: [*]SharedEntity,
+    num_ents: c_int,
+    sizeof_ent: c_int,
+    client_states: [*]msg.PlayerState,
+    sizeof_client: c_int,
+) void {
+    last_locate_args = .{
+        .num_ents = num_ents,
+        .sizeof_ent = sizeof_ent,
+        .sizeof_client = sizeof_client,
+    };
+    _ = sc(G_LOCATE_GAME_DATA, .{ ents, num_ents, sizeof_ent, client_states, sizeof_client });
+}
+
+/// Copy the native pmove state into the engine-visible `playerState_t` and
+/// the player's entity slot so snapshots and PVS visibility see movement.
+fn syncPlayerState(cn: usize) void {
+    const st = &clients[cn].state;
+    const ps = &g_pstates[cn];
+    ps.pm_type = st.pm_type;
+    ps.bobCycle = st.bob_cycle;
+    ps.pm_flags = st.pm_flags;
+    ps.pm_time = st.pm_time;
+    ps.origin = st.origin;
+    ps.velocity = st.velocity;
+    ps.gravity = @intFromFloat(st.gravity);
+    ps.speed = @intFromFloat(st.speed);
+    ps.groundEntityNum = st.ground_entity;
+    ps.legsTimer = st.legs_timer;
+    ps.legsAnim = st.legs_anim;
+    ps.torsoTimer = st.torso_timer;
+    ps.torsoAnim = st.torso_anim;
+    ps.eventSequence = st.event_sequence;
+    ps.events = st.events;
+    ps.eventParms = st.event_parms;
+    ps.clientNum = @intCast(cn);
+    ps.weapon = st.weapon;
+    ps.viewheight = st.viewheight;
+    // EF_DUCKED (q_shared.h) tracks PMF_DUCKED.
+    if (st.pm_flags & pmove.PMF_DUCKED != 0) {
+        ps.eFlags |= 1;
+    } else {
+        ps.eFlags &= ~@as(i32, 1);
+    }
+
+    // Players occupy entity numbers 0..MAX_CLIENTS-1.
+    const es = &g_entities[cn].s;
+    es.number = @intCast(cn);
+    es.eType = ET_PLAYER;
+    es.clientNum = @intCast(cn);
+    es.origin = st.origin;
+    es.groundEntityNum = st.ground_entity;
+    es.weapon = st.weapon;
+    es.legsAnim = st.legs_anim;
+    es.torsoAnim = st.torso_anim;
+}
+
+/// Clear a departed client's playerState + entity slot.
+fn clearClientState(cn: usize) void {
+    g_pstates[cn] = std.mem.zeroes(msg.PlayerState);
+    g_entities[cn] = std.mem.zeroes(SharedEntity);
+    g_entities[cn].s.eType = ET_INVISIBLE;
+}
+
+// ---------------------------------------------------------------------------
 // vmMain — the engine's game-command entry point (g_main.c:202).
 // ---------------------------------------------------------------------------
 
@@ -846,6 +968,15 @@ export fn vmMain(
         @backingInt(GameCommand.init) => {
             level_time = arg0;
             registerCvars();
+            // Hand the engine our entity + playerState arrays (sv_game reads
+            // them directly when building snapshots).
+            trapLocateGameData(
+                &g_entities,
+                @intCast(MAX_GENTITIES),
+                @intCast(@sizeOf(SharedEntity)),
+                &g_pstates,
+                @intCast(@sizeOf(msg.PlayerState)),
+            );
             // Load the real UrT BSP and install it as the native world
             // collision.  Map name from $URTMAP (default ut4_firingrange.bsp).
             const map_c = std.c.getenv("URTMAP") orelse "maps/ut4_firingrange.bsp";
@@ -881,7 +1012,12 @@ export fn vmMain(
             }
             return 0;
         },
-        @backingInt(GameCommand.client_userinfo_changed), @backingInt(GameCommand.client_disconnect) => return 0,
+        @backingInt(GameCommand.client_userinfo_changed) => return 0,
+        @backingInt(GameCommand.client_disconnect) => {
+            const cn: usize = @intCast(arg0);
+            if (cn < MAX_CLIENTS) clearClientState(cn);
+            return 0;
+        },
         @backingInt(GameCommand.client_command) => {
             const cn: usize = @intCast(arg0);
             if (cn >= MAX_CLIENTS or !clients[cn].active) return 0;
@@ -929,6 +1065,7 @@ fn runPmove(cn: usize) void {
         .trace = if (engine_mode) engineTraceFn else worldtrace.traceFn,
         .pointcontents = if (engine_mode) enginePointContentsFn else worldtrace.pointContentsFn,
     });
+    syncPlayerState(cn);
 }
 
 // ---------------------------------------------------------------------------
@@ -1424,13 +1561,13 @@ test "runPmove applies the weapon modifier end to end" {
 test "trapSendConsoleCommand issues G_SEND_CONSOLE_COMMAND (14)" {
     record_count = 0;
     dllEntry(fakeSyscall);
-    const msg = "map ut4_firingrange";
+    const line = "map ut4_firingrange";
     var buf: [32:0]u8 = undefined;
-    @memcpy(buf[0..msg.len], msg);
-    buf[msg.len] = 0;
+    @memcpy(buf[0..line.len], line);
+    buf[line.len] = 0;
     trapSendConsoleCommand(&buf);
     try testing.expectEqual(G_SEND_CONSOLE_COMMAND, recorded[0]);
-    try testing.expectEqualStrings(msg, std.mem.sliceTo(&last_console_cmd, 0));
+    try testing.expectEqualStrings(line, std.mem.sliceTo(&last_console_cmd, 0));
 }
 
 test "map command pushes a validated line to the engine console" {
@@ -1478,4 +1615,87 @@ test "setg writes a registered cvar through trap_CvarSet from the console" {
     // setg is console-only: a client cannot use it.
     setFakeCmdline(&.{ "setg", "g_speed", "1000" });
     try testing.expectEqual(false, handleCommand(0, false).handled);
+}
+
+// ---------------------------------------------------------------------------
+// trap_LocateGameData tests — the sharedEntity_t / playerState_t contract.
+// ---------------------------------------------------------------------------
+
+test "EntityShared mirrors the C layout byte for byte" {
+    try testing.expectEqual(@as(usize, 0), @offsetOf(EntityShared, "linked"));
+    try testing.expectEqual(@as(usize, 4), @offsetOf(EntityShared, "linkcount"));
+    try testing.expectEqual(@as(usize, 8), @offsetOf(EntityShared, "sv_flags"));
+    try testing.expectEqual(@as(usize, 12), @offsetOf(EntityShared, "single_client"));
+    try testing.expectEqual(@as(usize, 16), @offsetOf(EntityShared, "bmodel"));
+    try testing.expectEqual(@as(usize, 20), @offsetOf(EntityShared, "mins"));
+    try testing.expectEqual(@as(usize, 32), @offsetOf(EntityShared, "maxs"));
+    try testing.expectEqual(@as(usize, 44), @offsetOf(EntityShared, "contents"));
+    try testing.expectEqual(@as(usize, 48), @offsetOf(EntityShared, "absmin"));
+    try testing.expectEqual(@as(usize, 60), @offsetOf(EntityShared, "absmax"));
+    try testing.expectEqual(@as(usize, 72), @offsetOf(EntityShared, "current_origin"));
+    try testing.expectEqual(@as(usize, 84), @offsetOf(EntityShared, "current_angles"));
+    try testing.expectEqual(@as(usize, 96), @offsetOf(EntityShared, "owner_num"));
+    try testing.expectEqual(@as(usize, 100), @sizeOf(EntityShared));
+}
+
+test "SharedEntity is entityState_t followed by entityShared_t" {
+    try testing.expectEqual(@as(usize, 0), @offsetOf(SharedEntity, "s"));
+    try testing.expectEqual(@sizeOf(msg.EntityState), @offsetOf(SharedEntity, "r"));
+    try testing.expectEqual(@sizeOf(msg.EntityState) + @sizeOf(EntityShared), @sizeOf(SharedEntity));
+}
+
+test "GAME_INIT issues G_LOCATE_GAME_DATA with the array sizes" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    _ = vmMain(0, 1000, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    var saw_locate = false;
+    for (recorded[0..record_count]) |n| {
+        if (n == G_LOCATE_GAME_DATA) saw_locate = true;
+    }
+    try testing.expect(saw_locate);
+    try testing.expectEqual(@as(c_int, 1024), last_locate_args.num_ents);
+    try testing.expectEqual(@as(c_int, @intCast(@sizeOf(SharedEntity))), last_locate_args.sizeof_ent);
+    try testing.expectEqual(@as(c_int, @intCast(@sizeOf(msg.PlayerState))), last_locate_args.sizeof_client);
+}
+
+test "runPmove syncs the playerState and entity slot" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    for (&clients) |*c| c.* = Client{};
+    for (&g_pstates) |*p| p.* = std.mem.zeroes(msg.PlayerState);
+    clients[2].active = true;
+    clients[2].state.origin = .{ 11, 22, 33 };
+    clients[2].state.velocity = .{ 44, 55, 66 };
+    clients[2].state.weapon = 9;
+    clients[2].state.pm_flags = pmove.PMF_DUCKED;
+    clients[2].state.ground_entity = 7;
+    runPmove(2);
+    const ps = g_pstates[2];
+    // pmove recomputes ground/origin in-frame; the sync must mirror the
+    // post-pmove state exactly.
+    try testing.expectEqual(@as(i32, 2), ps.clientNum);
+    try testing.expectEqual(@as(i32, 9), ps.weapon);
+    try testing.expectEqual(clients[2].state.ground_entity, ps.groundEntityNum);
+    // checkDuck recomputes PMF_DUCKED in-frame (Cmd has no duck button),
+    // so EF_DUCKED must track the post-pmove flag state.
+    const want_duck: i32 = if (clients[2].state.pm_flags & pmove.PMF_DUCKED != 0) 1 else 0;
+    try testing.expectEqual(want_duck, ps.eFlags & 1);
+    try testing.expectEqual(clients[2].state.origin[2], ps.origin[2]);
+    const es = g_entities[2].s;
+    try testing.expectEqual(@as(i32, 1), es.eType); // ET_PLAYER
+    try testing.expectEqual(@as(i32, 2), es.number);
+    try testing.expectEqual(@as(i32, 2), es.clientNum);
+    try testing.expectEqual(@as(i32, 9), es.weapon);
+}
+
+test "client disconnect clears the playerState and hides the entity" {
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    clients[3].active = true;
+    clients[3].state.origin = .{ 1, 2, 3 };
+    runPmove(3);
+    try testing.expectEqual(clients[3].state.origin[2], g_pstates[3].origin[2]);
+    _ = vmMain(5, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // GAME_CLIENT_DISCONNECT cn=3
+    try testing.expectEqual(@as(f32, 0), g_pstates[3].origin[2]);
+    try testing.expectEqual(ET_INVISIBLE, g_entities[3].s.eType);
 }
