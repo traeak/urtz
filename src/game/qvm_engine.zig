@@ -26,6 +26,11 @@ const vmargs = @import("vm_harness").args;
 const pmove = @import("pmove.zig");
 const worldtrace = @import("worldtrace.zig");
 
+/// Re-export the shim's bundled worldtrace so a host (tools/qvmrec) sets
+/// the SAME clip map the trap handlers trace against, rather than a
+/// second copy of the module.
+pub const world = worldtrace;
+
 const Vm = t.Vm;
 
 /// Resolve a trap's number from the generated name table at comptime.
@@ -47,8 +52,19 @@ pub const Recorder = struct {
     len: usize = 0,
     seq: usize = 0,
     overflow: bool = false,
+    /// When set, lines stream through this writer (unbounded) instead of
+    /// the fixed buffer.  The recorder tool uses this; unit tests leave it
+    /// null and read the buffer back with `text()`.
+    writer: ?*std.Io.File.Writer = null,
 
     pub fn line(self: *Recorder, comptime fmt: []const u8, args: anytype) void {
+        self.seq += 1;
+        if (self.writer) |w| {
+            std.Io.Writer.print(&w.interface, fmt ++ "\n", args) catch {
+                self.overflow = true;
+            };
+            return;
+        }
         if (self.len >= self.buf.len) {
             self.overflow = true;
             return;
@@ -58,7 +74,6 @@ pub const Recorder = struct {
             return;
         };
         self.len += s.len;
-        self.seq += 1;
     }
 
     pub fn text(self: *const Recorder) []const u8 {
@@ -74,6 +89,12 @@ pub const MAX_CVARS: usize = 512;
 pub const MAX_CONFIGSTRINGS: usize = 1024;
 pub const CS_SIZE: usize = 1024;
 pub const MAX_CLIENTS: usize = 16;
+pub const MAX_FILES: usize = 64;
+
+const OpenFile = struct {
+    f: ?std.Io.File = null,
+    pos: u64 = 0,
+};
 pub const MAX_INFO_STRING: usize = 1024;
 pub const BIG_INFO_STRING: usize = 8192;
 
@@ -129,6 +150,17 @@ pub const Engine = struct {
     links: usize = 0,
     unlinks: usize = 0,
 
+    // -- filesystem (phase 2: the game reads map/config files at boot) --
+    /// Io context supplied by the host (recorder).  Null in unit tests.
+    io: ?std.Io = null,
+    /// Root directory the game's qpaths resolve against.
+    fs_root: []const u8 = "extracted/pk3",
+    files: [MAX_FILES]OpenFile = @splat(.{}),
+    /// Entity token stream fed to G_GET_ENTITY_TOKEN (the map's entity
+    /// lump, split into "{key value}\n" lines).  Empty = no entities.
+    entity_tokens: []const []const u8 = &.{},
+    entity_index: usize = 0,
+
     // -- scenario control ---------------------------------------------------
 
     pub fn setArgv(self: *Engine, args: []const []const u8) void {
@@ -161,7 +193,12 @@ pub const Engine = struct {
     }
 
     fn peekInt(self: *Engine, call: i32, addr: isize) i32 {
-        const p: *align(4) const i32 = @ptrCast(@alignCast(vmargs.block(self.vm, call, addr, 4) orelse return 0));
+        const blk = vmargs.block(self.vm, call, addr, 4) orelse return 0;
+        // The game passes vmCvar_t* pointers that are 4-aligned within the
+        // data segment; a non-aligned value means a corrupted handle, which
+        // we surface as a drop rather than an alignment panic.
+        if (@intFromPtr(blk) % 4 != 0) return 0;
+        const p: *align(4) const i32 = @ptrCast(@alignCast(blk));
         return p.*;
     }
 
@@ -413,13 +450,166 @@ pub const Engine = struct {
         return 0;
     }
 
+    // -- filesystem -------------------------------------------------------
+
+    /// G_FS_FOPEN_FILE( const char *qpath, fileHandle_t *file, fsMode_t mode )
+    fn hFsOpen(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("G_FS_FOPEN_FILE");
+        const qpath = self.str(call, args[1]);
+        const mode: i32 = @intCast(args[3]);
+        const io = self.io orelse return -1;
+        // Resolve qpath under fs_root.  Read-only modes open existing files;
+        // write modes create them.
+        const full = std.fs.path.join(self.scratch(), &.{ self.fs_root, qpath }) catch return -1;
+        const file: std.Io.File = if (mode == 1 or mode == 3) blk: {
+            // FS_WRITE / FS_APPEND: create/truncate.
+            break :blk std.Io.Dir.cwd().createFile(io, full, .{}) catch return -1;
+        } else blk: {
+            // FS_READ: open existing.  The real engine's filesystem is
+            // case-insensitive; the extracted tree keeps the pk3's mixed
+            // case (e.g. lower_3.MD3), so fall back to a case-insensitive
+            // match in the parent directory before giving up.
+            if (std.Io.Dir.cwd().openFile(io, full, .{})) |f| {
+                break :blk f;
+            } else |_| {
+                const ci = self.resolveCaseInsensitive(io, full) orelse {
+                    self.pokeInt(call, args[2], 0);
+                    return -1;
+                };
+                break :blk std.Io.Dir.cwd().openFile(io, ci, .{}) catch {
+                    self.pokeInt(call, args[2], 0);
+                    return -1;
+                };
+            }
+        };
+        // Allocate a slot (1-based handle).
+        const slot = for (&self.files, 1..) |*fs, i| {
+            if (fs.f == null) break i;
+        } else return -1;
+        self.files[slot - 1].f = file;
+        self.pokeInt(call, args[2], @intCast(slot));
+        // trap_FS_FOpenFile returns the file length for read modes (the
+        // game uses it to size its read buffer); 0 for write modes.
+        const ret: isize = if (mode == 0) blk: {
+            const st = file.stat(io) catch break :blk 0;
+            break :blk @intCast(st.size);
+        } else 0;
+        return ret;
+    }
+
+    /// G_FS_READ( void *buffer, int len, fileHandle_t f )
+    fn hFsRead(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("G_FS_READ");
+        const len: usize = @intCast(@max(args[2], 0));
+        const handle: usize = @intCast(args[3]);
+        if (handle == 0 or handle > self.files.len) return -1;
+        const file = self.files[handle - 1].f orelse return -1;
+        const io = self.io orelse return -1;
+        const buf = vmargs.block(self.vm, call, args[1], @intCast(len)) orelse return -1;
+        const b: [*]u8 = @ptrCast(buf);
+        const n = file.readPositionalAll(io, b[0..len], self.files[handle - 1].pos) catch 0;
+        self.files[handle - 1].pos += n;
+        return @intCast(n);
+    }
+
+    /// G_FS_WRITE( const void *buffer, int len, fileHandle_t f )
+    fn hFsWrite(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("G_FS_WRITE");
+        const len: usize = @intCast(@max(args[2], 0));
+        const handle: usize = @intCast(args[3]);
+        if (handle == 0 or handle > self.files.len) return -1;
+        const file = self.files[handle - 1].f orelse return -1;
+        const io = self.io orelse return -1;
+        const buf = vmargs.block(self.vm, call, args[1], @intCast(len)) orelse return -1;
+        const b: [*]const u8 = @ptrCast(buf);
+        file.writeStreamingAll(io, b[0..len]) catch return -1;
+        return @intCast(len);
+    }
+
+    /// G_FS_FCLOSE_FILE( fileHandle_t f )
+    fn hFsClose(self: *Engine, args: [*]const isize) isize {
+        const handle: usize = @intCast(args[1]);
+        if (handle == 0 or handle > self.files.len) return 0;
+        if (self.files[handle - 1].f) |file| {
+            if (self.io) |io| file.close(io);
+        }
+        self.files[handle - 1] = .{};
+        return 0;
+    }
+
+    /// G_FS_SEEK( fileHandle_t f, int offset, int whence ) -> new pos
+    fn hFsSeek(self: *Engine, args: [*]const isize) isize {
+        const handle: usize = @intCast(args[1]);
+        const offset: i64 = @intCast(args[2]);
+        const whence: i32 = @intCast(args[3]);
+        if (handle == 0 or handle > self.files.len) return -1;
+        const f = &self.files[handle - 1];
+        const file = f.f orelse return -1;
+        const io = self.io orelse return -1;
+        const newpos: i64 = switch (whence) {
+            0 => offset, // FS_SEEK_SET
+            1 => @as(i64, @intCast(f.pos)) + offset, // FS_SEEK_CUR
+            2 => blk: { // FS_SEEK_END: need the real file size
+                const st = file.stat(io) catch return -1;
+                break :blk @as(i64, @intCast(st.size)) + offset;
+            },
+            else => return -1,
+        };
+        if (newpos < 0) return -1;
+        f.pos = @intCast(newpos);
+        return @intCast(newpos);
+    }
+
+    /// G_GET_ENTITY_TOKEN( char *buffer, int bufferSize ) -> qboolean
+    fn hGetEntityToken(self: *Engine, args: [*]const isize) isize {
+        const call = trapNum("G_GET_ENTITY_TOKEN");
+        if (self.entity_index >= self.entity_tokens.len) return 0;
+        const tok = self.entity_tokens[self.entity_index];
+        self.entity_index += 1;
+        self.copyOut(call, args[1], args[2], tok);
+        return 1;
+    }
+
+    /// Find `path` ignoring case in its parent directory, returning the
+    /// real on-disk path, or null if no match.  Mirrors the engine's
+    /// case-insensitive FS lookup.
+    fn resolveCaseInsensitive(self: *Engine, io: std.Io, path: []const u8) ?[]const u8 {
+        const dir = std.fs.path.dirname(path) orelse return null;
+        const base = std.fs.path.basename(path);
+        const alloc = self.scratch();
+        const d = std.Io.Dir.cwd().openDir(io, dir, .{ .iterate = true }) catch return null;
+        defer d.close(io);
+        var it = d.iterate();
+        while (it.next(io) catch return null) |entry| {
+            if (entry.kind != .file) continue;
+            if (std.ascii.eqlIgnoreCase(entry.name, base)) {
+                return std.fs.path.join(alloc, &.{ dir, entry.name }) catch null;
+            }
+        }
+        return null;
+    }
+
+    fn scratch(self: *Engine) std.mem.Allocator {
+        // A tiny fixed buffer for path joins; reused per call (single-threaded).
+        const S = struct {
+            var buf: [4096]u8 = undefined;
+            var fba: std.heap.FixedBufferAllocator = undefined;
+        };
+        if (S.fba.end_index > S.buf.len) S.fba = std.heap.FixedBufferAllocator.init(&S.buf);
+        _ = self;
+        return S.fba.allocator();
+    }
+
     fn hError(self: *Engine, args: [*]const isize) isize {
         const call = trapNum("G_ERROR");
         const s = self.str(call, args[1]);
         self.error_flag = true;
         self.error_len = @min(s.len, self.error_text.len);
         @memcpy(self.error_text[0..self.error_len], s[0..self.error_len]);
-        return 0;
+        // trap_Error is fatal: the real engine longjmps out of the VM via
+        // Com_Error(ERR_DROP).  The recorder's qvmrec_catch frame catches
+        // it and records the scenario as errored.
+        t.Com_Error(t.ERR_DROP, "%s", s.ptr);
     }
 
     // -- dispatch -----------------------------------------------------------
@@ -437,7 +627,7 @@ pub const Engine = struct {
             const src: []const u8 = if (n < self.argc) std.mem.sliceTo(&self.argv[n], 0) else "";
             self.copyOut(num, args[2], args[3], src);
             return 0;
-        } else if (num == trapNum("G_SEND_CONSOLE_COMMAND")) return 0 else if (num == trapNum("G_LOCATE_GAME_DATA")) return 0 else if (num == trapNum("G_DROP_CLIENT")) return 0 else if (num == trapNum("G_SEND_SERVER_COMMAND")) return 0 else if (num == trapNum("G_SET_CONFIGSTRING")) return self.hSetConfigstring(args) else if (num == trapNum("G_GET_CONFIGSTRING")) return self.hGetConfigstring(args) else if (num == trapNum("G_GET_USERINFO")) return self.hGetUserinfo(args) else if (num == trapNum("G_SET_USERINFO")) return self.hSetUserinfo(args) else if (num == trapNum("G_GET_SERVERINFO")) return self.hGetServerinfo(args) else if (num == trapNum("G_TRACE") or num == trapNum("G_TRACECAPSULE")) return self.hTrace(args) else if (num == trapNum("G_POINT_CONTENTS")) return self.hPointContents(args) else if (num == trapNum("G_LINKENTITY")) return self.hLinkEntity(args) else if (num == trapNum("G_UNLINKENTITY")) return self.hUnlinkEntity(args) else if (num == trapNum("G_SNAPVECTOR")) return self.hSnapVector(args) else if (num == trapNum("G_GET_USERCMD")) return self.hGetUsercmd(args) else if (num >= 200) return 0; // botlib + extensions: logged, stubbed
+        } else if (num == trapNum("G_SEND_CONSOLE_COMMAND")) return 0 else if (num == trapNum("G_LOCATE_GAME_DATA")) return 0 else if (num == trapNum("G_DROP_CLIENT")) return 0 else if (num == trapNum("G_SEND_SERVER_COMMAND")) return 0 else if (num == trapNum("G_SET_CONFIGSTRING")) return self.hSetConfigstring(args) else if (num == trapNum("G_GET_CONFIGSTRING")) return self.hGetConfigstring(args) else if (num == trapNum("G_GET_USERINFO")) return self.hGetUserinfo(args) else if (num == trapNum("G_SET_USERINFO")) return self.hSetUserinfo(args) else if (num == trapNum("G_GET_SERVERINFO")) return self.hGetServerinfo(args) else if (num == trapNum("G_TRACE") or num == trapNum("G_TRACECAPSULE")) return self.hTrace(args) else if (num == trapNum("G_POINT_CONTENTS")) return self.hPointContents(args) else if (num == trapNum("G_LINKENTITY")) return self.hLinkEntity(args) else if (num == trapNum("G_UNLINKENTITY")) return self.hUnlinkEntity(args) else if (num == trapNum("G_SNAPVECTOR")) return self.hSnapVector(args) else if (num == trapNum("G_GET_USERCMD")) return self.hGetUsercmd(args) else if (num == trapNum("G_FS_FOPEN_FILE")) return self.hFsOpen(args) else if (num == trapNum("G_FS_READ")) return self.hFsRead(args) else if (num == trapNum("G_FS_WRITE")) return self.hFsWrite(args) else if (num == trapNum("G_FS_FCLOSE_FILE")) return self.hFsClose(args) else if (num == trapNum("G_FS_SEEK")) return self.hFsSeek(args) else if (num == trapNum("G_GET_ENTITY_TOKEN")) return self.hGetEntityToken(args) else if (num >= 200) return 0; // botlib + extensions: logged, stubbed
         return 0;
     }
 };
@@ -474,14 +664,11 @@ pub fn attach(e: *Engine) void {
     g_engine = e;
 }
 
-/// Com_Error stub so the checked arg helpers can link in test builds.
-/// The real engine provides this; the shim never ships inside it.
-export fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) callconv(.c) noreturn {
-    _ = fmt;
-    std.debug.print("qvm_engine: Com_Error(level={d})\n", .{level});
-    if (g_engine) |e| e.error_flag = true;
-    @trap();
-}
+// Com_Error is provided by the host: the C stubs in tools/qvmrec/stubs.c
+// (longjmp to the scenario catch frame) for the recorder, and the same
+// file for the shim's unit tests.  The shim calls it through the extern
+// t.Com_Error declared in vm/types.zig; it never defines it itself, so
+// the recorder and the shim share one definition.
 
 // ---------------------------------------------------------------------------
 // Tests — synthetic VM data segment, no real QVM required.

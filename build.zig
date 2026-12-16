@@ -54,7 +54,6 @@ const server_src = [_][]const u8{
 };
 
 const qcommon_src = [_][]const u8{
-    "code/qcommon/cm_patch.c", "code/qcommon/cm_polylib.c",
     "code/qcommon/cmd.c",      "code/qcommon/common.c",
     "code/qcommon/cvar.c",     "code/qcommon/files.c",
     "code/qcommon/net_chan.c", "code/qcommon/net_ip.c",
@@ -393,7 +392,26 @@ pub fn build(b: *std.Build) void {
             .{ .name = "cm", .module = cm_mod },
         },
     });
+    // The shim calls Com_Error through the extern in vm/types.zig; the
+    // recorder's C stubs provide it (longjmp) for tests too.
+    qvm_engine_mod.addCSourceFiles(.{ .files = &.{"tools/qvmrec/stubs.c"} });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = qvm_engine_mod })).step);
+
+    // `zig build qvmrec`: the phase-2 scenario driver + trace writer.
+    // Loads a real .qvm into the interpreter and records trap calls.
+    const qvmrec_step = b.step("qvmrec", "Record a qagame QVM trap trace (phase 2)");
+    const qvmrec_mod = b.createModule(.{
+        .root_source_file = b.path("tools/qvmrec/main.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "vm_harness", .module = vm_harness_mod },
+            .{ .name = "qvm_engine", .module = qvm_engine_mod },
+            .{ .name = "trap_names", .module = trap_names_mod },
+        },
+    });
+    const qvmrec_exe = b.addExecutable(.{ .name = "qvmrec", .root_module = qvmrec_mod });
+    qvmrec_step.dependOn(&b.addInstallArtifact(qvmrec_exe, .{}).step);
 
 
     // `zig build qagame_native`: build the native Zig qagame module as a
@@ -548,11 +566,11 @@ pub fn build(b: *std.Build) void {
     }
     test_step.dependOn(&msg_test_run.step);
 
-    // Collision map loading, queries and traces (src/cm/load.zig, query.zig,
-    // boxtrace.zig) vs. cm_load.c, cm_test.c and cm_trace.c, which stay in
-    // the tree as the reference (test/cm_ref.c builds them with its own
-    // copies of the cm_*.c files that read their result).  BSP_CORPUS=dir also loads every map in dir/*.pk3
-    // both ways.
+    // Collision map loading, queries, traces and curved surfaces
+    // (src/cm/load.zig, query.zig, boxtrace.zig, patchcollide.zig) vs.
+    // cm_load.c, cm_test.c, cm_trace.c, cm_patch.c and cm_polylib.c, which
+    // stay in the tree as the reference (test/cm_ref.c builds them).
+    // BSP_CORPUS=dir also loads every map in dir/*.pk3 both ways.
     const cm_test_mod = b.createModule(.{
         .root_source_file = b.path("src/cm/load_test.zig"),
         .target = target,
@@ -564,8 +582,7 @@ pub fn build(b: *std.Build) void {
         },
     });
     cm_test_mod.addCSourceFiles(.{ .files = &.{
-        "test/cm_ref.c",         "code/qcommon/cm_patch.c", "code/qcommon/cm_polylib.c",
-        "code/qcommon/q_math.c", "code/qcommon/md4.c",
+        "test/cm_ref.c", "code/qcommon/q_math.c", "code/qcommon/md4.c",
     }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
     for (common_defines) |d| cm_test_mod.addCMacro(d[0], d[1]);
     // As release builds: cm_trace.c asserts that the plane a trace hit has a

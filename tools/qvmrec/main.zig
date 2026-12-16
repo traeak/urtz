@@ -1,0 +1,308 @@
+//! tools/qvmrec — Phase 2 scenario driver + trace writer.
+//!
+//! Loads the real qagame QVM into the Zig interpreter, runs it under the
+//! grey-box engine shim (src/game/qvm_engine.zig), and records every trap
+//! call as a JSONL line: sequence number, trap name, the raw integer
+//! arguments, and the trap's return value.  This trace is the oracle the
+//! native port (qagame_native.zig) is diffed against in phase 3.
+//!
+//! Usage:
+//!   zig build qvmrec -- [qvm_path] [out.jsonl] [scenario]
+//!
+//! Scenarios: boot | shot | round   (boot = init + connect + a few frames)
+const std = @import("std");
+const harness = @import("vm_harness");
+const t = harness.types;
+const interp = harness.interp;
+comptime { _ = interp; } // force interp.zig (and its exports) into the binary
+const qvm_engine = @import("qvm_engine");
+const trap_names = @import("trap_names");
+
+const Vm = t.Vm;
+const Engine = qvm_engine.Engine;
+const Recorder = qvm_engine.Recorder;
+
+// interp.zig exports these with the C ABI; extern them to call in-binary.
+extern fn VM_PrepareInterpreter(vm: *Vm, header: *t.Header) void;
+extern fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int;
+
+extern fn qvmrec_catch(
+    fn_ptr: *const fn (vm: ?*anyopaque, args: [*]const c_int) callconv(.c) c_int,
+    vm: ?*anyopaque,
+    args: [*]const c_int,
+    result: *c_int,
+    err: *?[*:0]const u8,
+) c_int;
+
+const STACK_SIZE = 0x20000;
+
+// vmMain call numbers (gameExport_t, code/game/g_public.h:407)
+const GAME_INIT: c_int = 0;
+const GAME_SHUTDOWN: c_int = 1;
+const GAME_CLIENT_CONNECT: c_int = 2;
+const GAME_CLIENT_BEGIN: c_int = 3;
+const GAME_CLIENT_USERINFO_CHANGED: c_int = 4;
+const GAME_CLIENT_DISCONNECT: c_int = 5;
+const GAME_CLIENT_COMMAND: c_int = 6;
+const GAME_CLIENT_THINK: c_int = 7;
+const GAME_RUN_FRAME: c_int = 8;
+const GAME_CONSOLE_COMMAND: c_int = 9;
+
+/// vmMain entry names (gameExport_t) for the trace header lines.
+fn callName(callnum: c_int) []const u8 {
+    return switch (callnum) {
+        GAME_INIT => "GAME_INIT",
+        GAME_SHUTDOWN => "GAME_SHUTDOWN",
+        GAME_CLIENT_CONNECT => "GAME_CLIENT_CONNECT",
+        GAME_CLIENT_BEGIN => "GAME_CLIENT_BEGIN",
+        GAME_CLIENT_USERINFO_CHANGED => "GAME_CLIENT_USERINFO_CHANGED",
+        GAME_CLIENT_DISCONNECT => "GAME_CLIENT_DISCONNECT",
+        GAME_CLIENT_COMMAND => "GAME_CLIENT_COMMAND",
+        GAME_CLIENT_THINK => "GAME_CLIENT_THINK",
+        GAME_RUN_FRAME => "GAME_RUN_FRAME",
+        GAME_CONSOLE_COMMAND => "GAME_CONSOLE_COMMAND",
+        else => "UNKNOWN_CALL",
+    };
+}
+
+/// A vmMain entry wrapped for qvmrec_catch (which needs a plain
+/// (vm, args) -> int C function).
+fn vmCall(vm_ptr: ?*anyopaque, args: [*]const c_int) callconv(.c) c_int {
+    const vm: *Vm = @ptrCast(@alignCast(vm_ptr.?));
+    return VM_CallInterpreted(vm, args);
+}
+
+/// Load a .qvm file into a freshly prepared interpreter VM.  Mirrors
+/// vm.zig's loadQvm but reads from disk with the Io API and allocates
+/// the data segment with the C Hunk_Alloc (calloc) so no engine is needed.
+fn loadQvm(io: std.Io, path: []const u8, gpa: std.mem.Allocator) !*Vm {
+    const data = try std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(1 << 24));
+    // The interpreter reads the header AND the code that follows it from
+    // one contiguous buffer, so `data` must stay alive until after
+    // VM_PrepareInterpreter.  Freed at the end of this function.
+    errdefer gpa.free(data);
+
+    // Parse the header (little-endian on disk).  readInt is alignment-safe
+    // against the byte slice.
+    const w = struct {
+        fn word(d: []const u8, i: usize) i32 {
+            return std.mem.readInt(i32, d[i * 4 ..][0..4], .little);
+        }
+    }.word;
+    var h = t.Header{
+        .vmMagic = w(data, 0),
+        .instructionCount = w(data, 1),
+        .codeOffset = w(data, 2),
+        .codeLength = w(data, 3),
+        .dataOffset = w(data, 4),
+        .dataLength = w(data, 5),
+        .litLength = w(data, 6),
+        .bssLength = w(data, 7),
+        .jtrgLength = if (w(data, 0) == t.VM_MAGIC_VER2) w(data, 8) else 0,
+    };
+    if (h.vmMagic != t.VM_MAGIC and h.vmMagic != t.VM_MAGIC_VER2) {
+        return error.BadQvmMagic;
+    }
+    // Already native: the file is little-endian and we read it as such.
+    _ = &h;
+
+    const total = h.dataLength + h.litLength + h.bssLength;
+    var shift: u6 = 0;
+    while ((@as(i64, 1) << @intCast(shift)) < total) shift += 1;
+    const data_len: usize = @intCast(@as(i64, 1) << @intCast(shift));
+
+    // The Vm struct itself lives on the heap; the data segment from Hunk.
+    const vm = try gpa.create(Vm);
+    vm.* = std.mem.zeroes(Vm);
+    @memcpy(vm.name[0..@min(path.len, vm.name.len - 1)], path[0..@min(path.len, vm.name.len - 1)]);
+    vm.name[@min(path.len, vm.name.len - 1)] = 0;
+
+    const base = t.Hunk_Alloc(@intCast(data_len + 4), t.h_high).?;
+    vm.dataBase = @ptrCast(base);
+    vm.dataMask = @intCast(data_len - 1);
+
+    // Copy the initialised data + literal segments from the file.
+    const init_len: usize = @intCast(h.dataLength + h.litLength);
+    const dbase: [*]u8 = @ptrCast(base);
+    @memcpy(dbase[0..init_len], data[@intCast(h.dataOffset)..][0..init_len]);
+    swapWords(dbase, @intCast(h.dataLength));
+
+    if (h.vmMagic == t.VM_MAGIC_VER2) {
+        const jlen: usize = @intCast(h.jtrgLength);
+        const jt = t.Hunk_Alloc(@intCast(jlen), t.h_high).?;
+        vm.jumpTableTargets = @ptrCast(jt);
+        vm.numJumpTableTargets = @intCast(jlen >> 2);
+        const doff: usize = @intCast(h.dataOffset);
+        const joff: usize = doff + init_len;
+        @memcpy(@as([*]u8, @ptrCast(jt))[0..jlen], data[joff..][0..jlen]);
+        swapWords(@as([*]u8, @ptrCast(jt)), jlen);
+    }
+
+    vm.instructionPointersLength = h.instructionCount * 4;
+    const ips = t.Hunk_Alloc(@intCast(vm.instructionPointersLength), t.h_high).?;
+    vm.instructionPointers = @ptrCast(@alignCast(ips));
+    vm.codeLength = h.codeLength;
+    vm.compiled = 0;
+
+    // Pass the file buffer itself as the header: the interpreter indexes
+    // code as (header + codeOffset), exactly as the C loader does.  The
+    // buffer's header words are little-endian, which is native here.
+    VM_PrepareInterpreter(vm, @alignCast(@ptrCast(data.ptr)));
+    gpa.free(data);
+
+    vm.programStack = vm.dataMask + 1;
+    vm.stackBottom = vm.programStack - STACK_SIZE;
+    return vm;
+}
+
+fn swapWords(p: [*]u8, len: usize) void {
+    if (@import("builtin").cpu.arch.endian() == .little) return;
+    var n: usize = 0;
+    while (n + 4 <= len) : (n += 4) {
+        const w: *align(1) i32 = @ptrCast(p + n);
+        w.* = std.mem.littleToNative(i32, w.*);
+    }
+}
+
+/// Call vmMain with the given call number and up to 10 integer args.
+fn callVmMain(vm: *Vm, rec: *Recorder, callnum: c_int, a: [10]c_int) c_int {
+    var args: [11]c_int = undefined;
+    args[0] = callnum;
+    @memcpy(args[1..], &a);
+    var result: c_int = 0;
+    var err: ?[*:0]const u8 = null;
+    rec.line("=== vmMain {s}({d}) ===", .{ callName(callnum), callnum });
+    const caught = qvmrec_catch(vmCall, vm, &args, &result, &err);
+    if (caught != 0) {
+        const msg = if (err) |e| std.mem.span(e) else "unknown";
+        rec.line("!!! Com_Error: {s}", .{msg});
+        // Reset the program stack so the VM is re-runnable, as the engine
+        // does after a drop.
+        vm.programStack = vm.dataMask + 1;
+        return -1;
+    }
+    rec.line("=== -> {d} ===", .{result});
+    return result;
+}
+
+pub fn main(init: std.process.Init) !void {
+    const io = init.io;
+    const gpa = init.arena.allocator();
+
+    const args = try init.minimal.args.toSlice(gpa);
+    const qvm_path = if (args.len > 1) args[1] else "extracted/pk3/vm/qagame.qvm";
+    const out_path = if (args.len > 2) args[2] else "trace.jsonl";
+    const scenario: []const u8 = if (args.len > 3) args[3] else "boot";
+    const map_name: ?[]const u8 = if (args.len > 4) args[4] else null;
+
+    const out = try std.Io.Dir.cwd().createFile(io, out_path, .{});
+    defer out.close(io);
+    var wbuf: [8192]u8 = undefined;
+    var file_writer = out.writer(io, &wbuf);
+
+    var rec = Recorder{ .buf = &.{}, .writer = &file_writer };
+    var eng = Engine{};
+
+    std.debug.print("qvmrec: loading {s}...\n", .{qvm_path});
+    const vm = try loadQvm(io, qvm_path, gpa);
+    eng.vm = vm;
+    eng.rec = &rec;
+    eng.io = io;
+    eng.fs_root = "extracted/pk3";
+    qvm_engine.attach(&eng);
+    vm.systemCall = qvm_engine.engineSyscall;
+
+    // Provide the map's entity strings so G_GET_ENTITY_TOKEN feeds the
+    // game real spawn points / entities (otherwise it boots with none and
+    // errors "Couldn't find a spawn point").
+    if (map_name) |mn| {
+        const bsp_path = try std.fmt.allocPrint(gpa, "{s}/maps/{s}.bsp", .{ eng.fs_root, mn });
+        eng.entity_tokens = try parseEntityLump(io, gpa, bsp_path);
+        std.debug.print("qvmrec: loaded {d} entities from {s}\n", .{ eng.entity_tokens.len, bsp_path });
+    }
+
+    // Install an empty world so trap_Trace returns fraction 1.0 rather
+    // than faulting.  (A map-loaded scenario would set a real clip map.)
+    qvm_engine.world.setWorld(.{});
+
+    std.debug.print("qvmrec: running '{s}' scenario...\n", .{scenario});
+
+    // Each step stops the scenario if a vmMain call raised a Com_Error
+    // (the game's trap_Error longjmps out, as in the real engine).
+    var ok = true;
+    if (std.mem.eql(u8, scenario, "boot")) {
+        ok = ok and call(vm, &rec, GAME_INIT, .{ 0, 12345, 0, 0, 0, 0, 0, 0, 0, 0 });
+        ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
+        ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        var frame: c_int = 0;
+        while (ok and frame < 10) : (frame += 1) {
+            eng.tick(50);
+            ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{@intCast(frame * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        }
+        _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    } else if (std.mem.eql(u8, scenario, "shot")) {
+        ok = ok and call(vm, &rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
+        ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
+        ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        var f: c_int = 0;
+        while (ok and f < 20) : (f += 1) {
+            eng.tick(50);
+            var cmd = qvm_engine.UserCmd{};
+            cmd.buttons = 1; // BUTTON_ATTACK
+            eng.setUsercmd(0, cmd);
+            ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{@intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        }
+        _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    } else {
+        std.debug.print("qvmrec: unknown scenario '{s}'\n", .{scenario});
+        return error.UnknownScenario;
+    }
+
+    std.debug.print("qvmrec: wrote {d} lines to {s} (scenario {s})\n", .{ rec.seq, out_path, if (ok) "completed" else "stopped on error" });
+    file_writer.end() catch {};
+}
+
+/// Tokenize a Q3 BSP's LUMP_ENTITIES (lump 0) the way COM_Parse does:
+/// whitespace-separated tokens with quoted strings kept intact, braces as
+/// standalone tokens.  trap_GetEntityToken hands the game ONE token per
+/// call, so the whole lump becomes a flat token stream.
+fn parseEntityLump(io: std.Io, gpa: std.mem.Allocator, bsp_path: []const u8) ![]const []const u8 {
+    const bsp = try std.Io.Dir.cwd().readFileAlloc(io, bsp_path, gpa, .limited(1 << 24));
+    // header: ident(4) version(4) then 18 lumps of (offset:i32, length:i32)
+    const off = std.mem.readInt(i32, bsp[8..12], .little);
+    const len = std.mem.readInt(i32, bsp[12..16], .little);
+    const text = bsp[@intCast(off)..@intCast(off + len)];
+
+    var list = std.ArrayList([]const u8).empty;
+    var i: usize = 0;
+    while (i < text.len) {
+        // skip whitespace
+        while (i < text.len and std.ascii.isWhitespace(text[i])) i += 1;
+        if (i >= text.len) break;
+        const start = i;
+        if (text[i] == '"') {
+            // quoted token: consume through the closing quote, then drop
+            // the quotes (COM_Parse returns the inner string unquoted).
+            i += 1;
+            const qstart = i;
+            while (i < text.len and text[i] != '"') i += 1;
+            const qend = i;
+            if (i < text.len) i += 1; // include closing quote
+            try list.append(gpa, text[qstart..qend]);
+            continue;
+        } else if (text[i] == '{' or text[i] == '}') {
+            i += 1; // brace is its own token
+        } else {
+            while (i < text.len and !std.ascii.isWhitespace(text[i]) and text[i] != '{' and text[i] != '}') i += 1;
+        }
+        try list.append(gpa, text[start..i]);
+    }
+    return list.toOwnedSlice(gpa);
+}
+
+/// callVmMain wrapper returning false when the call raised a Com_Error.
+fn call(vm: *Vm, rec: *Recorder, callnum: c_int, a: [10]c_int) bool {
+    return callVmMain(vm, rec, callnum, a) >= 0;
+}
