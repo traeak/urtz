@@ -550,6 +550,65 @@ list, `ri`) is C in `code/renderer/tr_shader_glue.c`.
   the old build's, and screenshots of four maps and of `r_vertexLight 1`
   match within noise.
 
+Models (`src/render/model.zig`): replaces `code/renderer/tr_model.c` (now
+only built as the test's reference). `RE_RegisterModel` finds a model by
+name or loads its MD3 files (`name.md3`, `name_1.md3` and `name_2.md3` for
+the levels of detail) onto the hunk; `R_LerpTag` and `R_ModelBounds` read
+loaded models for the game, and `R_Modellist_f` lists them. What touches
+the rest of the renderer (`tr`, shaders, files, the hunk, `ri`) and
+`RE_BeginRegistration` are C in `code/renderer/tr_model_glue.c`. The MDR
+loader was never built (`RAVENMD4` is not defined) and is not ported.
+* The same files give the same models, byte for byte, registering the same
+  shaders with the same messages. `tr_model.c` trusted a file's counts and
+  offsets, and the renderer follows them each time it draws the model. Now
+  a model is refused with a warning (as one of the wrong version already
+  was) unless:
+  * its end offset lies within the file (that many bytes were copied from
+    a file of any length);
+  * its frames, tags and surfaces, and each surface's shaders, triangles,
+    texture coordinates and vertexes for every frame, lie inside it, with
+    no count below 0, each surface moving on by at least its own size;
+  * no two of those parts overlap (loading writes into each, which could
+    change another after it was checked);
+  * every triangle names a vertex of its surface.
+
+  Names the file does not end (surfaces, shaders, tags) are cut to 63
+  characters. A level of detail with fewer frames than the most detailed
+  one gives way to the next more detailed one: the renderer checks an
+  entity's frame against the most detailed level only.
+* The levels of detail are now filled from the most detailed one loaded,
+  so the renderer always finds one. `tr_model.c` left a level empty when a
+  model had `name_1.md3` alone, or `name.md3` and `name_2.md3` without
+  `name_1.md3`, and the renderer then followed a NULL pointer. When a level
+  failed to load, it copied that failed level into the more detailed ones.
+* A model that fails keeps no data (`tr_model.c` kept what it had loaded,
+  where `R_LerpTag` and `R_ModelBounds` could still find it); the model
+  list counts no levels for it.
+* MD4 models are refused. None was made for the game, and drawing one
+  followed offsets from the file and the entity's frame number unchecked.
+* `R_LerpTag` takes a frame below 0 as frame 0 (it read before the tags).
+* `zig build test` generates MD3 files (frames, tags, surfaces with
+  shaders, triangles, texture coordinates and vertexes; their parts in any
+  order, with gaps, unaligned, followed by other bytes; up to three levels
+  of detail) and runs a script of calls both ways: registering under
+  several spellings and again, tags between frames, bounds, brush models,
+  a full model table, the model list. What each call returns, the log of
+  what each asked of the renderer, and the model table (each model's data
+  by a hash of its bytes, and which levels share data) must match. Files
+  `tr_model.c` refused (wrong version, no frames, too many vertexes or
+  triangles, not a model) must be refused the same way; 1,500 cases
+  compare. The C is called with its stack filled with a pattern, as in the
+  shader test. Damaged files (`MODEL_FUZZ=n` runs n: 50,000 pass),
+  levels of detail `tr_model.c` left undrawable, MD4 files, frames below 0,
+  and a model with every word set in turn to each boundary value go
+  through the Zig side alone and must leave models that pass a check of
+  everything the renderer reads. Each of the checks above was removed in
+  turn to see the tests fail without it. `BSP_CORPUS=dir` registers all 573
+  models of UrT 4.3.4 both ways, with their tags and bounds: all match. In
+  the game, `modellist` on two maps is the same as the old build's, and
+  screenshots (a third-person view of the player and its weapon, four
+  maps, `r_vertexLight 1`) match within noise.
+
 C sources and defines mirror the legacy Makefile (deliberate differences:
 no `-ffast-math`/`-funroll-loops` tuning flags; clang needs `-fgnu89-inline`). Engine modules are being
 ported to Zig one at a time under `src/`, each exporting the same C ABI as
@@ -569,6 +628,7 @@ the file it replaces and checked against it by a differential test:
 | `src/cm/load.zig`, `src/bsp/bsp.zig` | `code/qcommon/cm_load.c` (collision map loading from BSP files) |
 | `src/render/bsp.zig` | `code/renderer/tr_bsp.c` (world map loading for the renderer; stitching moved to `tr_stitch.c`) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |
+| `src/render/model.zig` | `code/renderer/tr_model.c` (MD3 model loading, tags, bounds; renderer glue in `tr_model_glue.c`) |
 | `src/platform/video.zig` | `code/unix/sdl_glimp.c` (window, GL context) |
 | `src/platform/input.zig` | `code/unix/sdl_glimp.c` (keyboard, mouse, joystick) |
 | `src/platform/audio.zig` | `code/unix/sdl_snd.c` |
