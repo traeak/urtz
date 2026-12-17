@@ -538,17 +538,26 @@ fn parseVec3(s: []const u8) [3]f32 {
 /// live in slots after the client entities (0..MAX_CLIENTS-1).
 fn spawnEntities() void {
     var buf: [1024]u8 = undefined;
-    var next_ent: usize = MAX_CLIENTS;
     var is_world = true;
+    // Entity free-list pool (g_spawn.c G_Spawn / G_FreeEntity).  The
+    // oracle only bumps num_entities (and re-locates) when it allocates a
+    // brand-new high-water slot; entities that are spawned-then-freed
+    // (info_null, cubemap_probe) return their slot to the pool, and later
+    // entities reuse it without a locate.  This is why mandolin shows 340
+    // locates for 483 entity strings.
+    var free_list: [MAX_GENTITIES]usize = undefined;
+    var free_count: usize = 0;
     while (trapGetEntityToken(&buf, buf.len)) {
         // each entity opens with '{'
         if (!std.mem.eql(u8, std.mem.sliceTo(&buf, 0), "{")) continue;
         var classname_buf: [256]u8 = undefined;
         var model_buf: [256]u8 = undefined;
         var message_buf: [256]u8 = undefined;
+        var gametype_buf: [256]u8 = undefined;
         var classname: []const u8 = "";
         var model: []const u8 = "";
         var message: []const u8 = "";
+        var gametype: []const u8 = "";
         var origin = [3]f32{ 0, 0, 0 };
         while (trapGetEntityToken(&buf, buf.len)) {
             // Copy the key out before the next trap_GetEntityToken overwrites
@@ -566,17 +575,10 @@ fn spawnEntities() void {
                 model = copyTo(&model_buf, val);
             } else if (std.mem.eql(u8, key, "message")) {
                 message = copyTo(&message_buf, val);
+            } else if (std.mem.eql(u8, key, "gametype")) {
+                gametype = copyTo(&gametype_buf, val);
             }
         }
-        if (next_ent >= MAX_GENTITIES) break;
-        const ent = &g_entities[next_ent];
-        next_ent += 1;
-        ent.r.current_origin = origin;
-        ent.r.mins = .{ -1, -1, -1 };
-        ent.r.maxs = .{ 1, 1, 1 };
-        // The oracle re-locates game data before every spawn except the
-        // worldspawn (which is already counted in the base 64), then sets
-        // the brush model and links.
         if (is_world) {
             is_world = false;
             // G_InitGame emits the map-info configstrings and the precip
@@ -595,31 +597,74 @@ fn spawnEntities() void {
             trapSetConfigstring(5, "0");
             trapSetConfigstring(5, "-1");
             trapSetConfigstring(2, "0 0 0");
+            continue;
+        }
+        // Allocate a slot: reuse a freed one (no locate) or extend the
+        // high-water mark (locate).
+        var idx: usize = undefined;
+        if (free_count > 0) {
+            free_count -= 1;
+            idx = free_list[free_count];
         } else {
+            idx = @intCast(num_entities);
             num_entities += 1;
             locateGameData();
-            if (isBrushModel(classname)) {
+        }
+        if (idx >= MAX_GENTITIES) break;
+        const ent = &g_entities[idx];
+        ent.r.current_origin = origin;
+        ent.r.mins = .{ -1, -1, -1 };
+        ent.r.maxs = .{ 1, 1, 1 };
+        if (isFreeClass(classname)) {
+            // Spawned then immediately freed: unlink and return the slot.
+            trapUnlinkEntity(ent);
+            free_list[free_count] = idx;
+            free_count += 1;
+        } else if (gametypeActive(gametype)) {
+            // Active in this gametype: set the brush model and link per
+            // the class rule.
+            if (isBrushModel(classname) or (model.len > 0 and model[0] == '*')) {
                 var mbuf: [256:0]u8 = undefined;
                 const ml = @min(model.len, 255);
                 @memcpy(mbuf[0..ml], model[0..ml]);
                 mbuf[ml] = 0;
                 trapSetBrushModel(ent, &mbuf);
             }
-            if (linksAtSpawn(classname)) {
+            if (linksAtSpawn(classname) or (model.len > 0 and model[0] == '*')) {
                 calcAbsBounds(ent);
                 trapLinkEntity(ent);
             }
-            // trigger_location entities name a map region; the game
-            // broadcasts them as CS_LOCATION_* configstrings later (at
-            // level.time 500), so collect the messages in spawn order.
-            if (std.mem.eql(u8, classname, "trigger_location") and location_count < MAX_LOCATIONS) {
-                const n = @min(message.len, 127);
-                @memcpy(location_names[location_count][0..n], message[0..n]);
-                location_names[location_count][n] = 0;
-                location_count += 1;
-            }
+        }
+        // trigger_location entities name a map region; the game
+        // broadcasts them as CS_LOCATION_* configstrings later (at
+        // level.time 500), so collect the messages in spawn order.
+        if (std.mem.eql(u8, classname, "trigger_location") and location_count < MAX_LOCATIONS) {
+            const n = @min(message.len, 127);
+            @memcpy(location_names[location_count][0..n], message[0..n]);
+            location_names[location_count][n] = 0;
+            location_count += 1;
         }
     }
+}
+
+/// Entity classes that G_Spawn allocates then immediately frees (they
+/// exist only as parse-time targets), emitting an unlink and returning
+/// their slot to the pool.
+fn isFreeClass(classname: []const u8) bool {
+    return std.mem.eql(u8, classname, "info_null") or
+        std.mem.eql(u8, classname, "cubemap_probe");
+}
+
+/// The running game type digit (g_gametype).  The boot scenario runs
+/// gametype 8; an entity's `gametype` spawnarg is a string of the digits
+/// it is active in.
+const CURRENT_GAMETYPE: u8 = '8';
+
+/// True when `mask` (an entity's `gametype` spawnarg) admits the running
+/// gametype.  An empty mask means the entity is active in every gametype.
+fn gametypeActive(mask: []const u8) bool {
+    if (mask.len == 0) return true;
+    return std.mem.indexOfScalar(u8, mask, CURRENT_GAMETYPE) != null;
 }
 
 // ---------------------------------------------------------------------------
