@@ -1863,9 +1863,6 @@
 				RelativePath="..\..\.\qcommon\q_shared.c">
 			</File>
 			<File
-				RelativePath="..\..\client\qal.c">
-			</File>
-			<File
 				RelativePath="..\..\client\snd_adpcm.c">
 				<FileConfiguration
 					Name="Release TA|Win32">
@@ -2100,9 +2097,6 @@
 						PreprocessorDefinitions=""
 						BrowseInformation="1"/>
 				</FileConfiguration>
-			</File>
-			<File
-				RelativePath="..\..\client\snd_openal.c">
 			</File>
 			<File
 				RelativePath="..\..\client\snd_wavelet.c">

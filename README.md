@@ -815,7 +815,7 @@ the file it replaces and checked against it by a differential test:
 | `src/md5.zig`  | `code/qcommon/md5.c`   |
 | `src/sound/mixer.zig` | `code/client/snd_dma.c`, `snd_dmahd.c`, `snd_mix.c`, `snd_mem.c`, `snd_adpcm.c`, `snd_wavelet.c` |
 | `src/sound/codec.zig` | `code/client/snd_codec.c`, `snd_codec_wav.c`, `snd_codec_ogg.c` (WAV and Ogg Vorbis files; Ogg decoding stays in libvorbisfile) |
-| `src/sound/main.zig` | `code/client/snd_main.c` (`S_Init` and the `S_*` calls; the OpenAL backend, `snd_openal.c` and `qal.c`, is no longer built) |
+| `src/sound/main.zig` | `code/client/snd_main.c` (`S_Init` and the `S_*` calls; the OpenAL backend, `snd_openal.c` and `qal.c`, is removed) |
 | `src/vm/vm.zig` | `code/qcommon/vm.c` (QVM loading, VM table; the variadic `VM_Call` / `VM_DllSyscall` stay in C, `code/qcommon/vm_call.c`) |
 | `src/vm/interp.zig` | `code/qcommon/vm_interpreted.c` (bytecode interpreter) |
 | `src/vm/jit.zig`, `jit_x64.zig`, `jit_a64.zig` | `code/qcommon/vm_x86_64.c`, `vm_x86_64_assembler.c` (JIT; adds Windows x64 and arm64) |
