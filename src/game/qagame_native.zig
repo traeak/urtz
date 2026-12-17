@@ -695,12 +695,14 @@ fn updateCvars(state: *pmove.State) void {
 }
 
 /// Cvars the game registers but never refreshes in the per-frame
-/// `G_UpdateCvars` loop (derived from the oracle boot trace: these 11 of
-/// the 131 registered cvars never appear as a G_CVAR_UPDATE).
+/// `G_UpdateCvars` loop (derived from the oracle boot trace: these 10 of
+/// the 131 registered cvars never appear as a G_CVAR_UPDATE).  Note
+/// `gameid` IS refreshed each frame (it is the first update in the
+/// oracle's registry walk), so it is deliberately absent here.
 const NEVER_UPDATE: []const []const u8 = &.{
     "c_animSpeed", "c_debugAnim", "c_noPlayerAnims", "g_modversion",
-    "gamedate",    "gameid",      "gamename",        "sv_cheats",
-    "sv_fps",      "sv_mapname",  "sv_master1",
+    "gamedate",    "gamename",    "sv_cheats",       "sv_fps",
+    "sv_mapname",  "sv_master1",
 };
 
 /// The gameplay cvars the game broadcasts to every client each frame as
@@ -731,44 +733,51 @@ fn isNeverUpdate(name: []const u8) bool {
 /// every GAME_RUN_FRAME: read the clock, refresh the cvar list, and
 /// broadcast the server settings to clients.
 fn runFrame() void {
-    // Timing reads (the game samples the clock for frame/round timers).
-    var t: usize = 0;
-    while (t < 5) : (t += 1) _ = trapMilliseconds();
-
-    // G_UpdateCvars: refresh every registered cvar except the never-updated set.
+    // G_RunFrame, in the oracle's logic-trap order: one millisecond read,
+    // then a single pass over the cvar registry.  Each cvar gets a
+    // G_CVAR_UPDATE; broadcast cvars are followed inline by the
+    // "Server: X changed to Y" command, and a few cvars carry extra
+    // side effects (warnings / configstrings) emitted right after their
+    // update.  The frame closes with the sv_allowDownload read, four more
+    // clock reads and the g_needpass re-assert.
+    _ = trapMilliseconds();
     var i: usize = 0;
     while (i < cvar_count) : (i += 1) {
         const r = &cvar_registry[i];
-        if (isNeverUpdate(std.mem.sliceTo(&r.name, 0))) continue;
+        const name = std.mem.sliceTo(&r.name, 0);
+        if (isNeverUpdate(name)) continue;
         trapCvarUpdate(&r.cvar);
+        if (isBroadcast(name)) {
+            var cmd_buf: [512]u8 = undefined;
+            const val = std.mem.sliceTo(&r.cvar.string, 0);
+            const m = std.fmt.bufPrint(&cmd_buf, "print \"Server: {s} changed to {s}\n\"", .{ name, val }) catch continue;
+            cmd_buf[m.len] = 0;
+            trapSendServerCommand(-1, @ptrCast(&cmd_buf));
+        }
+        if (std.mem.eql(u8, name, "g_bombPlantTime")) {
+            trapSetConfigstring(1007, "5");
+        } else if (std.mem.eql(u8, name, "g_noDamage")) {
+            trapPrint("^3WARNING: g_noDamage can be used only in Jump mode\n");
+            trapCvarSet("g_noDamage", "0");
+            trapSetConfigstring(1009, "0");
+        } else if (std.mem.eql(u8, name, "g_noVest")) {
+            trapPrint("^3WARNING: g_noVest can be used only in Jump mode\n");
+            trapCvarSet("g_noVest", "0");
+        } else if (std.mem.eql(u8, name, "g_funstuff")) {
+            trapSetConfigstring(1010, "1");
+        }
     }
-
-    // G_LogServerSettings: broadcast the gameplay cvars to all clients.
-    for (BROADCAST_CVARS) |name| {
-        const cv = findCvar(name) orelse continue;
-        var cmd_buf: [512]u8 = undefined;
-        const val = std.mem.sliceTo(&cv.string, 0);
-        const m = std.fmt.bufPrint(&cmd_buf, "print \"Server: {s} changed to {s}\n\"", .{ name, val }) catch continue;
-        cmd_buf[m.len] = 0;
-        trapSendServerCommand(-1, @ptrCast(&cmd_buf));
-    }
-
-    // G_CheckServerSettings: the round machine re-asserts these three
-    // gameplay cvars every frame (oracle: 10x each over the boot trace).
-    trapCvarSet("g_noDamage", "0");
-    trapCvarSet("g_noVest", "0");
-    trapCvarSet("g_needpass", "0");
-    // G_CheckServerSettings warns when noDamage/noVest are set outside Jump mode.
-    trapPrint("^3WARNING: g_noDamage can be used only in Jump mode\n");
-    trapPrint("^3WARNING: g_noVest can be used only in Jump mode\n");
-
-    // G_RunFrame per-frame status configstrings (oracle: 10x each).
-    trapSetConfigstring(1007, "5");
-    trapSetConfigstring(1009, "0");
-    trapSetConfigstring(1010, "1");
-
-    // G_RunFrame cvar read (oracle: sv_allowDownload once per frame).
     _ = trapCvarIntegerValue("sv_allowDownload");
+    var t: usize = 0;
+    while (t < 4) : (t += 1) _ = trapMilliseconds();
+    trapCvarSet("g_needpass", "0");
+}
+
+/// True when `name` is one of the gameplay cvars G_LogServerSettings
+/// broadcasts to every client as it is refreshed.
+fn isBroadcast(name: []const u8) bool {
+    for (BROADCAST_CVARS) |b| if (std.mem.eql(u8, name, b)) return true;
+    return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -1403,11 +1412,11 @@ pub export fn vmMain(
             return 0;
         },
         @backingInt(GameCommand.shutdown) => {
-            // G_ShutdownGame clears the session cvars (oracle SHUTDOWN).
-            _ = trapCvarIntegerValue("bot_enable");
+            // G_ShutdownGame, in the oracle's logic-trap order.
+            trapPrint("==== ShutdownGame ====\n");
             trapCvarSet("session0", "3,0,0,0,0,0,0,0,0");
             trapCvarSet("sessIgnore0", "");
-            trapPrint("==== ShutdownGame ====\n");
+            _ = trapCvarIntegerValue("bot_enable");
             return 0;
         },
         @backingInt(GameCommand.client_connect) => {
