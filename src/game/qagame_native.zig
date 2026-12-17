@@ -594,6 +594,10 @@ const MAX_CLIENTS: usize = 16;
 /// Per-client native movement state.
 const Client = struct {
     active: bool = false,
+    /// True once the game has actually spawned the player with health.
+    /// Spectators / unspawned clients read their usercmd but never pmove
+    /// (oracle CLIENT_THINK = 1 trap, zero traces).
+    spawned: bool = false,
     state: pmove.State = .{},
     cmd: pmove.Cmd = .{},
 };
@@ -1185,6 +1189,8 @@ fn syncPlayerState(cn: usize) void {
 
 /// Clear a departed client's playerState + entity slot.
 fn clearClientState(cn: usize) void {
+    clients[cn].active = false;
+    clients[cn].spawned = false;
     g_pstates[cn] = std.mem.zeroes(msg.PlayerState);
     g_entities[cn] = std.mem.zeroes(SharedEntity);
     g_entities[cn].s.eType = ET_INVISIBLE;
@@ -1454,6 +1460,9 @@ pub export fn vmMain(
                 const maxs = [3]f32{ x + 128, 128, 128 };
                 _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
             }
+            // G_ClientBegin links the player's (spectator) entity after the
+            // spawn-point selection (oracle: link right after the locate).
+            linkPlayer(cn);
             return 0;
         },
         @backingInt(GameCommand.client_userinfo_changed) => return 0,
@@ -1505,6 +1514,10 @@ fn runPmove(cn: usize) void {
     // Read the client's current usercmd from the engine (oracle: 1/frame).
     var ucbuf: [24]u8 align(4) = std.mem.zeroes(UcmdBuf);
     trapGetUsercmd(@intCast(cn), @ptrCast(&ucbuf), 24);
+
+    // Unspawned / spectator clients stop at the usercmd read: the oracle's
+    // boot scenario thinks once, reads the cmd, and never issues a trace.
+    if (!c.spawned) return;
 
     const engine_mode = syscall_fn != null;
     pmove.pmoveSingle(.{
@@ -1711,6 +1724,7 @@ test "vmMain client_think runs pmove without crashing" {
     dllEntry(fakeSyscall);
     _ = vmMain(2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // connect client 0
     _ = vmMain(3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // begin
+    clients[0].spawned = true;
     clients[0].cmd.forwardmove = 64;
     const r = vmMain(7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // think
     try testing.expectEqual(@as(isize, 0), r);
@@ -1773,6 +1787,7 @@ test "engine-mode pmove routes through trap_Trace (G_TRACE called)" {
     // Dispatcher installed → runPmove uses engineTraceFn → G_TRACE fires.
     _ = vmMain(2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // connect
     _ = vmMain(3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // begin
+    clients[0].spawned = true;
     clients[0].cmd.forwardmove = 64;
     runPmove(0);
     // At least one G_TRACE and one G_POINTCONTENTS should have fired.
@@ -2134,6 +2149,7 @@ test "runPmove syncs the playerState and entity slot" {
     for (&clients) |*c| c.* = Client{};
     for (&g_pstates) |*p| p.* = std.mem.zeroes(msg.PlayerState);
     clients[2].active = true;
+    clients[2].spawned = true;
     clients[2].state.origin = .{ 11, 22, 33 };
     clients[2].state.velocity = .{ 44, 55, 66 };
     clients[2].state.weapon = 9;
@@ -2162,6 +2178,7 @@ test "client disconnect clears the playerState and hides the entity" {
     record_count = 0;
     dllEntry(fakeSyscall);
     clients[3].active = true;
+    clients[3].spawned = true;
     clients[3].state.origin = .{ 1, 2, 3 };
     runPmove(3);
     try testing.expectEqual(clients[3].state.origin[2], g_pstates[3].origin[2]);
@@ -2254,6 +2271,7 @@ test "runPmove keeps the player entity linked and tracking the origin" {
     dllEntry(fakeSyscall);
     for (&clients) |*c| c.* = Client{};
     clients[4].active = true;
+    clients[4].spawned = true;
     clients[4].state.origin = .{ 0, 0, 100 };
     clients[4].cmd.forwardmove = 64;
     runPmove(4);
