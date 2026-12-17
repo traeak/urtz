@@ -31,6 +31,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 // includes for the OGG codec
 #include <errno.h>
+#include <limits.h>
 #include <vorbis/vorbisfile.h>
 
 // The OGG codec can return the samples in a number of different formats,
@@ -57,6 +58,10 @@ size_t S_OGG_Callback_read(void *ptr, size_t size, size_t nmemb, void *datasourc
 	int byteSize = 0;
 	int bytesRead = 0;
 	size_t nMembRead = 0;
+
+	// vorbisfile takes a read of 0 with errno set for an error: clear what
+	// an earlier call left
+	errno = 0;
 
 	// check if input is valid
 	if(!ptr)
@@ -103,11 +108,13 @@ size_t S_OGG_Callback_read(void *ptr, size_t size, size_t nmemb, void *datasourc
 	return nMembRead;
 }
 
-// fseek() replacement
+// fseek() replacement: to an absolute offset, clamped to the file.  FS_Seek
+// returns the offset in a pk3, which was taken for a failure (and the
+// position lost), and a relative seek back was fatal there.
 int S_OGG_Callback_seek(void *datasource, ogg_int64_t offset, int whence)
 {
 	snd_stream_t *stream;
-	int retVal = 0;
+	ogg_int64_t target;
 
 	// check if input is valid
 	if(!datasource)
@@ -119,71 +126,24 @@ int S_OGG_Callback_seek(void *datasource, ogg_int64_t offset, int whence)
 	// snd_stream_t in the generic pointer
 	stream = (snd_stream_t *) datasource;
 
-	// we must map the whence to its Q3 counterpart
 	switch(whence)
 	{
-		case SEEK_SET :
-		{
-			// set the file position in the actual file with the Q3 function
-			retVal = FS_Seek(stream->file, (long) offset, FS_SEEK_SET);
-
-			// something has gone wrong, so we return here
-			if(!(retVal == 0))
-			{
-			 return retVal;
-			}
-
-			// keep track of file position
-			stream->pos = (int) offset;
-			break;
-		}
-  
-		case SEEK_CUR :
-		{
-			// set the file position in the actual file with the Q3 function
-			retVal = FS_Seek(stream->file, (long) offset, FS_SEEK_CUR);
-
-			// something has gone wrong, so we return here
-			if(!(retVal == 0))
-			{
-			 return retVal;
-			}
-
-			// keep track of file position
-			stream->pos += (int) offset;
-			break;
-		}
- 
-		case SEEK_END :
-		{
-			// Quake 3 seems to have trouble with FS_SEEK_END 
-			// so we use the file length and FS_SEEK_SET
-
-			// set the file position in the actual file with the Q3 function
-			retVal = FS_Seek(stream->file, (long) stream->length + (long) offset, FS_SEEK_SET);
-
-			// something has gone wrong, so we return here
-			if(!(retVal == 0))
-			{
-			 return retVal;
-			}
-
-			// keep track of file position
-			stream->pos = stream->length + (int) offset;
-			break;
-		}
-  
-		default :
-		{
+		case SEEK_SET: target = offset; break;
+		case SEEK_CUR: target = stream->pos + offset; break;
+		case SEEK_END: target = stream->length + offset; break;
+		default:
 			// unknown whence, so we return an error
 			errno = EINVAL;
 			return -1;
-		}
 	}
+	if(target < 0)
+		return -1;
+	if(target > (stream->length < 0 ? 0 : stream->length))
+		target = stream->length < 0 ? 0 : stream->length;
 
-	// stream->pos shouldn't be smaller than zero or bigger than the filesize
-	stream->pos = (stream->pos < 0) ? 0 : stream->pos;
-	stream->pos = (stream->pos > stream->length) ? stream->length : stream->pos;
+	if(FS_Seek(stream->file, (long) target, FS_SEEK_SET) < 0)
+		return -1;
+	stream->pos = (int) target;
 
 	return 0;
 }
@@ -306,6 +266,19 @@ snd_stream_t *S_OGG_CodecOpenStream(const char *filename)
 	// get the number of sample-frames in the OGG
 	numSamples = ov_pcm_total(vf, 0);
 
+	// a known length whose decoded size fits an int
+	if(numSamples < 0 || OGGInfo->channels <= 0 || OGGInfo->rate > INT_MAX ||
+		numSamples > INT_MAX / (OGGInfo->channels * OGG_SAMPLEWIDTH))
+	{
+		ov_clear(vf);
+
+		Z_Free(vf);
+
+		S_CodecUtilClose(stream);
+
+		return NULL;
+	}
+
 	// fill in the info-structure in the stream
 	stream->info.rate = OGGInfo->rate;
 	stream->info.width = OGG_SAMPLEWIDTH;
@@ -413,14 +386,19 @@ int S_OGG_CodecReadStream(snd_stream_t *stream, int bytes, void *buffer)
 S_OGG_CodecLoad
 
 We handle S_OGG_CodecLoad as a special case of the streaming functions 
-where we read the whole stream at once.
+where we read the whole stream at once.  It is decoded before it goes
+in the zone, and info gives what was decoded: the length the stream
+claims comes from the last page's granule position, which a damaged file
+can make up (the zone was asked for it all, fatal past what it has).
 ======================================================================
 */
+#define OGG_LOAD_CHUNK 4096
 void *S_OGG_CodecLoad(const char *filename, snd_info_t *info)
 {
 	snd_stream_t *stream;
-	byte *buffer;
-	int bytesRead;
+	byte *buffer, *pcm = NULL, *grown;
+	byte chunk[OGG_LOAD_CHUNK];
+	int len = 0, cap = 0, want, got;
 	
 	// check if input is valid
 	if(!(filename && info))
@@ -443,27 +421,46 @@ void *S_OGG_CodecLoad(const char *filename, snd_info_t *info)
 	info->size = stream->info.size;
 	info->dataofs = stream->info.dataofs;
 
-	// allocate a buffer
-	// this buffer must be free-ed by the caller of this function
-    	buffer = Z_Malloc(info->size);
-	if(!buffer)
+	// decode it all
+	while(len < info->size)
 	{
-		S_OGG_CodecCloseStream(stream);
-	
-		return NULL;	
+		want = info->size - len < OGG_LOAD_CHUNK ? info->size - len : OGG_LOAD_CHUNK;
+		got = S_OGG_CodecReadStream(stream, want, chunk);
+		if(got <= 0)
+			break;
+		if(len + got > cap)
+		{
+			cap = cap ? cap * 2 : OGG_LOAD_CHUNK * 4;
+			while(cap < len + got) cap *= 2;
+			grown = realloc(pcm, cap);
+			if(!grown)
+			{
+				free(pcm);
+				S_OGG_CodecCloseStream(stream);
+				return NULL;
+			}
+			pcm = grown;
+		}
+		memcpy(pcm + len, chunk, got);
+		len += got;
 	}
 
-	// fill the buffer
-	bytesRead = S_OGG_CodecReadStream(stream, info->size, buffer);
-	
 	// we don't even have read a single byte
-	if(bytesRead <= 0)
+	if(len <= 0)
 	{
-		Z_Free(buffer);
+		free(pcm);
 		S_OGG_CodecCloseStream(stream);
 
 		return NULL;	
 	}
+
+	info->size = len;
+	info->samples = len / (info->channels * OGG_SAMPLEWIDTH);
+
+	// this buffer must be free-ed by the caller of this function
+	buffer = Z_Malloc(len);
+	memcpy(buffer, pcm, len);
+	free(pcm);
 
 	S_OGG_CodecCloseStream(stream);
 	

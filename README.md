@@ -9,15 +9,15 @@ videogame Urban Terror 4.x serie (http://www.urbanterror.info).
 ## Building with Zig (modernization branch)
 
 Requires Zig 0.17.x plus SDL 3.2+, libcurl and libvorbis/libogg; on Linux
-also libX11/libXxf86vm (X11 hardware gamma for the OpenGL renderer). OpenAL
-only with `-Dopenal=true`; Ogg Vorbis can be left out with `-Dvorbis=false`.
+also libX11/libXxf86vm (X11 hardware gamma for the OpenGL renderer). Ogg
+Vorbis can be left out with `-Dvorbis=false`. There is no OpenAL backend:
+sound is the dmaHD mixer through SDL3.
 
     zig build                    # client + dedicated server -> zig-out/bin/
     zig build ded                # dedicated server only (no SDL/GL)
     zig build -Doptimize=fast    # optimized build
     zig build test               # Zig-vs-original-C differential tests
     zig build -Dbasedir=/path    # default fs_basepath
-    zig build -Dopenal=true      # also build the OpenAL backend (off, like the legacy build)
     zig build -Dqvm-jit=false    # run QVMs in the interpreter instead of the JIT
 
 Platforms: Linux, macOS and Windows, on x86_64 and arm64. Binaries are
@@ -814,6 +814,8 @@ the file it replaces and checked against it by a differential test:
 | `src/md4.zig`  | `code/qcommon/md4.c`   |
 | `src/md5.zig`  | `code/qcommon/md5.c`   |
 | `src/sound/mixer.zig` | `code/client/snd_dma.c`, `snd_dmahd.c`, `snd_mix.c`, `snd_mem.c`, `snd_adpcm.c`, `snd_wavelet.c` |
+| `src/sound/codec.zig` | `code/client/snd_codec.c`, `snd_codec_wav.c`, `snd_codec_ogg.c` (WAV and Ogg Vorbis files; Ogg decoding stays in libvorbisfile) |
+| `src/sound/main.zig` | `code/client/snd_main.c` (`S_Init` and the `S_*` calls; the OpenAL backend, `snd_openal.c` and `qal.c`, is no longer built) |
 | `src/vm/vm.zig` | `code/qcommon/vm.c` (QVM loading, VM table; the variadic `VM_Call` / `VM_DllSyscall` stay in C, `code/qcommon/vm_call.c`) |
 | `src/vm/interp.zig` | `code/qcommon/vm_interpreted.c` (bytecode interpreter) |
 | `src/vm/jit.zig`, `jit_x64.zig`, `jit_a64.zig` | `code/qcommon/vm_x86_64.c`, `vm_x86_64_assembler.c` (JIT; adds Windows x64 and arm64) |

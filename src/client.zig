@@ -9,4 +9,6 @@ comptime {
     _ = @import("render/mesh.zig"); // MD3 drawing (was tr_mesh.c)
     _ = @import("image"); // src/image: JPEG, TGA, BMP, PCX and PNG decoding
     _ = @import("sound/mixer.zig"); // the dmaHD sound mixer (was snd_dma.c, snd_dmahd.c)
+    _ = @import("sound/codec.zig"); // WAV and Ogg Vorbis decoding (was snd_codec*.c)
+    _ = @import("sound/main.zig"); // S_Init and the S_* calls (was snd_main.c)
 }

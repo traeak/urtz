@@ -30,7 +30,7 @@ FGetLittleLong
 =================
 */
 static int FGetLittleLong( fileHandle_t f ) {
-	int		v;
+	int		v = 0;	// (a short read left it uninitialised)
 
 	FS_Read( &v, sizeof(v), f );
 
@@ -43,7 +43,7 @@ FGetLittleShort
 =================
 */
 static short FGetLittleShort( fileHandle_t f ) {
-	short	v;
+	short	v = 0;
 
 	FS_Read( &v, sizeof(v), f );
 
@@ -91,10 +91,11 @@ static int S_FindRIFFChunk( fileHandle_t f, char *chunk ) {
 		if( !Q_strncmp( name, chunk, 4 ) )
 			return len;
 
-		len = PAD( len, 2 );
-
-		// Not the right chunk - skip it
+		// Not the right chunk - skip it and its pad byte (PAD( len, 2 )
+		// overflowed for 2^31-1 into a negative seek)
 		FS_Seek( f, len, FS_SEEK_CUR );
+		if( len & 1 )
+			FS_Seek( f, 1, FS_SEEK_CUR );
 	}
 
 	return -1;
@@ -128,8 +129,9 @@ static void S_ByteSwapRawSamples( int samples, int width, int s_channels, const 
 S_ReadRIFFHeader
 =================
 */
-static qboolean S_ReadRIFFHeader(fileHandle_t file, snd_info_t *info)
+static qboolean S_ReadRIFFHeader(fileHandle_t file, int length, snd_info_t *info)
 {
+	int left;
 	char dump[16];
 	int wav_format;
 	int bits;
@@ -159,6 +161,12 @@ static qboolean S_ReadRIFFHeader(fileHandle_t file, snd_info_t *info)
 	  return qfalse;
 	}
 
+	if( info->channels <= 0 )
+	{
+	  Com_Printf( S_COLOR_RED "ERROR: %i channels is not supported\n", info->channels);
+	  return qfalse;
+	}
+
 	info->width = bits / 8;
 	info->dataofs = 0;
 
@@ -175,6 +183,12 @@ static qboolean S_ReadRIFFHeader(fileHandle_t file, snd_info_t *info)
 		Com_Printf( S_COLOR_RED "ERROR: Couldn't find \"data\" chunk\n");
 		return qfalse;
 	}
+	// no more than the file holds (the zone was asked for up to 2 GB)
+	left = length - FS_FTell(file);
+	if( left < 0 )
+		left = 0;
+	if( info->size > left )
+		info->size = left;
 	info->samples = (info->size / info->width) / info->channels;
 
 	return qtrue;
@@ -200,9 +214,10 @@ void *S_WAV_CodecLoad(const char *filename, snd_info_t *info)
 {
 	fileHandle_t file;
 	void *buffer;
+	int length;
 
 	// Try to open the file
-	FS_FOpenFileRead(filename, &file, qtrue);
+	length = FS_FOpenFileRead(filename, &file, qtrue);
 	if(!file)
 	{
 		Com_Printf( S_COLOR_RED "ERROR: Could not open \"%s\"\n",
@@ -211,7 +226,7 @@ void *S_WAV_CodecLoad(const char *filename, snd_info_t *info)
 	}
 
 	// Read the RIFF header
-	if(!S_ReadRIFFHeader(file, info))
+	if(!S_ReadRIFFHeader(file, length, info))
 	{
 		FS_FCloseFile(file);
 		Com_Printf( S_COLOR_RED "ERROR: Incorrect/unsupported format in \"%s\"\n",
@@ -253,7 +268,7 @@ snd_stream_t *S_WAV_CodecOpenStream(const char *filename)
 		return NULL;
 
 	// Read the RIFF header
-	if(!S_ReadRIFFHeader(rv->file, &rv->info))
+	if(!S_ReadRIFFHeader(rv->file, rv->length, &rv->info))
 	{
 		S_CodecUtilClose(rv);
 		return NULL;
@@ -282,7 +297,7 @@ int S_WAV_CodecReadStream(snd_stream_t *stream, int bytes, void *buffer)
 	int remaining = stream->info.size - stream->pos;
 	int samples;
 
-	if(remaining <= 0)
+	if(remaining <= 0 || bytes <= 0)
 		return 0;
 	if(bytes > remaining)
 		bytes = remaining;

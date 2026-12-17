@@ -88,12 +88,10 @@ const null_src = [_][]const u8{
 };
 
 const client_src = [_][]const u8{
-    "code/client/cl_cgame.c",    "code/client/cl_cin.c",        "code/client/cl_console.c",
-    "code/client/cl_input.c",    "code/client/cl_keys.c",       "code/client/cl_main.c",
-    "code/client/cl_net_chan.c", "code/client/cl_parse.c",      "code/client/cl_scrn.c",
-    "code/client/cl_ui.c",       "code/client/cl_avi.c",        "code/client/snd_main.c",
-    "code/client/snd_codec.c",   "code/client/snd_codec_wav.c", "code/client/snd_codec_ogg.c",
-    "code/client/qal.c",         "code/client/snd_openal.c",    "code/client/cl_curl.c",
+    "code/client/cl_cgame.c",    "code/client/cl_cin.c",   "code/client/cl_console.c",
+    "code/client/cl_input.c",    "code/client/cl_keys.c",  "code/client/cl_main.c",
+    "code/client/cl_net_chan.c", "code/client/cl_parse.c", "code/client/cl_scrn.c",
+    "code/client/cl_ui.c",       "code/client/cl_avi.c",   "code/client/cl_curl.c",
     "code/client/snd_glue.c",
 };
 // The C sound mixer, replaced by src/sound/mixer.zig and kept as the
@@ -102,6 +100,9 @@ const client_src = [_][]const u8{
 const snd_ref_src = [_][]const u8{
     "snd_dma.c", "snd_dmahd.c", "snd_mem.c", "snd_mix.c", "snd_adpcm.c", "snd_wavelet.c",
 };
+// The C sound codecs, replaced by src/sound/codec.zig and kept as the
+// reference for its test (test/codec_ref.c renames their globals ref_*).
+const codec_ref_src = [_][]const u8{ "snd_codec.c", "snd_codec_wav.c", "snd_codec_ogg.c" };
 
 const renderer_src = [_][]const u8{
     "code/renderer/tr_backend.c",    "code/renderer/tr_bsp_glue.c",
@@ -145,8 +146,6 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const basedir_opt = b.option([]const u8, "basedir", "Default fs_basepath (Linux default /usr/share/urbanterror; macOS: next to the binary or .app)");
-    // Legacy Makefile builds had OpenAL off (USE_OPENAL=yes is not "1"); keep that default.
-    const use_openal = b.option(bool, "openal", "Build OpenAL sound backend (default off, as legacy build)") orelse false;
     const use_vorbis = b.option(bool, "vorbis", "Ogg Vorbis sound/music support (default on; needs libvorbis/libogg)") orelse true;
 
     const os = target.result.os.tag;
@@ -570,6 +569,16 @@ pub fn build(b: *std.Build) void {
     }
     test_step.dependOn(&image_test_run.step);
 
+    // src/sound/codec.zig's options and libvorbisfile (client and tests)
+    const sound_opts = b.addOptions();
+    sound_opts.addOption(bool, "have_vorbis", use_vorbis);
+    const vorbis_c = b.addTranslateC(.{
+        .root_source_file = b.path("src/c/vorbis.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    if (platform.deps) |d| vorbis_c.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ d, "include" }) });
+
     // The sound mixer (src/sound/mixer.zig) vs. snd_dma.c and snd_dmahd.c.
     // SND_FUZZ=n runs n scenarios; the test reads it itself (zig 0.17
     // caches the configuration, so a build.zig env read would go stale),
@@ -592,6 +601,47 @@ pub fn build(b: *std.Build) void {
     snd_test_mod.linkSystemLibrary("m", .{});
     const snd_test_run = b.addRunArtifact(b.addTest(.{ .root_module = snd_test_mod }));
     test_step.dependOn(&snd_test_run.step);
+
+    // S_Init and the S_* calls (src/sound/main.zig) vs. snd_main.c.
+    const sndmain_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/sound/main_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    sndmain_test_mod.addCSourceFiles(.{ .files = &.{ "test/sndmain_ref.c", "test/sndmain_ref_stubs.c", "code/qcommon/q_shared.c" }, .flags = &c_flags });
+    for (common_defines) |d| sndmain_test_mod.addCMacro(d[0], d[1]);
+    const sndmain_test_run = b.addRunArtifact(b.addTest(.{ .root_module = sndmain_test_mod }));
+    test_step.dependOn(&sndmain_test_run.step);
+
+    // The sound codecs (src/sound/codec.zig) vs. snd_codec*.c.  Needs
+    // libvorbis; CODEC_FUZZ=n and SND_CORPUS=dir are read by the test.
+    if (use_vorbis) {
+        const codec_test_mod = b.createModule(.{
+            .root_source_file = b.path("src/sound/codec_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "sound_options", .module = sound_opts.createModule() },
+                .{ .name = "vorbis", .module = vorbis_c.createModule() },
+            },
+        });
+        for (codec_ref_src) |name| {
+            codec_test_mod.addCSourceFile(.{
+                .file = b.path("test/codec_ref.c"),
+                .flags = &(c_flags ++ [_][]const u8{b.fmt("-DREF_FILE=\"../code/client/{s}\"", .{name})}),
+            });
+        }
+        codec_test_mod.addCSourceFiles(.{ .files = &.{ "test/codec_ref_stubs.c", "code/qcommon/q_shared.c" }, .flags = &c_flags });
+        for (common_defines) |d| codec_test_mod.addCMacro(d[0], d[1]);
+        codec_test_mod.addCMacro("USE_CODEC_VORBIS", "1");
+        platform.addDeps(b, codec_test_mod);
+        for ([_][]const u8{ "vorbisfile", "vorbis", "ogg" }) |lib|
+            codec_test_mod.linkSystemLibrary(lib, .{ .use_pkg_config = .no });
+        const codec_test_run = b.addRunArtifact(b.addTest(.{ .root_module = codec_test_mod }));
+        test_step.dependOn(&codec_test_run.step);
+    }
 
     // Com_MD5File (src/md5.zig) vs. md5.c, which stays as the reference.
     const md5_test_mod = b.createModule(.{
@@ -879,9 +929,11 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "gpu_options", .module = gpu_opts.createModule() },
                 .{ .name = "image", .module = image_mod },
                 .{ .name = "bsp", .module = bsp_mod },
+                .{ .name = "sound_options", .module = sound_opts.createModule() },
             },
         }),
     });
+    if (use_vorbis) platform_lib.root_module.addImport("vorbis", vorbis_c.createModule());
 
     // ---- client -----------------------------------------------------------
     const cl_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
@@ -891,7 +943,6 @@ pub fn build(b: *std.Build) void {
     // Windows has no system libcurl: load it at run time if present.
     if (os == .windows) cl_mod.addCMacro("USE_CURL_DLOPEN", "1");
     if (use_vorbis) cl_mod.addCMacro("USE_CODEC_VORBIS", "1");
-    if (use_openal) cl_mod.addCMacro("USE_OPENAL", "1");
     cl_mod.addCSourceFiles(.{ .files = &client_src, .flags = &c_flags });
     cl_mod.addCSourceFiles(.{ .files = &renderer_src, .flags = &c_flags });
     cl_mod.addCSourceFiles(.{ .files = &unix_client_src, .flags = &c_flags });
@@ -906,7 +957,6 @@ pub fn build(b: *std.Build) void {
         for ([_][]const u8{ "X11", "Xxf86vm" }) |lib|
             cl_mod.linkSystemLibrary(lib, .{ .use_pkg_config = .no });
     }
-    if (use_openal) cl_mod.linkSystemLibrary("openal", .{ .use_pkg_config = .no });
     cl_mod.linkLibrary(zig_lib);
     cl_mod.linkLibrary(platform_lib);
     platform.linkLibc(cl_mod);

@@ -38,6 +38,9 @@ static char *S_FileExtension(const char *fni)
 	char *fn = (char *) fni + strlen(fni) - 1;
 	char *eptr = NULL;
 
+	if(!*fni)
+		return NULL;	// (the loop below would start before the string)
+
 	while(*fn != '/' && fn != fni)
 	{
 		if(*fn == '.')
@@ -57,8 +60,12 @@ Select an appropriate codec for a file based on its extension
 */
 static snd_codec_t *S_FindCodecForFile(const char *filename)
 {
-	char *ext = S_FileExtension(filename);
+	char *ext;
 	snd_codec_t *codec = codecs;
+
+	if(!filename[0])
+		return NULL;
+	ext = S_FileExtension(filename);
 
 	if(!ext)
 	{
@@ -145,7 +152,7 @@ void *S_CodecLoad(const char *filename, snd_info_t *info)
 		return NULL;
 	}
 
-	strncpy(fn, filename, sizeof(fn));
+	Q_strncpyz(fn, filename, sizeof(fn));	// (strncpy left a long name unterminated)
 	COM_DefaultExtension(fn, sizeof(fn), codec->ext);
 
 	return codec->load(fn, info);
@@ -168,7 +175,7 @@ snd_stream_t *S_CodecOpenStream(const char *filename)
 		return NULL;
 	}
 
-	strncpy(fn, filename, sizeof(fn));
+	Q_strncpyz(fn, filename, sizeof(fn));	// (strncpy left a long name unterminated)
 	COM_DefaultExtension(fn, sizeof(fn), codec->ext);
 
 	return codec->open(fn);
