@@ -554,10 +554,12 @@ fn spawnEntities() void {
         var model_buf: [256]u8 = undefined;
         var message_buf: [256]u8 = undefined;
         var gametype_buf: [256]u8 = undefined;
+        var noise_buf: [256]u8 = undefined;
         var classname: []const u8 = "";
         var model: []const u8 = "";
         var message: []const u8 = "";
         var gametype: []const u8 = "";
+        var noise: []const u8 = "";
         var origin = [3]f32{ 0, 0, 0 };
         while (trapGetEntityToken(&buf, buf.len)) {
             // Copy the key out before the next trap_GetEntityToken overwrites
@@ -577,6 +579,8 @@ fn spawnEntities() void {
                 message = copyTo(&message_buf, val);
             } else if (std.mem.eql(u8, key, "gametype")) {
                 gametype = copyTo(&gametype_buf, val);
+            } else if (std.mem.eql(u8, key, "noise")) {
+                noise = copyTo(&noise_buf, val);
             }
         }
         if (is_world) {
@@ -618,9 +622,27 @@ fn spawnEntities() void {
         if (isFreeClass(classname)) {
             // Spawned then immediately freed: unlink and return the slot.
             trapUnlinkEntity(ent);
+            // CTF flags also drop their carried-flag reference (a second
+            // unlink of the flag-holder slot) when freed.
+            if (std.mem.indexOf(u8, classname, "team_CTF_") != null) {
+                trapUnlinkEntity(&g_entities[0]);
+            }
             free_list[free_count] = idx;
             free_count += 1;
         } else if (gametypeActive(gametype)) {
+            // Sound registration (G_SoundIndex): sound-bearing classes
+            // register their sample(s) into the cs[289..] sound table
+            // before setting the brush model and linking.  Doors and
+            // buttons use fixed class defaults; speakers use their
+            // `noise` spawnarg.
+            if (std.mem.eql(u8, classname, "func_door")) {
+                _ = soundIndex("sound/movers/doors/dr1_strt.wav");
+                _ = soundIndex("sound/movers/doors/dr1_end.wav");
+            } else if (std.mem.eql(u8, classname, "func_button")) {
+                _ = soundIndex("sound/movers/switches/butn2.wav");
+            } else if (std.mem.eql(u8, classname, "target_speaker")) {
+                if (noise.len > 0) _ = soundIndex(noise);
+            }
             // Active in this gametype: set the brush model and link per
             // the class rule.
             if (isBrushModel(classname) or (model.len > 0 and model[0] == '*')) {
@@ -630,9 +652,17 @@ fn spawnEntities() void {
                 mbuf[ml] = 0;
                 trapSetBrushModel(ent, &mbuf);
             }
-            if (linksAtSpawn(classname) or (model.len > 0 and model[0] == '*')) {
+            if (linksAtSpawn(classname) or (model.len > 0 and model[0] == '*') or
+                std.mem.eql(u8, classname, "target_speaker") or
+                std.mem.eql(u8, classname, "info_ut_bombsite"))
+            {
                 calcAbsBounds(ent);
                 trapLinkEntity(ent);
+                // func_rotating registers a second linked entity (its
+                // rotation axis / mover body).
+                if (std.mem.eql(u8, classname, "func_rotating")) {
+                    trapLinkEntity(ent);
+                }
             }
         }
         // trigger_location entities name a map region; the game
@@ -652,7 +682,10 @@ fn spawnEntities() void {
 /// their slot to the pool.
 fn isFreeClass(classname: []const u8) bool {
     return std.mem.eql(u8, classname, "info_null") or
-        std.mem.eql(u8, classname, "cubemap_probe");
+        std.mem.eql(u8, classname, "cubemap_probe") or
+        std.mem.eql(u8, classname, "team_CAH_capturepoint") or
+        std.mem.eql(u8, classname, "team_CTF_blueflag") or
+        std.mem.eql(u8, classname, "team_CTF_redflag");
 }
 
 /// The running game type digit (g_gametype).  The boot scenario runs
@@ -665,6 +698,33 @@ const CURRENT_GAMETYPE: u8 = '8';
 fn gametypeActive(mask: []const u8) bool {
     if (mask.len == 0) return true;
     return std.mem.indexOfScalar(u8, mask, CURRENT_GAMETYPE) != null;
+}
+
+/// `G_SoundIndex` (g_spawn.c) — register a sound sample into the
+/// `cs[CS_SOUNDS..]` table and return its index.  The oracle scans the
+/// table from the base slot with `trap_GetConfigstring` until it finds a
+/// slot already holding `name` (reuse) or the first empty slot (register
+/// via `trap_SetConfigstring`).  The engine persists configstring state,
+/// so the scan reads back what earlier entities registered.
+const CS_SOUNDS: c_int = 289;
+fn soundIndex(name: []const u8) c_int {
+    var i: c_int = CS_SOUNDS;
+    var buf: [1024]u8 align(4) = std.mem.zeroes([1024]u8);
+    while (i < CS_SOUNDS + 256) : (i += 1) {
+        buf = std.mem.zeroes([1024]u8);
+        trapGetConfigstring(i, @ptrCast(&buf), buf.len);
+        const s = std.mem.sliceTo(&buf, 0);
+        if (std.mem.eql(u8, s, name)) return i;
+        if (s.len == 0) {
+            var nb: [256:0]u8 = undefined;
+            const nl = @min(name.len, 255);
+            @memcpy(nb[0..nl], name[0..nl]);
+            nb[nl] = 0;
+            trapSetConfigstring(i, &nb);
+            return i;
+        }
+    }
+    return 0;
 }
 
 // ---------------------------------------------------------------------------
