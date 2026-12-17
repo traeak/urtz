@@ -209,24 +209,32 @@ pub fn main(init: std.process.Init) !void {
     }
     if (extra == 0) std.debug.print("  (none)\n", .{});
 
-    // First positional divergence.
-    std.debug.print("\n-- first positional divergence --\n", .{});
-    const minlen = @min(oseq.len, nseq.len);
+    // First positional divergence — compared over the LOGIC trap sequence
+    // only.  The QVM routes memcpy/memset/strncpy and the math helpers
+    // through engine traps; a compiled native module does them inline, so
+    // those structural traps can never line up positionally.  Filtering
+    // them makes the ordering metric meaningful for a native port.
+    std.debug.print("\n-- first positional divergence (logic traps only) --\n", .{});
+    var ologic = std.ArrayList([]const u8).empty;
+    var nlogic = std.ArrayList([]const u8).empty;
+    for (oseq) |n| if (!isStructuralTrap(n)) try ologic.append(gpa, n);
+    for (nseq) |n| if (!isStructuralTrap(n)) try nlogic.append(gpa, n);
+    const minlen = @min(ologic.items.len, nlogic.items.len);
     var div: ?usize = null;
     for (0..minlen) |i| {
-        if (!std.mem.eql(u8, oseq[i], nseq[i])) {
+        if (!std.mem.eql(u8, ologic.items[i], nlogic.items[i])) {
             div = i;
             break;
         }
     }
     if (div) |d| {
-        std.debug.print("  at trap #{d}: oracle={s} native={s}\n", .{ d, oseq[d], nseq[d] });
+        std.debug.print("  at logic trap #{d}: oracle={s} native={s}\n", .{ d, ologic.items[d], nlogic.items[d] });
         const ctx = 5;
         const start = if (d > ctx) d - ctx else 0;
-        std.debug.print("  oracle[{d}..]: {s}\n", .{ start, joinSeq(gpa, oseq[start..@min(oseq.len, d + ctx + 1)]) });
-        std.debug.print("  native[{d}..]: {s}\n", .{ start, joinSeq(gpa, nseq[start..@min(nseq.len, d + ctx + 1)]) });
-    } else if (oseq.len == nseq.len) {
-        std.debug.print("  (sequences identical)\n", .{});
+        std.debug.print("  oracle[{d}..]: {s}\n", .{ start, joinSeq(gpa, ologic.items[start..@min(ologic.items.len, d + ctx + 1)]) });
+        std.debug.print("  native[{d}..]: {s}\n", .{ start, joinSeq(gpa, nlogic.items[start..@min(nlogic.items.len, d + ctx + 1)]) });
+    } else if (ologic.items.len == nlogic.items.len) {
+        std.debug.print("  (logic sequences identical)\n", .{});
     } else {
         std.debug.print("  (common prefix matches; lengths differ)\n", .{});
     }
