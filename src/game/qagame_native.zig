@@ -628,6 +628,11 @@ const Client = struct {
     /// Spectators / unspawned clients read their usercmd but never pmove
     /// (oracle CLIENT_THINK = 1 trap, zero traces).
     spawned: bool = false,
+    /// Frames left in the post-spawn freeze.  The oracle's first runFrame
+    /// after a live spawn emits only a single spawn-point box check (the
+    /// player is frozen); the full pmove + weapon fire starts the next
+    /// frame.  Set by the team-join spawn, decremented each runFrame.
+    spawn_freeze: c_int = 0,
     state: pmove.State = .{},
     cmd: pmove.Cmd = .{},
 };
@@ -795,6 +800,25 @@ fn runFrame() void {
     var t: usize = 0;
     while (t < 3) : (t += 1) _ = trapMilliseconds();
     trapCvarSet("g_needpass", "0");
+    // Live players: the oracle runs each spawned client's pmove at the
+    // tail of G_RunFrame, after the cvar loop and the g_needpass
+    // re-assert.  Spectators (spawned == false) are skipped, matching the
+    // boot / shot scenarios where the frame tail is cvar-loop only.
+    var ci: usize = 0;
+    while (ci < MAX_CLIENTS) : (ci += 1) {
+        if (!clients[ci].active or !clients[ci].spawned) continue;
+        if (clients[ci].spawn_freeze > 0) {
+            // Frozen frame: the oracle emits a single spawn-point box
+            // check here rather than the full pmove.
+            clients[ci].spawn_freeze -= 1;
+            var inbox: [16]c_int = undefined;
+            const mins = [3]f32{ -128, -128, -128 };
+            const maxs = [3]f32{ 128, 128, 128 };
+            _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
+        } else {
+            runPmove(ci);
+        }
+    }
 }
 
 /// True when `name` is one of the gameplay cvars G_LogServerSettings
@@ -1203,6 +1227,8 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
 
     // The player is now live: subsequent CLIENT_THINK runs pmove.
     clients[cn].spawned = true;
+    // First runFrame after the spawn is frozen to a single box check.
+    clients[cn].spawn_freeze = 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -1646,7 +1672,10 @@ pub export fn vmMain(
         @backingInt(GameCommand.client_think) => {
             const cn: usize = @intCast(arg0);
             if (cn >= MAX_CLIENTS or !clients[cn].active) return 0;
-            runPmove(cn);
+            // The oracle's GAME_CLIENT_THINK is a single usercmd read; the
+            // player's actual pmove runs at the tail of GAME_RUN_FRAME.
+            var ubuf: [24]u8 align(4) = std.mem.zeroes(UcmdBuf);
+            trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
             return 0;
         },
         @backingInt(GameCommand.run_frame) => {
@@ -1885,7 +1914,7 @@ test "vmMain unknown command returns -1" {
     try testing.expectEqual(@as(isize, -1), r);
 }
 
-test "vmMain client_think runs pmove without crashing" {
+test "vmMain client_think reads usercmd; pmove runs in run_frame" {
     record_count = 0;
     dllEntry(fakeSyscall);
     _ = vmMain(2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // connect client 0
@@ -1894,7 +1923,10 @@ test "vmMain client_think runs pmove without crashing" {
     clients[0].cmd.forwardmove = 64;
     const r = vmMain(7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // think
     try testing.expectEqual(@as(isize, 0), r);
-    // pmove advanced the player forward (no collision in skeleton)
+    // The oracle's think is a single usercmd read; it does not pmove.
+    try testing.expectEqual(@as(f32, 0), clients[0].state.velocity[0]);
+    // The pmove happens at the tail of run_frame (vmMain 8).
+    _ = vmMain(8, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     try testing.expect(clients[0].state.velocity[0] > 0);
 }
 
