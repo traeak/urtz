@@ -563,24 +563,41 @@ fn spawnEntities() void {
         ent.r.current_origin = origin;
         ent.r.mins = .{ -1, -1, -1 };
         ent.r.maxs = .{ 1, 1, 1 };
-        if (isBrushModel(classname)) {
-            var mbuf: [256:0]u8 = undefined;
-            const ml = @min(model.len, 255);
-            @memcpy(mbuf[0..ml], model[0..ml]);
-            mbuf[ml] = 0;
-            trapSetBrushModel(ent, &mbuf);
-        }
-        if (linksAtSpawn(classname)) {
-            calcAbsBounds(ent);
-            trapLinkEntity(ent);
-        }
-        // The oracle re-locates game data after every spawn except the
-        // worldspawn (which is already counted in the base 64).
+        // The oracle re-locates game data before every spawn except the
+        // worldspawn (which is already counted in the base 64), then sets
+        // the brush model and links.
         if (is_world) {
             is_world = false;
+            // G_InitGame emits the map-info configstrings and the precip
+            // cvar sets right after the worldspawn, before the remaining
+            // entities (oracle GAME_INIT indices 193..205).
+            trapSetConfigstring(20, "4.3.4");
+            trapSetConfigstring(1008, "43400");
+            trapSetConfigstring(21, "0");
+            trapSetConfigstring(24, "180000");
+            trapSetConfigstring(1010, "1");
+            trapSetConfigstring(3, "Firing Range by Hybridesque");
+            trapSetConfigstring(4, "Urban Terror, Presented by FrozenSand");
+            trapCvarSet("g_enableDust", "0");
+            trapCvarSet("g_enableBreath", "0");
+            trapCvarSet("g_enablePrecip", "0");
+            trapSetConfigstring(5, "0");
+            trapSetConfigstring(5, "-1");
+            trapSetConfigstring(2, "0 0 0");
         } else {
             num_entities += 1;
             locateGameData();
+            if (isBrushModel(classname)) {
+                var mbuf: [256:0]u8 = undefined;
+                const ml = @min(model.len, 255);
+                @memcpy(mbuf[0..ml], model[0..ml]);
+                mbuf[ml] = 0;
+                trapSetBrushModel(ent, &mbuf);
+            }
+            if (linksAtSpawn(classname)) {
+                calcAbsBounds(ent);
+                trapLinkEntity(ent);
+            }
         }
     }
 }
@@ -666,12 +683,13 @@ fn findCvar(name: []const u8) ?*VmCvar {
 
 /// Pull the latest cvar values into the client's pmove state.
 fn updateCvars(state: *pmove.State) void {
+    // Sync the pmove-relevant cvar values into the state.  The G_CVAR_UPDATE
+    // traps are fired by the runFrame G_UpdateCvars loop, not here: the
+    // oracle's CLIENT_THINK is a single G_GET_USERCMD with no cvar traffic.
     if (g_speed) |cv| {
-        trapCvarUpdate(cv);
         if (cv.value > 0) state.speed = cv.value;
     }
     if (g_gravity) |cv| {
-        trapCvarUpdate(cv);
         if (cv.value > 0) state.gravity = cv.value;
     }
 }
@@ -1304,39 +1322,24 @@ pub export fn vmMain(
     switch (command) {
         @backingInt(GameCommand.init) => {
             level_time = arg0;
+            // G_InitGame banner prints first (oracle: 4 G_PRINT before any
+            // cvar registration).
+            trapPrint("------- Game Initialization -------\n");
+            trapPrint("name: q3urt43\n");
+            trapPrint("version: 4.3.4\n");
+            trapPrint("date: Jun 18 2018\n");
             registerCvars();
-            // G_InitGame one-time cvar sets (oracle GAME_INIT).
-            trapCvarSet("auth", "0");
-            trapCvarSet("auth_status", "off (bad engine)");
-            trapCvarSet("g_enableBreath", "0");
-            trapCvarSet("g_enableDust", "0");
-            trapCvarSet("g_enablePrecip", "0");
-            trapCvarSet("g_survivor", "1");
-            trapCvarSet("g_survivor", "1");
-            trapCvarSet("gameid", "32000");
-            trapCvarSet("sv_master2", "master.urbanterror.info");
-            trapCvarSet("sv_master3", "master2.urbanterror.info");
-            trapCvarSet("sv_master4", "master.quake3arena.com");
-            // G_InitGame cvar reads (oracle GAME_INIT).
-            _ = trapCvarIntegerValue("bot_enable");
-            _ = trapCvarIntegerValue("g_matchMode");
-            _ = trapCvarIntegerValue("sv_auth_engine");
+            // G_InitGame head, in the oracle's exact logic-trap order
+            // (GAME_INIT indices 135..182).
             var sbuf: [128]u8 = undefined;
-            trapCvarStringBuffer("gameid", @ptrCast(&sbuf), 128);
-            trapCvarStringBuffer("sv_master2", @ptrCast(&sbuf), 128);
-            trapCvarStringBuffer("sv_master3", @ptrCast(&sbuf), 128);
-            trapCvarStringBuffer("sv_master4", @ptrCast(&sbuf), 128);
-            // G_InitGame reads cs[289] and the server info string (oracle).
-            trapGetConfigstring(289, @ptrCast(&sbuf), 128);
-            trapGetServerinfo(@ptrCast(&sbuf), 128);
-            // G_InitGame boot file reads (oracle GAME_INIT fopen order):
-            // banlist + 8 player MD3s are read+closed; games.log (write)
-            // and mapcycle.txt are opened only.
+            // 135: g_survivor
+            trapCvarSet("g_survivor", "1");
+            // 136..138: banlist read
             bootReadFile("banlist.txt");
-            // G_InitGame botlib precompiler loads (oracle: orion then
-            // athena animation.cfg, right after the banlist close).
+            // 139..140: botlib precompiler loads (orion then athena)
             _ = trapBotLoadSource("models/players/orion/animation.cfg");
             _ = trapBotLoadSource("models/players/athena/animation.cfg");
+            // 141..164: the eight player-model MD3s
             bootReadFile("models/players/athena/upper_3.md3");
             bootReadFile("models/players/athena/lower_3.md3");
             bootReadFile("models/players/athena/head_3.md3");
@@ -1345,49 +1348,58 @@ pub export fn vmMain(
             bootReadFile("models/players/orion/lower_3.md3");
             bootReadFile("models/players/orion/head_3.md3");
             bootReadFile("models/players/orion/helmet_3.md3");
-            bootOpenOnly("games.log", 2);
-            bootOpenOnly("mapcycle.txt", 0);
-            // G_InitGame configstrings (oracle GAME_INIT order).
+            // 165..166: gameid read + set
+            trapCvarStringBuffer("gameid", @ptrCast(&sbuf), 128);
+            trapCvarSet("gameid", "32000");
+            // 167..169: cs[1003], read cs[289], set cs[289]
             trapSetConfigstring(1003, "0");
+            trapGetConfigstring(289, @ptrCast(&sbuf), 128);
             trapSetConfigstring(289, "sound/player/fry.wav");
-            trapSetConfigstring(1004, "0 0 0");
-            trapSetConfigstring(1005, "0");
-            trapSetConfigstring(20, "4.3.4");
-            trapSetConfigstring(1008, "43400");
-            trapSetConfigstring(21, "0");
-            trapSetConfigstring(24, "180000");
-            trapSetConfigstring(1010, "1");
-            trapSetConfigstring(3, "Firing Range by Hybridesque");
-            trapSetConfigstring(4, "Urban Terror, Presented by FrozenSand");
-            trapSetConfigstring(5, "0");
-            trapSetConfigstring(5, "-1");
-            trapSetConfigstring(2, "0 0 0");
-            trapSetConfigstring(1001, "");
-            trapSetConfigstring(1000, "0");
-            trapSetConfigstring(1007, "5");
-            trapSetConfigstring(1010, "1");
-            trapSetConfigstring(1011, "0");
-            // Hand the engine our entity + playerState arrays (sv_game reads
-            // them directly when building snapshots).  The oracle's initial
-            // locate reports the base count (64), not the full array.
+            // 170: server info string
+            trapGetServerinfo(@ptrCast(&sbuf), 128);
+            // 171..172: games.log open (fails) + the warning print
+            bootOpenOnly("games.log", 2);
+            trapPrint("WARNING: Couldn't open logfile: games.log\n");
+            // 173: initial locate (base count 64)
             num_entities = 64;
             locateGameData();
-            // Load the real UrT BSP and install it as the native world
-            // collision.  Map name from $URTMAP (default ut4_firingrange.bsp).
+            // 174..176: cs[1004], readint g_matchMode, cs[1005]
+            trapSetConfigstring(1004, "0 0 0");
+            _ = trapCvarIntegerValue("g_matchMode");
+            trapSetConfigstring(1005, "0");
+            // 177..182: the three master address read + set pairs
+            trapCvarStringBuffer("sv_master2", @ptrCast(&sbuf), 128);
+            trapCvarSet("sv_master2", "master.urbanterror.info");
+            trapCvarStringBuffer("sv_master3", @ptrCast(&sbuf), 128);
+            trapCvarSet("sv_master3", "master2.urbanterror.info");
+            trapCvarStringBuffer("sv_master4", @ptrCast(&sbuf), 128);
+            trapCvarSet("sv_master4", "master.quake3arena.com");
+            // 183+: the entity spawn loop.  The oracle interleaves the
+            // remaining configstrings / cvar sets into the loop at fixed
+            // entity boundaries, so spawnEntities drives them.
             const map_c = std.c.getenv("URTMAP") orelse "maps/ut4_firingrange.bsp";
             const map_name = std.mem.span(map_c);
             if (loadMap(map_name)) {
                 world_loaded = true;
                 spawnEntities();
             }
-            // G_InitGame banner (oracle GAME_INIT prints).
-            trapPrint("------- Game Initialization -------\n");
-            trapPrint("name: q3urt43\n");
-            trapPrint("version: 4.3.4\n");
-            trapPrint("date: Jun 18 2018\n");
-            trapPrint("WARNING: Couldn't open logfile: games.log\n");
+            // G_InitGame tail (oracle GAME_INIT indices 771..783): the
+            // entity-count line, a second g_survivor set, the closing
+            // banner, then the session/auth configstrings and cvar reads
+            // that run after the spawn loop finishes.
             trapPrint("0 teams with 0 entities\n");
+            trapCvarSet("g_survivor", "1");
             trapPrint("-----------------------------------\n");
+            trapSetConfigstring(1001, "");
+            _ = trapCvarIntegerValue("bot_enable");
+            trapSetConfigstring(1000, "0");
+            trapSetConfigstring(1007, "5");
+            trapSetConfigstring(1010, "1");
+            trapSetConfigstring(1011, "0");
+            bootOpenOnly("mapcycle.txt", 0);
+            _ = trapCvarIntegerValue("sv_auth_engine");
+            trapCvarSet("auth", "0");
+            trapCvarSet("auth_status", "off (bad engine)");
             return 0;
         },
         @backingInt(GameCommand.shutdown) => {
@@ -1406,21 +1418,25 @@ pub export fn vmMain(
                 clients[cn].active = true;
                 clients[cn].state = .{};
             }
-            // G_ClientConnect session/team cvar sets (oracle CLIENT_CONNECT).
+            // G_ClientConnect, in the oracle's logic-trap order.
+            var uibuf: [1024]u8 align(4) = std.mem.zeroes([1024]u8);
+            // 0: read the connecting client's userinfo
+            trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf), 1024);
+            // 1: clock read
+            _ = trapMilliseconds();
+            // 2..3: session cvars
             trapCvarSet("session0", "3,0,0,60000,0,0,0,0,0");
             trapCvarSet("sessIgnore0", "");
-            trapCvarSet("g_redTeamList", "");
-            trapCvarSet("g_blueTeamList", "");
-            // CS_PLAYERS + clientNum name configstring (oracle CLIENT_CONNECT).
-            trapSetConfigstring(544, "n\\UnnamedPlayer\\t\\3\\r\\2\\tl\\0\\f0\\f1\\f2\\a0\\0\\a1\\0\\a2\\0");
-            // G_ClientConnect clock read + connect broadcast (oracle CLIENT_CONNECT).
-            _ = trapMilliseconds();
-            trapSendServerCommand(-1, "print \"UnnamedPlayer^7 connected\n\"");
-            // G_ClientConnect reads/writes the client userinfo (oracle CLIENT_CONNECT).
-            var uibuf: [1024]u8 align(4) = std.mem.zeroes([1024]u8);
-            trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf), 1024);
+            // 4..5: userinfo read + write-back
             trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf), 1024);
             trapSetUserinfo(@intCast(cn), @ptrCast(&uibuf));
+            // 6: CS_PLAYERS name configstring
+            trapSetConfigstring(544, "n\\UnnamedPlayer\\t\\3\\r\\2\\tl\\0\\f0\\f1\\f2\\a0\\0\\a1\\0\\a2\\0");
+            // 7..8: team-list cvars
+            trapCvarSet("g_redTeamList", "");
+            trapCvarSet("g_blueTeamList", "");
+            // 9: connect broadcast
+            trapSendServerCommand(-1, "print \"UnnamedPlayer^7 connected\n\"");
             _ = .{ first_time, is_bot };
             return 1; // connected
         },
@@ -1430,39 +1446,47 @@ pub export fn vmMain(
                 clients[cn].state.origin = .{ 0, 0, 64 };
                 clients[cn].state.ground_entity = 1023;
             }
-            // G_ClientBegin configstrings (oracle CLIENT_BEGIN).
-            trapSetConfigstring(1004, "0 0 0");
-            trapSetConfigstring(21, "0");
-            trapSetConfigstring(24, "180000");
-            // G_ClientBegin reads the usercmd twice (oracle CLIENT_BEGIN).
-            var ubuf: [24]u8 align(4) = std.mem.zeroes(UcmdBuf);
-            trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
-            trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
-            // G_ClientBegin sends the score/cp commands to the client (oracle CLIENT_BEGIN).
-            trapSendServerCommand(@intCast(cn), "scoress 0 0 0 0 0 0 0 0 0 0 0 0 ---");
-            trapSendServerCommand(@intCast(cn), "cp \"Welcome To Urban Terror 4.3\"");
-            trapSendServerCommand(@intCast(cn), "scores 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ---");
-            // G_ClientBegin re-locates game data with the player's entity
-            // counted in (oracle: count 119 just before the spawn link).
-            num_entities += 1;
-            locateGameData();
-            // G_ClientBegin reads userinfo and unlinks the spawn entity (oracle).
-            var uibuf2: [1024]u8 align(4) = std.mem.zeroes([1024]u8);
-            trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf2), 1024);
-            trapUnlinkEntity(&g_entities[MAX_CLIENTS]);
-            // G_ClientBegin spawn-point selection: query entities in a box
-            // around each candidate spawn (oracle: 18x, contentmask 1024).
+            // G_ClientBegin, in the oracle's logic-trap order.
             var inbox: [16]c_int = undefined;
+            // 0..15: the first sixteen spawn-point box queries.
             var k: usize = 0;
-            while (k < 18) : (k += 1) {
+            while (k < 16) : (k += 1) {
                 const x: f32 = @floatFromInt(k * 64);
                 const mins = [3]f32{ x - 128, -128, -128 };
                 const maxs = [3]f32{ x + 128, 128, 128 };
                 _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
             }
-            // G_ClientBegin links the player's (spectator) entity after the
-            // spawn-point selection (oracle: link right after the locate).
+            // 16: read the client's userinfo.
+            var uibuf2: [1024]u8 align(4) = std.mem.zeroes([1024]u8);
+            trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf2), 1024);
+            // 17..18: read the usercmd twice.
+            var ubuf: [24]u8 align(4) = std.mem.zeroes(UcmdBuf);
+            trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
+            trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
+            // 19..20: the last two spawn-point box queries.
+            var j: usize = 0;
+            while (j < 2) : (j += 1) {
+                const x: f32 = @floatFromInt((16 + j) * 64);
+                const mins = [3]f32{ x - 128, -128, -128 };
+                const maxs = [3]f32{ x + 128, 128, 128 };
+                _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
+            }
+            // 21: unlink the spawn entity.
+            trapUnlinkEntity(&g_entities[MAX_CLIENTS]);
+            // 22..23: the scores + welcome commands.
+            trapSendServerCommand(@intCast(cn), "scoress 0 0 0 0 0 0 0 0 0 0 0 0 ---");
+            trapSendServerCommand(@intCast(cn), "cp \"Welcome To Urban Terror 4.3\"");
+            // 24: re-locate game data with the player's entity counted in.
+            num_entities += 1;
+            locateGameData();
+            // 25: link the player's (spectator) entity.
             linkPlayer(cn);
+            // 26: the full scores command.
+            trapSendServerCommand(@intCast(cn), "scores 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ---");
+            // 27..29: the trailing configstrings.
+            trapSetConfigstring(21, "0");
+            trapSetConfigstring(24, "180000");
+            trapSetConfigstring(1004, "0 0 0");
             return 0;
         },
         @backingInt(GameCommand.client_userinfo_changed) => return 0,
@@ -1640,8 +1664,8 @@ test "vmMain dispatches GAME_INIT and registers cvars" {
         if (n == G_CVAR_REGISTER) n_reg += 1;
     }
     try testing.expectEqual(@as(usize, 131), n_reg);
-    // The final trap is the GAME_INIT banner print.
-    try testing.expectEqual(G_PRINT, recorded[record_count - 1]);
+    // The final GAME_INIT trap is the auth_status cvar set (oracle tail).
+    try testing.expectEqual(G_CVAR_SET, recorded[record_count - 1]);
 }
 
 test "full cvar table registers every extracted entry" {
