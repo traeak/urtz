@@ -12,4 +12,5 @@ comptime {
     _ = @import("sound/codec.zig"); // WAV and Ogg Vorbis decoding (was snd_codec*.c)
     _ = @import("sound/main.zig"); // S_Init and the S_* calls (was snd_main.c)
     _ = @import("client/cinematic.zig"); // RoQ cinematics (was cl_cin.c)
+    _ = @import("client/parse.zig"); // server messages (was cl_parse.c, cl_net_chan.c)
 }

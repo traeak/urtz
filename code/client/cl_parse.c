@@ -295,7 +295,9 @@ void CL_ParseSnapshot(msg_t *msg) {
 	if (newSnap.messageNum - oldMessageNum >= PACKET_BACKUP) {
 		oldMessageNum = newSnap.messageNum - (PACKET_BACKUP - 1);
 	}
-	for (; oldMessageNum < newSnap.messageNum ; oldMessageNum++) {
+	// at most PACKET_BACKUP of them: past that they are all cleared (a
+	// demo's message numbers can jump back across the int range)
+	for (i = 0; oldMessageNum < newSnap.messageNum && i < PACKET_BACKUP; oldMessageNum++, i++) {
 		cl.snapshots[oldMessageNum & PACKET_MASK].valid = qfalse;
 	}
 
@@ -350,12 +352,15 @@ void TextDecode6Bit(unsigned char *buf, int blen, char *out, int olen)
    v = val2char[v];
    if (op>=0) out[op] = v;
    op++;
-   if (!v) return; // null terminated, we are done
+   if (!v) { // null terminated, we are done
+    if (op <= 0) out[0] = 0;
+    return;
+   }
   } else {
    switch (v-60) {
     case 0:
      if (op+5>olen) {
-      buf[op]=0;
+      out[op < 0 ? 0 : op]=0; // was buf[op]: the input
       Com_Printf("TextDecode6Bit: target buffer overflow!\n");
       return;
      }
@@ -368,7 +373,7 @@ void TextDecode6Bit(unsigned char *buf, int blen, char *out, int olen)
      break;
     case 1:
      if (op+4>olen) {
-      buf[op]=0;
+      out[op < 0 ? 0 : op]=0; // was buf[op]: the input
       Com_Printf("TextDecode6Bit: target buffer overflow!\n");
       return;
      }
@@ -380,7 +385,7 @@ void TextDecode6Bit(unsigned char *buf, int blen, char *out, int olen)
      break;
     case 2:
      if (op+5>olen) {
-      buf[op]=0;
+      out[op < 0 ? 0 : op]=0; // was buf[op]: the input
       Com_Printf("TextDecode6Bit: target buffer overflow!\n");
       return;
      }
@@ -393,7 +398,7 @@ void TextDecode6Bit(unsigned char *buf, int blen, char *out, int olen)
      break;
     case 3:
      if (op+5>olen) {
-      buf[op]=0;
+      out[op < 0 ? 0 : op]=0; // was buf[op]: the input
       Com_Printf("TextDecode6Bit: target buffer overflow!\n");
       return;
      }
@@ -410,6 +415,9 @@ void TextDecode6Bit(unsigned char *buf, int blen, char *out, int olen)
    break;
   }
  }
+ // terminate what was decoded (the input ended without a terminator, or
+ // the names filled the buffer)
+ out[op < 0 ? 0 : op >= olen ? olen - 1 : op] = 0;
 }
 
 
@@ -436,7 +444,7 @@ void CL_ParseCompressedPureList(void)
  bl = 0;
  for(i=0;(i<8)&&(bl<sizeof(buf));i++) {
   char *s = cl.gameState.stringData + cl.gameState.stringOffsets[ MAX_CONFIGSTRINGS-PURE_COMPRESS_NUMCS+i ];
-  while(*s) {
+  while(*s && bl<sizeof(buf)) {
    int v = *(s++);
    if (esc) {
     v--;
@@ -469,7 +477,7 @@ void CL_ParseCompressedPureList(void)
  msg.cursize = bl;
  msg.data = buf;
  l = (buf[0]|(buf[1]<<8))*4;
- if ((l>msg.maxsize) || (l<4)) Com_Error(ERR_DROP,"Malformed compressed pure filelist size");
+ if ((2+l>bl) || (l<4)) Com_Error(ERR_DROP,"Malformed compressed pure filelist size");
  Huff_Decompress(&msg,2+l);
 
  Com_Printf("Pure filelist (%d files) decompressed size: %d\n",l/4,bl);
@@ -742,7 +750,7 @@ void CL_ParseDownload (msg_t *msg) {
 
 		if (clc.downloadSize < 0)
 		{
-			Com_Error(ERR_DROP, MSG_ReadString(msg));
+			Com_Error(ERR_DROP, "%s", MSG_ReadString(msg));
 			return;
 		}
 	}
@@ -879,7 +887,7 @@ void CL_ParseServerMessage(msg_t *msg) {
         }
 
         if (cl_shownet->integer >= 2) {
-            if (!svc_strings[cmd]) {
+            if (cmd < 0 || !svc_strings[cmd]) {
                 Com_Printf("%3i:BAD CMD %i\n", msg->readcount-1, cmd);
             } else {
                 SHOWNET(msg, svc_strings[cmd]);

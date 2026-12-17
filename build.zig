@@ -25,6 +25,19 @@ const common_defines = [_][2][]const u8{
     .{ "USE_SDL_SOUND", "1" },
 };
 
+/// What the client's C is compiled with on top of common_defines, and what
+/// src/c/client.h is translated with (an empty name is no define).
+fn clientDefines(os: std.Target.Os.Tag, use_vorbis: bool) [4][2][]const u8 {
+    return .{
+        .{ "USE_CURL", "1" },
+        // Windows has no system libcurl: load it at run time if present.
+        if (os == .windows) .{ "USE_CURL_DLOPEN", "1" } else .{ "", "" },
+        if (use_vorbis) .{ "USE_CODEC_VORBIS", "1" } else .{ "", "" },
+        // XF86VidMode hardware gamma for the OpenGL renderer on X11.
+        if (os == .linux) .{ "USE_ALTGAMMA", "1" } else .{ "", "" },
+    };
+}
+
 /// Legacy Q3 C relies on behaviour that clang/UBSan treats as UB.
 const c_flags = [_][]const u8{
     "-std=gnu99",
@@ -88,11 +101,10 @@ const null_src = [_][]const u8{
 };
 
 const client_src = [_][]const u8{
-    "code/client/cl_cgame.c",    "code/client/cin_glue.c", "code/client/cl_console.c",
-    "code/client/cl_input.c",    "code/client/cl_keys.c",  "code/client/cl_main.c",
-    "code/client/cl_net_chan.c", "code/client/cl_parse.c", "code/client/cl_scrn.c",
-    "code/client/cl_ui.c",       "code/client/cl_avi.c",   "code/client/cl_curl.c",
-    "code/client/snd_glue.c",
+    "code/client/cl_cgame.c", "code/client/cin_glue.c", "code/client/cl_console.c",
+    "code/client/cl_input.c", "code/client/cl_keys.c",  "code/client/cl_main.c",
+    "code/client/cl_scrn.c",  "code/client/cl_ui.c",    "code/client/cl_avi.c",
+    "code/client/cl_curl.c",  "code/client/snd_glue.c",
 };
 // The C sound mixer, replaced by src/sound/mixer.zig and kept as the
 // reference for its test (test/snd_ref.c builds each with its globals
@@ -923,6 +935,48 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     if (platform.deps) |d| platform_c.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ d, "include" }) });
+    // The client's headers (code/client/client.h) for src/client/parse.zig,
+    // with the defines the client's C is compiled with (clientDefines), so
+    // cl, clc and cls are laid out the same on both sides.
+    const client_c = b.addTranslateC(.{
+        .root_source_file = b.path("src/c/client.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) client_c.defineCMacro(d[0], d[1]);
+    if (os == .windows) client_c.defineCMacro("__USE_MINGW_SETJMP_NON_SEH", "1");
+    if (optimize != .debug) client_c.defineCMacro("NDEBUG", "1");
+
+    // Server message parsing (src/client/parse.zig) vs. cl_parse.c and
+    // cl_net_chan.c, which stay in the tree as the reference
+    // (test/parse_ref.c renames them).  PARSE_FUZZ=n, PARSE_OPS=n,
+    // PARSE_FIRST=k and PARSE_VERBOSE=1|2 are read by the test.
+    const parse_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/client/parse_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "client_c", .module = client_c.createModule() },
+            .{ .name = "msg", .module = msg_mod },
+        },
+    });
+    for ([_][]const u8{ "cl_parse.c", "cl_net_chan.c" }) |name| {
+        parse_test_mod.addCSourceFile(.{
+            .file = b.path("test/parse_ref.c"),
+            .flags = &(c_flags ++ [_][]const u8{b.fmt("-DREF_FILE=\"../code/client/{s}\"", .{name})}),
+        });
+    }
+    parse_test_mod.addCSourceFiles(.{ .files = &.{ "test/parse_ref_stubs.c", "code/qcommon/q_shared.c" }, .flags = &c_flags });
+    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) parse_test_mod.addCMacro(d[0], d[1]);
+    const parse_test_run = b.addRunArtifact(b.addTest(.{ .root_module = parse_test_mod }));
+    for ([_][]const u8{ "PARSE_FUZZ", "PARSE_OPS", "PARSE_FIRST", "PARSE_VERBOSE" }) |name| {
+        if (b.graph.environ_map.get(name)) |v| {
+            parse_test_run.setEnvironmentVariable(name, v);
+            parse_test_run.has_side_effects = true;
+        }
+    }
+    test_step.dependOn(&parse_test_run.step);
     // D3D12: embed the DXIL shaders (src/render/shaders/*.dxil, made by
     // `zig build shaders` with the DirectX Shader Compiler).  -Dd3d12=false
     // leaves them out (SPIR-V and MSL only; Windows then uses Vulkan).
@@ -938,6 +992,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
             .imports = &.{
                 .{ .name = "c", .module = platform_c.createModule() },
+                .{ .name = "client_c", .module = client_c.createModule() },
                 .{ .name = "gpu_options", .module = gpu_opts.createModule() },
                 .{ .name = "image", .module = image_mod },
                 .{ .name = "bsp", .module = bsp_mod },
@@ -951,10 +1006,7 @@ pub fn build(b: *std.Build) void {
     const cl_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
     addCommon(b, cl_mod, default_basedir, optimize, platform);
     platform.addDeps(b, cl_mod);
-    cl_mod.addCMacro("USE_CURL", "1");
-    // Windows has no system libcurl: load it at run time if present.
-    if (os == .windows) cl_mod.addCMacro("USE_CURL_DLOPEN", "1");
-    if (use_vorbis) cl_mod.addCMacro("USE_CODEC_VORBIS", "1");
+    for (clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) cl_mod.addCMacro(d[0], d[1]);
     cl_mod.addCSourceFiles(.{ .files = &client_src, .flags = &c_flags });
     cl_mod.addCSourceFiles(.{ .files = &renderer_src, .flags = &c_flags });
     cl_mod.addCSourceFiles(.{ .files = &unix_client_src, .flags = &c_flags });
@@ -965,7 +1017,6 @@ pub fn build(b: *std.Build) void {
     if (os == .linux) {
         // XF86VidMode hardware gamma for the OpenGL renderer on X11; other
         // platforms use the SDL GPU renderer's shader gamma or none.
-        cl_mod.addCMacro("USE_ALTGAMMA", "1");
         for ([_][]const u8{ "X11", "Xxf86vm" }) |lib|
             cl_mod.linkSystemLibrary(lib, .{ .use_pkg_config = .no });
     }
