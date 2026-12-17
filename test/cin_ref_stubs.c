@@ -1,9 +1,8 @@
 /*
  * The engine around cl_cin.c for src/client/cinematic_test.zig, and the
  * scenario both sides run: the C (side 0, test/cin_ref.c, its globals
- * renamed ref_*) and the Zig (side 1, src/client/cinematic.zig, which
- * reaches the client through the CIN_Glue_* calls here, as it does
- * through code/client/cin_glue.c in the game).
+ * renamed ref_*) and the Zig (side 1, src/client/cinematic.zig).  Both
+ * reach the same client and renderer state here (cls, re, glConfig, uivm).
  *
  * Each scenario has its own in-memory video/ files: the fixtures (made
  * with ffmpeg, plus CIN_CORPUS's), damaged copies of them (bytes flipped,
@@ -186,18 +185,6 @@ static void f_UploadCinematic( int w, int h, int cols, int rows, const byte *dat
 	note( "UploadCinematic" ); note_int( w ); note_int( h ); note_int( cols ); note_int( rows );
 	note_int( client ); note_int( dirty );
 	if ( dirty ) trace = hash_bytes( trace, data, 256 * 256 * 4 );
-}
-
-/* what code/client/cin_glue.c does in the game */
-int CIN_Glue_ClsState( void ) { return cls.state; }
-void CIN_Glue_SetClsState( int state ) { cls.state = state; }
-int CIN_Glue_HwLimited( void ) { return glConfig.hardwareType == GLHW_RAGEPRO || glConfig.maxTextureSize <= 256; }
-void CIN_Glue_CloseMenu( void ) { if ( uivm ) VM_Call( uivm, UI_SET_ACTIVE_MENU, UIMENU_NONE ); }
-void CIN_Glue_DrawStretchRaw( int x, int y, int w, int h, int cols, int rows, const byte *data, int client, qboolean dirty ) {
-	re.DrawStretchRaw( x, y, w, h, cols, rows, data, client, dirty );
-}
-void CIN_Glue_UploadCinematic( int w, int h, int cols, int rows, const byte *data, int client, qboolean dirty ) {
-	re.UploadCinematic( w, h, cols, rows, data, client, dirty );
 }
 
 /* ---- the filesystem ---- */

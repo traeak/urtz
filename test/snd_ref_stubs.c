@@ -179,8 +179,6 @@ void Snd_Memset( void *dest, const int val, const size_t count ) { memset( dest,
 
 qboolean CL_VideoRecording( void ) { return stub_recording; }
 void CL_WriteAVIAudioFrame( const byte *data, int size ) { avi_hash = fnv( avi_hash ^ (unsigned)size, data, size ); }
-int S_Glue_FrameCount( void ) { return cls.framecount; }
-float *S_Glue_AviSoundFrameRemainder( void ) { return &clc.aviSoundFrameRemainder; }
 
 static unsigned name_hash( const char *s ) {
 	unsigned h = 2166136261u;

@@ -6,7 +6,7 @@
 //! as in the C, so a second video playing restarts the first.
 //!
 //! What the C reached in the client and renderer (cls.state, re.*,
-//! glConfig, uivm) goes through code/client/cin_glue.c.
+//! glConfig, uivm) comes from code/client/client.h, translated by build.zig.
 //!
 //! The same as the C, which src/client/cinematic_test.zig compares against
 //! (code/client/cl_cin.c with the bugs below fixed the same way), apart
@@ -145,13 +145,33 @@ extern fn Con_Close() void;
 extern fn SCR_AdjustFrom640(x: *f32, y: *f32, w: *f32, h: *f32) void;
 extern fn Cmd_Argv(i: c_int) [*:0]u8;
 
-// code/client/cin_glue.c
-extern fn CIN_Glue_ClsState() c_int;
-extern fn CIN_Glue_SetClsState(state: c_int) void;
-extern fn CIN_Glue_HwLimited() c_int;
-extern fn CIN_Glue_CloseMenu() void;
-extern fn CIN_Glue_DrawStretchRaw(x: c_int, y: c_int, w: c_int, h: c_int, cols: c_int, rows: c_int, data: [*]const u8, client: c_int, dirty: c_int) void;
-extern fn CIN_Glue_UploadCinematic(w: c_int, h: c_int, cols: c_int, rows: c_int, data: [*]const u8, client: c_int, dirty: c_int) void;
+// The client's and the renderer's state (code/client/client.h, translated)
+const client = @import("client_c");
+
+fn clsState() c_int {
+    return @intCast(client.cls.state);
+}
+
+fn setClsState(state: c_int) void {
+    client.cls.state = @intCast(state);
+}
+
+/// rage pro is very slow at 512 wide textures, voodoo can't do it at all
+fn hwLimited() bool {
+    return client.glConfig.hardwareType == client.GLHW_RAGEPRO or client.glConfig.maxTextureSize <= 256;
+}
+
+fn closeMenu() void {
+    if (client.uivm != null) _ = client.VM_Call(client.uivm, client.UI_SET_ACTIVE_MENU, client.UIMENU_NONE);
+}
+
+fn drawStretchRaw(x: c_int, y: c_int, w: c_int, h: c_int, cols: c_int, rows: c_int, data: [*]const u8, handle: c_int, dirty: c_int) void {
+    client.re.DrawStretchRaw.?(x, y, w, h, cols, rows, data, handle, @intCast(dirty));
+}
+
+fn uploadCinematic(w: c_int, h: c_int, cols: c_int, rows: c_int, data: [*]const u8, handle: c_int, dirty: c_int) void {
+    client.re.UploadCinematic.?(w, h, cols, rows, data, handle, @intCast(dirty));
+}
 
 extern var com_timescale: *Cvar;
 extern var cl_inGameVideo: *Cvar;
@@ -618,7 +638,7 @@ fn readQuadInfo(q: []const u8) bool {
     c.drawY = c.CIN_HEIGHT;
 
     // rage pro is very slow at 512 wide textures, voodoo can't do it at all
-    if (CIN_Glue_HwLimited() != 0) {
+    if (hwLimited()) {
         if (256 < c.drawX) c.drawX = 256;
         if (256 < c.drawY) c.drawY = 256;
         if (c.CIN_WIDTH != 256 or c.CIN_HEIGHT != 256) {
@@ -818,7 +838,7 @@ fn roqShutdown() void {
     }
 
     if (c.alterGameState) {
-        CIN_Glue_SetClsState(CA_DISCONNECTED);
+        setClsState(CA_DISCONNECTED);
         // we can't just do a vstr nextmap, because
         // if we are aborting the intro cinematic with
         // a devmap command, nextmap would be valid by
@@ -844,7 +864,7 @@ pub export fn CIN_StopCinematic(handle: c_int) c_int {
     if (!c.open()) return FMV_EOF;
 
     if (c.alterGameState) {
-        if (CIN_Glue_ClsState() != CA_CINEMATIC) return c.status;
+        if (clsState() != CA_CINEMATIC) return c.status;
     }
     c.status = FMV_EOF;
     roqShutdown();
@@ -870,7 +890,7 @@ pub export fn CIN_RunCinematic(handle: c_int) c_int {
     const c = slot;
 
     if (c.alterGameState) {
-        if (CIN_Glue_ClsState() != CA_CINEMATIC) return c.status;
+        if (clsState() != CA_CINEMATIC) return c.status;
     }
 
     if (c.status == FMV_IDLE) return c.status;
@@ -964,7 +984,7 @@ pub export fn CIN_PlayCinematic(arg: [*:0]const u8, x: c_int, y: c_int, w: c_int
 
     if (c.alterGameState) {
         // close the menu
-        CIN_Glue_CloseMenu();
+        closeMenu();
     } else {
         c.playonwalls = cl_inGameVideo.integer;
     }
@@ -982,7 +1002,7 @@ pub export fn CIN_PlayCinematic(arg: [*:0]const u8, x: c_int, y: c_int, w: c_int
         c.status = FMV_PLAY;
         Com_DPrintf("trFMV::play(), playing %s\n", arg);
 
-        if (c.alterGameState) CIN_Glue_SetClsState(CA_CINEMATIC);
+        if (c.alterGameState) setClsState(CA_CINEMATIC);
 
         Con_Close();
 
@@ -1032,7 +1052,7 @@ pub export fn CIN_DrawCinematic(handle: c_int) void {
     if (c.dirty and (c.CIN_WIDTH != c.drawX or c.CIN_HEIGHT != c.drawY)) {
         const xm: usize = @intCast(@divTrunc(c.CIN_WIDTH, 256));
         const ym: usize = @intCast(@divTrunc(c.CIN_HEIGHT, 256));
-        const ll: u6 = if (c.CIN_WIDTH == 512) 9 else 8;
+        const ll: std.math.Log2Int(usize) = if (c.CIN_WIDTH == 512) 9 else 8;
         const bc3 = cin.linbuf[buf..];
         const bc2 = std.mem.sliceAsBytes(&small);
 
@@ -1070,12 +1090,12 @@ pub export fn CIN_DrawCinematic(handle: c_int) void {
                 }
             }
         }
-        CIN_Glue_DrawStretchRaw(toInt(x), toInt(y), toInt(w), toInt(h), 256, 256, bc2.ptr, handle, 1);
+        drawStretchRaw(toInt(x), toInt(y), toInt(w), toInt(h), 256, 256, bc2.ptr, handle, 1);
         c.dirty = false;
         return;
     }
 
-    CIN_Glue_DrawStretchRaw(toInt(x), toInt(y), toInt(w), toInt(h), @intCast(c.drawX), @intCast(c.drawY), cin.linbuf[buf..].ptr, handle, @intFromBool(c.dirty));
+    drawStretchRaw(toInt(x), toInt(y), toInt(w), toInt(h), @intCast(c.drawX), @intCast(c.drawY), cin.linbuf[buf..].ptr, handle, @intFromBool(c.dirty));
     c.dirty = false;
 }
 
@@ -1083,7 +1103,7 @@ pub export fn CL_PlayCinematic_f() void {
     var bits: c_int = CIN_system;
 
     Com_DPrintf("CL_PlayCinematic_f\n");
-    if (CIN_Glue_ClsState() == CA_CINEMATIC) SCR_StopCinematic();
+    if (clsState() == CA_CINEMATIC) SCR_StopCinematic();
 
     const arg = Cmd_Argv(1);
     const s = Cmd_Argv(2);
@@ -1134,6 +1154,6 @@ pub export fn CIN_UploadCinematic(handle: c_int) void {
             c.dirty = false;
         }
     }
-    CIN_Glue_UploadCinematic(256, 256, 256, 256, bufPtr(c), handle, @intFromBool(c.dirty));
+    uploadCinematic(256, 256, 256, 256, bufPtr(c), handle, @intFromBool(c.dirty));
     if (cl_inGameVideo.integer == 0 and c.playonwalls == 1) c.playonwalls -= 1;
 }

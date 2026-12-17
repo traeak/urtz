@@ -216,9 +216,9 @@ extern fn SNDDMA_Submit() void;
 extern fn CL_VideoRecording() c_int;
 extern fn CL_WriteAVIAudioFrame(data: [*]const u8, size: c_int) void;
 extern var cl_aviFrameRate: *Cvar;
-/// snd_glue.c: cls.framecount and &clc.aviSoundFrameRemainder.
-extern fn S_Glue_FrameCount() c_int;
-extern fn S_Glue_AviSoundFrameRemainder() *f32;
+/// The client's frame count (for looping sounds' Doppler) and the video
+/// recorder's leftover sound time (code/client/client.h, translated).
+const client = @import("client_c");
 
 /// snd_main.c's.
 extern var s_volume: *Cvar;
@@ -846,7 +846,7 @@ fn S_Base_AddLoopingSound(entityNum: c_int, origin: *const vec3, velocity: *cons
         const lena = distanceSquared(listener.origin, loop.origin);
         const out: vec3 = .{ loop.origin[0] + loop.velocity[0], loop.origin[1] + loop.velocity[1], loop.origin[2] + loop.velocity[2] };
         const lenb = distanceSquared(listener.origin, out);
-        if (loop.framenum +% 1 != S_Glue_FrameCount()) {
+        if (loop.framenum +% 1 != client.cls.framecount) {
             loop.oldDopplerScale = 1.0;
         } else {
             loop.oldDopplerScale = loop.dopplerScale;
@@ -858,7 +858,7 @@ fn S_Base_AddLoopingSound(entityNum: c_int, origin: *const vec3, velocity: *cons
             loop.dopplerScale = MAX_DOPPLER_SCALE;
         }
     }
-    loop.framenum = S_Glue_FrameCount();
+    loop.framenum = client.cls.framecount;
 }
 
 /// For each frame's entities: a sound looping all around (a sphere).
@@ -1519,7 +1519,7 @@ fn getSoundtime() void {
 
     if (CL_VideoRecording() != 0) { // a fixed step per video frame
         const fps = @min(cl_aviFrameRate.value, 1000.0);
-        const remainder = S_Glue_AviSoundFrameRemainder();
+        const remainder = &client.clc.aviSoundFrameRemainder;
         const frameDuration = @max(f(dma.speed) / fps, 1.0) + remainder.*;
         const msec = toInt(frameDuration);
         s_soundtime +%= msec;

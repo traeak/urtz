@@ -816,7 +816,7 @@ the file it replaces and checked against it by a differential test:
 | `src/sound/mixer.zig` | `code/client/snd_dma.c`, `snd_dmahd.c`, `snd_mix.c`, `snd_mem.c`, `snd_adpcm.c`, `snd_wavelet.c` |
 | `src/sound/codec.zig` | `code/client/snd_codec.c`, `snd_codec_wav.c`, `snd_codec_ogg.c` (WAV and Ogg Vorbis files; Ogg decoding stays in libvorbisfile) |
 | `src/sound/main.zig` | `code/client/snd_main.c` (`S_Init` and the `S_*` calls; the OpenAL backend, `snd_openal.c` and `qal.c`, is removed) |
-| `src/client/cinematic.zig` | `code/client/cl_cin.c` (RoQ cinematics; the client and renderer state it reaches goes through `code/client/cin_glue.c`) |
+| `src/client/cinematic.zig` | `code/client/cl_cin.c` (RoQ cinematics) |
 | `src/client/parse.zig` | `code/client/cl_parse.c`, `cl_net_chan.c` (server messages: gamestates, snapshots, server commands, downloads, and the netchan XOR; the client state comes from `code/client/client.h`, translated by `build.zig`) |
 | `src/vm/vm.zig` | `code/qcommon/vm.c` (QVM loading, VM table; the variadic `VM_Call` / `VM_DllSyscall` stay in C, `code/qcommon/vm_call.c`) |
 | `src/vm/interp.zig` | `code/qcommon/vm_interpreted.c` (bytecode interpreter) |

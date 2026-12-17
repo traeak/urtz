@@ -101,10 +101,9 @@ const null_src = [_][]const u8{
 };
 
 const client_src = [_][]const u8{
-    "code/client/cl_cgame.c", "code/client/cin_glue.c", "code/client/cl_console.c",
-    "code/client/cl_input.c", "code/client/cl_keys.c",  "code/client/cl_main.c",
-    "code/client/cl_scrn.c",  "code/client/cl_ui.c",    "code/client/cl_avi.c",
-    "code/client/cl_curl.c",  "code/client/snd_glue.c",
+    "code/client/cl_cgame.c", "code/client/cl_console.c", "code/client/cl_input.c",
+    "code/client/cl_keys.c",  "code/client/cl_main.c",    "code/client/cl_scrn.c",
+    "code/client/cl_ui.c",    "code/client/cl_avi.c",     "code/client/cl_curl.c",
 };
 // The C sound mixer, replaced by src/sound/mixer.zig and kept as the
 // reference for its test (test/snd_ref.c builds each with its globals
@@ -591,6 +590,20 @@ pub fn build(b: *std.Build) void {
     });
     if (platform.deps) |d| vorbis_c.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ d, "include" }) });
 
+    // The client's headers (code/client/client.h) for the Zig that uses the
+    // client's state (src/client/parse.zig, cinematic.zig, src/sound/mixer.zig),
+    // with the defines the client's C is compiled with (clientDefines), so
+    // cl, clc and cls are laid out the same on both sides.  Tests whose C
+    // shares that state compile with clientDefines too.
+    const client_c = b.addTranslateC(.{
+        .root_source_file = b.path("src/c/client.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) client_c.defineCMacro(d[0], d[1]);
+    if (os == .windows) client_c.defineCMacro("__USE_MINGW_SETJMP_NON_SEH", "1");
+    if (optimize != .debug) client_c.defineCMacro("NDEBUG", "1");
+
     // The sound mixer (src/sound/mixer.zig) vs. snd_dma.c and snd_dmahd.c.
     // SND_FUZZ=n runs n scenarios; the test reads it itself (zig 0.17
     // caches the configuration, so a build.zig env read would go stale),
@@ -601,6 +614,7 @@ pub fn build(b: *std.Build) void {
         // mixing is most of the time: safe, but optimized
         .optimize = if (optimize == .debug) .safe else optimize,
         .link_libc = true,
+        .imports = &.{.{ .name = "client_c", .module = client_c.createModule() }},
     });
     for (snd_ref_src) |name| {
         snd_test_mod.addCSourceFile(.{
@@ -609,7 +623,7 @@ pub fn build(b: *std.Build) void {
         });
     }
     snd_test_mod.addCSourceFiles(.{ .files = &.{ "test/snd_ref_stubs.c", "code/qcommon/q_math.c" }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
-    for (common_defines) |d| snd_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) snd_test_mod.addCMacro(d[0], d[1]);
     snd_test_mod.linkSystemLibrary("m", .{});
     const snd_test_run = b.addRunArtifact(b.addTest(.{ .root_module = snd_test_mod }));
     test_step.dependOn(&snd_test_run.step);
@@ -632,9 +646,10 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
+        .imports = &.{.{ .name = "client_c", .module = client_c.createModule() }},
     });
     cin_test_mod.addCSourceFiles(.{ .files = &.{ "test/cin_ref.c", "test/cin_ref_stubs.c", "code/qcommon/q_shared.c" }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
-    for (common_defines) |d| cin_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) cin_test_mod.addCMacro(d[0], d[1]);
     const cin_test_run = b.addRunArtifact(b.addTest(.{ .root_module = cin_test_mod }));
     test_step.dependOn(&cin_test_run.step);
 
@@ -935,17 +950,6 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     if (platform.deps) |d| platform_c.addIncludePath(.{ .cwd_relative = b.pathJoin(&.{ d, "include" }) });
-    // The client's headers (code/client/client.h) for src/client/parse.zig,
-    // with the defines the client's C is compiled with (clientDefines), so
-    // cl, clc and cls are laid out the same on both sides.
-    const client_c = b.addTranslateC(.{
-        .root_source_file = b.path("src/c/client.h"),
-        .target = target,
-        .optimize = optimize,
-    });
-    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) client_c.defineCMacro(d[0], d[1]);
-    if (os == .windows) client_c.defineCMacro("__USE_MINGW_SETJMP_NON_SEH", "1");
-    if (optimize != .debug) client_c.defineCMacro("NDEBUG", "1");
 
     // Server message parsing (src/client/parse.zig) vs. cl_parse.c and
     // cl_net_chan.c, which stay in the tree as the reference
