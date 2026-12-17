@@ -101,9 +101,10 @@ const null_src = [_][]const u8{
 };
 
 const client_src = [_][]const u8{
-    "code/client/cl_cgame.c", "code/client/cl_console.c", "code/client/cl_input.c",
-    "code/client/cl_keys.c",  "code/client/cl_main.c",    "code/client/cl_scrn.c",
-    "code/client/cl_ui.c",    "code/client/cl_avi.c",     "code/client/cl_curl.c",
+    "code/client/cl_console.c", "code/client/cl_input.c",
+    "code/client/cl_keys.c",    "code/client/cl_main.c",
+    "code/client/cl_scrn.c",    "code/client/cl_ui.c",
+    "code/client/cl_avi.c",     "code/client/cl_curl.c",
 };
 // The C sound mixer, replaced by src/sound/mixer.zig and kept as the
 // reference for its test (test/snd_ref.c builds each with its globals
@@ -981,6 +982,29 @@ pub fn build(b: *std.Build) void {
         }
     }
     test_step.dependOn(&parse_test_run.step);
+
+    // The cgame's system calls and server time (src/client/cgame.zig) vs.
+    // cl_cgame.c, which stays in the tree as the reference
+    // (test/cgame_ref.c renames it).  CGAME_FUZZ=n, CGAME_OPS=n,
+    // CGAME_FIRST=k and CGAME_VERBOSE=1|2 are read by the test itself (zig
+    // 0.17 caches the configuration, so a build.zig env read would go
+    // stale), and a passing run is cached: change them alone and nothing
+    // reruns.
+    const cgame_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/client/cgame_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "client_c", .module = client_c.createModule() }},
+    });
+    cgame_test_mod.addCSourceFiles(.{ .files = &.{ "test/cgame_ref.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c" }, .flags = &c_flags });
+    // (the stubs optimized: comparing the VM's memory a side after every
+    // operation was most of the time)
+    cgame_test_mod.addCSourceFiles(.{ .files = &.{"test/cgame_ref_stubs.c"}, .flags = &(c_flags ++ [_][]const u8{"-O2"}) });
+    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) cgame_test_mod.addCMacro(d[0], d[1]);
+    cgame_test_mod.linkSystemLibrary("m", .{});
+    const cgame_test_run = b.addRunArtifact(b.addTest(.{ .root_module = cgame_test_mod }));
+    test_step.dependOn(&cgame_test_run.step);
     // D3D12: embed the DXIL shaders (src/render/shaders/*.dxil, made by
     // `zig build shaders` with the DirectX Shader Compiler).  -Dd3d12=false
     // leaves them out (SPIR-V and MSL only; Windows then uses Vulkan).

@@ -301,11 +301,21 @@ int CL_SkinToChatColour(int team, int skin) {
 }
 
 
+/*
+ * Player n's configstring, or "" for a number that isn't a player's: n
+ * comes from the server, and CS_PLAYERS + n past the table was read.
+ */
+static const char *CL_PlayerInfo(int n) {
+    if (n < 0 || n >= MAX_CLIENTS) {
+        return "";
+    }
+    return cl.gameState.stringData + cl.gameState.stringOffsets[CS_PLAYERS + n];
+}
+
 qboolean CL_GetServerCommand(int serverCommandNumber) {
     
     char    *s;
     char    *cmd;
-    char    *newCmd;
     static  char bigConfigString[BIG_INFO_STRING];
     int     argc;
     int     myTeam;
@@ -343,7 +353,7 @@ rescan:
         // https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=552
         // allow server to indicate why they were disconnected
         if (argc >= 2) {
-            Com_Error (ERR_SERVERDISCONNECT, va("Server Disconnected - %s", Cmd_Argv(1)));
+            Com_Error (ERR_SERVERDISCONNECT, "Server Disconnected - %s", Cmd_Argv(1));
         } else {
             Com_Error (ERR_SERVERDISCONNECT,"Server disconnected\n");
         }
@@ -420,7 +430,7 @@ rescan:
             if (atoi(Cmd_Argv(slotIndex + slotIndexOffset)) == clc.clientNum) {
                 if (cl.snap.ps.persistant[PERS_TEAM] == TEAM_RED || cl.snap.ps.persistant[PERS_TEAM] == TEAM_BLUE) {
                     int victimNum = atoi(Cmd_Argv(slotIndex));
-                    int victimTeam = atoi(Info_ValueForKey(cl.gameState.stringData + cl.gameState.stringOffsets[544 + victimNum], "t"));
+                    int victimTeam = atoi(Info_ValueForKey(CL_PlayerInfo(victimNum), "t"));
                     if (victimTeam == cl.snap.ps.persistant[PERS_TEAM]) {
                         cl.spreeCount--; // TK
                     } else {
@@ -443,8 +453,7 @@ rescan:
             colour = CL_SkinToChatColour(team, (int) Cvar_VariableValue("cg_skinAlly"));
         } else {
             
-            myTeam = atoi(Info_ValueForKey(cl.gameState.stringData + 
-                                           cl.gameState.stringOffsets[544 + clc.clientNum], "t"));
+            myTeam = atoi(Info_ValueForKey(CL_PlayerInfo(clc.clientNum), "t"));
 
             if (team == myTeam) {
                 colour = CL_SkinToChatColour(team, (int) Cvar_VariableValue("cg_skinAlly"));
@@ -458,8 +467,8 @@ rescan:
             
         }
         
-        newCmd = CopyString(va("chat \"^%i%s\"", colour, Cmd_Argv(2)));
-        Cmd_TokenizeString(newCmd);
+        // (Cmd_TokenizeString copies it)
+        Cmd_TokenizeString(va("chat \"^%i%s\"", colour, Cmd_Argv(2)));
     }
     
     // we may want to put a "connect to other server" command here
@@ -824,7 +833,6 @@ intptr_t CL_CgameSystemCalls(intptr_t *args) {
             return re.inPVS(VMV(1), VMV(2));
 
         default:
-            assert(0); // bk010102
             Com_Error(ERR_DROP, "Bad cgame system trap: %ld", (long int) args[0]);
             break;
     }
