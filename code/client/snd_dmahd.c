@@ -290,18 +290,18 @@ static float dmaHD_NormalizeSamplePosition(float t, int samples) {
 }
 static int dmaHD_GetSampleRaw_8bitMono(int index, int samples, byte* data)
 {
-	if (index < 0) index += samples; else if (index >= samples) index -= samples;
+	index %= samples; if (index < 0) index += samples;	// (was one wrap: past the end for one sample)
 	return (int)(((byte)(data[index])-128)<<8);
 }
 static int dmaHD_GetSampleRaw_16bitMono(int index, int samples, byte* data)
 {
-	if (index < 0) index += samples; else if (index >= samples) index -= samples;
+	index %= samples; if (index < 0) index += samples;	// (was one wrap: past the end for one sample)
 	return (int)LittleShort(((short*)data)[index]);
 }
 static int dmaHD_GetSampleRaw_8bitStereo(int index, int samples, byte* data)
 {
 	int left, right;
-	if (index < 0) index += samples; else if (index >= samples) index -= samples;
+	index %= samples; if (index < 0) index += samples;	// (was one wrap: past the end for one sample)
 	left = (int)(((byte)(data[index * 2])-128)<<8);
 	right = (int)(((byte)(data[index * 2 + 1])-128)<<8);
 	return (left + right) / 2;
@@ -309,7 +309,7 @@ static int dmaHD_GetSampleRaw_8bitStereo(int index, int samples, byte* data)
 static int dmaHD_GetSampleRaw_16bitStereo(int index, int samples, byte* data)
 {
 	int left, right;
-	if (index < 0) index += samples; else if (index >= samples) index -= samples;
+	index %= samples; if (index < 0) index += samples;	// (was one wrap: past the end for one sample)
 	left = (int)LittleShort(((short*)data)[index * 2]);
 	right = (int)LittleShort(((short*)data)[index * 2 + 1]);
 	return (left + right) / 2;
@@ -475,7 +475,7 @@ qboolean dmaHD_LoadSound(sfx_t *sfx)
 {
 	byte *data;
 	snd_info_t info;
-	char dmahd_soundName[MAX_QPATH];
+	char dmahd_soundName[MAX_QPATH + 8];	// (was MAX_QPATH: "_dmahd" overflowed it)
 	char *lpext;
 
 	// Player specific sounds are never directly loaded.
@@ -507,6 +507,8 @@ qboolean dmaHD_LoadSound(sfx_t *sfx)
 	if (info.width == 1) Com_DPrintf(" [8 bit -> 16 bit]");
 	if (info.rate != dma.speed) Com_DPrintf(" [%d Hz -> %d Hz]", info.rate, dma.speed);
 	Com_DPrintf("\n");
+
+	if (info.samples <= 0) { Z_Free(data); return qfalse; }	// (this read before the data)
 
 	sfx->lastTimeUsed = Com_Milliseconds() + 1;
 
@@ -887,7 +889,7 @@ Used for spatializing s_channels
 */
 
 #define CALCVOL(dist) (((tmp = (int)((float)ch->master_vol * g_voltable[ \
-			(((idx = (dist / iattenuation)) > 255) ? 255 : idx)])) < 0) ? 0 : tmp)
+			(((idx = (dist / iattenuation)) > 255) ? 255 : (idx < 0) ? 0 : idx)])) < 0) ? 0 : tmp)	// (idx < 0: was read before the table)
 #define CALCSMPOFF(dist) (dist * dma.speed) >> ismpshift
 
 void dmaHD_SpatializeOrigin_HHRTF(vec3_t so, channel_t* ch)
@@ -1216,6 +1218,7 @@ void dmaHD_Respatialize( int entityNum, const vec3_t head, vec3_t axis[3], int i
 	vec3_t		origin;
 
 	if (!s_soundStarted || s_soundMuted) return;
+	if (entityNum < 0 || entityNum >= MAX_GENTITIES) Com_Error(ERR_DROP, "S_Respatialize: bad entitynum %i", entityNum);
 
 	dmaHD_inwater = inwater;
 

@@ -474,7 +474,7 @@ void S_Base_StartSound(vec3_t origin, int entityNum, int entchannel, sfxHandle_t
 		return;
 	}
 
-	if ( !origin && ( entityNum < 0 || entityNum > MAX_GENTITIES ) ) {
+	if ( !origin && ( entityNum < 0 || entityNum >= MAX_GENTITIES ) ) {	// (was > MAX_GENTITIES)
 		Com_Error( ERR_DROP, "S_StartSound: bad entitynum %i", entityNum );
 	}
 
@@ -507,9 +507,9 @@ void S_Base_StartSound(vec3_t origin, int entityNum, int entchannel, sfxHandle_t
 	inplay = 0;
 	for ( i = 0; i < MAX_CHANNELS ; i++, ch++ ) 
 	{
-		if (ch[i].entnum == entityNum && ch[i].thesfx == sfx)
+		if (ch->entnum == entityNum && ch->thesfx == sfx)	// (was ch[i], reading to s_channels[190])
 		{
-			if (time - ch[i].allocTime < 30)
+			if (time - ch->allocTime < 30)
 			{
 //				if (Cvar_VariableValue( "cg_showmiss" )) {
 //					Com_Printf("double sound start\n");
@@ -547,6 +547,7 @@ void S_Base_StartSound(vec3_t origin, int entityNum, int entchannel, sfxHandle_t
 				}
 			}
 			if (chosen == -1) {
+				ch = s_channels;	// (this started one past the end)
 				if (ch->entnum == listener_number) {
 					for ( i = 0 ; i < MAX_CHANNELS ; i++, ch++ ) {
 						if (ch->allocTime<oldest) {
@@ -665,6 +666,9 @@ continuous looping sounds are added each frame
 */
 
 void S_Base_StopLoopingSound(int entityNum) {
+	if ( entityNum < 0 || entityNum >= MAX_GENTITIES ) {
+		Com_Error( ERR_DROP, "S_StopLoopingSound: bad entitynum %i", entityNum );
+	}
 	loopSounds[entityNum].active = qfalse;
 //	loopSounds[entityNum].sfx = 0;
 	loopSounds[entityNum].kill = qfalse;
@@ -705,6 +709,9 @@ void S_Base_AddLoopingSound( int entityNum, const vec3_t origin, const vec3_t ve
 	if ( sfxHandle < 0 || sfxHandle >= s_numSfx ) {
 		Com_Printf( S_COLOR_YELLOW "S_AddLoopingSound: handle %i out of range\n", sfxHandle );
 		return;
+	}
+	if ( entityNum < 0 || entityNum >= MAX_GENTITIES ) {
+		Com_Error( ERR_DROP, "S_AddLoopingSound: bad entitynum %i", entityNum );
 	}
 
 	sfx = &s_knownSfx[ sfxHandle ];
@@ -768,6 +775,9 @@ void S_Base_AddRealLoopingSound( int entityNum, const vec3_t origin, const vec3_
 	if ( sfxHandle < 0 || sfxHandle >= s_numSfx ) {
 		Com_Printf( S_COLOR_YELLOW "S_AddRealLoopingSound: handle %i out of range\n", sfxHandle );
 		return;
+	}
+	if ( entityNum < 0 || entityNum >= MAX_GENTITIES ) {
+		Com_Error( ERR_DROP, "S_AddRealLoopingSound: bad entitynum %i", entityNum );
 	}
 
 	sfx = &s_knownSfx[ sfxHandle ];
@@ -1014,7 +1024,7 @@ let the sound system know where an entity currently is
 ======================
 */
 void S_Base_UpdateEntityPosition( int entityNum, const vec3_t origin ) {
-	if ( entityNum < 0 || entityNum > MAX_GENTITIES ) {
+	if ( entityNum < 0 || entityNum >= MAX_GENTITIES ) {	// (was > MAX_GENTITIES)
 		Com_Error( ERR_DROP, "S_UpdateEntityPosition: bad entitynum %i", entityNum );
 	}
 	VectorCopy( origin, loopSounds[entityNum].origin );
@@ -1362,7 +1372,10 @@ void S_UpdateBackgroundTrack( void ) {
 		bufferSamples = MAX_RAW_SAMPLES - (s_rawend - s_soundtime);
 
 		// decide how much data needs to be read from the file
-		fileSamples = (bufferSamples * dma.speed) / s_backgroundStream->info.rate;
+		fileSamples = (bufferSamples * s_backgroundStream->info.rate) / dma.speed;	// (was * dma.speed / rate: too much)
+		if ( fileSamples <= 0 ) {
+			return;	// (as full as it gets: this read 0 bytes, took it for the end and restarted the track forever)
+		}
 
 		// our max buffer size
 		fileBytes = fileSamples * (s_backgroundStream->info.width * s_backgroundStream->info.channels);

@@ -91,11 +91,16 @@ const client_src = [_][]const u8{
     "code/client/cl_cgame.c",    "code/client/cl_cin.c",        "code/client/cl_console.c",
     "code/client/cl_input.c",    "code/client/cl_keys.c",       "code/client/cl_main.c",
     "code/client/cl_net_chan.c", "code/client/cl_parse.c",      "code/client/cl_scrn.c",
-    "code/client/cl_ui.c",       "code/client/cl_avi.c",        "code/client/snd_adpcm.c",
-    "code/client/snd_dma.c",     "code/client/snd_dmahd.c",     "code/client/snd_mem.c",
-    "code/client/snd_mix.c",     "code/client/snd_wavelet.c",   "code/client/snd_main.c",
+    "code/client/cl_ui.c",       "code/client/cl_avi.c",        "code/client/snd_main.c",
     "code/client/snd_codec.c",   "code/client/snd_codec_wav.c", "code/client/snd_codec_ogg.c",
     "code/client/qal.c",         "code/client/snd_openal.c",    "code/client/cl_curl.c",
+    "code/client/snd_glue.c",
+};
+// The C sound mixer, replaced by src/sound/mixer.zig and kept as the
+// reference for its test (test/snd_ref.c builds each with its globals
+// renamed ref_*).
+const snd_ref_src = [_][]const u8{
+    "snd_dma.c", "snd_dmahd.c", "snd_mem.c", "snd_mix.c", "snd_adpcm.c", "snd_wavelet.c",
 };
 
 const renderer_src = [_][]const u8{
@@ -564,6 +569,29 @@ pub fn build(b: *std.Build) void {
         image_test_run.has_side_effects = true;
     }
     test_step.dependOn(&image_test_run.step);
+
+    // The sound mixer (src/sound/mixer.zig) vs. snd_dma.c and snd_dmahd.c.
+    // SND_FUZZ=n runs n scenarios; the test reads it itself (zig 0.17
+    // caches the configuration, so a build.zig env read would go stale),
+    // and a passing run is cached: change SND_FUZZ alone and nothing reruns.
+    const snd_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/sound/mixer_test.zig"),
+        .target = target,
+        // mixing is most of the time: safe, but optimized
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+    });
+    for (snd_ref_src) |name| {
+        snd_test_mod.addCSourceFile(.{
+            .file = b.path("test/snd_ref.c"),
+            .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", b.fmt("-DREF_FILE=\"../code/client/{s}\"", .{name}) }),
+        });
+    }
+    snd_test_mod.addCSourceFiles(.{ .files = &.{ "test/snd_ref_stubs.c", "code/qcommon/q_math.c" }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
+    for (common_defines) |d| snd_test_mod.addCMacro(d[0], d[1]);
+    snd_test_mod.linkSystemLibrary("m", .{});
+    const snd_test_run = b.addRunArtifact(b.addTest(.{ .root_module = snd_test_mod }));
+    test_step.dependOn(&snd_test_run.step);
 
     // Com_MD5File (src/md5.zig) vs. md5.c, which stays as the reference.
     const md5_test_mod = b.createModule(.{
