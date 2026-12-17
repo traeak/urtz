@@ -313,6 +313,7 @@ pub const Engine = struct {
         const call = trapNum("G_CVAR_SET");
         const name = self.str(call, args[1]);
         const value = self.str(call, args[2]);
+        self.rec.line("    set: {s} = \"{s}\"", .{ name, value });
         if (self.findCvar(name)) |idx| setCvarValue(&self.cvars[idx], value);
         return 0;
     }
@@ -320,6 +321,7 @@ pub const Engine = struct {
     fn hCvarIntValue(self: *Engine, args: [*]const isize) isize {
         const call = trapNum("G_CVAR_VARIABLE_INTEGER_VALUE");
         const name = self.str(call, args[1]);
+        self.rec.line("    readint: {s}", .{name});
         if (self.findCvar(name)) |idx| return self.cvars[idx].integer;
         return 0;
     }
@@ -327,6 +329,7 @@ pub const Engine = struct {
     fn hCvarStringBuffer(self: *Engine, args: [*]const isize) isize {
         const call = trapNum("G_CVAR_VARIABLE_STRING_BUFFER");
         const name = self.str(call, args[1]);
+        self.rec.line("    readstr: {s}", .{name});
         if (self.findCvar(name)) |idx| {
             self.copyOut(call, args[2], args[3], self.cvars[idx].vstr[0..self.cvars[idx].slen]);
         } else {
@@ -478,6 +481,7 @@ pub const Engine = struct {
     fn hFsOpen(self: *Engine, args: [*]const isize) isize {
         const call = trapNum("G_FS_FOPEN_FILE");
         const qpath = self.str(call, args[1]);
+        self.rec.line("    fopen: {s}", .{qpath});
         const mode: i32 = @truncate(args[3]);
         const io = self.io orelse return -1;
         // Resolve qpath under fs_root.  Read-only modes open existing files;

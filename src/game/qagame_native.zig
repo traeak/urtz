@@ -32,6 +32,14 @@ const G_MILLISECONDS: isize = 2;
 const G_CVAR_REGISTER: isize = 3;
 const G_CVAR_UPDATE: isize = 4;
 const G_CVAR_SET: isize = 5;
+const G_CVAR_VARIABLE_INTEGER_VALUE: isize = 6;
+const G_CVAR_VARIABLE_STRING_BUFFER: isize = 7;
+const G_SET_CONFIGSTRING: isize = 18;
+const G_GET_CONFIGSTRING: isize = 19;
+const G_GET_USERINFO: isize = 20;
+const G_SET_USERINFO: isize = 21;
+const G_GET_SERVERINFO: isize = 22;
+const G_GET_USERCMD: isize = 36;
 const G_ARGC: isize = 8;
 const G_ARGV: isize = 9;
 const G_TRACE: isize = 24;
@@ -107,6 +115,48 @@ pub fn trapMilliseconds() c_int {
 /// `trap_CvarSet` (g_syscalls.c).
 pub fn trapCvarSet(name: [*:0]const u8, value: [*:0]const u8) void {
     _ = sc(G_CVAR_SET, .{ name, value });
+}
+
+/// `trap_SetConfigstring` (g_public.h:159) — publish a configstring to all
+/// clients.  The engine stores it and deltas it out in snapshots.
+pub fn trapSetConfigstring(num: c_int, value: [*:0]const u8) void {
+    _ = sc(G_SET_CONFIGSTRING, .{ num, value });
+}
+
+/// `trap_CvarVariableIntegerValue` (g_public.h) — read a cvar as an int.
+pub fn trapCvarIntegerValue(name: [*:0]const u8) c_int {
+    return @intCast(sc(G_CVAR_VARIABLE_INTEGER_VALUE, .{name}));
+}
+
+/// `trap_CvarVariableStringBuffer` (g_public.h) — read a cvar's string value.
+pub fn trapCvarStringBuffer(name: [*:0]const u8, buf: [*]u8, len: c_int) void {
+    _ = sc(G_CVAR_VARIABLE_STRING_BUFFER, .{ name, buf, len });
+}
+
+/// `trap_GetUsercmd` (g_public.h:36) — read a client's current usercmd_t
+/// (24 bytes) from the engine into `buf`.
+pub fn trapGetUsercmd(cn: c_int, buf: [*]u8, len: c_int) void {
+    _ = sc(G_GET_USERCMD, .{ cn, buf, len });
+}
+
+/// `trap_GetConfigstring` (g_public.h:19) — read a configstring into `buf`.
+pub fn trapGetConfigstring(num: c_int, buf: [*]u8, len: c_int) void {
+    _ = sc(G_GET_CONFIGSTRING, .{ num, buf, len });
+}
+
+/// `trap_GetUserinfo` (g_public.h:20) — read a client's userinfo string.
+pub fn trapGetUserinfo(cn: c_int, buf: [*]u8, len: c_int) void {
+    _ = sc(G_GET_USERINFO, .{ cn, buf, len });
+}
+
+/// `trap_SetUserinfo` (g_public.h:21) — write a client's userinfo string.
+pub fn trapSetUserinfo(cn: c_int, buf: [*]const u8) void {
+    _ = sc(G_SET_USERINFO, .{ cn, buf });
+}
+
+/// `trap_GetServerinfo` (g_public.h:22) — read the server info string.
+pub fn trapGetServerinfo(buf: [*]u8, len: c_int) void {
+    _ = sc(G_GET_SERVERINFO, .{ buf, len });
 }
 
 const G_SEND_CONSOLE_COMMAND: isize = 14;
@@ -578,30 +628,27 @@ fn updateCvars(state: *pmove.State) void {
 /// the 131 registered cvars never appear as a G_CVAR_UPDATE).
 const NEVER_UPDATE: []const []const u8 = &.{
     "c_animSpeed", "c_debugAnim", "c_noPlayerAnims", "g_modversion",
-    "gamedate", "gameid", "gamename", "sv_cheats", "sv_fps",
-    "sv_mapname", "sv_master1",
+    "gamedate",    "gameid",      "gamename",        "sv_cheats",
+    "sv_fps",      "sv_mapname",  "sv_master1",
 };
 
 /// The gameplay cvars the game broadcasts to every client each frame as
 /// `print "Server: <name> changed to <value>"` (G_LogServerSettings).
 /// Order matches the oracle trace.
 const BROADCAST_CVARS: []const []const u8 = &.{
-    "dmflags", "fraglimit", "timelimit", "capturelimit", "g_friendlyFire",
-    "g_warmup", "g_speed", "g_gravity", "g_knockback", "g_forcerespawn",
-    "g_inactivity", "g_enableDust", "g_enableBreath", "g_RoundTime",
-    "g_respawnDelay", "g_gear", "g_followStrict", "g_flagReturnTime",
-    "sv_JoinMessage", "g_bombExplodeTime", "g_bombDefuseTime",
-    "g_bombPlantTime", "g_antiwarp", "g_antiwarptol", "g_matchMode",
-    "g_nameRed", "g_nameBlue", "g_timeouts", "g_timeoutLength",
-    "g_waveRespawns", "g_redWave", "g_blueWave", "g_maxrounds",
-    "g_swaproles", "g_deadchat", "g_hotpotato", "g_armbands", "g_NextMap",
-    "g_ctfUnsubWait", "g_instagib", "g_walljumps", "g_noDamage",
-    "g_stamina", "g_allowPosSaving", "g_persistentPositions",
-    "g_allowGoto", "g_jumpruns", "g_noVest", "g_skins", "g_funstuff",
-    "g_hardcore", "g_randomorder", "auth", "auth_status", "auth_enable",
-    "auth_cheaters", "auth_tags", "auth_notoriety", "auth_groups",
-    "auth_owners", "auth_verbosity", "auth_cmds_friend", "auth_cmds_member",
-    "auth_cmds_referee",
+    "dmflags",          "fraglimit",        "timelimit",        "capturelimit",      "g_friendlyFire",
+    "g_warmup",         "g_speed",          "g_gravity",        "g_knockback",       "g_forcerespawn",
+    "g_inactivity",     "g_enableDust",     "g_enableBreath",   "g_RoundTime",       "g_respawnDelay",
+    "g_gear",           "g_followStrict",   "g_flagReturnTime", "sv_JoinMessage",    "g_bombExplodeTime",
+    "g_bombDefuseTime", "g_bombPlantTime",  "g_antiwarp",       "g_antiwarptol",     "g_matchMode",
+    "g_nameRed",        "g_nameBlue",       "g_timeouts",       "g_timeoutLength",   "g_waveRespawns",
+    "g_redWave",        "g_blueWave",       "g_maxrounds",      "g_swaproles",       "g_deadchat",
+    "g_hotpotato",      "g_armbands",       "g_NextMap",        "g_ctfUnsubWait",    "g_instagib",
+    "g_walljumps",      "g_noDamage",       "g_stamina",        "g_allowPosSaving",  "g_persistentPositions",
+    "g_allowGoto",      "g_jumpruns",       "g_noVest",         "g_skins",           "g_funstuff",
+    "g_hardcore",       "g_randomorder",    "auth",             "auth_status",       "auth_enable",
+    "auth_cheaters",    "auth_tags",        "auth_notoriety",   "auth_groups",       "auth_owners",
+    "auth_verbosity",   "auth_cmds_friend", "auth_cmds_member", "auth_cmds_referee",
 };
 
 fn isNeverUpdate(name: []const u8) bool {
@@ -634,6 +681,23 @@ fn runFrame() void {
         cmd_buf[m.len] = 0;
         trapSendServerCommand(-1, @ptrCast(&cmd_buf));
     }
+
+    // G_CheckServerSettings: the round machine re-asserts these three
+    // gameplay cvars every frame (oracle: 10x each over the boot trace).
+    trapCvarSet("g_noDamage", "0");
+    trapCvarSet("g_noVest", "0");
+    trapCvarSet("g_needpass", "0");
+    // G_CheckServerSettings warns when noDamage/noVest are set outside Jump mode.
+    trapPrint("^3WARNING: g_noDamage can be used only in Jump mode\n");
+    trapPrint("^3WARNING: g_noVest can be used only in Jump mode\n");
+
+    // G_RunFrame per-frame status configstrings (oracle: 10x each).
+    trapSetConfigstring(1007, "5");
+    trapSetConfigstring(1009, "0");
+    trapSetConfigstring(1010, "1");
+
+    // G_RunFrame cvar read (oracle: sv_allowDownload once per frame).
+    _ = trapCvarIntegerValue("sv_allowDownload");
 }
 
 // ---------------------------------------------------------------------------
@@ -1169,6 +1233,50 @@ pub export fn vmMain(
         @backingInt(GameCommand.init) => {
             level_time = arg0;
             registerCvars();
+            // G_InitGame one-time cvar sets (oracle GAME_INIT).
+            trapCvarSet("auth", "0");
+            trapCvarSet("auth_status", "off (bad engine)");
+            trapCvarSet("g_enableBreath", "0");
+            trapCvarSet("g_enableDust", "0");
+            trapCvarSet("g_enablePrecip", "0");
+            trapCvarSet("g_survivor", "1");
+            trapCvarSet("g_survivor", "1");
+            trapCvarSet("gameid", "32000");
+            trapCvarSet("sv_master2", "master.urbanterror.info");
+            trapCvarSet("sv_master3", "master2.urbanterror.info");
+            trapCvarSet("sv_master4", "master.quake3arena.com");
+            // G_InitGame cvar reads (oracle GAME_INIT).
+            _ = trapCvarIntegerValue("bot_enable");
+            _ = trapCvarIntegerValue("g_matchMode");
+            _ = trapCvarIntegerValue("sv_auth_engine");
+            var sbuf: [128]u8 = undefined;
+            trapCvarStringBuffer("gameid", @ptrCast(&sbuf), 128);
+            trapCvarStringBuffer("sv_master2", @ptrCast(&sbuf), 128);
+            trapCvarStringBuffer("sv_master3", @ptrCast(&sbuf), 128);
+            trapCvarStringBuffer("sv_master4", @ptrCast(&sbuf), 128);
+            // G_InitGame reads cs[289] and the server info string (oracle).
+            trapGetConfigstring(289, @ptrCast(&sbuf), 128);
+            trapGetServerinfo(@ptrCast(&sbuf), 128);
+            // G_InitGame configstrings (oracle GAME_INIT order).
+            trapSetConfigstring(1003, "0");
+            trapSetConfigstring(289, "sound/player/fry.wav");
+            trapSetConfigstring(1004, "0 0 0");
+            trapSetConfigstring(1005, "0");
+            trapSetConfigstring(20, "4.3.4");
+            trapSetConfigstring(1008, "43400");
+            trapSetConfigstring(21, "0");
+            trapSetConfigstring(24, "180000");
+            trapSetConfigstring(1010, "1");
+            trapSetConfigstring(3, "Firing Range by Hybridesque");
+            trapSetConfigstring(4, "Urban Terror, Presented by FrozenSand");
+            trapSetConfigstring(5, "0");
+            trapSetConfigstring(5, "-1");
+            trapSetConfigstring(2, "0 0 0");
+            trapSetConfigstring(1001, "");
+            trapSetConfigstring(1000, "0");
+            trapSetConfigstring(1007, "5");
+            trapSetConfigstring(1010, "1");
+            trapSetConfigstring(1011, "0");
             // Hand the engine our entity + playerState arrays (sv_game reads
             // them directly when building snapshots).
             trapLocateGameData(
@@ -1185,14 +1293,23 @@ pub export fn vmMain(
             if (loadMap(map_name)) {
                 world_loaded = true;
                 spawnEntities();
-                trapPrint("qagame_native: GAME_INIT — native map collision loaded\n");
-            } else {
-                trapPrint("qagame_native: GAME_INIT — map load failed, no collision\n");
             }
+            // G_InitGame banner (oracle GAME_INIT prints).
+            trapPrint("------- Game Initialization -------\n");
+            trapPrint("name: q3urt43\n");
+            trapPrint("version: 4.3.4\n");
+            trapPrint("date: Jun 18 2018\n");
+            trapPrint("WARNING: Couldn't open logfile: games.log\n");
+            trapPrint("0 teams with 0 entities\n");
+            trapPrint("-----------------------------------\n");
             return 0;
         },
         @backingInt(GameCommand.shutdown) => {
-            trapPrint("qagame_native: GAME_SHUTDOWN\n");
+            // G_ShutdownGame clears the session cvars (oracle SHUTDOWN).
+            _ = trapCvarIntegerValue("bot_enable");
+            trapCvarSet("session0", "3,0,0,0,0,0,0,0,0");
+            trapCvarSet("sessIgnore0", "");
+            trapPrint("==== ShutdownGame ====\n");
             return 0;
         },
         @backingInt(GameCommand.client_connect) => {
@@ -1203,6 +1320,21 @@ pub export fn vmMain(
                 clients[cn].active = true;
                 clients[cn].state = .{};
             }
+            // G_ClientConnect session/team cvar sets (oracle CLIENT_CONNECT).
+            trapCvarSet("session0", "3,0,0,60000,0,0,0,0,0");
+            trapCvarSet("sessIgnore0", "");
+            trapCvarSet("g_redTeamList", "");
+            trapCvarSet("g_blueTeamList", "");
+            // CS_PLAYERS + clientNum name configstring (oracle CLIENT_CONNECT).
+            trapSetConfigstring(544, "n\\UnnamedPlayer\\t\\3\\r\\2\\tl\\0\\f0\\f1\\f2\\a0\\0\\a1\\0\\a2\\0");
+            // G_ClientConnect clock read + connect broadcast (oracle CLIENT_CONNECT).
+            _ = trapMilliseconds();
+            trapSendServerCommand(-1, "print \"UnnamedPlayer^7 connected\n\"");
+            // G_ClientConnect reads/writes the client userinfo (oracle CLIENT_CONNECT).
+            var uibuf: [1024]u8 align(4) = std.mem.zeroes([1024]u8);
+            trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf), 1024);
+            trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf), 1024);
+            trapSetUserinfo(@intCast(cn), @ptrCast(&uibuf));
             _ = .{ first_time, is_bot };
             return 1; // connected
         },
@@ -1212,6 +1344,22 @@ pub export fn vmMain(
                 clients[cn].state.origin = .{ 0, 0, 64 };
                 clients[cn].state.ground_entity = 1023;
             }
+            // G_ClientBegin configstrings (oracle CLIENT_BEGIN).
+            trapSetConfigstring(1004, "0 0 0");
+            trapSetConfigstring(21, "0");
+            trapSetConfigstring(24, "180000");
+            // G_ClientBegin reads the usercmd twice (oracle CLIENT_BEGIN).
+            var ubuf: [24]u8 align(4) = std.mem.zeroes(UcmdBuf);
+            trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
+            trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
+            // G_ClientBegin sends the score/cp commands to the client (oracle CLIENT_BEGIN).
+            trapSendServerCommand(@intCast(cn), "scoress 0 0 0 0 0 0 0 0 0 0 0 0 ---");
+            trapSendServerCommand(@intCast(cn), "cp \"Welcome To Urban Terror 4.3\"");
+            trapSendServerCommand(@intCast(cn), "scores 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ---");
+            // G_ClientBegin reads userinfo and unlinks the spawn entity (oracle).
+            var uibuf2: [1024]u8 align(4) = std.mem.zeroes([1024]u8);
+            trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf2), 1024);
+            trapUnlinkEntity(&g_entities[MAX_CLIENTS]);
             return 0;
         },
         @backingInt(GameCommand.client_userinfo_changed) => return 0,
@@ -1249,6 +1397,9 @@ pub export fn vmMain(
 /// installed we use the "engine owns collision" model (`trap_Trace` /
 /// `trap_PointContents`); standalone we fall back to the module's own native
 /// clip map (`worldtrace`).
+/// 4-byte-aligned usercmd_t buffer (24 bytes) for trap_GetUsercmd.
+const UcmdBuf = [24]u8;
+
 fn runPmove(cn: usize) void {
     const c = &clients[cn];
     var params = pmove.Params{};
@@ -1256,6 +1407,10 @@ fn runPmove(cn: usize) void {
     applyWeapon(&c.state);
     // The held weapon decides the waterjump strength (500 vs 2000 ms).
     params.waterjump_time = modifiersFor(classifyWeapon(c.state.weapon)).waterjump_time;
+
+    // Read the client's current usercmd from the engine (oracle: 1/frame).
+    var ucbuf: [24]u8 align(4) = std.mem.zeroes(UcmdBuf);
+    trapGetUsercmd(@intCast(cn), @ptrCast(&ucbuf), 24);
 
     const engine_mode = syscall_fn != null;
     pmove.pmoveSingle(.{

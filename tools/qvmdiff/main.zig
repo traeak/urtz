@@ -36,9 +36,9 @@ const GAME_RUN_FRAME: c_int = 8;
 /// differential reports them separately from the logic gap.
 fn isStructuralTrap(name: []const u8) bool {
     const structural = [_][]const u8{
-        "TRAP_MEMCPY",   "TRAP_MEMSET",  "TRAP_STRNCPY",
-        "TRAP_SIN",      "TRAP_COS",     "TRAP_ATAN2",
-        "TRAP_SQRT",     "TRAP_FLOOR",   "TRAP_CEIL",
+        "TRAP_MEMCPY",       "TRAP_MEMSET",              "TRAP_STRNCPY",
+        "TRAP_SIN",          "TRAP_COS",                 "TRAP_ATAN2",
+        "TRAP_SQRT",         "TRAP_FLOOR",               "TRAP_CEIL",
         "TRAP_ANGLEVECTORS", "TRAP_PERPENDICULARVECTOR", "TRAP_MATRIXMULTIPLY",
     };
     for (structural) |s| if (std.mem.eql(u8, name, s)) return true;
