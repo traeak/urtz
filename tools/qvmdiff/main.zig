@@ -104,6 +104,7 @@ pub fn main(init: std.process.Init) !void {
     const oracle_path = if (args.len > 1) args[1] else "oracle.jsonl";
     const native_path = if (args.len > 2) args[2] else "native.jsonl";
     const map_name: []const u8 = if (args.len > 3) args[3] else "ut4_firingrange";
+    const scenario: []const u8 = if (args.len > 4) args[4] else "boot";
 
     // ---- run the native module through the shim, record to native.jsonl ----
     // A native-mode Vm: entryPoint non-null makes vmargs.block pass the real
@@ -133,17 +134,35 @@ pub fn main(init: std.process.Init) !void {
     // Hand the native module the shim's variadic dispatcher.
     native.dllEntry(&qvm_engine.dllSyscall);
 
-    std.debug.print("qvmdiff: running native 'boot' scenario...\n", .{});
-    _ = callNative(&rec, GAME_INIT, .{ 0, 12345, 0, 0, 0, 0, 0, 0, 0, 0 });
-    _ = callNative(&rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
-    _ = callNative(&rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
-    var frame: c_int = 0;
-    while (frame < 10) : (frame += 1) {
-        eng.tick(50);
-        _ = callNative(&rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
-        _ = callNative(&rec, GAME_RUN_FRAME, .{ @intCast(frame * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    std.debug.print("qvmdiff: running native '{s}' scenario...\n", .{scenario});
+    if (std.mem.eql(u8, scenario, "shot")) {
+        // Mirror qvmrec's 'shot': init, connect, begin, then 20 frames of
+        // the client holding the attack button, then shutdown.
+        _ = callNative(&rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
+        _ = callNative(&rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
+        _ = callNative(&rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        var f: c_int = 0;
+        while (f < 20) : (f += 1) {
+            eng.tick(50);
+            var cmd = qvm_engine.UserCmd{};
+            cmd.buttons = 1; // BUTTON_ATTACK
+            eng.setUsercmd(0, cmd);
+            _ = callNative(&rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            _ = callNative(&rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        }
+        _ = callNative(&rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    } else {
+        _ = callNative(&rec, GAME_INIT, .{ 0, 12345, 0, 0, 0, 0, 0, 0, 0, 0 });
+        _ = callNative(&rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
+        _ = callNative(&rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        var frame: c_int = 0;
+        while (frame < 10) : (frame += 1) {
+            eng.tick(50);
+            _ = callNative(&rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            _ = callNative(&rec, GAME_RUN_FRAME, .{ @intCast(frame * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        }
+        _ = callNative(&rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
     }
-    _ = callNative(&rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
     file_writer.end() catch {};
     std.debug.print("qvmdiff: wrote {d} lines to {s}\n", .{ rec.seq, native_path });
 

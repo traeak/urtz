@@ -538,8 +538,10 @@ fn spawnEntities() void {
         if (!std.mem.eql(u8, std.mem.sliceTo(&buf, 0), "{")) continue;
         var classname_buf: [256]u8 = undefined;
         var model_buf: [256]u8 = undefined;
+        var message_buf: [256]u8 = undefined;
         var classname: []const u8 = "";
         var model: []const u8 = "";
+        var message: []const u8 = "";
         var origin = [3]f32{ 0, 0, 0 };
         while (trapGetEntityToken(&buf, buf.len)) {
             // Copy the key out before the next trap_GetEntityToken overwrites
@@ -555,6 +557,8 @@ fn spawnEntities() void {
                 origin = parseVec3(val);
             } else if (std.mem.eql(u8, key, "model")) {
                 model = copyTo(&model_buf, val);
+            } else if (std.mem.eql(u8, key, "message")) {
+                message = copyTo(&message_buf, val);
             }
         }
         if (next_ent >= MAX_GENTITIES) break;
@@ -597,6 +601,15 @@ fn spawnEntities() void {
             if (linksAtSpawn(classname)) {
                 calcAbsBounds(ent);
                 trapLinkEntity(ent);
+            }
+            // trigger_location entities name a map region; the game
+            // broadcasts them as CS_LOCATION_* configstrings later (at
+            // level.time 500), so collect the messages in spawn order.
+            if (std.mem.eql(u8, classname, "trigger_location") and location_count < MAX_LOCATIONS) {
+                const n = @min(message.len, 127);
+                @memcpy(location_names[location_count][0..n], message[0..n]);
+                location_names[location_count][n] = 0;
+                location_count += 1;
             }
         }
     }
@@ -768,8 +781,19 @@ fn runFrame() void {
         }
     }
     _ = trapCvarIntegerValue("sv_allowDownload");
+    _ = trapMilliseconds();
+    // One-shot: broadcast the map's trigger_location region names as
+    // CS_LOCATION_* once the round starts (oracle: level.time 500).
+    if (!locations_emitted and level_time >= 500) {
+        locations_emitted = true;
+        trapSetConfigstring(640, "unknown");
+        var li: usize = 0;
+        while (li < location_count) : (li += 1) {
+            trapSetConfigstring(@intCast(641 + li), @ptrCast(&location_names[li]));
+        }
+    }
     var t: usize = 0;
-    while (t < 4) : (t += 1) _ = trapMilliseconds();
+    while (t < 3) : (t += 1) _ = trapMilliseconds();
     trapCvarSet("g_needpass", "0");
 }
 
@@ -1143,6 +1167,15 @@ var last_locate_args = struct {
 /// time so the server sees the growing entity list.
 var num_entities: c_int = 64;
 
+/// Map region names collected from `trigger_location` entities during the
+/// spawn loop, broadcast as CS_LOCATION_* configstrings once the round
+/// starts (oracle: at level.time 500).  `location_names[0]` is the
+/// implicit "unknown" region; the collected messages fill 1..N.
+const MAX_LOCATIONS: usize = 64;
+var location_names: [MAX_LOCATIONS][128:0]u8 = std.mem.zeroes([MAX_LOCATIONS][128:0]u8);
+var location_count: usize = 0;
+var locations_emitted: bool = false;
+
 /// Re-issue `trap_LocateGameData` with the current `num_entities`.
 fn locateGameData() void {
     trapLocateGameData(
@@ -1371,6 +1404,8 @@ pub export fn vmMain(
             trapPrint("WARNING: Couldn't open logfile: games.log\n");
             // 173: initial locate (base count 64)
             num_entities = 64;
+            location_count = 0;
+            locations_emitted = false;
             locateGameData();
             // 174..176: cs[1004], readint g_matchMode, cs[1005]
             trapSetConfigstring(1004, "0 0 0");
