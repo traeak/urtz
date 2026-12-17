@@ -797,6 +797,17 @@ fn runFrame() void {
     }
     _ = trapCvarIntegerValue("sv_allowDownload");
     _ = trapMilliseconds();
+    // Drain temp-entity lifetime expiries: the oracle unlinks the spawned
+    // bodies here (~350 ms after creation), between the first clock read
+    // and the trailing three.
+    var pi: usize = 0;
+    while (pi < pending_unlink_count) {
+        if (pending_unlink[pi] >= 0 and level_time >= pending_unlink[pi]) {
+            trapUnlinkEntity(&g_entities[MAX_CLIENTS]);
+            pending_unlink[pi] = pending_unlink[pending_unlink_count - 1];
+            pending_unlink_count -= 1;
+        } else pi += 1;
+    }
     // One-shot: broadcast the map's trigger_location region names as
     // CS_LOCATION_* once the round starts (oracle: level.time 500).
     if (!locations_emitted and level_time >= 500) {
@@ -878,6 +889,7 @@ fn spawnCompletion(cn: usize) void {
     num_entities += 1;
     locateGameData();
     linkPlayer(cn);
+    addPendingUnlink(); // temp body 121 expires ~350ms later
 }
 
 /// True when `name` is one of the gameplay cvars G_LogServerSettings
@@ -1264,9 +1276,11 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
     num_entities += 1;
     locateGameData();
     linkPlayer(cn);
+    addPendingUnlink(); // temp body 119 expires ~350ms later
     num_entities += 1;
     locateGameData();
     linkPlayer(cn);
+    addPendingUnlink(); // temp body 120 expires ~350ms later
     // 36..37: spawn announcement + welcome.
     var cc2: [128:0]u8 = undefined;
     const cc2_s = std.fmt.bufPrint(&cc2, "ccprint \"4\" \"{c}\" \"{s}\"", .{ team_digit, "Tester" }) catch return;
@@ -1358,6 +1372,21 @@ const MAX_LOCATIONS: usize = 64;
 var location_names: [MAX_LOCATIONS][128:0]u8 = std.mem.zeroes([MAX_LOCATIONS][128:0]u8);
 var location_count: usize = 0;
 var locations_emitted: bool = false;
+
+/// Temp entities created during a live spawn have a short lifetime; the
+/// oracle unlinks them ~350 ms later (the team-join bodies at frame 7,
+/// the spawn-completion body at frame 8).  We record each pending unlink
+/// as the level_time at which it fires and drain them in run_frame.
+const TEMP_ENTITY_LIFETIME_MS: c_int = 350;
+var pending_unlink: [MAX_CLIENTS]c_int = @splat(-1);
+var pending_unlink_count: usize = 0;
+
+fn addPendingUnlink() void {
+    if (pending_unlink_count < pending_unlink.len) {
+        pending_unlink[pending_unlink_count] = level_time + TEMP_ENTITY_LIFETIME_MS;
+        pending_unlink_count += 1;
+    }
+}
 
 /// Re-issue `trap_LocateGameData` with the current `num_entities`.
 fn locateGameData() void {
