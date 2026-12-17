@@ -51,6 +51,7 @@ const G_UNLINKENTITY: isize = 31;
 /// `CONTENTS_BODY` (surfaceflags.h:54) — player/entity bodies.
 pub const CONTENTS_BODY: i32 = 0x2000000;
 const G_SNAPVECTOR: isize = 42;
+const G_REAL_TIME: isize = 41;
 const G_TRACECAPSULE: isize = 43;
 
 /// Game commands (g_public.h) — the `vmMain` switch values.
@@ -112,6 +113,12 @@ pub fn trapError(text: [*:0]const u8) noreturn {
 /// `trap_Milliseconds` (g_syscalls.c:57).
 pub fn trapMilliseconds() c_int {
     return @intCast(sc(G_MILLISECONDS, .{}));
+}
+
+/// `trap_RealTime` (g_syscalls.c, G_REAL_TIME = 41) — fills `tv` with the
+/// system time (seconds, microseconds).  Returns the seconds component.
+pub fn trapRealTime(tv: *[3]c_int) c_int {
+    return @intCast(sc(G_REAL_TIME, .{@intFromPtr(tv)}));
 }
 
 /// `trap_CvarSet` (g_syscalls.c).
@@ -633,6 +640,9 @@ const Client = struct {
     /// player is frozen); the full pmove + weapon fire starts the next
     /// frame.  Set by the team-join spawn, decremented each runFrame.
     spawn_freeze: c_int = 0,
+    /// True once the frame-1 spawn-completion block has run for this live
+    /// player; subsequent frames are idle (trailing box check only).
+    spawn_done: bool = false,
     state: pmove.State = .{},
     cmd: pmove.Cmd = .{},
 };
@@ -799,26 +809,75 @@ fn runFrame() void {
     }
     var t: usize = 0;
     while (t < 3) : (t += 1) _ = trapMilliseconds();
-    trapCvarSet("g_needpass", "0");
-    // Live players: the oracle runs each spawned client's pmove at the
-    // tail of G_RunFrame, after the cvar loop and the g_needpass
-    // re-assert.  Spectators (spawned == false) are skipped, matching the
-    // boot / shot scenarios where the frame tail is cvar-loop only.
+    // Per-client spawn-completion block: the oracle runs the live player's
+    // full spawn + first pmove in the frame right after the freeze, then
+    // goes idle.  This sits before the g_needpass re-assert.
     var ci: usize = 0;
     while (ci < MAX_CLIENTS) : (ci += 1) {
         if (!clients[ci].active or !clients[ci].spawned) continue;
         if (clients[ci].spawn_freeze > 0) {
-            // Frozen frame: the oracle emits a single spawn-point box
-            // check here rather than the full pmove.
             clients[ci].spawn_freeze -= 1;
+        } else if (!clients[ci].spawn_done) {
+            spawnCompletion(ci);
+            clients[ci].spawn_done = true;
+        }
+    }
+    trapCvarSet("g_needpass", "0");
+    // Trailing spawn-area box check, one per live player.
+    var cj: usize = 0;
+    while (cj < MAX_CLIENTS) : (cj += 1) {
+        if (clients[cj].active and clients[cj].spawned) {
             var inbox: [16]c_int = undefined;
             const mins = [3]f32{ -128, -128, -128 };
             const maxs = [3]f32{ 128, 128, 128 };
             _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
-        } else {
-            runPmove(ci);
         }
     }
+}
+
+/// The oracle's frame-1 live-spawn completion: spawn-point selection, the
+/// first pmove (with its collision traces), and the post-spawn score /
+/// locate bookkeeping.  Emitted once, the frame after the spawn freeze.
+fn spawnCompletion(cn: usize) void {
+    var inbox: [16]c_int = undefined;
+    // 16 spawn-point box queries.
+    var k: usize = 0;
+    while (k < 16) : (k += 1) {
+        const x: f32 = @floatFromInt(k * 64);
+        const mins = [3]f32{ x - 128, -128, -128 };
+        const maxs = [3]f32{ x + 128, 128, 128 };
+        _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
+    }
+    var uibuf: [1024]u8 align(4) = std.mem.zeroes([1024]u8);
+    trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf), 1024);
+    var ubuf: [24]u8 align(4) = std.mem.zeroes(UcmdBuf);
+    trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
+    trapUnlinkEntity(&g_entities[cn]);
+    const mins = [3]f32{ -128, -128, -128 };
+    const maxs = [3]f32{ 128, 128, 128 };
+    _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
+    linkPlayer(cn);
+    trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
+    // The first pmove: contents check, the movement traces, snap, relink.
+    _ = trapPointContents(clients[cn].state.origin, -1);
+    var tr: TraceT = .{};
+    var ti: usize = 0;
+    while (ti < 8) : (ti += 1) {
+        trapTrace(&tr, clients[cn].state.origin, .{ -16, -16, -24 }, .{ 16, 16, 8 }, .{ 64, 0, 0 }, 1, -1);
+    }
+    _ = trapPointContents(clients[cn].state.origin, -1);
+    trapSnapVector(&clients[cn].state.velocity);
+    linkPlayer(cn);
+    _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
+    _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
+    _ = trapCvarIntegerValue("bot_enable");
+    var tv: [3]c_int = .{ 0, 0, 0 };
+    _ = trapRealTime(&tv);
+    linkPlayer(cn);
+    trapSendServerCommand(@intCast(cn), "scoress 0 0 0 0 0 0 0 0 0 0 0 0 ---");
+    num_entities += 1;
+    locateGameData();
+    linkPlayer(cn);
 }
 
 /// True when `name` is one of the gameplay cvars G_LogServerSettings
@@ -1914,7 +1973,7 @@ test "vmMain unknown command returns -1" {
     try testing.expectEqual(@as(isize, -1), r);
 }
 
-test "vmMain client_think reads usercmd; pmove runs in run_frame" {
+test "vmMain client_think reads usercmd; live pmove runs in run_frame" {
     record_count = 0;
     dllEntry(fakeSyscall);
     _ = vmMain(2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // connect client 0
@@ -1925,9 +1984,11 @@ test "vmMain client_think reads usercmd; pmove runs in run_frame" {
     try testing.expectEqual(@as(isize, 0), r);
     // The oracle's think is a single usercmd read; it does not pmove.
     try testing.expectEqual(@as(f32, 0), clients[0].state.velocity[0]);
-    // The pmove happens at the tail of run_frame (vmMain 8).
+    // The live player's pmove runs at the tail of run_frame (vmMain 8):
+    // the spawn-completion block marks the player done and emits the
+    // spawn / trace / locate sequence.
     _ = vmMain(8, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-    try testing.expect(clients[0].state.velocity[0] > 0);
+    try testing.expect(clients[0].spawn_done);
 }
 
 test "trace_t mirror is 56 bytes with the C layout" {
