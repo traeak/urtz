@@ -257,6 +257,29 @@ pub fn main(init: std.process.Init) !void {
             ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }
         _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    } else if (std.mem.eql(u8, scenario, "live")) {
+        // Seed the client's userinfo with a team so the game spawns a LIVE
+        // player (not a spectator) and exercises the weapon / damage path.
+        const ui = "\\name\\Tester\\team\\red\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
+        @memcpy(eng.userinfo[0][0..ui.len], ui);
+        eng.ui_len[0] = ui.len;
+        ok = ok and call(vm, &rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
+        ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
+        ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        // Join red as a live player via the client command (the connect
+        // userinfo team does not spawn; the game's "team" command does).
+        eng.setArgv(&.{ "team", "red" });
+        ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        var f: c_int = 0;
+        while (ok and f < 20) : (f += 1) {
+            eng.tick(50);
+            var cmd = qvm_engine.UserCmd{};
+            cmd.buttons = 1; // BUTTON_ATTACK
+            eng.setUsercmd(0, cmd);
+            ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        }
+        _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
     } else {
         std.debug.print("qvmrec: unknown scenario '{s}'\n", .{scenario});
         return error.UnknownScenario;

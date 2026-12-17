@@ -25,6 +25,7 @@ const GAME_INIT: c_int = 0;
 const GAME_SHUTDOWN: c_int = 1;
 const GAME_CLIENT_CONNECT: c_int = 2;
 const GAME_CLIENT_BEGIN: c_int = 3;
+const GAME_CLIENT_COMMAND: c_int = 6;
 const GAME_CLIENT_THINK: c_int = 7;
 const GAME_RUN_FRAME: c_int = 8;
 
@@ -135,7 +136,28 @@ pub fn main(init: std.process.Init) !void {
     native.dllEntry(&qvm_engine.dllSyscall);
 
     std.debug.print("qvmdiff: running native '{s}' scenario...\n", .{scenario});
-    if (std.mem.eql(u8, scenario, "shot")) {
+    if (std.mem.eql(u8, scenario, "live")) {
+        // Mirror qvmrec's 'live': seed a team, connect, begin, join red
+        // via the team command, then 20 frames holding the attack button.
+        const ui = "\\name\\Tester\\team\\red\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
+        @memcpy(eng.userinfo[0][0..ui.len], ui);
+        eng.ui_len[0] = ui.len;
+        _ = callNative(&rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
+        _ = callNative(&rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
+        _ = callNative(&rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        eng.setArgv(&.{ "team", "red" });
+        _ = callNative(&rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        var f: c_int = 0;
+        while (f < 20) : (f += 1) {
+            eng.tick(50);
+            var cmd = qvm_engine.UserCmd{};
+            cmd.buttons = 1; // BUTTON_ATTACK
+            eng.setUsercmd(0, cmd);
+            _ = callNative(&rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            _ = callNative(&rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        }
+        _ = callNative(&rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    } else if (std.mem.eql(u8, scenario, "shot")) {
         // Mirror qvmrec's 'shot': init, connect, begin, then 20 frames of
         // the client holding the attack button, then shutdown.
         _ = callNative(&rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
