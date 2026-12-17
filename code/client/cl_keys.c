@@ -328,6 +328,9 @@ void Field_VariableSizeDraw(field_t *edit, int x, int y, int width, int size, qb
     if (drawLen * SMALLCHAR_WIDTH > width) {
         drawLen = width / SMALLCHAR_WIDTH;
     }
+    if (drawLen < 0) {
+        drawLen = 0;    // (narrower than a character: nothing)
+    }
 
     // guarantee that cursor will be visible
     if (len <= drawLen) {
@@ -418,6 +421,9 @@ void Field_Paste( field_t *edit ) {
 	// send as if typed, so insert / overstrike works properly
 	pasteLen = strlen( cbd );
 	for ( i = 0 ; i < pasteLen ; i++ ) {
+		if ( cbd[i] < ' ' ) {
+			continue;	// (a control character edits the field; ctrl-v pasted again, without end)
+		}
 		Field_CharEvent( edit, cbd[i] );
 	}
 
@@ -532,6 +538,9 @@ void Field_CharEvent( field_t *edit, int ch ) {
 	if ( ch == 'e' - 'a' + 1 ) {	// ctrl-e is end
 		edit->cursor = len;
 		edit->scroll = edit->cursor - edit->widthInChars;
+		if ( edit->scroll < 0 ) {
+			edit->scroll = 0;	// (a short line: the field drew from before its buffer)
+		}
 		return;
 	}
 
@@ -540,6 +549,9 @@ void Field_CharEvent( field_t *edit, int ch ) {
 	//
 	if ( ch < 32 ) {
 		return;
+	}
+	if ( ch > 255 ) {
+		return;	// (its low byte went in: a 0 cut the line under the cursor)
 	}
 
 	if ( key_overstrikeMode ) {	
@@ -599,6 +611,9 @@ void Console_Key (int key) {
 			Q_strncpyz( temp, g_consoleField.buffer, sizeof( temp ) );
 			Com_sprintf( g_consoleField.buffer, sizeof( g_consoleField.buffer ), "\\%s", temp );
 			g_consoleField.cursor++;
+			if ( g_consoleField.cursor > strlen( g_consoleField.buffer ) ) {
+				g_consoleField.cursor = strlen( g_consoleField.buffer );	// (a full line lost its last character)
+			}
 		}
 
 		Com_Printf ( "]%s\n", g_consoleField.buffer );
@@ -805,7 +820,7 @@ int Key_StringToKeynum( char *str ) {
 		return -1;
 	}
 	if ( !str[1] ) {
-		return str[0];
+		return (unsigned char)str[0];	// (the byte: a char past 127 was a negative key)
 	}
 
 	// check for hex code
@@ -1024,9 +1039,9 @@ void Key_Bind_f (void)
 	cmd[0] = 0;		// start out with a null string
 	for (i=2 ; i< c ; i++)
 	{
-		strcat (cmd, Cmd_Argv(i));
+		Q_strcat (cmd, sizeof(cmd), Cmd_Argv(i));	// (cut at the end, not past it)
 		if (i != (c-1))
-			strcat (cmd, " ");
+			Q_strcat (cmd, sizeof(cmd), " ");
 	}
 
 	Key_SetBinding (b, cmd);
@@ -1132,7 +1147,9 @@ void CL_AddKeyUpCommands( int key, char *kb, unsigned time) {
 				i++;
 			}
 		}
-		*buttonPtr++ = kb[i];
+		if ( buttonPtr - button < (int)sizeof( button ) - 1 ) {
+			*buttonPtr++ = kb[i];	// (a command past 1023 characters is cut)
+		}
 		if ( !kb[i] ) {
 			break;
 		}
@@ -1149,6 +1166,10 @@ Called by the system for both key up and key down events
 void CL_KeyEvent (int key, qboolean down, unsigned time) {
 	char	*kb;
 	char	cmd[1024];
+
+	if ( key < 0 || key >= MAX_KEYS ) {
+		return;		// (not a key: keys[] has no room for it)
+	}
 
 	// update auto-repeat status and BUTTON_ANY status
 	keys[key].down = down;
@@ -1327,7 +1348,9 @@ void CL_KeyEvent (int key, qboolean down, unsigned time) {
 						i++;
 					}
 				}
-				*buttonPtr++ = kb[i];
+				if ( buttonPtr - button < (int)sizeof( button ) - 1 ) {
+					*buttonPtr++ = kb[i];	// (a command past 1023 characters is cut)
+				}
 				if ( !kb[i] ) {
 					break;
 				}
@@ -1390,6 +1413,7 @@ void CL_CharEvent( int key ) {
 					VM_Call( uivm, UI_KEY_EVENT, cbd[i] | K_CHAR_FLAG, qtrue );
 				}
 			}
+			Z_Free( cbd );	// (it was never freed)
 
 		} else {
 			VM_Call( uivm, UI_KEY_EVENT, key | K_CHAR_FLAG, qtrue );
@@ -1430,7 +1454,7 @@ void Key_ClearStates (void)
 // This must not exceed MAX_CMD_LINE
 #define			MAX_CONSOLE_SAVE_BUFFER	1024
 #define			CONSOLE_HISTORY_FILE    "q3history"
-static char	consoleSaveBuffer[ MAX_CONSOLE_SAVE_BUFFER ];
+static char	consoleSaveBuffer[ MAX_CONSOLE_SAVE_BUFFER + 1 ];	// (+1: a byte past the end of a full one)
 static int	consoleSaveBufferSize = 0;
 
 /*
@@ -1453,9 +1477,13 @@ void CL_LoadConsoleHistory( void )
 		return;
 	}
 
-	if( consoleSaveBufferSize <= MAX_CONSOLE_SAVE_BUFFER &&
+	// room for the end, and a byte past it for an unended quote, which
+	// COM_Parse steps over (a full buffer had no end, and a shorter file went
+	// on into what the last save left)
+	if( consoleSaveBufferSize >= 0 && consoleSaveBufferSize < MAX_CONSOLE_SAVE_BUFFER &&
 			FS_Read( consoleSaveBuffer, consoleSaveBufferSize, f ) == consoleSaveBufferSize )
 	{
+		memset( consoleSaveBuffer + consoleSaveBufferSize, 0, sizeof( consoleSaveBuffer ) - consoleSaveBufferSize );
 		text_p = consoleSaveBuffer;
 
 		for( i = COMMAND_HISTORY - 1; i >= 0; i-- )
@@ -1475,7 +1503,9 @@ void CL_LoadConsoleHistory( void )
 
 			numChars = atoi( token );
 			text_p++;
-			if( numChars > ( strlen( consoleSaveBuffer ) -	( text_p - consoleSaveBuffer ) ) )
+			// (a line longer than the field overflowed it)
+			if( numChars < 0 || numChars >= MAX_EDIT_LINE ||
+					numChars > (int)strlen( consoleSaveBuffer ) - (int)( text_p - consoleSaveBuffer ) )
 			{
 				Com_DPrintf( S_COLOR_YELLOW "WARNING: probable corrupt history\n" );
 				break;
@@ -1483,6 +1513,11 @@ void CL_LoadConsoleHistory( void )
 			Com_Memcpy( historyEditLines[ i ].buffer,
 					text_p, numChars );
 			historyEditLines[ i ].buffer[ numChars ] = '\0';
+			// the cursor and scroll inside the line (typing wrote where they said)
+			if( historyEditLines[ i ].cursor < 0 || historyEditLines[ i ].cursor > numChars )
+				historyEditLines[ i ].cursor = numChars;
+			if( historyEditLines[ i ].scroll < 0 || historyEditLines[ i ].scroll > historyEditLines[ i ].cursor )
+				historyEditLines[ i ].scroll = 0;
 			text_p += numChars;
 
 			numLines++;

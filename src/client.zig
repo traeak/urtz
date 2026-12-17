@@ -16,4 +16,6 @@ comptime {
     _ = @import("client/cgame.zig"); // the cgame VM's system calls, server time (was cl_cgame.c)
     _ = @import("client/ui.zig"); // the ui VM's system calls, the server lists (was cl_ui.c)
     _ = @import("client/input.zig"); // input into usercmds, the client's packets (was cl_input.c)
+    _ = @import("client/keys.zig"); // keys, bindings, the edit fields, the history (was cl_keys.c)
+    _ = @import("client/console.zig"); // the console (was cl_console.c)
 }

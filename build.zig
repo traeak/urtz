@@ -101,8 +101,6 @@ const null_src = [_][]const u8{
 };
 
 const client_src = [_][]const u8{
-    "code/client/cl_console.c",
-    "code/client/cl_keys.c",
     "code/client/cl_main.c",
     "code/client/cl_scrn.c",
     "code/client/cl_avi.c",
@@ -1051,6 +1049,27 @@ pub fn build(b: *std.Build) void {
     input_test_mod.linkSystemLibrary("m", .{});
     const input_test_run = b.addRunArtifact(b.addTest(.{ .root_module = input_test_mod }));
     test_step.dependOn(&input_test_run.step);
+
+    // Keys, bindings, the edit fields and the console (src/client/keys.zig,
+    // src/client/console.zig) vs. cl_keys.c and cl_console.c, which stay in
+    // the tree as the reference (test/keys_ref.c renames them).
+    // KEYS_FUZZ=n, KEYS_OPS=n, KEYS_FIRST=k and KEYS_VERBOSE=1|2 are read by
+    // the test itself.  The reference is built without float contraction,
+    // as Zig's is.
+    const keys_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/client/keys_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "client_c", .module = client_c.createModule() }},
+    });
+    keys_test_mod.addCSourceFiles(.{ .files = &.{ "test/keys_ref.c", "test/console_ref.c" }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
+    keys_test_mod.addCSourceFiles(.{ .files = &.{ "code/qcommon/q_shared.c", "code/qcommon/q_math.c" }, .flags = &c_flags });
+    keys_test_mod.addCSourceFiles(.{ .files = &.{"test/keys_ref_stubs.c"}, .flags = &(c_flags ++ [_][]const u8{"-O2"}) });
+    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) keys_test_mod.addCMacro(d[0], d[1]);
+    keys_test_mod.linkSystemLibrary("m", .{});
+    const keys_test_run = b.addRunArtifact(b.addTest(.{ .root_module = keys_test_mod }));
+    test_step.dependOn(&keys_test_run.step);
     // D3D12: embed the DXIL shaders (src/render/shaders/*.dxil, made by
     // `zig build shaders` with the DirectX Shader Compiler).  -Dd3d12=false
     // leaves them out (SPIR-V and MSL only; Windows then uses Vulkan).
