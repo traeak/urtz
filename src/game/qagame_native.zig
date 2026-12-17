@@ -652,6 +652,11 @@ fn spawnEntities() void {
                 mbuf[ml] = 0;
                 trapSetBrushModel(ent, &mbuf);
             }
+            // trigger_hurt registers its damage sound AFTER the brush
+            // model (opposite order to the movers above).
+            if (std.mem.eql(u8, classname, "trigger_hurt")) {
+                _ = soundIndex("sound/world/electro.wav");
+            }
             if (linksAtSpawn(classname) or (model.len > 0 and model[0] == '*') or
                 std.mem.eql(u8, classname, "target_speaker") or
                 std.mem.eql(u8, classname, "info_ut_bombsite"))
