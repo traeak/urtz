@@ -88,7 +88,7 @@ const null_src = [_][]const u8{
 };
 
 const client_src = [_][]const u8{
-    "code/client/cl_cgame.c",    "code/client/cl_cin.c",   "code/client/cl_console.c",
+    "code/client/cl_cgame.c",    "code/client/cin_glue.c", "code/client/cl_console.c",
     "code/client/cl_input.c",    "code/client/cl_keys.c",  "code/client/cl_main.c",
     "code/client/cl_net_chan.c", "code/client/cl_parse.c", "code/client/cl_scrn.c",
     "code/client/cl_ui.c",       "code/client/cl_avi.c",   "code/client/cl_curl.c",
@@ -613,6 +613,18 @@ pub fn build(b: *std.Build) void {
     for (common_defines) |d| sndmain_test_mod.addCMacro(d[0], d[1]);
     const sndmain_test_run = b.addRunArtifact(b.addTest(.{ .root_module = sndmain_test_mod }));
     test_step.dependOn(&sndmain_test_run.step);
+
+    // The RoQ cinematics (src/client/cinematic.zig) vs. cl_cin.c.
+    const cin_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/client/cinematic_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    cin_test_mod.addCSourceFiles(.{ .files = &.{ "test/cin_ref.c", "test/cin_ref_stubs.c", "code/qcommon/q_shared.c" }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
+    for (common_defines) |d| cin_test_mod.addCMacro(d[0], d[1]);
+    const cin_test_run = b.addRunArtifact(b.addTest(.{ .root_module = cin_test_mod }));
+    test_step.dependOn(&cin_test_run.step);
 
     // The sound codecs (src/sound/codec.zig) vs. snd_codec*.c.  Needs
     // libvorbis; CODEC_FUZZ=n and SND_CORPUS=dir are read by the test.

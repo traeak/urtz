@@ -52,6 +52,15 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #define MAX_VIDEO_HANDLES	16
 
+// the largest chunk a RoQ may have, the most read at once (a chunk and the
+// next chunk's header), and the size of cin.file: what is read and, past
+// it, room the decoders may run into on a bad chunk (a VQ chunk for a
+// 512x512 frame reads at most 70658 bytes, whatever its size says), so
+// they read zeros instead of the rest of memory
+#define ROQ_CHUNK_MAX		65536
+#define ROQ_READ_MAX		( ROQ_CHUNK_MAX + 8 )
+#define ROQ_FILE_SIZE		( ROQ_READ_MAX + 0x12000 )
+
 extern glconfig_t glConfig;
 extern	int		s_paintedtime;
 extern	int		s_rawend;
@@ -80,7 +89,7 @@ static	unsigned short		vq8[256*256*4];
 
 typedef struct {
 	byte				linbuf[DEFAULT_CIN_WIDTH*DEFAULT_CIN_HEIGHT*4*2];
-	byte				file[65536];
+	byte				file[ROQ_FILE_SIZE];
 	short				sqrTable[256];
 
 	int		mcomp[256];
@@ -135,6 +144,7 @@ static cinematics_t		cin;
 static cin_cache		cinTable[MAX_VIDEO_HANDLES];
 static int				currentHandle = -1;
 static int				CL_handle = -1;
+static int				roqRestarts;		// RoQReset calls, for CL_PlayCinematic_f
 
 extern int				s_soundtime;		// sample PAIRS
 extern int   			s_paintedtime; 		// sample PAIRS
@@ -337,7 +347,7 @@ static void move8_32( byte *src, byte *dst, int spl )
 
 	for(i = 0; i < 8; ++i)
 	{
-		memcpy(dst, src, 32);
+		memmove(dst, src, 32);
 		src += spl;
 		dst += spl;
 	}
@@ -357,7 +367,7 @@ static void move4_32( byte *src, byte *dst, int spl  )
 
 	for(i = 0; i < 4; ++i)
 	{
-		memcpy(dst, src, 16);
+		memmove(dst, src, 16);
 		src += spl;
 		dst += spl;
 	}
@@ -416,6 +426,18 @@ static void blit2_32( byte *src, byte *dst, int spl  )
 	memcpy(dst+spl, src+8, 8);
 }
 
+// the motion compensated source of a size x size block at dst: NULL when
+// it isn't all in cin.linbuf (a motion vector can point off the frames)
+static byte *mcompSource( byte *dst, int mc, int spl, int size )
+{
+	long off = (long)(dst - cin.linbuf) + mc;
+
+	if (off < 0 || off + (long)(size-1)*spl + size*4 > (long)sizeof(cin.linbuf)) {
+		return NULL;
+	}
+	return cin.linbuf + off;
+}
+
 /******************************************************************************
 *
 * Function:		
@@ -429,6 +451,7 @@ static void blitVQQuad32fs( byte **status, unsigned char *data )
 unsigned short	newd, celdata, code;
 unsigned int	index, i;
 int		spl;
+byte		*src;
 
 	newd	= 0;
 	celdata = 0;
@@ -483,7 +506,8 @@ int		spl;
 							data++;
 							break;
 						case	0x4000:										// motion compensation
-							move4_32( status[index] + cin.mcomp[(*data)], status[index], spl );
+							src = mcompSource( status[index], cin.mcomp[(*data)], spl, 4 );
+							if (src) move4_32( src, status[index], spl );
 							data++;
 							break;
 					}
@@ -491,7 +515,8 @@ int		spl;
 				}
 				break;
 			case	0x4000:													// motion compensation
-				move8_32( status[index] + cin.mcomp[(*data)], status[index], spl );
+				src = mcompSource( status[index], cin.mcomp[(*data)], spl, 8 );
+				if (src) move8_32( src, status[index], spl );
 				data++;
 				index += 5;
 				break;
@@ -961,9 +986,21 @@ static void setupQuad( long xOff, long yOff )
 *
 ******************************************************************************/
 
-static void readQuadInfo( byte *qData )
+static qboolean readQuadInfo( byte *qData )
 {
-	if (currentHandle < 0) return;
+	int xsize, ysize;
+
+	if (currentHandle < 0) return qfalse;
+
+	// the frames (two, 4 bytes a pixel) must fit cin.linbuf, and be whole
+	// 16x16 blocks, which is what setupQuad lays out
+	xsize = qData[0]+qData[1]*256;
+	ysize = qData[2]+qData[3]*256;
+	if (!xsize || !ysize || xsize > DEFAULT_CIN_WIDTH || ysize > DEFAULT_CIN_HEIGHT || (xsize & 15) || (ysize & 15)) {
+		Com_DPrintf("readQuadInfo: bad size %ix%i\n", xsize, ysize);
+		cinTable[currentHandle].status = FMV_EOF;
+		return qfalse;
+	}
 
 	cinTable[currentHandle].xsize    = qData[0]+qData[1]*256;
 	cinTable[currentHandle].ysize    = qData[2]+qData[3]*256;
@@ -1000,6 +1037,7 @@ static void readQuadInfo( byte *qData )
 			Com_Printf("HACK: approxmimating cinematic for Rage Pro or Voodoo\n");
 		}
 	}
+	return qtrue;
 }
 
 /******************************************************************************
@@ -1080,6 +1118,7 @@ static void RoQReset( void ) {
 	Sys_StreamedRead (cin.file, 16, 1, cinTable[currentHandle].iFile);
 	RoQ_init();
 	cinTable[currentHandle].status = FMV_LOOPED;
+	roqRestarts++;
 }
 
 /******************************************************************************
@@ -1093,11 +1132,16 @@ static void RoQReset( void ) {
 static void RoQInterrupt(void)
 {
 	byte				*framedata;
-        short		sbuf[32768];
+        static short	sbuf[ROQ_CHUNK_MAX*2+2];	// a mono chunk, made stereo
         int		ssize;
         
 	if (currentHandle < 0) return;
 
+	// RoQ_init doesn't check the first chunk's size
+	if (cinTable[currentHandle].RoQFrameSize > ROQ_CHUNK_MAX) {
+		cinTable[currentHandle].status = FMV_EOF;
+		return;
+	}
 	Sys_StreamedRead( cin.file, cinTable[currentHandle].RoQFrameSize+8, 1, cinTable[currentHandle].iFile );
 	if ( cinTable[currentHandle].RoQPlayed >= cinTable[currentHandle].ROQSize ) { 
 		if (cinTable[currentHandle].holdAtEnd==qfalse) {
@@ -1120,6 +1164,10 @@ redump:
 	switch(cinTable[currentHandle].roq_id) 
 	{
 		case	ROQ_QUAD_VQ:
+			// not before a QUAD_INFO has laid out the quads
+			if (!cinTable[currentHandle].VQ0 || !cin.qStatus[0][0]) {
+				break;
+			}
 			if ((cinTable[currentHandle].numQuads&1)) {
 				cinTable[currentHandle].normalBuffer0 = cinTable[currentHandle].t[1];
 				RoQPrepMcomp( cinTable[currentHandle].roqF0, cinTable[currentHandle].roqF1 );
@@ -1157,8 +1205,7 @@ redump:
 			}
 			break;
 		case	ROQ_QUAD_INFO:
-			if (cinTable[currentHandle].numQuads == -1) {
-				readQuadInfo( framedata );
+			if (cinTable[currentHandle].numQuads == -1 && readQuadInfo( framedata )) {
 				setupQuad( 0, 0 );
 				// we need to use CL_ScaledMilliseconds because of the smp mode calls from the renderer
 				cinTable[currentHandle].startTime = cinTable[currentHandle].lastTime = CL_ScaledMilliseconds()*com_timescale->value;
@@ -1194,12 +1241,17 @@ redump:
 		return; 
 	}
 	
+	// (a PACKET's chunks must stay inside what was read)
+	if (framedata + cinTable[currentHandle].RoQFrameSize + 8 > cin.file + ROQ_READ_MAX) {
+		cinTable[currentHandle].status = FMV_EOF;
+		return;
+	}
 	framedata		 += cinTable[currentHandle].RoQFrameSize;
 	cinTable[currentHandle].roq_id		 = framedata[0] + framedata[1]*256;
 	cinTable[currentHandle].RoQFrameSize = framedata[2] + framedata[3]*256 + framedata[4]*65536;
 	cinTable[currentHandle].roq_flags	 = framedata[6] + framedata[7]*256;
-	cinTable[currentHandle].roqF0		 = (char)framedata[7];
-	cinTable[currentHandle].roqF1		 = (char)framedata[6];
+	cinTable[currentHandle].roqF0		 = (signed char)framedata[7];
+	cinTable[currentHandle].roqF1		 = (signed char)framedata[6];
 
 	if (cinTable[currentHandle].RoQFrameSize>65536||cinTable[currentHandle].roq_id==0x1084) {
 		Com_DPrintf("roq_size>65536||roq_id==0x1084\n");
@@ -1209,7 +1261,15 @@ redump:
 		}
 		return;
 	}
-	if (cinTable[currentHandle].inMemory && (cinTable[currentHandle].status != FMV_EOF)) { cinTable[currentHandle].inMemory--; framedata += 8; goto redump; }
+	if (cinTable[currentHandle].inMemory && (cinTable[currentHandle].status != FMV_EOF)) {
+		cinTable[currentHandle].inMemory--;
+		framedata += 8;
+		if (framedata + cinTable[currentHandle].RoQFrameSize > cin.file + ROQ_READ_MAX) {
+			cinTable[currentHandle].status = FMV_EOF;
+			return;
+		}
+		goto redump;
+	}
 //
 // one more frame hits the dust
 //
@@ -1261,7 +1321,8 @@ static void RoQ_init( void )
 static void RoQShutdown( void ) {
 	const char *s;
 
-	if (!cinTable[currentHandle].buf) {
+	// (a slot that is open, whether or not it has a frame yet)
+	if (!cinTable[currentHandle].fileName[0]) {
 		return;
 	}
 
@@ -1306,7 +1367,7 @@ e_status CIN_StopCinematic(int handle) {
 
 	Com_DPrintf("trFMV::stop(), closing %s\n", cinTable[currentHandle].fileName);
 
-	if (!cinTable[currentHandle].buf) {
+	if (!cinTable[currentHandle].fileName[0]) {
 		return FMV_EOF;
 	}
 
@@ -1397,7 +1458,8 @@ e_status CIN_RunCinematic (int handle)
 	  }
 	}
 
-	return cinTable[currentHandle].status;
+	// (RoQShutdown has set currentHandle to -1)
+	return cinTable[handle].status;
 }
 
 /*
@@ -1433,12 +1495,20 @@ int CIN_PlayCinematic( const char *arg, int x, int y, int w, int h, int systemBi
 	cin.currentHandle = currentHandle;
 
 	strcpy(cinTable[currentHandle].fileName, name);
+	// (a slot run after it closed can be left at FMV_EOF, which
+	// CIN_SetExtents and CIN_SetLooping refuse)
+	cinTable[currentHandle].status = FMV_IDLE;
 
 	cinTable[currentHandle].ROQSize = 0;
 	cinTable[currentHandle].ROQSize = FS_FOpenFileRead (cinTable[currentHandle].fileName, &cinTable[currentHandle].iFile, qtrue);
 
 	if (cinTable[currentHandle].ROQSize<=0) {
 		Com_DPrintf("play(%s), ROQSize<=0\n", arg);
+		// (a file of length 0 is open)
+		if (cinTable[currentHandle].iFile) {
+			FS_FCloseFile( cinTable[currentHandle].iFile );
+			cinTable[currentHandle].iFile = 0;
+		}
 		cinTable[currentHandle].fileName[0] = 0;
 		return -1;
 	}
@@ -1490,6 +1560,9 @@ int CIN_PlayCinematic( const char *arg, int x, int y, int w, int h, int systemBi
 	}
 	Com_DPrintf("trFMV::play(), invalid RoQ ID\n");
 
+	// close it: it never played, so leave the game state alone
+	cinTable[currentHandle].alterGameState = qfalse;
+	cinTable[currentHandle].status = FMV_EOF;
 	RoQShutdown();
 	return -1;
 }
@@ -1615,9 +1688,11 @@ void CL_PlayCinematic_f(void) {
 
 	CL_handle = CIN_PlayCinematic( arg, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, bits );
 	if (CL_handle >= 0) {
+		// (not past the end: a looping video with no frame starts over for ever)
+		int restarts = roqRestarts;
 		do {
 			SCR_RunCinematic();
-		} while (cinTable[currentHandle].buf == NULL && cinTable[currentHandle].status == FMV_PLAY);		// wait for first frame (load codebook and sound)
+		} while (currentHandle >= 0 && cinTable[currentHandle].buf == NULL && cinTable[currentHandle].status == FMV_PLAY && roqRestarts == restarts);		// wait for first frame (load codebook and sound)
 	}
 }
 
