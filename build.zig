@@ -103,8 +103,8 @@ const null_src = [_][]const u8{
 const client_src = [_][]const u8{
     "code/client/cl_console.c", "code/client/cl_input.c",
     "code/client/cl_keys.c",    "code/client/cl_main.c",
-    "code/client/cl_scrn.c",    "code/client/cl_ui.c",
-    "code/client/cl_avi.c",     "code/client/cl_curl.c",
+    "code/client/cl_scrn.c",    "code/client/cl_avi.c",
+    "code/client/cl_curl.c",
 };
 // The C sound mixer, replaced by src/sound/mixer.zig and kept as the
 // reference for its test (test/snd_ref.c builds each with its globals
@@ -1005,6 +1005,24 @@ pub fn build(b: *std.Build) void {
     cgame_test_mod.linkSystemLibrary("m", .{});
     const cgame_test_run = b.addRunArtifact(b.addTest(.{ .root_module = cgame_test_mod }));
     test_step.dependOn(&cgame_test_run.step);
+
+    // The ui's system calls and the server lists (src/client/ui.zig) vs.
+    // cl_ui.c, which stays in the tree as the reference (test/ui_ref.c
+    // renames it).  UI_FUZZ=n, UI_OPS=n, UI_FIRST=k and UI_VERBOSE=1|2 are
+    // read by the test itself, as the cgame's are.
+    const ui_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/client/ui_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "client_c", .module = client_c.createModule() }},
+    });
+    ui_test_mod.addCSourceFiles(.{ .files = &.{ "test/ui_ref.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c" }, .flags = &c_flags });
+    ui_test_mod.addCSourceFiles(.{ .files = &.{"test/ui_ref_stubs.c"}, .flags = &(c_flags ++ [_][]const u8{"-O2"}) });
+    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) ui_test_mod.addCMacro(d[0], d[1]);
+    ui_test_mod.linkSystemLibrary("m", .{});
+    const ui_test_run = b.addRunArtifact(b.addTest(.{ .root_module = ui_test_mod }));
+    test_step.dependOn(&ui_test_run.step);
     // D3D12: embed the DXIL shaders (src/render/shaders/*.dxil, made by
     // `zig build shaders` with the DirectX Shader Compiler).  -Dd3d12=false
     // leaves them out (SPIR-V and MSL only; Windows then uses Vulkan).

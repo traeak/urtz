@@ -14,4 +14,5 @@ comptime {
     _ = @import("client/cinematic.zig"); // RoQ cinematics (was cl_cin.c)
     _ = @import("client/parse.zig"); // server messages (was cl_parse.c, cl_net_chan.c)
     _ = @import("client/cgame.zig"); // the cgame VM's system calls, server time (was cl_cgame.c)
+    _ = @import("client/ui.zig"); // the ui VM's system calls, the server lists (was cl_ui.c)
 }

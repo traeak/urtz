@@ -50,11 +50,22 @@ static void GetClientState( uiClientState_t *state ) {
 
 /*
 ====================
+LAN_CachedCount
+
+A count from servercache.dat, or 0 for one that doesn't fit its list
+====================
+*/
+static int LAN_CachedCount( int count, int max ) {
+	return count < 0 || count > max ? 0 : count;
+}
+
+/*
+====================
 LAN_LoadCachedServers
 ====================
 */
 void LAN_LoadCachedServers( void ) {
-	int size;
+	int size = 0;	// (a file cut short in its header has no lists)
 	fileHandle_t fileIn;
 	cls.numglobalservers = cls.nummplayerservers = cls.numfavoriteservers = 0;
 	cls.numGlobalServerAddresses = 0;
@@ -72,6 +83,9 @@ void LAN_LoadCachedServers( void ) {
 			cls.numGlobalServerAddresses = 0;
 		}
 		FS_FCloseFile(fileIn);
+		cls.numglobalservers = LAN_CachedCount(cls.numglobalservers, MAX_GLOBAL_SERVERS);
+		cls.nummplayerservers = LAN_CachedCount(cls.nummplayerservers, MAX_OTHER_SERVERS);
+		cls.numfavoriteservers = LAN_CachedCount(cls.numfavoriteservers, MAX_OTHER_SERVERS);
 	}
 }
 
@@ -161,7 +175,8 @@ static int LAN_AddServer(int source, const char *name, const char *address) {
 			servers = &cls.favoriteServers[0];
 			break;
 	}
-	if (servers && *count < max) {
+	// (a count of -1 is a list waiting for the master's answer)
+	if (servers && *count >= 0 && *count < max) {
 		NET_StringToAdr( address, &adr );
 		for ( i = 0; i < *count; i++ ) {
 			if (NET_CompareAdr(servers[i].adr, adr)) {
@@ -1137,7 +1152,8 @@ intptr_t CL_UISystemCalls( intptr_t *args ) {
 		return 0;
 		
 	case UI_COPYSTRING:
-		CopyString(VMS(1));
+		// (the copy was lost: only the string is checked)
+		(void)VMS(1);
 		return 0;
 
 	//case UI_SYS_STARTPROCESS:
