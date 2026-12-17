@@ -15,6 +15,7 @@ var s_sdlSpeed: ?*eng.Cvar = null;
 var s_sdlChannels: ?*eng.Cvar = null;
 var s_sdlDevSamps: ?*eng.Cvar = null;
 var s_sdlMixSamps: ?*eng.Cvar = null;
+var s_khz: ?*eng.Cvar = null;
 
 var stream: ?*c.SDL_AudioStream = null;
 var ring: []u8 = &.{};
@@ -41,6 +42,16 @@ fn audioCallback(userdata: ?*anyopaque, s: ?*c.SDL_AudioStream, additional: c_in
     dmapos.store(@intCast(pos / bytes_per_sample), .monotonic);
 }
 
+/// The device rate for s_khz, which s_sdlSpeed 0 (its default) leaves the
+/// rate to: as dmaHD's install notes map it for the other backends.
+fn khzRate(khz: c_int) c_int {
+    if (44 <= khz) return 44100;
+    if (32 <= khz) return 32000;
+    if (24 <= khz) return 24000;
+    if (22 <= khz) return 22050;
+    return 11025;
+}
+
 export fn SNDDMAHD_DevList() c_int {
     return 1;
 }
@@ -55,6 +66,7 @@ export fn SNDDMA_Init() c_int {
         s_sdlChannels = eng.Cvar_Get("s_sdlChannels", "2", eng.CVAR_ARCHIVE);
         s_sdlDevSamps = eng.Cvar_Get("s_sdlDevSamps", "0", eng.CVAR_ARCHIVE);
         s_sdlMixSamps = eng.Cvar_Get("s_sdlMixSamps", "0", eng.CVAR_ARCHIVE);
+        s_khz = eng.Cvar_Get("s_khz", "44", eng.CVAR_ARCHIVE); // (the mixer's, and its default)
     }
 
     if (c.SDL_WasInit(c.SDL_INIT_AUDIO) == 0 and !c.SDL_InitSubSystem(c.SDL_INIT_AUDIO)) {
@@ -66,7 +78,7 @@ export fn SNDDMA_Init() c_int {
     var bits = eng.cvarInt(s_sdlBits);
     if (bits != 16 and bits != 8) bits = 16;
     var freq = eng.cvarInt(s_sdlSpeed);
-    if (freq == 0) freq = 22050;
+    if (freq == 0) freq = khzRate(eng.cvarInt(s_khz));
     const channels: c_int = if (eng.cvarInt(s_sdlChannels) == 1) 1 else 2;
 
     var dev_frames = eng.cvarInt(s_sdlDevSamps);

@@ -942,6 +942,10 @@ Behaviour changes from the SDL 1.2 build:
 * Text input is UTF-8 based; the console key works by physical position on
   any keyboard layout.
 * Alt+Enter / `r_fullscreen` changes do a `vid_restart`.
+* With `s_sdlSpeed 0` (the default) the sound device rate comes from `s_khz`
+  (default 44: 44100 Hz; 32, 24, 22 and below give 32000, 24000, 22050 and
+  11025), as dmaHD documents; it was always 22050. `s_sdlSpeed` set to a
+  rate still wins.
 * Hardware gamma (`r_gamma` live) only on X11 via XF86VidMode; on Wayland and
   elsewhere SDL3 has no gamma ramps, so `r_gamma` is baked into textures and
   needs a `vid_restart`.
