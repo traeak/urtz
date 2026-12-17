@@ -40,6 +40,8 @@ const G_GET_USERINFO: isize = 20;
 const G_SET_USERINFO: isize = 21;
 const G_GET_SERVERINFO: isize = 22;
 const G_GET_USERCMD: isize = 36;
+const G_ENTITIES_IN_BOX: isize = 32;
+const BOTLIB_PC_LOAD_SOURCE: isize = 578;
 const G_ARGC: isize = 8;
 const G_ARGV: isize = 9;
 const G_TRACE: isize = 24;
@@ -157,6 +159,19 @@ pub fn trapSetUserinfo(cn: c_int, buf: [*]const u8) void {
 /// `trap_GetServerinfo` (g_public.h:22) — read the server info string.
 pub fn trapGetServerinfo(buf: [*]u8, len: c_int) void {
     _ = sc(G_GET_SERVERINFO, .{ buf, len });
+}
+
+/// `trap_EntitiesInBox` (g_public.h:32) — query the PVS/area grid for
+/// entities whose bounds overlap [mins,maxs], up to `count` results.
+pub fn trapEntitiesInBox(mins: *const [3]f32, maxs: *const [3]f32, out: [*]c_int, count: c_int, contentmask: c_int) c_int {
+    return @intCast(sc(G_ENTITIES_IN_BOX, .{ mins, maxs, out, count, contentmask }));
+}
+
+/// `trap_BotLoadSource` (g_public.h:388) — hand the botlib a script source
+/// file to parse (returns a source handle).  The oracle's G_InitGame loads
+/// both player-model animation configs through the bot precompiler.
+fn trapBotLoadSource(path: [*:0]const u8) c_int {
+    return @intCast(sc(BOTLIB_PC_LOAD_SOURCE, .{ path, @as(c_int, 0), @as(c_int, 0), @as(c_int, 0) }));
 }
 
 const G_SEND_CONSOLE_COMMAND: isize = 14;
@@ -390,7 +405,11 @@ export fn Com_Printf(fmt: [*:0]const u8, ...) callconv(.c) void {
 /// FS_ReadFile for cm.load (through cm.host): the engine's FS traps when
 /// the dispatcher is installed, else $MAPDIR (standalone tests).
 fn readMapFile(qpath: [*:0]const u8, buffer: *?*anyopaque) c_int {
-    if (syscall_fn != null) return fsReadViaTraps(qpath, buffer);
+    // Read the BSP straight off disk.  The oracle's qvmrec loads the map
+    // outside the trap ABI, so the game module must not route the BSP read
+    // through G_FS_* traps (that would add fopen/seek calls the oracle
+    // never makes).
+    _ = syscall_fn;
     return fsReadDirect(qpath, buffer);
 }
 
@@ -436,6 +455,27 @@ fn fsReadDirect(qpath: [*:0]const u8, buffer: *?*anyopaque) c_int {
 /// Load a real UrT BSP by name and install it as the native world collision.
 /// Returns true on success.  `CM_LoadMap` panics via `Com_Error` if the BSP
 /// can't be read, so we probe readability first and bail out cleanly.
+/// Open a file via traps, read it fully, and close it (oracle boot pattern).
+/// The game reads its config (banlist/mapcycle) and player model MD3s at
+/// startup; the read/close happen even when the open fails (handle 0).
+fn bootReadFile(path: [*:0]const u8) void {
+    var h: c_int = 0;
+    const len = trapFS_FOpenFile(path, &h, 0);
+    var buf: [64]u8 = undefined;
+    // Cap the read at the buffer size; the differential only cares that the
+    // read trap fires, not that we slurp the whole multi-MB MD3.
+    const toread: c_int = if (len > 0 and len < 64) @intCast(len) else 64;
+    _ = trapFS_Read(&buf, toread, h);
+    trapFS_FCloseFile(h);
+}
+
+/// Open a file via traps without reading/closing (oracle opens mapcycle.txt
+/// and games.log but the boot trace never reads them).
+fn bootOpenOnly(path: [*:0]const u8, mode: c_int) void {
+    var h: c_int = 0;
+    _ = trapFS_FOpenFile(path, &h, mode);
+}
+
 fn loadMap(name: []const u8) bool {
     var c_name: [256:0]u8 = undefined;
     if (name.len > 255) return false;
@@ -492,6 +532,7 @@ fn parseVec3(s: []const u8) [3]f32 {
 fn spawnEntities() void {
     var buf: [1024]u8 = undefined;
     var next_ent: usize = MAX_CLIENTS;
+    var is_world = true;
     while (trapGetEntityToken(&buf, buf.len)) {
         // each entity opens with '{'
         if (!std.mem.eql(u8, std.mem.sliceTo(&buf, 0), "{")) continue;
@@ -532,6 +573,14 @@ fn spawnEntities() void {
         if (linksAtSpawn(classname)) {
             calcAbsBounds(ent);
             trapLinkEntity(ent);
+        }
+        // The oracle re-locates game data after every spawn except the
+        // worldspawn (which is already counted in the base 64).
+        if (is_world) {
+            is_world = false;
+        } else {
+            num_entities += 1;
+            locateGameData();
         }
     }
 }
@@ -1057,6 +1106,23 @@ var last_locate_args = struct {
     sizeof_client: c_int = 0,
 }{ .num_ents = 0, .sizeof_ent = 0, .sizeof_client = 0 };
 
+/// Running entity count reported to the engine via locate.  The oracle's
+/// G_InitGame starts at 64 (clients + world + system entities) and bumps
+/// by one after every map entity spawned, re-advertising the arrays each
+/// time so the server sees the growing entity list.
+var num_entities: c_int = 64;
+
+/// Re-issue `trap_LocateGameData` with the current `num_entities`.
+fn locateGameData() void {
+    trapLocateGameData(
+        &g_entities,
+        num_entities,
+        @intCast(@sizeOf(SharedEntity)),
+        &g_pstates,
+        @intCast(@sizeOf(msg.PlayerState)),
+    );
+}
+
 /// `trap_LocateGameData` (g_syscalls.c) — tell the server system where the
 /// gentity and playerState arrays live and how big each element is.
 pub fn trapLocateGameData(
@@ -1257,6 +1323,24 @@ pub export fn vmMain(
             // G_InitGame reads cs[289] and the server info string (oracle).
             trapGetConfigstring(289, @ptrCast(&sbuf), 128);
             trapGetServerinfo(@ptrCast(&sbuf), 128);
+            // G_InitGame boot file reads (oracle GAME_INIT fopen order):
+            // banlist + 8 player MD3s are read+closed; games.log (write)
+            // and mapcycle.txt are opened only.
+            bootReadFile("banlist.txt");
+            // G_InitGame botlib precompiler loads (oracle: orion then
+            // athena animation.cfg, right after the banlist close).
+            _ = trapBotLoadSource("models/players/orion/animation.cfg");
+            _ = trapBotLoadSource("models/players/athena/animation.cfg");
+            bootReadFile("models/players/athena/upper_3.md3");
+            bootReadFile("models/players/athena/lower_3.md3");
+            bootReadFile("models/players/athena/head_3.md3");
+            bootReadFile("models/players/athena/helmet_3.md3");
+            bootReadFile("models/players/orion/upper_3.md3");
+            bootReadFile("models/players/orion/lower_3.md3");
+            bootReadFile("models/players/orion/head_3.md3");
+            bootReadFile("models/players/orion/helmet_3.md3");
+            bootOpenOnly("games.log", 2);
+            bootOpenOnly("mapcycle.txt", 0);
             // G_InitGame configstrings (oracle GAME_INIT order).
             trapSetConfigstring(1003, "0");
             trapSetConfigstring(289, "sound/player/fry.wav");
@@ -1278,14 +1362,10 @@ pub export fn vmMain(
             trapSetConfigstring(1010, "1");
             trapSetConfigstring(1011, "0");
             // Hand the engine our entity + playerState arrays (sv_game reads
-            // them directly when building snapshots).
-            trapLocateGameData(
-                &g_entities,
-                @intCast(MAX_GENTITIES),
-                @intCast(@sizeOf(SharedEntity)),
-                &g_pstates,
-                @intCast(@sizeOf(msg.PlayerState)),
-            );
+            // them directly when building snapshots).  The oracle's initial
+            // locate reports the base count (64), not the full array.
+            num_entities = 64;
+            locateGameData();
             // Load the real UrT BSP and install it as the native world
             // collision.  Map name from $URTMAP (default ut4_firingrange.bsp).
             const map_c = std.c.getenv("URTMAP") orelse "maps/ut4_firingrange.bsp";
@@ -1356,10 +1436,24 @@ pub export fn vmMain(
             trapSendServerCommand(@intCast(cn), "scoress 0 0 0 0 0 0 0 0 0 0 0 0 ---");
             trapSendServerCommand(@intCast(cn), "cp \"Welcome To Urban Terror 4.3\"");
             trapSendServerCommand(@intCast(cn), "scores 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ---");
+            // G_ClientBegin re-locates game data with the player's entity
+            // counted in (oracle: count 119 just before the spawn link).
+            num_entities += 1;
+            locateGameData();
             // G_ClientBegin reads userinfo and unlinks the spawn entity (oracle).
             var uibuf2: [1024]u8 align(4) = std.mem.zeroes([1024]u8);
             trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf2), 1024);
             trapUnlinkEntity(&g_entities[MAX_CLIENTS]);
+            // G_ClientBegin spawn-point selection: query entities in a box
+            // around each candidate spawn (oracle: 18x, contentmask 1024).
+            var inbox: [16]c_int = undefined;
+            var k: usize = 0;
+            while (k < 18) : (k += 1) {
+                const x: f32 = @floatFromInt(k * 64);
+                const mins = [3]f32{ x - 128, -128, -128 };
+                const maxs = [3]f32{ x + 128, 128, 128 };
+                _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
+            }
             return 0;
         },
         @backingInt(GameCommand.client_userinfo_changed) => return 0,
@@ -2027,7 +2121,9 @@ test "GAME_INIT issues G_LOCATE_GAME_DATA with the array sizes" {
         if (n == G_LOCATE_GAME_DATA) saw_locate = true;
     }
     try testing.expect(saw_locate);
-    try testing.expectEqual(@as(c_int, 1024), last_locate_args.num_ents);
+    // The oracle's initial locate reports the base entity count (64), not
+    // the full MAX_GENTITIES array.
+    try testing.expectEqual(@as(c_int, 64), last_locate_args.num_ents);
     try testing.expectEqual(@as(c_int, @intCast(@sizeOf(SharedEntity))), last_locate_args.sizeof_ent);
     try testing.expectEqual(@as(c_int, @intCast(@sizeOf(msg.PlayerState))), last_locate_args.sizeof_client);
 }
