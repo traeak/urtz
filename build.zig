@@ -101,9 +101,11 @@ const null_src = [_][]const u8{
 };
 
 const client_src = [_][]const u8{
-    "code/client/cl_console.c", "code/client/cl_input.c",
-    "code/client/cl_keys.c",    "code/client/cl_main.c",
-    "code/client/cl_scrn.c",    "code/client/cl_avi.c",
+    "code/client/cl_console.c",
+    "code/client/cl_keys.c",
+    "code/client/cl_main.c",
+    "code/client/cl_scrn.c",
+    "code/client/cl_avi.c",
     "code/client/cl_curl.c",
 };
 // The C sound mixer, replaced by src/sound/mixer.zig and kept as the
@@ -1023,6 +1025,32 @@ pub fn build(b: *std.Build) void {
     ui_test_mod.linkSystemLibrary("m", .{});
     const ui_test_run = b.addRunArtifact(b.addTest(.{ .root_module = ui_test_mod }));
     test_step.dependOn(&ui_test_run.step);
+
+    // Input into commands and the client's packets (src/client/input.zig)
+    // vs. cl_input.c, which stays in the tree as the reference
+    // (test/input_ref.c renames it).  INPUT_FUZZ=n, INPUT_OPS=n,
+    // INPUT_FIRST=k and INPUT_VERBOSE=1|2 are read by the test itself, as
+    // the cgame's are.  The reference is built without float contraction,
+    // as Zig's is.
+    const input_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/client/input_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "client_c", .module = client_c.createModule() },
+            .{ .name = "msg", .module = msg_mod },
+        },
+    });
+    input_test_mod.addCSourceFiles(.{ .files = &.{"test/input_ref.c"}, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
+    input_test_mod.addCSourceFiles(.{ .files = &.{ "code/qcommon/q_shared.c", "code/qcommon/q_math.c" }, .flags = &c_flags });
+    // (the stubs optimized: comparing the client state a side after every
+    // operation was most of the time)
+    input_test_mod.addCSourceFiles(.{ .files = &.{"test/input_ref_stubs.c"}, .flags = &(c_flags ++ [_][]const u8{"-O2"}) });
+    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) input_test_mod.addCMacro(d[0], d[1]);
+    input_test_mod.linkSystemLibrary("m", .{});
+    const input_test_run = b.addRunArtifact(b.addTest(.{ .root_module = input_test_mod }));
+    test_step.dependOn(&input_test_run.step);
     // D3D12: embed the DXIL shaders (src/render/shaders/*.dxil, made by
     // `zig build shaders` with the DirectX Shader Compiler).  -Dd3d12=false
     // leaves them out (SPIR-V and MSL only; Windows then uses Vulkan).

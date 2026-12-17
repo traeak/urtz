@@ -820,6 +820,7 @@ the file it replaces and checked against it by a differential test:
 | `src/client/parse.zig` | `code/client/cl_parse.c`, `cl_net_chan.c` (server messages: gamestates, snapshots, server commands, downloads, and the netchan XOR; the client state comes from `code/client/client.h`, translated by `build.zig`) |
 | `src/client/cgame.zig` | `code/client/cl_cgame.c` (the cgame VM: loading it, its system calls, the snapshots, user commands and server commands it asks for, and the client's view of the server's time) |
 | `src/client/ui.zig` | `code/client/cl_ui.c` (the ui VM: loading it, its system calls, the server browser's lists and their cache, the key bindings and CD key it reads) |
+| `src/client/input.zig` | `code/client/cl_input.c` (the key buttons and their commands, mouse and joystick moves into usercmds, the packets of usercmds and reliable commands the client sends) |
 | `src/vm/vm.zig` | `code/qcommon/vm.c` (QVM loading, VM table; the variadic `VM_Call` / `VM_DllSyscall` stay in C, `code/qcommon/vm_call.c`) |
 | `src/vm/interp.zig` | `code/qcommon/vm_interpreted.c` (bytecode interpreter) |
 | `src/vm/jit.zig`, `jit_x64.zig`, `jit_a64.zig` | `code/qcommon/vm_x86_64.c`, `vm_x86_64_assembler.c` (JIT; adds Windows x64 and arm64) |

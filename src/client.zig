@@ -15,4 +15,5 @@ comptime {
     _ = @import("client/parse.zig"); // server messages (was cl_parse.c, cl_net_chan.c)
     _ = @import("client/cgame.zig"); // the cgame VM's system calls, server time (was cl_cgame.c)
     _ = @import("client/ui.zig"); // the ui VM's system calls, the server lists (was cl_ui.c)
+    _ = @import("client/input.zig"); // input into usercmds, the client's packets (was cl_input.c)
 }

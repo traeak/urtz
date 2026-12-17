@@ -178,7 +178,7 @@ float CL_KeyState( kbutton_t *key ) {
 #endif
 
 	val = (float)msec / frame_msec;
-	if ( val < 0 ) {
+	if ( !( val >= 0 ) ) {	// (a NaN too: 0/0, a key held through a frame of no time)
 		val = 0;
 	}
 	if ( val > 1 ) {
@@ -272,6 +272,28 @@ cvar_t	*cl_run;
 
 cvar_t	*cl_anglespeedkey;
 
+
+/*
+================
+CL_FloatToInt
+
+f as an int: saturated past an int's range, 0 for a NaN (a plain
+conversion has no defined int for those: x86 makes them INT_MIN, so a
+hard mouse move right strafed full left)
+================
+*/
+static int CL_FloatToInt( float f ) {
+	if ( f != f ) {
+		return 0;
+	}
+	if ( f >= 2147483648.0f ) {
+		return 0x7fffffff;
+	}
+	if ( f < -2147483648.0f ) {
+		return -0x7fffffff - 1;
+	}
+	return (int)f;
+}
 
 /*
 ================
@@ -504,14 +526,14 @@ void CL_MouseMove(usercmd_t *cmd)
 
 	// add mouse X/Y movement to cmd
 	if(in_strafe.active)
-		cmd->rightmove = ClampChar(cmd->rightmove + m_side->value * mx);
+		cmd->rightmove = ClampChar(CL_FloatToInt(cmd->rightmove + m_side->value * mx));
 	else
 		cl.viewangles[YAW] -= m_yaw->value * mx;
 
 	if ((in_mlooking || cl_freelook->integer) && !in_strafe.active)
 		cl.viewangles[PITCH] += m_pitch->value * my;
 	else
-		cmd->forwardmove = ClampChar(cmd->forwardmove - m_forward->value * my);
+		cmd->forwardmove = ClampChar(CL_FloatToInt(cmd->forwardmove - m_forward->value * my));
 }
 
 
@@ -563,7 +585,7 @@ void CL_FinishMove( usercmd_t *cmd ) {
 	cmd->serverTime = cl.serverTime;
 
 	for (i=0 ; i<3 ; i++) {
-		cmd->angles[i] = ANGLE2SHORT(cl.viewangles[i]);
+		cmd->angles[i] = CL_FloatToInt( cl.viewangles[i] * 65536 / 360 ) & 65535;	// ANGLE2SHORT
 	}
 }
 
@@ -608,10 +630,10 @@ usercmd_t CL_CreateCmd( void ) {
 	// draw debug graphs of turning for mouse testing
 	if ( cl_debugMove->integer ) {
 		if ( cl_debugMove->integer == 1 ) {
-			SCR_DebugGraph( abs(cl.viewangles[YAW] - oldAngles[YAW]), 0 );
+			SCR_DebugGraph( abs(CL_FloatToInt(cl.viewangles[YAW] - oldAngles[YAW])), 0 );
 		}
 		if ( cl_debugMove->integer == 2 ) {
-			SCR_DebugGraph( abs(cl.viewangles[PITCH] - oldAngles[PITCH]), 0 );
+			SCR_DebugGraph( abs(CL_FloatToInt(cl.viewangles[PITCH] - oldAngles[PITCH])), 0 );
 		}
 	}
 
