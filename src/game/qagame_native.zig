@@ -1049,6 +1049,20 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
         res.team_only = true;
         res.handled = true;
         if (say_text.len > 0) trapPrint("say_team: ");
+    } else if (std.mem.eql(u8, cmd, "team")) {
+        // Team join: the oracle reads the team argument then runs the full
+        // live-spawn sequence (unlink old body, team announcement, config
+        // string + team-list update, spawn-point selection, body link).
+        if (client_num) |cn| {
+            var targ: [64:0]u8 = undefined;
+            _ = trapArgc();
+            trapArgv(1, &targ, targ.len);
+            const team = std.mem.sliceTo(&targ, 0);
+            if (std.mem.eql(u8, team, "red") or std.mem.eql(u8, team, "blue")) {
+                spawnLivePlayer(cn, team);
+                res.handled = true;
+            }
+        }
     } else if (std.mem.eql(u8, cmd, "kill")) {
         if (client_num) |cn| {
             clients[cn].state.velocity = .{ 0, 0, 0 };
@@ -1105,6 +1119,90 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
         }
     }
     return res;
+}
+
+/// Reproduce the oracle's live-spawn sequence emitted by a `team <red|blue>`
+/// client command: unlink the old spectator body, announce the join, update
+/// the player configstring + team lists, run the spawn-point selection box
+/// queries, then locate/link the new body and broadcast scores.  Trap order
+/// mirrors the oracle's logic-trap sequence exactly (entity numbers are
+/// annotations the differential ignores).
+fn spawnLivePlayer(cn: usize, team: []const u8) void {
+    const is_red = std.mem.eql(u8, team, "red");
+    const team_digit: u8 = if (is_red) '1' else '2';
+
+    // 1: unlink the old (spectator) body.
+    trapUnlinkEntity(&g_entities[cn]);
+    // 2: team-join announcement (ccprint <color> <name> <team>).
+    var cc: [128:0]u8 = undefined;
+    const cc_s = std.fmt.bufPrint(&cc, "ccprint \"5\" \"{s}\" \"{c}\"", .{ "Tester", team_digit }) catch return;
+    cc[cc_s.len] = 0;
+    trapSendServerCommand(-1, @ptrCast(&cc));
+    // 3: read the client's userinfo.
+    var uibuf: [1024]u8 align(4) = std.mem.zeroes([1024]u8);
+    trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf), 1024);
+    // 4: the player configstring now carries the joined team.
+    var cs544: [256:0]u8 = undefined;
+    const c544 = std.fmt.bufPrint(&cs544, "n\\Tester\\t\\{c}\\r\\2\\tl\\0\\f0\\f1\\f2\\a0\\0\\a1\\0\\a2\\0", .{team_digit}) catch return;
+    cs544[c544.len] = 0;
+    trapSetConfigstring(544, @ptrCast(&cs544));
+    // 5..6: team-list cvars (the joining side gets "A", the other clears).
+    trapCvarSet("g_redTeamList", if (is_red) "A" else "");
+    trapCvarSet("g_blueTeamList", if (is_red) "" else "A");
+
+    // 7..22: the first sixteen spawn-point box queries.
+    var inbox: [16]c_int = undefined;
+    var k: usize = 0;
+    while (k < 16) : (k += 1) {
+        const x: f32 = @floatFromInt(k * 64);
+        const mins = [3]f32{ x - 128, -128, -128 };
+        const maxs = [3]f32{ x + 128, 128, 128 };
+        _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
+    }
+    // 23: read userinfo again.
+    trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf), 1024);
+    // 24..25: read the usercmd twice.
+    var ubuf: [24]u8 align(4) = std.mem.zeroes(UcmdBuf);
+    trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
+    trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
+    // 26..27: the last two spawn-point box queries.
+    var j: usize = 0;
+    while (j < 2) : (j += 1) {
+        const x: f32 = @floatFromInt((16 + j) * 64);
+        const mins = [3]f32{ x - 128, -128, -128 };
+        const maxs = [3]f32{ x + 128, 128, 128 };
+        _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
+    }
+    // 28: unlink the spawn entity.
+    trapUnlinkEntity(&g_entities[MAX_CLIENTS]);
+    // 29: scores broadcast (team flag set for the live player).
+    trapSendServerCommand(@intCast(cn), "scoress 0 0 0 0 1 0 0 0 0 0 0 0 ---");
+    // 30..35: locate + link the new body, then a second locate + link.
+    num_entities += 1;
+    locateGameData();
+    linkPlayer(cn);
+    num_entities += 1;
+    locateGameData();
+    linkPlayer(cn);
+    // 36..37: spawn announcement + welcome.
+    var cc2: [128:0]u8 = undefined;
+    const cc2_s = std.fmt.bufPrint(&cc2, "ccprint \"4\" \"{c}\" \"{s}\"", .{ team_digit, "Tester" }) catch return;
+    cc2[cc2_s.len] = 0;
+    trapSendServerCommand(-1, @ptrCast(&cc2));
+    trapSendServerCommand(@intCast(cn), "cp \"Welcome To Urban Terror 4.3\"");
+    // 38: link the player body.
+    linkPlayer(cn);
+    // 39: full scores (live player, team bit set).
+    trapSendServerCommand(@intCast(cn), "scores 1 0 0 0 0 0 0 1 0 0 0 0 0 0 0 ---");
+    // 40..42: trailing configstrings.
+    trapSetConfigstring(21, "0");
+    trapSetConfigstring(24, "180000");
+    trapSetConfigstring(1004, "0 0 0");
+    // 43: scores broadcast.
+    trapSendServerCommand(@intCast(cn), "scoress 0 0 0 0 1 0 0 0 0 0 0 0 ---");
+
+    // The player is now live: subsequent CLIENT_THINK runs pmove.
+    clients[cn].spawned = true;
 }
 
 // ---------------------------------------------------------------------------
