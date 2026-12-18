@@ -462,6 +462,10 @@ void SCR_DrawDebugGraph(void) {
     re.DrawStretchPic(x, y - cl_graphheight->integer, w, cl_graphheight->integer, 0, 0, 0, 0, cls.whiteShader);
     re.SetColor(NULL);
 
+    if (cl_graphheight->integer < 1) {
+        return;
+    }
+
     for (a=0 ; a<w ; a++) {
         i = (current - 1 - a + 1024) & 1023;
         v = values[i].value;

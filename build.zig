@@ -102,7 +102,6 @@ const null_src = [_][]const u8{
 
 const client_src = [_][]const u8{
     "code/client/cl_main.c",
-    "code/client/cl_scrn.c",
     "code/client/cl_avi.c",
     "code/client/cl_curl.c",
 };
@@ -1070,6 +1069,25 @@ pub fn build(b: *std.Build) void {
     keys_test_mod.linkSystemLibrary("m", .{});
     const keys_test_run = b.addRunArtifact(b.addTest(.{ .root_module = keys_test_mod }));
     test_step.dependOn(&keys_test_run.step);
+
+    // Drawing to the screen and the frame (src/client/scrn.zig) vs.
+    // cl_scrn.c, which stays in the tree as the reference (test/scrn_ref.c
+    // renames it).  SCRN_FUZZ=n, SCRN_OPS=n, SCRN_FIRST=k and
+    // SCRN_VERBOSE=1|2|3 are read by the test itself.
+    const scrn_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/client/scrn_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "client_c", .module = client_c.createModule() }},
+    });
+    scrn_test_mod.addCSourceFiles(.{ .files = &.{"test/scrn_ref.c"}, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
+    scrn_test_mod.addCSourceFiles(.{ .files = &.{ "code/qcommon/q_shared.c", "code/qcommon/q_math.c" }, .flags = &c_flags });
+    scrn_test_mod.addCSourceFiles(.{ .files = &.{"test/scrn_ref_stubs.c"}, .flags = &(c_flags ++ [_][]const u8{"-O2"}) });
+    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) scrn_test_mod.addCMacro(d[0], d[1]);
+    scrn_test_mod.linkSystemLibrary("m", .{});
+    const scrn_test_run = b.addRunArtifact(b.addTest(.{ .root_module = scrn_test_mod }));
+    test_step.dependOn(&scrn_test_run.step);
     // D3D12: embed the DXIL shaders (src/render/shaders/*.dxil, made by
     // `zig build shaders` with the DirectX Shader Compiler).  -Dd3d12=false
     // leaves them out (SPIR-V and MSL only; Windows then uses Vulkan).

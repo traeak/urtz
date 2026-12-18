@@ -823,6 +823,7 @@ the file it replaces and checked against it by a differential test:
 | `src/client/input.zig` | `code/client/cl_input.c` (the key buttons and their commands, mouse and joystick moves into usercmds, the packets of usercmds and reliable commands the client sends) |
 | `src/client/keys.zig` | `code/client/cl_keys.c` (key and char events to the console, menus, cgame, chat or bindings; the edit fields; bind, unbind, bindlist; the console history in q3history) |
 | `src/client/console.zig` | `code/client/cl_console.c` (the console's text, word wrap and colours, the notify lines, the drawn console, toggleconsole, messagemode, clear, condump) |
+| `src/client/scrn.zig` | `code/client/cl_scrn.c` (drawing at the 640x480 virtual screen: pictures, boxes, chars and strings with colour codes; the demo notice, clock and spree; the debug graph; each frame by connection state) |
 | `src/vm/vm.zig` | `code/qcommon/vm.c` (QVM loading, VM table; the variadic `VM_Call` / `VM_DllSyscall` stay in C, `code/qcommon/vm_call.c`) |
 | `src/vm/interp.zig` | `code/qcommon/vm_interpreted.c` (bytecode interpreter) |
 | `src/vm/jit.zig`, `jit_x64.zig`, `jit_a64.zig` | `code/qcommon/vm_x86_64.c`, `vm_x86_64_assembler.c` (JIT; adds Windows x64 and arm64) |
