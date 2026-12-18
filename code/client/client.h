@@ -437,6 +437,22 @@ void CL_InitDownloads(void);
 void CL_NextDownload(void);
 void CL_DownloadMenu(int key);
 
+// connect.zig
+void CL_UpdateGUID( char *prefix, int prefix_len );
+void CL_ForwardToServer_f( void );
+void CL_Reconnect_f( void );
+void CL_Connect_f( void );
+void CL_Rcon_f( void );
+void CL_SendPureChecksums( void );
+void CL_ResetPureClientAtServer( void );
+void CL_OpenedPK3List_f( void );
+void CL_ReferencedPK3List_f( void );
+void CL_Configstrings_f( void );
+void CL_Clientinfo_f( void );
+void CL_CheckForResend( void );
+void CL_CheckTimeout( void );
+void CL_CheckUserinfo( void );
+
 void CL_GetPing( int n, char *buf, int buflen, int *pingtime );
 void CL_GetPingInfo( int n, char *buf, int buflen );
 void CL_ClearPing( int n );

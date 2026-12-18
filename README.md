@@ -825,6 +825,7 @@ the file it replaces and checked against it by a differential test:
 | `src/client/scrn.zig` | `code/client/cl_scrn.c` (drawing at the 640x480 virtual screen: pictures, boxes, chars and strings with colour codes; the demo notice, clock and spree; the debug graph; each frame by connection state) |
 | `src/client/avi.zig` | `code/client/cl_avi.c` (recording video: the AVI file of pictures and sound, its index and headers) |
 | `src/client/servers.zig` | `code/client/cl_servers.c`, which was in `cl_main.c` (the server browser: the masters' and local network's lists, pings, server status, the CD key check) |
+| `src/client/connect.zig` | `code/client/cl_connect.c`, which was in `cl_main.c` (connect, disconnect, reconnect, rcon; the reliable commands; the packets that come; timeouts; which missing maps to download) |
 | `src/client/demo.zig` | `code/client/cl_demo.c`, which was in `cl_main.c` (recording and playing demos: record, stoprecord, demo, timedemo's result, nextdemo) |
 | `src/client/download.zig`, `http.zig` | `code/client/cl_curl.c` and libcurl (map downloads over HTTP and HTTPS, on Zig's own client; tested against a web server in the test, not the C) |
 | `src/vm/vm.zig` | `code/qcommon/vm.c` (QVM loading, VM table; the variadic `VM_Call` / `VM_DllSyscall` stay in C, `code/qcommon/vm_call.c`) |

@@ -1141,6 +1141,22 @@ pub fn build(b: *std.Build) void {
     const demo_test_run = b.addRunArtifact(b.addTest(.{ .root_module = demo_test_mod }));
     test_step.dependOn(&demo_test_run.step);
 
+    // Connecting (src/client/connect.zig) vs. cl_connect.c, which stays in
+    // the tree as the reference (test/connect_ref.c renames it).  CONN_FUZZ=n,
+    // CONN_OPS=n, CONN_FIRST=k and CONN_VERBOSE=1|2|3 are read by the test
+    // itself.
+    const connect_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/client/connect_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "client_c", .module = client_c.createModule() }},
+    });
+    connect_test_mod.addCSourceFiles(.{ .files = &.{ "test/connect_ref.c", "test/connect_ref_stubs.c", "code/qcommon/q_shared.c" }, .flags = &c_flags });
+    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) connect_test_mod.addCMacro(d[0], d[1]);
+    const connect_test_run = b.addRunArtifact(b.addTest(.{ .root_module = connect_test_mod }));
+    test_step.dependOn(&connect_test_run.step);
+
     // Downloading maps (src/client/download.zig, http.zig) from a web server
     // of the test's own; DOWNLOAD_URL=https://... is fetched as well.
     const download_test_mod = b.createModule(.{
