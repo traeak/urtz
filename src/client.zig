@@ -19,4 +19,5 @@ comptime {
     _ = @import("client/keys.zig"); // keys, bindings, the edit fields, the history (was cl_keys.c)
     _ = @import("client/console.zig"); // the console (was cl_console.c)
     _ = @import("client/scrn.zig"); // drawing to the screen, the frame (was cl_scrn.c)
+    _ = @import("client/avi.zig"); // recording video (was cl_avi.c)
 }

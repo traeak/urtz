@@ -42,7 +42,7 @@ typedef struct aviFileData_s
 {
   qboolean      fileOpen;
   fileHandle_t  f;
-  char          fileName[ MAX_QPATH ];
+  char          fileName[ MAX_OSPATH ];
   int           fileSize;
   int           moviOffset;
   int           moviSize;
@@ -74,6 +74,37 @@ static aviFileData_t afd;
 static byte buffer[ MAX_AVI_BUFFER ];
 static int  bufIndex;
 
+#define PCM_BUFFER_SIZE 44100
+
+static byte pcmCaptureBuffer[ PCM_BUFFER_SIZE ] = { 0 };
+static int  bytesInBuffer = 0;
+
+/*
+===============
+CL_ReleaseAVI
+
+Closes the files and frees the buffers there are
+===============
+*/
+static void CL_ReleaseAVI( void )
+{
+  afd.fileOpen = qfalse;
+
+  if( afd.idxF > 0 )
+    FS_FCloseFile( afd.idxF );
+  afd.idxF = 0;
+
+  if( afd.cBuffer )
+    Z_Free( afd.cBuffer );
+  if( afd.eBuffer )
+    Z_Free( afd.eBuffer );
+  afd.cBuffer = afd.eBuffer = NULL;
+
+  if( afd.f > 0 )
+    FS_FCloseFile( afd.f );
+  afd.f = 0;
+}
+
 /*
 ===============
 SafeFS_Write
@@ -82,7 +113,11 @@ SafeFS_Write
 static ID_INLINE void SafeFS_Write( const void *buffer, int len, fileHandle_t f )
 {
   if( FS_Write( buffer, len, f ) < len )
+  {
+    // the drop disconnects, which closes the recording: not open any more
+    CL_ReleaseAVI( );
     Com_Error( ERR_DROP, "Failed to write avi file\n" );
+  }
 }
 
 /*
@@ -338,6 +373,7 @@ qboolean CL_OpenAVIForWriting( const char *fileName )
     return qfalse;
 
   Com_Memset( &afd, 0, sizeof( aviFileData_t ) );
+  bytesInBuffer = 0;
 
   // Don't start if a framerate has not been chosen
   if( cl_aviFrameRate->integer <= 0 )
@@ -352,11 +388,11 @@ qboolean CL_OpenAVIForWriting( const char *fileName )
   if( ( afd.idxF = FS_FOpenFileWrite(
           va( "%s" INDEX_FILE_EXTENSION, fileName ) ) ) <= 0 )
   {
-    FS_FCloseFile( afd.f );
+    CL_ReleaseAVI( );
     return qfalse;
   }
 
-  Q_strncpyz( afd.fileName, fileName, MAX_QPATH );
+  Q_strncpyz( afd.fileName, fileName, sizeof( afd.fileName ) );
 
   afd.frameRate = cl_aviFrameRate->integer;
   afd.framePeriod = (int)( 1000000.0f / afd.frameRate );
@@ -437,11 +473,14 @@ static qboolean CL_CheckFileSize( int bytesToAdd )
   // we target can handle a 2Gb file
   if( newFileSize > INT_MAX )
   {
+    int kept = bytesInBuffer; // the sound so far goes on in the next one
+
     // Close the current file...
     CL_CloseAVI( );
 
     // ...And open a new one
     CL_OpenAVIForWriting( va( "%s_", afd.fileName ) );
+    bytesInBuffer = kept;
 
     return qtrue;
   }
@@ -494,8 +533,6 @@ void CL_WriteAVIVideoFrame( const byte *imageBuffer, int size )
   afd.numIndices++;
 }
 
-#define PCM_BUFFER_SIZE 44100
-
 /*
 ===============
 CL_WriteAVIAudioFrame
@@ -503,9 +540,6 @@ CL_WriteAVIAudioFrame
 */
 void CL_WriteAVIAudioFrame( const byte *pcmBuffer, int size )
 {
-  static byte pcmCaptureBuffer[ PCM_BUFFER_SIZE ] = { 0 };
-  static int  bytesInBuffer = 0;
-
   if( !afd.audio )
     return;
 
@@ -546,7 +580,7 @@ void CL_WriteAVIAudioFrame( const byte *pcmBuffer, int size )
 
     afd.numAudioFrames++;
     afd.moviSize += ( chunkSize + paddingSize );
-    afd.a.totalBytes =+ bytesInBuffer;
+    afd.a.totalBytes += bytesInBuffer;
 
     // Index
     bufIndex = 0;
@@ -601,6 +635,7 @@ qboolean CL_CloseAVI( void )
   WRITE_4BYTES( indexSize );
   SafeFS_Write( buffer, bufIndex, afd.idxF );
   FS_FCloseFile( afd.idxF );
+  afd.idxF = 0;
 
   // Write index
 
@@ -608,7 +643,7 @@ qboolean CL_CloseAVI( void )
   if( ( indexSize = FS_FOpenFileRead( idxFileName,
           &afd.idxF, qtrue ) ) <= 0 )
   {
-    FS_FCloseFile( afd.f );
+    CL_ReleaseAVI( );
     return qfalse;
   }
 
@@ -626,6 +661,7 @@ qboolean CL_CloseAVI( void )
   SafeFS_Write( buffer, indexRemainder, afd.f );
   afd.fileSize += indexRemainder;
   FS_FCloseFile( afd.idxF );
+  afd.idxF = 0;
 
   // Remove temp index file
   FS_HomeRemove( idxFileName );
@@ -642,9 +678,7 @@ qboolean CL_CloseAVI( void )
 
   SafeFS_Write( buffer, bufIndex, afd.f );
 
-  Z_Free( afd.cBuffer );
-  Z_Free( afd.eBuffer );
-  FS_FCloseFile( afd.f );
+  CL_ReleaseAVI( );
 
   Com_Printf( "Wrote %d:%d frames to %s\n", afd.numVideoFrames, afd.numAudioFrames, afd.fileName );
 
