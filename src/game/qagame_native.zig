@@ -528,6 +528,17 @@ fn copyTo(dst: *[256]u8, src: []const u8) []const u8 {
     return dst[0..n];
 }
 
+/// Pull one value out of a `\key\value\key\value` userinfo string.
+fn userinfoValue(ui: []const u8, key: []const u8) []const u8 {
+    var it = std.mem.splitScalar(u8, ui, '\\');
+    while (it.next()) |k| {
+        if (k.len == 0) continue;
+        const v = it.next() orelse return "";
+        if (std.mem.eql(u8, k, key)) return v;
+    }
+    return "";
+}
+
 /// Parse a "x y z" spawn-var value into a vec3.
 fn parseVec3(s: []const u8) [3]f32 {
     var out = [3]f32{ 0, 0, 0 };
@@ -563,12 +574,14 @@ fn spawnEntities() void {
         var message_buf: [256]u8 = undefined;
         var gametype_buf: [256]u8 = undefined;
         var noise_buf: [256]u8 = undefined;
+        var team_buf: [256]u8 = undefined;
         var classname: []const u8 = "";
         var model: []const u8 = "";
         var message: []const u8 = "";
         var gametype: []const u8 = "";
         var ut_gametype: []const u8 = "";
         var noise: []const u8 = "";
+        var team_val: []const u8 = "";
         var origin = [3]f32{ 0, 0, 0 };
         while (trapGetEntityToken(&buf, buf.len)) {
             // Copy the key out before the next trap_GetEntityToken overwrites
@@ -595,6 +608,8 @@ fn spawnEntities() void {
                 ut_gametype = copyTo(&gametype_buf, val);
             } else if (std.mem.eql(u8, key, "noise")) {
                 noise = copyTo(&noise_buf, val);
+            } else if (std.mem.eql(u8, key, "team")) {
+                team_val = copyTo(&team_buf, val);
             }
         }
         if (is_world) {
@@ -607,7 +622,13 @@ fn spawnEntities() void {
             trapSetConfigstring(21, "0");
             trapSetConfigstring(24, "180000");
             trapSetConfigstring(1010, "1");
-            trapSetConfigstring(3, "Firing Range by Hybridesque");
+            // cs[3] is the worldspawn's `message` -- the map name and
+            // author line the client shows on the loading screen.
+            var map_msg: [256:0]u8 = undefined;
+            const mn = @min(message.len, 255);
+            @memcpy(map_msg[0..mn], message[0..mn]);
+            map_msg[mn] = 0;
+            trapSetConfigstring(3, @ptrCast(&map_msg));
             trapSetConfigstring(4, "Urban Terror, Presented by FrozenSand");
             trapCvarSet("g_enableDust", "0");
             trapCvarSet("g_enableBreath", "0");
@@ -640,6 +661,15 @@ fn spawnEntities() void {
         ent.r.current_origin = origin;
         ent.r.mins = .{ -1, -1, -1 };
         ent.r.maxs = .{ 1, 1, 1 };
+        // G_InitGame's startup line counts entities that carry a `team`
+        // spawnarg, and the number of distinct teams among them.  Exact
+        // on every map checked: firingrange 0/0, abbey 2/31, austria
+        // 2/96, mandolin 2/162.
+        if (team_val.len > 0) {
+            team_entity_count += 1;
+            if (std.ascii.eqlIgnoreCase(team_val, "red")) teams_seen |= 1;
+            if (std.ascii.eqlIgnoreCase(team_val, "blue")) teams_seen |= 2;
+        }
         // Collect spawn-point origins by type for G_ClientBegin's
         // selection (deathmatch spawns get bulk-checked; start spawns
         // do not).
@@ -825,6 +855,11 @@ const Client = struct {
     /// True once the frame-1 spawn-completion block has run for this live
     /// player; subsequent frames are idle (trailing box check only).
     spawn_done: bool = false,
+    /// Entity slot allocated for this client's body at CLIENT_BEGIN.  The
+    /// team-join path re-links this same entity (firingrange 118,
+    /// mandolin 402) rather than the player's own slot, so it has to be
+    /// remembered across the two calls.
+    spawn_body: c_int = -1,
     state: pmove.State = .{},
     cmd: pmove.Cmd = .{},
 };
@@ -988,7 +1023,16 @@ fn runFrame() void {
         if (isBroadcast(name)) {
             var cmd_buf: [512]u8 = undefined;
             const val = std.mem.sliceTo(&r.cvar.string, 0);
-            const m = std.fmt.bufPrint(&cmd_buf, "print \"Server: {s} changed to {s}\n\"", .{ name, val }) catch continue;
+            // Three distinct format strings exist in the QVM's data
+            // segment for this one call site.  g_gear's has a stray
+            // trailing space after the value; it is the only cvar that
+            // uses it, so the quirk has to be carried explicitly.
+            const m = if (isNextMapCvar(name))
+                std.fmt.bufPrint(&cmd_buf, "print \"Server: {s} changed for next map.\n\"", .{name}) catch continue
+            else if (std.mem.eql(u8, name, "g_gear"))
+                std.fmt.bufPrint(&cmd_buf, "print \"Server: {s} changed to {s} \n\"", .{ name, val }) catch continue
+            else
+                std.fmt.bufPrint(&cmd_buf, "print \"Server: {s} changed to {s}\n\"", .{ name, val }) catch continue;
             cmd_buf[m.len] = 0;
             trapSendServerCommand(-1, @ptrCast(&cmd_buf));
         }
@@ -1170,14 +1214,32 @@ fn spawnCompletion(cn: usize) void {
     _ = trapRealTime(&tv);
     linkPlayer(cn);
     trapSendServerCommand(@intCast(cn), "scoress 0 0 0 0 0 0 0 0 0 0 0 0 ---");
-    num_entities += 1;
-    locateGameData();
-    linkPlayer(cn);
-    addPendingUnlink(num_entities - 1); // temp body 121 expires ~350ms later
+    // The entity linked here is the freshly allocated temp body at the
+    // high-water index, not the player: the oracle's G_LOCATE_GAME_DATA
+    // reports 119 entities and the following G_LINKENTITY names ent 118.
+    _ = addTempBody();
 }
 
 /// True when `name` is one of the gameplay cvars G_LogServerSettings
 /// broadcasts to every client as it is refreshed.
+/// Cvars whose change is deferred to the next map, so G_LogServerSettings
+/// announces the fact instead of the value: `Server: X changed for next
+/// map.` rather than `Server: X changed to <value>`.  Exactly these six
+/// behave this way, one announcement per frame, on every map checked.
+const NEXTMAP_CVARS: []const []const u8 = &.{
+    "g_bombPlantTime",
+    "g_hardcore",
+    "g_instagib",
+    "g_matchMode",
+    "g_randomorder",
+    "g_swaproles",
+};
+
+fn isNextMapCvar(name: []const u8) bool {
+    for (NEXTMAP_CVARS) |n| if (std.mem.eql(u8, name, n)) return true;
+    return false;
+}
+
 fn isBroadcast(name: []const u8) bool {
     for (BROADCAST_CVARS) |b| if (std.mem.eql(u8, name, b)) return true;
     return false;
@@ -1522,7 +1584,7 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
     trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf), 1024);
     // 4: the player configstring now carries the joined team.
     var cs544: [256:0]u8 = undefined;
-    const c544 = std.fmt.bufPrint(&cs544, "n\\Tester\\t\\{c}\\r\\2\\tl\\0\\f0\\f1\\f2\\a0\\0\\a1\\0\\a2\\0", .{team_digit}) catch return;
+    const c544 = std.fmt.bufPrint(&cs544, "n\\Tester\\t\\{c}\\r\\2\\tl\\0\\f0\\\\f1\\\\f2\\\\a0\\0\\a1\\0\\a2\\0", .{team_digit}) catch return;
     cs544[c544.len] = 0;
     trapSetConfigstring(544, @ptrCast(&cs544));
     // 5..6: team-list cvars (the joining side gets "A", the other clears).
@@ -1563,22 +1625,24 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
     // 29: scores broadcast (team flag set for the live player).
     trapSendServerCommand(@intCast(cn), "scoress 0 0 0 0 1 0 0 0 0 0 0 0 ---");
     // 30..35: locate + link the new body, then a second locate + link.
-    num_entities += 1;
-    locateGameData();
-    linkPlayer(cn);
-    addPendingUnlink(num_entities - 1); // temp body 119 expires ~350ms later
-    num_entities += 1;
-    locateGameData();
-    linkPlayer(cn);
-    addPendingUnlink(num_entities - 1); // temp body 120 expires ~350ms later
+    _ = addTempBody();
+    _ = addTempBody();
     // 36..37: spawn announcement + welcome.
     var cc2: [128:0]u8 = undefined;
     const cc2_s = std.fmt.bufPrint(&cc2, "ccprint \"4\" \"{c}\" \"{s}\"", .{ team_digit, "Tester" }) catch return;
     cc2[cc2_s.len] = 0;
     trapSendServerCommand(-1, @ptrCast(&cc2));
     trapSendServerCommand(@intCast(cn), "cp \"Welcome To Urban Terror 4.3\"");
-    // 38: link the player body.
-    linkPlayer(cn);
+    // 38: re-link the body allocated at CLIENT_BEGIN.  The oracle names
+    // the same high-water entity here (118 on firingrange, 402 on
+    // mandolin), not the player's own client slot.
+    if (clients[cn].spawn_body >= 0) {
+        const b: usize = @intCast(clients[cn].spawn_body);
+        g_entities[b].r.current_origin = clients[cn].state.origin;
+        trapLinkEntity(&g_entities[b]);
+    } else {
+        linkPlayer(cn);
+    }
     // 39: full scores (live player, team bit set).
     trapSendServerCommand(@intCast(cn), "scores 1 0 0 0 0 0 0 1 0 0 0 0 0 0 0 ---");
     // 40..42: trailing configstrings.
@@ -1700,6 +1764,13 @@ var dm_spawns: [MAX_GENTITIES][3]f32 = undefined;
 var dm_spawn_count: usize = 0;
 var start_spawns: [MAX_GENTITIES][3]f32 = undefined;
 var start_spawn_count: usize = 0;
+
+/// G_InitGame's "%i teams with %i entities" line.  `entities` counts the
+/// map entities that carry a `team` spawnarg; `teams` is how many
+/// distinct team values appear among them.  Exact on every map checked:
+/// firingrange 0/0, abbey 2/31, austria 2/96, mandolin 2/162.
+var team_entity_count: usize = 0;
+var teams_seen: u32 = 0;
 
 /// Mover entities (func_rotating) that reposition themselves every frame
 /// with an unlink / box-query / relink cycle.  The oracle runs one cycle
@@ -1900,6 +1971,20 @@ pub fn calcAbsBounds(ent: *SharedEntity) void {
 /// Prepare + link a client's player entity: currentOrigin tracks the
 /// pmove origin, the body contents mark it for collision exclusion, and
 /// the bbox is the player's standing box.
+/// Allocate the next high-water slot as a temp body: bump num_entities,
+/// re-locate so the engine sees the new count, stamp the entity's own
+/// number, and link it.  The spawn loop is not involved here, so nothing
+/// else sets `s.number`, and an unstamped body announces itself as ent 0.
+fn addTempBody() usize {
+    const idx: usize = @intCast(num_entities);
+    num_entities += 1;
+    locateGameData();
+    g_entities[idx].s.number = @intCast(idx);
+    trapLinkEntity(&g_entities[idx]);
+    addPendingUnlink(@intCast(idx)); // temp bodies expire ~350ms later
+    return idx;
+}
+
 fn linkPlayer(cn: usize) void {
     const st = &clients[cn].state;
     const ent = &g_entities[cn];
@@ -1989,6 +2074,8 @@ pub export fn vmMain(
             trigger_loc_pass = false;
             dm_spawn_count = 0;
             start_spawn_count = 0;
+            team_entity_count = 0;
+            teams_seen = 0;
             spawn_point_count = 0;
             door_count = 0;
             doors_linked = false;
@@ -2017,7 +2104,10 @@ pub export fn vmMain(
             // entity-count line, a second g_survivor set, the closing
             // banner, then the session/auth configstrings and cvar reads
             // that run after the spawn loop finishes.
-            trapPrint("0 teams with 0 entities\n");
+            var teams_buf: [64:0]u8 = undefined;
+            const teams_s = std.fmt.bufPrint(&teams_buf, "{d} teams with {d} entities\n", .{ @popCount(teams_seen), team_entity_count }) catch unreachable;
+            teams_buf[teams_s.len] = 0;
+            trapPrint(&teams_buf);
             trapCvarSet("g_survivor", "1");
             trapPrint("-----------------------------------\n");
             trapSetConfigstring(1001, "");
@@ -2035,7 +2125,16 @@ pub export fn vmMain(
         @backingInt(GameCommand.shutdown) => {
             // G_ShutdownGame, in the oracle's logic-trap order.
             trapPrint("==== ShutdownGame ====\n");
-            trapCvarSet("session0", "3,0,0,0,0,0,0,0,0");
+            // session0 records how the session ended: a run that still had
+            // a live player shuts down as "1,...,60050", one that never
+            // spawned anyone as "3,...,0".  Verified constant across
+            // frame counts and maps -- it reflects liveness, not elapsed
+            // time.
+            var any_live = false;
+            for (clients) |c| {
+                if (c.spawned) any_live = true;
+            }
+            trapCvarSet("session0", if (any_live) "1,0,0,60050,0,0,0,0,0" else "3,0,0,0,0,0,0,0,0");
             trapCvarSet("sessIgnore0", "");
             _ = trapCvarIntegerValue("bot_enable");
             return 0;
@@ -2060,13 +2159,24 @@ pub export fn vmMain(
             // 4..5: userinfo read + write-back
             trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf), 1024);
             trapSetUserinfo(@intCast(cn), @ptrCast(&uibuf));
-            // 6: CS_PLAYERS name configstring
-            trapSetConfigstring(544, "n\\UnnamedPlayer\\t\\3\\r\\2\\tl\\0\\f0\\f1\\f2\\a0\\0\\a1\\0\\a2\\0");
+            // 6: CS_PLAYERS name configstring, built from the connecting
+            // client's own userinfo name rather than a fixed placeholder.
+            const name_raw = userinfoValue(std.mem.sliceTo(&uibuf, 0), "name");
+            // A userinfo with no `name` key falls back to the engine's
+            // placeholder, which is what the boot scenario connects with.
+            const pname = if (name_raw.len == 0) "UnnamedPlayer" else name_raw;
+            var cs544_buf: [256:0]u8 = undefined;
+            const cs544_s = std.fmt.bufPrint(&cs544_buf, "n\\{s}\\t\\3\\r\\2\\tl\\0\\f0\\\\f1\\\\f2\\\\a0\\0\\a1\\0\\a2\\0", .{pname}) catch unreachable;
+            cs544_buf[cs544_s.len] = 0;
+            trapSetConfigstring(544, @ptrCast(&cs544_buf));
             // 7..8: team-list cvars
             trapCvarSet("g_redTeamList", "");
             trapCvarSet("g_blueTeamList", "");
             // 9: connect broadcast
-            trapSendServerCommand(-1, "print \"UnnamedPlayer^7 connected\n\"");
+            var conn_buf: [256:0]u8 = undefined;
+            const conn_s = std.fmt.bufPrint(&conn_buf, "print \"{s}^7 connected\n\"", .{pname}) catch unreachable;
+            conn_buf[conn_s.len] = 0;
+            trapSendServerCommand(-1, @ptrCast(&conn_buf));
             _ = .{ first_time, is_bot };
             return 1; // connected
         },
@@ -2110,11 +2220,16 @@ pub export fn vmMain(
             // 22..23: the scores + welcome commands.
             trapSendServerCommand(@intCast(cn), "scoress 0 0 0 0 0 0 0 0 0 0 0 0 ---");
             trapSendServerCommand(@intCast(cn), "cp \"Welcome To Urban Terror 4.3\"");
-            // 24: re-locate game data with the player's entity counted in.
+            // 24: re-locate game data with the new entity counted in.
+            const body: usize = @intCast(num_entities);
             num_entities += 1;
             locateGameData();
-            // 25: link the player's (spectator) entity.
-            linkPlayer(cn);
+            // 25: link the new body.  The oracle names ent 118 here -- the
+            // high-water entity, not the spectator's own slot -- and never
+            // unlinks it, so this is not an expiring temp body.
+            g_entities[body].s.number = @intCast(body);
+            trapLinkEntity(&g_entities[body]);
+            if (cn < MAX_CLIENTS) clients[cn].spawn_body = @intCast(body);
             // 26: the full scores command.
             trapSendServerCommand(@intCast(cn), "scores 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ---");
             // 27..29: the trailing configstrings.
