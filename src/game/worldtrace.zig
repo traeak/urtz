@@ -84,7 +84,11 @@ pub fn traceFn(
     results.* = .{
         .fraction = best.fraction,
         .endpos = best.endpos,
-        .plane_normal = best.plane.normal,
+        // A trace that hits nothing reports the shared no-hit plane, normal
+        // +z, the way `trace_t trace_nohit` does in the engine.  The box
+        // tracer leaves `best.plane` untouched on that path, which came
+        // out as (0,0,0) and mismatched every oracle no-hit annotation.
+        .plane_normal = if (best.fraction < 1.0) best.plane.normal else .{ 0, 0, 1 },
         .surface_flags = best.surfaceFlags,
         .entity = best_entity,
         .allsolid = best.allsolid != 0,

@@ -1201,7 +1201,6 @@ fn spawnCompletion(cn: usize) void {
     // the oracle's first velocity sweep already carries the player's
     // forwardmove, so the cmd has to be live before pmoveCycle runs.
     readUsercmd(cn);
-    trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
     trapUnlinkEntity(&g_entities[cn]);
     const mins = [3]f32{ -128, -128, -128 };
     const maxs = [3]f32{ 128, 128, 128 };
