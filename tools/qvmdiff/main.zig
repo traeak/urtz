@@ -426,7 +426,7 @@ pub fn main(init: std.process.Init) !void {
         if (vd.stopped) std.debug.print("  (comparison halted at the first ordering divergence)\n", .{});
     }
 
-    std.debug.print("\nqvmdiff: {d} missing, {d} extra, {d} value-diff\n", .{ missing, extra, vd.bad });
+    std.debug.print("\nqvmdiff: {d} missing, {d} extra, {d} order, {d} value-diff\n", .{ missing, extra, if (div != null) @as(usize, 1) else 0, vd.bad });
 }
 
 fn joinSeq(a: std.mem.Allocator, seq: []const []const u8) []const u8 {
