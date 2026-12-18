@@ -167,10 +167,14 @@ Do not translate it literally — assert instead.
    Note this means URT's `pmove_t` puts `pm_flags` at +12, not +8 as in
    ioq3. `Y+8` reads 0 in both dumps. The native's `State.pm_flags` maps
    to `Y+12`.
-2. **`local104`, `local108`, `local112`** are read but their writers are in
-   the earlier part of the function (the `0x27619`–`0x276e5` region sets
-   `dir`, not these). Locate their definitions before translating the
-   `& 8` / `!= 0` conditions.
+2. **`local104`, `local108`, `local112` — RESOLVED as unreachable in the
+   current scenarios.** All three are read but never written anywhere in
+   `func54981` (checked every `OP_LOCAL` in `0x27587..0x27b0a`; no
+   `OP_STORE4` follows, and no `OP_BLOCK_COPY` range covers 104..112).
+   They are gated behind `trace.fraction < 1.0` — and every trace in the
+   firingrange move scenario returns `f=1.0000`, so the `GEF` at each site
+   jumps past them entirely. Translate the `f >= 1.0` path now and assert
+   `unreachable` on the clipped path until a scenario exercises it.
 3. **`X+164`** — read as a float offset in the `gravity == 0` block.
    Unknown field.
 4. **`0x2166c14` / `0x2166c18`** — written from ~20 sites; need to confirm
