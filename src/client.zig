@@ -21,5 +21,6 @@ comptime {
     _ = @import("client/scrn.zig"); // drawing to the screen, the frame (was cl_scrn.c)
     _ = @import("client/avi.zig"); // recording video (was cl_avi.c)
     _ = @import("client/servers.zig"); // the server browser (was in cl_main.c)
+    _ = @import("client/demo.zig"); // recording and playing demos (was in cl_main.c)
     _ = @import("client/download.zig"); // downloading maps (was cl_curl.c and libcurl)
 }

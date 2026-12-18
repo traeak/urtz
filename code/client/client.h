@@ -429,6 +429,9 @@ void CL_StartDemoLoop( void );
 void CL_NextDemo( void );
 void CL_ReadDemoMessage( void );
 void CL_StopRecord_f(void);
+void CL_Record_f( void );
+void CL_PlayDemo_f( void );
+void CL_WriteDemoMessage( msg_t *msg, int headerBytes );
 
 void CL_InitDownloads(void);
 void CL_NextDownload(void);
