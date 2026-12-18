@@ -690,9 +690,12 @@ fn spawnEntities() void {
         // Team-play spawn candidates: deathmatch spawns always qualify,
         // info_ut_spawn only for the running gametype.  The team-join
         // bulk check issues one G_ENTITIES_IN_BOX per candidate.
-        if (std.mem.eql(u8, classname, "info_player_deathmatch") or
-            (std.mem.eql(u8, classname, "info_ut_spawn") and gametypeActive(ut_gametype)))
-        {
+        // Team-play spawn candidates.  `info_ut_spawn` takes precedence:
+        // when the map provides any ut_spawn for this gametype, the
+        // plain deathmatch spawns are not consulted at all.  The fallback
+        // to info_player_deathmatch happens after the loop, only if no
+        // ut_spawn candidate was found.
+        if (std.mem.eql(u8, classname, "info_ut_spawn") and gametypeActive(ut_gametype)) {
             if (spawn_point_count < MAX_SPAWN_POINTS) {
                 spawn_points[spawn_point_count] = origin;
                 spawn_angles[spawn_point_count] = spawn_angle;
@@ -783,6 +786,23 @@ fn spawnEntities() void {
             @memcpy(trigger_loc_names[trigger_loc_count][0..n], message[0..n]);
             trigger_loc_names[trigger_loc_count][n] = 0;
             trigger_loc_count += 1;
+        }
+    }
+    // No ut_spawn for this gametype: fall back to the map's
+    // info_player_deathmatch points.
+    //
+    // Verified against the team-join G_ENTITIES_IN_BOX count on three
+    // maps (candidates + 2 trailing clear-checks):
+    //   firingrange  0 ut_spawn, 16 deathmatch -> 18 box  (fallback)
+    //   mandolin    32 ut_spawn mask '8', 0 dm -> 34 box  (ut_spawn)
+    //   abbey       31 ut_spawn unmasked, 17 dm -> 33 box (ut_spawn;
+    //              the 17 deathmatch points are ignored entirely)
+    if (spawn_point_count == 0) {
+        var k: usize = 0;
+        while (k < dm_spawn_count and spawn_point_count < MAX_SPAWN_POINTS) : (k += 1) {
+            spawn_points[spawn_point_count] = dm_spawns[k];
+            spawn_angles[spawn_point_count] = 0;
+            spawn_point_count += 1;
         }
     }
     dumpEntClasses();
