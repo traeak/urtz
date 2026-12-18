@@ -57,8 +57,8 @@ const c_flags = [_][]const u8{
 };
 
 const server_src = [_][]const u8{
-    "code/server/sv_bot.c",  "code/server/sv_ccmds.c", "code/server/sv_game.c",
-    "code/server/sv_init.c", "code/server/sv_main.c",
+    "code/server/sv_bot.c",  "code/server/sv_game.c",
+    "code/server/sv_init.c", "code/server/sv_varargs.c",
 };
 
 const qcommon_src = [_][]const u8{
@@ -1004,6 +1004,38 @@ pub fn build(b: *std.Build) void {
         }
     }
     test_step.dependOn(&server_client_run.step);
+
+    // The server's main loop and operator commands (src/server/main.zig,
+    // ccmds.zig) vs. sv_main.c and sv_ccmds.c, which stay in the tree as the
+    // reference (test/server_main_ref.c and server_ccmds_ref.c rename them).
+    // The C that formats for the Zig (sv_varargs.c) is the game's own.
+    const server_main_mod = b.createModule(.{
+        .root_source_file = b.path("src/server/main_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "server_c", .module = server_c.createModule() },
+            .{ .name = "msg", .module = msg_mod },
+        },
+    });
+    server_main_mod.addCSourceFiles(.{ .files = &.{
+        "test/server_main_ref.c",   "test/server_ccmds_ref.c",
+        "test/server_main_stubs.c", "code/server/sv_varargs.c",
+        "code/qcommon/q_shared.c",  "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
+    for (common_defines) |d| server_main_mod.addCMacro(d[0], d[1]);
+    if (optimize != .debug) server_main_mod.addCMacro("NDEBUG", "1");
+    server_main_mod.linkSystemLibrary("m", .{});
+    const server_main_test = b.addTest(.{ .root_module = server_main_mod });
+    const server_main_run = b.addRunArtifact(server_main_test);
+    for ([_][]const u8{ "SV_FUZZ", "SV_OPS", "SV_FIRST", "SV_VERBOSE", "SV_OFTEN" }) |name| {
+        if (b.graph.environ_map.get(name)) |v| {
+            server_main_run.setEnvironmentVariable(name, v);
+            server_main_run.has_side_effects = true;
+        }
+    }
+    test_step.dependOn(&server_main_run.step);
 
     // ---- dedicated server -------------------------------------------------
     const ded_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });

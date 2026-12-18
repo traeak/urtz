@@ -82,6 +82,25 @@ cvar_t    *sv_checkClientGuid;
 
 #define SV_OUTPUTBUF_LENGTH (1024 - 16)
 
+// what lasts from one call to the next
+static netadr_t     sv_masterAdr[MAX_MASTER_SERVERS];   // SV_MasterHeartbeat
+static unsigned int sv_rconRecoveryLastTime = 0;        // SVC_RconRecoveryRemoteCommand
+static unsigned int sv_rconLastTime = 0;                // SVC_RemoteCommand
+static int          sv_drdosGlobalLogTime = 0;          // SV_CheckDRDoS
+static int          sv_drdosSpecificLogTime = 0;        // SV_CheckDRDoS
+
+/////////////////////////////////////////////////////////////////////
+// Name        : SV_FloatToInt
+// Description : The nearest int there is, when there is none for the 
+//               float; NaN is 0
+/////////////////////////////////////////////////////////////////////
+static int SV_FloatToInt(double f) {
+    if (f != f) {
+        return 0;
+    }
+    return f <= -2147483648.0 ? (-2147483647 - 1) : f >= 2147483647.0 ? 2147483647 : (int) f;
+}
+
 /////////////////////////////////////////////////////////////////////
 // Name        : SV_BroadcastMessageToClient
 // Description : Send a server message to a specific client
@@ -188,8 +207,9 @@ void SV_LoadPositionFromFile(client_t *cl, char *mapname) {
         return;
     }
 
-    len = FS_Read(buffer, sizeof(buffer), file);
+    len = FS_Read(buffer, sizeof(buffer) - 1, file);
     if (len > 0) {
+        buffer[len] = 0;
         sscanf(buffer, "%f,%f,%f,%f,%f,%f", &cl->savedPosition[0], &cl->savedPosition[1], &cl->savedPosition[2],
                                             &cl->savedPositionAngle[0], &cl->savedPositionAngle[1],
                                             &cl->savedPositionAngle[2]);
@@ -527,7 +547,7 @@ void QDECL SV_SendServerCommand(client_t *cl, const char *fmt, ...) {
 void SV_MasterHeartbeat(void) {
     
     int             i;
-    static netadr_t adr[MAX_MASTER_SERVERS];
+    netadr_t        *adr = sv_masterAdr;
 
     // "dedicated 1" is for lan play, "dedicated 2" is for inet public play
     if (!com_dedicated || com_dedicated->integer != 2) {
@@ -698,7 +718,7 @@ void SVC_Info(netadr_t from) {
     // don't count privateclients
     count = 0;
     bots = 0;
-    for (i = sv_privateClients->integer ; i < sv_maxclients->integer ; i++) {
+    for (i = sv_privateClients->integer < 0 ? 0 : sv_privateClients->integer ; i < sv_maxclients->integer ; i++) {
         if (svs.clients[i].state >= CS_CONNECTED) {
             count++;
             if (svs.clients[i].netchan.remoteAddress.type == NA_BOT) {
@@ -794,7 +814,7 @@ void SVC_RconRecoveryRemoteCommand(netadr_t from, msg_t *msg) {
     // TTimo - scaled down to accumulate, but not overflow anything 
     // network wise, print wise etc. (OOB messages are the bottleneck here)
     char sv_outputbuf[SV_OUTPUTBUF_LENGTH];
-    static unsigned int lasttime = 0;
+    #define lasttime sv_rconRecoveryLastTime
 
     // TTimo - https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=534
     time = (unsigned int) Com_Milliseconds();
@@ -838,6 +858,7 @@ void SVC_RconRecoveryRemoteCommand(netadr_t from, msg_t *msg) {
     }
 
     Com_EndRedirect();
+    #undef lasttime
     
 }
 
@@ -857,12 +878,13 @@ void SVC_RemoteCommand(netadr_t from, msg_t *msg) {
     // TTimo - scaled down to accumulate, but not overflow anything 
     // network wise, print wise etc. (OOB messages are the bottleneck here)
     char sv_outputbuf[SV_OUTPUTBUF_LENGTH];
-    static unsigned int lasttime = 0;
+    #define lasttime sv_rconLastTime
     char *cmd_aux;
 
     // TTimo - https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=534
     time = (unsigned int) Com_Milliseconds();
 
+    Com_Memset(&allowedSpamIPAdress, 0, sizeof(allowedSpamIPAdress));
     NET_StringToAdr(sv_rconAllowedSpamIP->string , &allowedSpamIPAdress);
     
     // if there is no rconpassword set or the rconpassword given
@@ -943,6 +965,7 @@ void SVC_RemoteCommand(netadr_t from, msg_t *msg) {
     }
 
     Com_EndRedirect();
+    #undef lasttime
 }
 
 /////////////////////////////////////////////////////////////////////
@@ -962,8 +985,8 @@ qboolean SV_CheckDRDoS(netadr_t from) {
     netadr_t     exactFrom;
     int          oldest;
     int          oldestTime;
-    static int   lastGlobalLogTime = 0;
-    static int   lastSpecificLogTime = 0;
+    #define lastGlobalLogTime sv_drdosGlobalLogTime
+    #define lastSpecificLogTime sv_drdosSpecificLogTime
 
     // Usually the network is smart enough to not allow incoming UDP packets
     // with a source address being a spoofed LAN address.  Even if that's not
@@ -1039,6 +1062,8 @@ qboolean SV_CheckDRDoS(netadr_t from) {
     receipt->adr = from;
     receipt->time = svs.time;
     return qfalse;
+    #undef lastGlobalLogTime
+    #undef lastSpecificLogTime
     
 }
 
@@ -1093,6 +1118,7 @@ void SV_ConnectionlessPacket(netadr_t from, msg_t *msg) {
     }
     #ifdef USE_AUTH
     else if ((!Q_stricmp(c, "AUTH:SV"))) {
+        Com_Memset(&authServerIP, 0, sizeof(authServerIP));
         NET_StringToAdr(sv_authServerIP->string, &authServerIP);
         if (!NET_CompareBaseAdr(from, authServerIP)) {
             Com_Printf("AUTH not from the Auth Server\n");
@@ -1418,7 +1444,7 @@ void SV_Frame(int msec) {
         Cvar_Set("sv_fps", "10");
     }
 
-    frameMsec = (int) (1000 / sv_fps->integer * com_timescale->value);
+    frameMsec = SV_FloatToInt(1000 / sv_fps->integer * com_timescale->value);
     // don't let it scale below 1ms
     if (frameMsec < 1) {
         Cvar_Set("timescale", va("%f", sv_fps->integer / 1000.0f));

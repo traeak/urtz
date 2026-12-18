@@ -833,6 +833,8 @@ the file it replaces and checked against it by a differential test:
 | `src/server/snapshot.zig` | `code/server/sv_snapshot.c` (what each client is sent: the entities it can see, as the difference from a snapshot it has, the commands it hasn't acknowledged, and how often, by its rate) |
 | `src/server/net_chan.zig` | `code/server/sv_net_chan.c` (the server's side of a connection: the netchan XOR, and messages waiting while one goes out in fragments) |
 | `src/server/client.zig` | `code/server/sv_client.c` (the clients: connecting and leaving, the gamestate they start from, the pure-pk3 check, downloads, their commands and their moves; most exposed to what anyone sends) |
+| `src/server/main.zig` | `code/server/sv_main.c` (what comes without a connection: status, info, rcon and its rate limits, floods of them; commands waiting for each client; masters; pings, timeouts and the frame; the variadic `SV_SendServerCommand`, `SV_BroadcastMessageToClient` and `SV_LogPrintf` stay in C, `code/server/sv_varargs.c`) |
+| `src/server/ccmds.zig` | `code/server/sv_ccmds.c` (the operator's commands: kick, map, map_restart, status, say, tell, forcecvar and the rest; finding a player by slot or name; server-side demos) |
 | `src/vm/vm.zig` | `code/qcommon/vm.c` (QVM loading, VM table; the variadic `VM_Call` / `VM_DllSyscall` stay in C, `code/qcommon/vm_call.c`) |
 | `src/vm/interp.zig` | `code/qcommon/vm_interpreted.c` (bytecode interpreter) |
 | `src/vm/jit.zig`, `jit_x64.zig`, `jit_a64.zig` | `code/qcommon/vm_x86_64.c`, `vm_x86_64_assembler.c` (JIT; adds Windows x64 and arm64) |

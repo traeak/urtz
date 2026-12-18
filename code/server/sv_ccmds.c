@@ -53,7 +53,7 @@ client_t *SV_GetPlayerByParam(const char *s) {
         return NULL;
     }
 
-    if (!s) {
+    if (!s || !s[0]) {
         Com_Printf("No client specified\n");
         return NULL;
     }
@@ -62,6 +62,12 @@ client_t *SV_GetPlayerByParam(const char *s) {
     for (i = 0; s[i] >= '0' && s[i] <= '9'; i++);
 
     if (!s[i]) {
+
+        // past 9 digits atoi() is out of an int's range
+        if (i > 9) {
+            Com_Printf("Bad client slot: %s\n", s);
+            return NULL;
+        }
 
         // numeric player handle given as input
         idnum = atoi(s);
@@ -175,11 +181,21 @@ static client_t *SV_GetPlayerByHandle(void) {
     }
 
     s = Cmd_Argv(1);
+    if (!s[0]) {
+        Com_Printf("No client specified\n");
+        return NULL;
+    }
 
     // check whether this is a numeric player handle
     for (i = 0; s[i] >= '0' && s[i] <= '9'; i++);
 
     if (!s[i]) {
+
+        // past 9 digits atoi() is out of an int's range
+        if (i > 9) {
+            Com_Printf("Bad client slot: %s\n", s);
+            return NULL;
+        }
 
         // numeric player handle given as input
         idnum = atoi(s);
@@ -308,14 +324,16 @@ void SV_GetMapSoundingLike(char *dest, const char *s, int size) {
     }
 
     search = maplist;
-    for (i = 0; i < mapcount && count < MAX_MAPLIST_SIZE; i++, search += len + 1) {
+    for (i = 0; i < mapcount; i++, search += len + 1) {
 
         len = (int) strlen(search);
         COM_StripExtension(search, search);
 
-        // check for substring match
+        // check for substring match (all counted, the first ones kept)
         if (Q_strisub(search, s)) {
-            matches[count] = search;
+            if (count < MAX_MAPLIST_SIZE) {
+                matches[count] = search;
+            }
             count++;
         }
 
@@ -332,9 +350,9 @@ void SV_GetMapSoundingLike(char *dest, const char *s, int size) {
         Com_Printf("Maps found matching %s%s%s:\n", S_COLOR_YELLOW, s, S_COLOR_WHITE);
 
         // Sort maps before displaying the short list
-        qsort(matches, (size_t) count, sizeof(char *), SV_SortMaps);
+        qsort(matches, (size_t) (count < MAX_MAPLIST_SIZE ? count : MAX_MAPLIST_SIZE), sizeof(char *), SV_SortMaps);
 
-        for (i = 0; i < count; i++) {
+        for (i = 0; i < count && i < MAX_MAPLIST_SIZE; i++) {
             // Printing a short map list so the user can retry with a more specific name
             Com_Printf(" %2d: [%s]\n", i + 1, matches[i]);
         }
@@ -566,7 +584,7 @@ static void SV_Kick_f(void) {
 
     int         i;
     client_t    *cl;
-    char        *reason = "was kicked";
+    char        reason[MAX_STRING_CHARS];
 
     // make sure server is running
     if (!com_sv_running->integer) {
@@ -581,9 +599,12 @@ static void SV_Kick_f(void) {
         return;
     }
 
+    // not in va(): dropping a client being recorded uses it again
     if (Cmd_Argc() == 3) {
         // If the reason was specified attach it to the disconnect message
-        reason = va("was kicked: %s", Cmd_Argv(2));
+        Com_sprintf(reason, sizeof(reason), "was kicked: %s", Cmd_Argv(2));
+    } else {
+        Q_strncpyz(reason, "was kicked", sizeof(reason));
     }
 
     if (!Q_stricmp(Cmd_Argv(1), "all")) {
@@ -1062,15 +1083,17 @@ static void SV_ConSay_f(void) {
         return;
     }
 
-    strcpy(text, sv_sayPrefix->string);
     p = Cmd_Args();
 
     if (*p == '"') {
         p++;
-        p[strlen(p) - 1] = 0;
+        if (*p) {
+            p[strlen(p) - 1] = 0;
+        }
     }
 
-    strcat(text, p);
+    Q_strncpyz(text, sv_sayPrefix->string, sizeof(text));
+    Q_strcat(text, sizeof(text), p);
     SV_SendServerCommand(NULL, "chat \"%s\n\"", text);
 
 }
@@ -1102,15 +1125,17 @@ static void SV_ConTell_f(void) {
         return;
     }
 
-    strcpy (text, sv_tellPrefix->string);
     p = Cmd_ArgsFrom(2);
 
     if (*p == '"') {
         p++;
-        p[strlen(p) - 1] = 0;
+        if (*p) {
+            p[strlen(p) - 1] = 0;
+        }
     }
 
-    strcat(text, p);
+    Q_strncpyz(text, sv_tellPrefix->string, sizeof(text));
+    Q_strcat(text, sizeof(text), p);
     SV_SendServerCommand(cl, "chat \"%s\n\"", text);
 
 }
@@ -1188,7 +1213,7 @@ static void SV_KillServer_f(void) {
 //               sv_client.c/SV_SendClientGameState and 
 //               cl_main.c/CL_Record_f.
 /////////////////////////////////////////////////////////////////////
-static void SVD_StartDemoFile(client_t *client, const char *path) {
+static qboolean SVD_StartDemoFile(client_t *client, const char *path) {
 
     int             i, len;
     entityState_t   *base, nullstate;
@@ -1202,11 +1227,13 @@ static void SVD_StartDemoFile(client_t *client, const char *path) {
     #endif
 
     Com_DPrintf("SVD_StartDemoFile\n");
-    assert(!client->demo_recording);
 
     // create the demo file and write the necessary header
     file = FS_FOpenFileWrite(path);
-    assert(file != 0);
+    if (!file) {
+        Com_Printf("startserverdemo: could not open %s\n", path);
+        return qfalse;
+    }
 
     /* File_write_header_demo // ADD this fx */
     /* HOLBLIN  entete demo */
@@ -1258,6 +1285,10 @@ static void SVD_StartDemoFile(client_t *client, const char *path) {
     MSG_WriteLong(&msg, sv.checksumFeed);
     MSG_WriteByte(&msg, svc_EOF);                   // XXX server code doesn't do this, 
                                                     // SV_Netchan_Transmit adds it!
+    // the byte the message ends in, when no bit of it was written
+    if (!(msg.bit & 7) && msg.cursize > 0) {
+        msg.data[msg.cursize - 1] = 0;
+    }
 
     len = LittleLong(client->netchan.outgoingSequence - 1);
     FS_Write(&len, 4, file);
@@ -1279,6 +1310,7 @@ static void SVD_StartDemoFile(client_t *client, const char *path) {
     client->demo_waiting = qtrue;
     client->demo_backoff = 1;
     client->demo_deltas = 0;
+    return qtrue;
 }
 
 /////////////////////////////////////////////////////////////////////
@@ -1301,6 +1333,9 @@ void SVD_WriteDemoFile(const client_t *client, const msg_t *msg) {
     // "back off" from it, thus avoiding the copy?
     MSG_Copy(&cmsg, cbuf, sizeof(cbuf), (msg_t*) msg);
     MSG_WriteByte(&cmsg, svc_EOF); // XXX server code doesn't do this, SV_Netchan_Transmit adds it!
+    if (!(cmsg.bit & 7) && cmsg.cursize > 0) {
+        cmsg.data[cmsg.cursize - 1] = 0;
+    }
 
     // TODO: the headerbytes stuff done in the client seems unnecessary
     // here because we get the packet *before* the netchan has it's way
@@ -1331,7 +1366,6 @@ static void SVD_StopDemoFile(client_t *client) {
     fileHandle_t file = client->demo_file;
 
     Com_DPrintf("SVD_StopDemoFile\n");
-    assert(client->demo_recording);
 
     // write the necessary trailer and close the demo file
     FS_Write(&marker, 4, file);
@@ -1396,15 +1430,15 @@ static void SV_NameServerDemo(char *filename, int length, const client_t *client
         Q_strncpyz(demoName, fn, sizeof(demoName));
 
         #ifdef USE_DEMO_FORMAT_42
-        Q_snprintf(filename, length - 1, "%s/%s.urtdemo", sv_demoFolder->string, demoName);
+        Com_sprintf(filename, length, "%s/%s.urtdemo", sv_demoFolder->string, demoName);
         if (FS_FileExists(filename)) {
-            Q_snprintf(filename, length - 1, "%s/%s_%d.urtdemo", 
+            Com_sprintf(filename, length, "%s/%s_%d.urtdemo", 
                        sv_demoFolder->string, demoName, Sys_Milliseconds());
         }
         #else
-        Q_snprintf(filename, length - 1, "%s/%s.dm_%d", sv_demoFolder->string, demoName , PROTOCOL_VERSION);
+        Com_sprintf(filename, length, "%s/%s.dm_%d", sv_demoFolder->string, demoName , PROTOCOL_VERSION);
         if (FS_FileExists(filename)) {
-            Q_snprintf(filename, length - 1, "%s/%s_%d.dm_%d", sv_demoFolder->string,
+            Com_sprintf(filename, length, "%s/%s_%d.dm_%d", sv_demoFolder->string,
                        demoName, Sys_Milliseconds(), PROTOCOL_VERSION);
         }
         #endif
@@ -1412,20 +1446,18 @@ static void SV_NameServerDemo(char *filename, int length, const client_t *client
     } else {
         
         #ifdef USE_DEMO_FORMAT_42
-        Q_snprintf(filename, length - 1, "%s/%.4d-%.2d-%.2d_%.2d-%.2d-%.2d_%s_%d.urtdemo",
+        Com_sprintf(filename, length, "%s/%.4d-%.2d-%.2d_%.2d-%.2d-%.2d_%s_%d.urtdemo",
                                          sv_demoFolder->string, time.tm_year+1900, time.tm_mon + 1,
                                          time.tm_mday, time.tm_hour, time.tm_min, time.tm_sec,
                                          playername, Sys_Milliseconds()
         );
         #else
-        Q_snprintf(filename, length - 1, "%s/%.4d-%.2d-%.2d_%.2d-%.2d-%.2d_%s_%d.dm_%d",
+        Com_sprintf(filename, length, "%s/%.4d-%.2d-%.2d_%.2d-%.2d-%.2d_%s_%d.dm_%d",
                                          sv_demoFolder->string, time.tm_year+1900, time.tm_mon + 1,
                                          time.tm_mday, time.tm_hour, time.tm_min, time.tm_sec,
                                          playername, Sys_Milliseconds(), PROTOCOL_VERSION
         );
         #endif
-                
-        filename[length-1] = '\0';
 
         if (FS_FileExists(filename)) {
             filename[0] = 0;
@@ -1460,10 +1492,16 @@ static void SV_StartRecordOne(client_t *client, char *filename) {
     }
 
     SV_NameServerDemo(path, sizeof(path), client, filename);
-    SVD_StartDemoFile(client, path);
+    if (!path[0]) {
+        Com_Printf("startserverdemo: could not name a demo for %s\n", client->name);
+        return;
+    }
+    if (!SVD_StartDemoFile(client, path)) {
+        return;
+    }
 
     if (sv_demoNotice->string) {
-        SV_BroadcastMessageToClient(client, sv_demoNotice->string);
+        SV_BroadcastMessageToClient(client, "%s", sv_demoNotice->string);
     }
 
     Com_Printf("startserverdemo: recording %s to %s\n", client->name, path);
@@ -1739,9 +1777,9 @@ static void SV_Auth_Ban_f(void) {
 // Name        : SV_AddOperatorCommands
 // Description : Add the operator commands
 /////////////////////////////////////////////////////////////////////
-void SV_AddOperatorCommands(void) {
+static qboolean initialized; // here, for the test to reset
 
-    static qboolean initialized;
+void SV_AddOperatorCommands(void) {
 
     if (initialized) {
         return;

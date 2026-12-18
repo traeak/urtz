@@ -13,6 +13,8 @@ comptime {
     _ = @import("server/world.zig"); // replaces code/server/sv_world.c (where the entities are)
     _ = @import("server/snapshot.zig"); // replaces code/server/sv_snapshot.c (what each client is sent)
     _ = @import("server/client.zig"); // replaces code/server/sv_client.c (connecting, commands, downloads, moves)
+    _ = @import("server/main.zig"); // replaces code/server/sv_main.c (packets, rcon, masters, the frame)
+    _ = @import("server/ccmds.zig"); // replaces code/server/sv_ccmds.c (the operator's commands, server-side demos)
     _ = @import("server/net_chan.zig"); // replaces code/server/sv_net_chan.c
     _ = @import("net/netsim.zig"); // replaces the packet queue in net_chan.c
     _ = @import("net/netstats.zig"); // cl_netstats / sv_netstats telemetry
