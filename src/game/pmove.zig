@@ -69,6 +69,11 @@ pub const Params = struct {
     /// from the held weapon's modifier (Q3-lineage: 500 strong for
     /// launchers/grenades, 2000 otherwise).
     waterjump_time: i32 = 2000,
+    /// The first pmove after a spawn takes a different probe shape than the
+    /// steady-state ones: the second `groundTrace + slide(g=1)` pair is
+    /// replaced by a single 64-unit drop straight down from the origin
+    /// (`func46527`, trace site `0x217e8`).  Seven traces instead of eight.
+    spawn_shape: bool = false,
 };
 
 /// Mirrors the subset of `playerState_t` the core math touches.  The real port
@@ -92,7 +97,7 @@ pub const State = struct {
     // collision box + trace params (pmove_t fields the slide-move reads)
     mins: Vec3 = .{ -16, -16, -24 },
     maxs: Vec3 = .{ 16, 16, 32 },
-    tracemask: i32 = -1,
+    tracemask: i32 = URT_SOLID_MASK,
     client_num: i32 = 0,
     pm_time: i32 = 0,
     // cosmetic: animation + event ring
@@ -376,17 +381,32 @@ pub fn airMove(
         state.velocity = clipVelocity(state.velocity, ground_normal, OVERCLIP);
     }
 
+    // URT's step-slide probes sweep along the *view* direction, not the
+    // wish direction.  The bytecode reads the horizontal view vector out of
+    // the globals at 0x2166c14/0x2166c18 with z forced to 0, so a player
+    // looking 21 degrees off +x probes 21 degrees even while strafing.
+    var view_dir: Vec3 = .{ forward_in[0], forward_in[1], 0 };
+    _ = normalize(&view_dir);
+
     // PM_StepSlideMove (collision) — applied when a trace callback is wired.
     if (trace) |tf| {
-        // URT's step-slide shape, per the decoded bytecode: two ground
-        // probes bracketing two gravity=1 calls, then the gravity=0 call
-        // and the thin-hull probe, with the real velocity sweep last.
-        groundTraceURT(state, tf);
-        stepSlideMoveURT(state, tf, wishdir, 1);
-        groundTraceURT(state, tf);
-        stepSlideMoveURT(state, tf, wishdir, 1);
-        stepSlideMoveURT(state, tf, wishdir, 0);
-        thinProbeURT(state, tf, wishdir);
+        // URT's step-slide shape, per the decoded bytecode.  The oracle's
+        // trace #1 is PM_GroundTrace itself, fired by the caller before we
+        // get here, so the sequence starts at the gravity=1 probe:
+        //
+        //   1 ground(own)  2 slide(g=1)  3 ground  4 slide(g=1)
+        //   5-6 slide(g=0)  7 thin  8 velocity sweep
+        //
+        // The spawn think swaps the 3+4 pair for one 64-unit drop.
+        stepSlideMoveURT(state, tf, view_dir, 1);
+        if (p.spawn_shape) {
+            longDownTraceURT(state, tf);
+        } else {
+            groundTraceURT(state, tf);
+            stepSlideMoveURT(state, tf, view_dir, 1);
+        }
+        stepSlideMoveURT(state, tf, view_dir, 0);
+        thinProbeURT(state, tf, view_dir);
         var impact: f32 = 0;
         _ = slideMove(state, tf, frametime, true, ground_plane, ground_normal, &impact);
     }
@@ -410,6 +430,15 @@ pub fn groundTraceURT(state: *State, tf: TraceFn) void {
     const o = state.origin;
     var tr = TraceResult{};
     tf(&tr, o, state.mins, state.maxs, .{ o[0], o[1], o[2] - 0.25 }, state.client_num, URT_SOLID_MASK);
+}
+
+/// The spawn-completion's long drop: origin straight down 64 units, solid
+/// mask.  Replaces the second ground-probe/slide pair that the steady-state
+/// think runs.  Only emitted when `params.spawn_shape` is set.
+pub fn longDownTraceURT(state: *State, tf: TraceFn) void {
+    const o = state.origin;
+    var tr = TraceResult{};
+    tf(&tr, o, state.mins, state.maxs, .{ o[0], o[1], o[2] - 64.0 }, state.client_num, URT_SOLID_MASK);
 }
 
 /// URT's `PM_StepSlideMove`, translated from `func54981` (code offsets
@@ -447,10 +476,8 @@ pub fn stepSlideMoveURT(
         return;
     }
     const hs: Vec3 = .{ o[0], o[1], o[2] + URT_HEAD_OFFSET };
-    tf(&tr, hs, state.mins, state.maxs,
-        .{ hs[0] + dir[0], hs[1] + dir[1], hs[2] + dir[2] }, state.client_num, URT_TRIGGER_MASK);
-    tf(&tr, o, state.mins, state.maxs,
-        .{ o[0] + dir[0], o[1] + dir[1], o[2] + dir[2] }, state.client_num, URT_SOLID_MASK);
+    tf(&tr, hs, state.mins, state.maxs, .{ hs[0] + dir[0], hs[1] + dir[1], hs[2] + dir[2] }, state.client_num, URT_TRIGGER_MASK);
+    tf(&tr, o, state.mins, state.maxs, .{ o[0] + dir[0], o[1] + dir[1], o[2] + dir[2] }, state.client_num, URT_SOLID_MASK);
 }
 
 /// The thin-hull step probe (`func56639`, trace site `0x28d0f`): a 4-unit
@@ -461,9 +488,7 @@ pub fn thinProbeURT(state: *State, tf: TraceFn, dir: Vec3) void {
     const mins: Vec3 = .{ state.mins[0], state.mins[1], -4.0 };
     const maxs: Vec3 = .{ state.maxs[0], state.maxs[1], 4.0 };
     var tr = TraceResult{};
-    tf(&tr, hs, mins, maxs,
-        .{ hs[0] + dir[0] * 4.0, hs[1] + dir[1] * 4.0, hs[2] + dir[2] * 4.0 },
-        state.client_num, URT_TRIGGER_MASK);
+    tf(&tr, hs, mins, maxs, .{ hs[0] + dir[0] * 4.0, hs[1] + dir[1] * 4.0, hs[2] + dir[2] * 4.0 }, state.client_num, URT_TRIGGER_MASK);
 }
 const MAX_CLIP_PLANES = 5;
 

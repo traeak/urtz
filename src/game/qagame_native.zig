@@ -1197,6 +1197,10 @@ fn spawnCompletion(cn: usize) void {
     var uibuf: [1024]u8 align(4) = std.mem.zeroes([1024]u8);
     trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf), 1024);
     var ubuf: [24]u8 align(4) = std.mem.zeroes(UcmdBuf);
+    // Decode the spawn frame's usercmd rather than just pulling the bytes:
+    // the oracle's first velocity sweep already carries the player's
+    // forwardmove, so the cmd has to be live before pmoveCycle runs.
+    readUsercmd(cn);
     trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
     trapUnlinkEntity(&g_entities[cn]);
     const mins = [3]f32{ -128, -128, -128 };
@@ -1215,7 +1219,7 @@ fn spawnCompletion(cn: usize) void {
     // the steady-state per-frame think is gated by PM_FREEZE.
     const saved_pm = clients[cn].state.pm_type;
     clients[cn].state.pm_type = 0; // PM_NORMAL
-    pmoveCycle(cn);
+    pmoveCycleShape(cn, true);
     clients[cn].state.pm_type = saved_pm;
     _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
     _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
@@ -1661,7 +1665,7 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
     _ = addTempBody();
     // 36..37: spawn announcement + welcome.
     var cc2: [128:0]u8 = undefined;
-    const cc2_s = std.fmt.bufPrint(&cc2, "ccprint \"4\" \"{c}\" \"{s}\"", .{ team_digit, "Tester" }) catch return;
+    const cc2_s = std.fmt.bufPrint(&cc2, "ccprint \"4\" \"{c}\" \"{s}\"", .{ team_digit, std.mem.sliceTo(&clients[cn].name, 0) }) catch return;
     cc2[cc2_s.len] = 0;
     trapSendServerCommand(-1, @ptrCast(&cc2));
     trapSendServerCommand(@intCast(cn), "cp \"Welcome To Urban Terror 4.3\"");
@@ -2383,8 +2387,17 @@ fn runLiveThink(cn: usize) void {
 /// resulting velocity to integer precision, and relink the body.
 /// Shared by the frame-1 spawn completion and the steady-state think.
 fn pmoveCycle(cn: usize) void {
+    pmoveCycleShape(cn, false);
+}
+
+/// `pmoveCycle` with the step-slide probe shape selectable.  The frame-1
+/// spawn completion passes `spawn_shape = true`, which swaps the second
+/// ground-probe/slide pair for the single 64-unit drop the oracle runs
+/// while settling the body onto the map.
+fn pmoveCycleShape(cn: usize, spawn_shape: bool) void {
     const c = &clients[cn];
     var params = pmove.Params{};
+    params.spawn_shape = spawn_shape;
     updateCvars(&c.state);
     applyWeapon(&c.state);
     // The held weapon decides the waterjump strength (500 vs 2000 ms).
