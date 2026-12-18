@@ -619,6 +619,20 @@ fn spawnEntities() void {
         ent.r.current_origin = origin;
         ent.r.mins = .{ -1, -1, -1 };
         ent.r.maxs = .{ 1, 1, 1 };
+        // Collect spawn-point origins by type for G_ClientBegin's
+        // selection (deathmatch spawns get bulk-checked; start spawns
+        // do not).
+        if (std.mem.eql(u8, classname, "info_player_deathmatch")) {
+            if (dm_spawn_count < MAX_GENTITIES) {
+                dm_spawns[dm_spawn_count] = origin;
+                dm_spawn_count += 1;
+            }
+        } else if (std.mem.eql(u8, classname, "info_player_start")) {
+            if (start_spawn_count < MAX_GENTITIES) {
+                start_spawns[start_spawn_count] = origin;
+                start_spawn_count += 1;
+            }
+        }
         if (isFreeClass(classname)) {
             // Spawned then immediately freed: unlink and return the slot.
             trapUnlinkEntity(ent);
@@ -667,17 +681,37 @@ fn spawnEntities() void {
                 // rotation axis / mover body).
                 if (std.mem.eql(u8, classname, "func_rotating")) {
                     trapLinkEntity(ent);
+                    if (mover_count < MAX_GENTITIES) {
+                        movers[mover_count] = @intCast(idx);
+                        mover_count += 1;
+                    }
+                }
+            }
+            // Doors carry a deferred-init think that links them once the
+            // clock reaches 100 ms; collect their slots so that pass can
+            // be replayed in entity order alongside the movers.
+            if (std.mem.eql(u8, classname, "func_door")) {
+                if (door_count < MAX_GENTITIES) {
+                    doors[door_count] = @intCast(idx);
+                    door_count += 1;
                 }
             }
         }
-        // trigger_location entities name a map region; the game
-        // broadcasts them as CS_LOCATION_* configstrings later (at
-        // level.time 500), so collect the messages in spawn order.
-        if (std.mem.eql(u8, classname, "trigger_location") and location_count < MAX_LOCATIONS) {
+        // The CS_LOCATION table is fed by two entity classes at two
+        // different times: `target_location` messages are broadcast at
+        // level.time 200, and `trigger_location` messages are appended
+        // at level.time 500.  Collect both in spawn order; the frame
+        // loop replays them through the shared capped table.
+        if (std.mem.eql(u8, classname, "target_location") and location_count < MAX_LOCATIONS) {
             const n = @min(message.len, 127);
             @memcpy(location_names[location_count][0..n], message[0..n]);
             location_names[location_count][n] = 0;
             location_count += 1;
+        } else if (std.mem.eql(u8, classname, "trigger_location") and trigger_loc_count < MAX_LOCATIONS) {
+            const n = @min(message.len, 127);
+            @memcpy(trigger_loc_names[trigger_loc_count][0..n], message[0..n]);
+            trigger_loc_names[trigger_loc_count][n] = 0;
+            trigger_loc_count += 1;
         }
     }
 }
@@ -870,6 +904,35 @@ fn isNeverUpdate(name: []const u8) bool {
 /// `G_RunFrame` (g_main.c) — the per-frame housekeeping the oracle does on
 /// every GAME_RUN_FRAME: read the clock, refresh the cvar list, and
 /// broadcast the server settings to clients.
+/// Append a batch of region names to the CS_LOCATION table.  The table
+/// spans cs 640..699: slot 640 is the implicit "unknown" region and is
+/// written once, just before the first real name.  At most
+/// MAX_CS_LOC_NAMES (59) names fit, so a long trigger list is truncated
+/// there (mandolin live: 47 target + 12 trigger = 59).
+fn emitLocationBatch(names: []const [128:0]u8) void {
+    for (names) |*nm| {
+        if (loc_written >= MAX_CS_LOC_NAMES) break;
+        if (!loc_unknown_written) {
+            trapSetConfigstring(640, "unknown");
+            loc_unknown_written = true;
+        }
+        trapSetConfigstring(@intCast(641 + loc_written), @ptrCast(nm));
+        loc_written += 1;
+    }
+}
+
+/// One mover reposition cycle: unlink the brush, query the box it now
+/// overlaps, then relink it (the oracle's func_rotating update).
+fn moverCycle(slot: c_int) void {
+    const ent = &g_entities[@intCast(slot)];
+    var inbox: [16]c_int = undefined;
+    const mins = [3]f32{ -128, -128, -128 };
+    const maxs = [3]f32{ 128, 128, 128 };
+    trapUnlinkEntity(ent);
+    _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
+    trapLinkEntity(ent);
+}
+
 fn runFrame() void {
     // G_RunFrame, in the oracle's logic-trap order: one millisecond read,
     // then a single pass over the cvar registry.  Each cvar gets a
@@ -907,9 +970,9 @@ fn runFrame() void {
     }
     _ = trapCvarIntegerValue("sv_allowDownload");
     _ = trapMilliseconds();
-    // Drain temp-entity lifetime expiries: the oracle unlinks the spawned
-    // bodies here (~350 ms after creation), between the first clock read
-    // and the trailing three.
+    // Drain temp-entity lifetime expiries: the oracle unlinks the
+    // spawned bodies here (~350 ms after creation), between the first
+    // clock read and the trailing three.  Bare unlink, no reposition.
     var pi: usize = 0;
     while (pi < pending_unlink_count) {
         if (pending_unlink[pi] >= 0 and level_time >= pending_unlink[pi]) {
@@ -918,15 +981,46 @@ fn runFrame() void {
             pending_unlink_count -= 1;
         } else pi += 1;
     }
-    // One-shot: broadcast the map's trigger_location region names as
-    // CS_LOCATION_* once the round starts (oracle: level.time 500).
-    if (!locations_emitted and level_time >= 500) {
-        locations_emitted = true;
-        trapSetConfigstring(640, "unknown");
-        var li: usize = 0;
-        while (li < location_count) : (li += 1) {
-            trapSetConfigstring(@intCast(641 + li), @ptrCast(&location_names[li]));
+    // CS_LOCATION broadcast.  Two one-shot passes share one table: the
+    // target_location names go out at level.time 200, the
+    // trigger_location names are appended at level.time 500.  cs[640] is
+    // the implicit "unknown" region and is written lazily with the first
+    // name that actually lands, so a map with neither class emits nothing
+    // (firingrange boot), and a map with only triggers starts its
+    // numbering at 641 in the second pass (firingrange shot).
+    if (!target_loc_pass and level_time >= 200) {
+        target_loc_pass = true;
+        emitLocationBatch(location_names[0..location_count]);
+    }
+    if (!trigger_loc_pass and level_time >= 500) {
+        trigger_loc_pass = true;
+        emitLocationBatch(trigger_loc_names[0..trigger_loc_count]);
+    }
+    // Deferred door init + per-frame mover repositioning.
+    //
+    // func_rotating movers run an unlink / box-query / relink cycle on
+    // every frame.  func_door entities run a one-shot deferred-init
+    // think that links them once the clock reaches 100 ms.  The oracle's
+    // think queue services both in ascending entity index, so on that
+    // single frame the two lists are merged rather than run back to back
+    // (mandolin: doors 67, 99, 105 precede movers 196, 197, 319 and
+    // doors 394, 395, 397, 399 follow them).
+    if (!doors_linked and level_time >= 100) {
+        doors_linked = true;
+        var mi: usize = 0;
+        var di: usize = 0;
+        while (mi < mover_count or di < door_count) {
+            if (di < door_count and (mi >= mover_count or doors[di] < movers[mi])) {
+                trapLinkEntity(&g_entities[@intCast(doors[di])]);
+                di += 1;
+            } else {
+                moverCycle(movers[mi]);
+                mi += 1;
+            }
         }
+    } else {
+        var mj: usize = 0;
+        while (mj < mover_count) : (mj += 1) moverCycle(movers[mj]);
     }
     var t: usize = 0;
     while (t < 3) : (t += 1) _ = trapMilliseconds();
@@ -945,10 +1039,10 @@ fn runFrame() void {
     }
     trapCvarSet("g_needpass", "0");
     // Trailing spawn-area box check, one per live player.
+    var inbox: [16]c_int = undefined;
     var cj: usize = 0;
     while (cj < MAX_CLIENTS) : (cj += 1) {
         if (clients[cj].active and clients[cj].spawned) {
-            var inbox: [16]c_int = undefined;
             const mins = [3]f32{ -128, -128, -128 };
             const maxs = [3]f32{ 128, 128, 128 };
             _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
@@ -1479,9 +1573,43 @@ var num_entities: c_int = 64;
 /// starts (oracle: at level.time 500).  `location_names[0]` is the
 /// implicit "unknown" region; the collected messages fill 1..N.
 const MAX_LOCATIONS: usize = 64;
+
+/// Spawn-point origins collected during the spawn loop, split by type.
+/// G_ClientBegin's spawn selection bulk-checks every deathmatch spawn
+/// (one G_EntitiesInBox per candidate) before the final selection, so
+/// the native needs the real per-map spawn set rather than a hardcoded
+/// count.  info_player_deathmatch -> dm_spawns; info_player_start /
+/// team spawns -> start_spawns (no bulk check in the observed traces).
+var dm_spawns: [MAX_GENTITIES][3]f32 = undefined;
+var dm_spawn_count: usize = 0;
+var start_spawns: [MAX_GENTITIES][3]f32 = undefined;
+var start_spawn_count: usize = 0;
+
+/// Mover entities (func_rotating) that reposition themselves every frame
+/// with an unlink / box-query / relink cycle.  The oracle runs one cycle
+/// per mover per G_RunFrame, so the native collects the mover slots at
+/// spawn and replays the cycles in the frame's temp-entity position.
+var movers: [MAX_GENTITIES]c_int = undefined;
+var mover_count: usize = 0;
+
+/// Door entities (func_door).  Each runs a one-shot deferred-init think
+/// that links it once the level clock reaches 100 ms.  The oracle's think
+/// queue services doors and movers in ascending entity index, so the two
+/// lists are merged on that frame rather than run back to back.
+var doors: [MAX_GENTITIES]c_int = undefined;
+var door_count: usize = 0;
+var doors_linked: bool = false;
 var location_names: [MAX_LOCATIONS][128:0]u8 = std.mem.zeroes([MAX_LOCATIONS][128:0]u8);
 var location_count: usize = 0;
-var locations_emitted: bool = false;
+var trigger_loc_names: [MAX_LOCATIONS][128:0]u8 = std.mem.zeroes([MAX_LOCATIONS][128:0]u8);
+var trigger_loc_count: usize = 0;
+/// Names written into the CS_LOCATION table so far (excludes cs[640]).
+var loc_written: usize = 0;
+var loc_unknown_written: bool = false;
+var target_loc_pass: bool = false;
+var trigger_loc_pass: bool = false;
+/// cs 640..699 is 60 slots; slot 640 is "unknown", leaving 59 names.
+const MAX_CS_LOC_NAMES: usize = 59;
 
 /// Temp entities created during a live spawn have a short lifetime; the
 /// oracle unlinks them ~350 ms later (the team-join bodies at frame 7,
@@ -1727,7 +1855,15 @@ pub export fn vmMain(
             // 173: initial locate (base count 64)
             num_entities = 64;
             location_count = 0;
-            locations_emitted = false;
+            trigger_loc_count = 0;
+            loc_written = 0;
+            loc_unknown_written = false;
+            target_loc_pass = false;
+            trigger_loc_pass = false;
+            dm_spawn_count = 0;
+            start_spawn_count = 0;
+            door_count = 0;
+            doors_linked = false;
             locateGameData();
             // 174..176: cs[1004], readint g_matchMode, cs[1005]
             trapSetConfigstring(1004, "0 0 0");
@@ -1814,12 +1950,16 @@ pub export fn vmMain(
             }
             // G_ClientBegin, in the oracle's logic-trap order.
             var inbox: [16]c_int = undefined;
-            // 0..15: the first sixteen spawn-point box queries.
+            // Bulk-check every deathmatch spawn point (one box query per
+            // candidate).  firingrange has 16 info_player_deathmatch
+            // spawns -> 16 queries; mandolin has none (only
+            // info_player_start) -> 0 queries.  The count comes from the
+            // spawn loop's dm_spawn_count, not a hardcoded constant.
             var k: usize = 0;
-            while (k < 16) : (k += 1) {
-                const x: f32 = @floatFromInt(k * 64);
-                const mins = [3]f32{ x - 128, -128, -128 };
-                const maxs = [3]f32{ x + 128, 128, 128 };
+            while (k < dm_spawn_count) : (k += 1) {
+                const o = dm_spawns[k];
+                const mins = [3]f32{ o[0] - 128, o[1] - 128, o[2] - 128 };
+                const maxs = [3]f32{ o[0] + 128, o[1] + 128, o[2] + 128 };
                 _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
             }
             // 16: read the client's userinfo.
