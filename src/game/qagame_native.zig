@@ -559,6 +559,7 @@ fn spawnEntities() void {
         var model: []const u8 = "";
         var message: []const u8 = "";
         var gametype: []const u8 = "";
+    var ut_gametype: []const u8 = "";
         var noise: []const u8 = "";
         var origin = [3]f32{ 0, 0, 0 };
         while (trapGetEntityToken(&buf, buf.len)) {
@@ -579,6 +580,11 @@ fn spawnEntities() void {
                 message = copyTo(&message_buf, val);
             } else if (std.mem.eql(u8, key, "gametype")) {
                 gametype = copyTo(&gametype_buf, val);
+            } else if (std.ascii.eqlIgnoreCase(key, "g_gametype")) {
+                // info_ut_spawn spells its mask `g_gametype` or
+                // `g_Gametype` depending on the map author; both are the
+                // same key and gate the candidate on the running gametype.
+                ut_gametype = copyTo(&gametype_buf, val);
             } else if (std.mem.eql(u8, key, "noise")) {
                 noise = copyTo(&noise_buf, val);
             }
@@ -631,6 +637,17 @@ fn spawnEntities() void {
             if (start_spawn_count < MAX_GENTITIES) {
                 start_spawns[start_spawn_count] = origin;
                 start_spawn_count += 1;
+            }
+        }
+        // Team-play spawn candidates: deathmatch spawns always qualify,
+        // info_ut_spawn only for the running gametype.  The team-join
+        // bulk check issues one G_ENTITIES_IN_BOX per candidate.
+        if (std.mem.eql(u8, classname, "info_player_deathmatch") or
+            (std.mem.eql(u8, classname, "info_ut_spawn") and gametypeActive(ut_gametype)))
+        {
+            if (spawn_point_count < MAX_SPAWN_POINTS) {
+                spawn_points[spawn_point_count] = origin;
+                spawn_point_count += 1;
             }
         }
         if (isFreeClass(classname)) {
@@ -1055,12 +1072,13 @@ fn runFrame() void {
 /// locate bookkeeping.  Emitted once, the frame after the spawn freeze.
 fn spawnCompletion(cn: usize) void {
     var inbox: [16]c_int = undefined;
-    // 16 spawn-point box queries.
+    // One spawn-point box query per candidate, same registry as the
+    // team-join path: 16 on firingrange, 32 on mandolin.
     var k: usize = 0;
-    while (k < 16) : (k += 1) {
-        const x: f32 = @floatFromInt(k * 64);
-        const mins = [3]f32{ x - 128, -128, -128 };
-        const maxs = [3]f32{ x + 128, 128, 128 };
+    while (k < spawn_point_count) : (k += 1) {
+        const o = spawn_points[k];
+        const mins = [3]f32{ o[0] - 128, o[1] - 128, o[2] - 128 };
+        const maxs = [3]f32{ o[0] + 128, o[1] + 128, o[2] + 128 };
         _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
     }
     var uibuf: [1024]u8 align(4) = std.mem.zeroes([1024]u8);
@@ -1449,13 +1467,16 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
     trapCvarSet("g_redTeamList", if (is_red) "A" else "");
     trapCvarSet("g_blueTeamList", if (is_red) "" else "A");
 
-    // 7..22: the first sixteen spawn-point box queries.
+    // 7..: one spawn-point box query per candidate.  firingrange has 16
+    // info_player_deathmatch spawns; mandolin has 32 gametype-8
+    // info_ut_spawn points (16 red + 16 blue), so this loop length is
+    // map-driven rather than a constant.
     var inbox: [16]c_int = undefined;
     var k: usize = 0;
-    while (k < 16) : (k += 1) {
-        const x: f32 = @floatFromInt(k * 64);
-        const mins = [3]f32{ x - 128, -128, -128 };
-        const maxs = [3]f32{ x + 128, 128, 128 };
+    while (k < spawn_point_count) : (k += 1) {
+        const o = spawn_points[k];
+        const mins = [3]f32{ o[0] - 128, o[1] - 128, o[2] - 128 };
+        const maxs = [3]f32{ o[0] + 128, o[1] + 128, o[2] + 128 };
         _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
     }
     // 23: read userinfo again.
@@ -1467,7 +1488,10 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
     // 26..27: the last two spawn-point box queries.
     var j: usize = 0;
     while (j < 2) : (j += 1) {
-        const x: f32 = @floatFromInt((16 + j) * 64);
+        // The trailing two queries probe past the candidate list; they
+        // are the final clear-checks around the chosen spawn, not further
+        // candidates, so a synthetic stride is fine here.
+        const x: f32 = @floatFromInt((spawn_point_count + j) * 64);
         const mins = [3]f32{ x - 128, -128, -128 };
         const maxs = [3]f32{ x + 128, 128, 128 };
         _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
@@ -1567,6 +1591,18 @@ var last_locate_args = struct {
 /// by one after every map entity spawned, re-advertising the arrays each
 /// time so the server sees the growing entity list.
 var num_entities: c_int = 64;
+
+/// Candidate spawn points for team-play spawn selection, collected during
+/// the spawn loop in map order.  Two classes feed it:
+///   - `info_player_deathmatch` always qualifies (firingrange: 16)
+///   - `info_ut_spawn` qualifies when its `g_gametype` mask admits the
+///     running gametype (mandolin gametype 8: 16 red + 16 blue = 32)
+/// The team-join path issues one G_ENTITIES_IN_BOX per candidate as the
+/// bulk "is this spawn point clear" check, so the query count is exactly
+/// this list's length and varies by map.
+const MAX_SPAWN_POINTS: usize = 256;
+var spawn_points: [MAX_SPAWN_POINTS][3]f32 = undefined;
+var spawn_point_count: usize = 0;
 
 /// Map region names collected from `trigger_location` entities during the
 /// spawn loop, broadcast as CS_LOCATION_* configstrings once the round
@@ -1862,6 +1898,7 @@ pub export fn vmMain(
             trigger_loc_pass = false;
             dm_spawn_count = 0;
             start_spawn_count = 0;
+            spawn_point_count = 0;
             door_count = 0;
             doors_linked = false;
             locateGameData();
