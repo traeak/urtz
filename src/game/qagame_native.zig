@@ -41,6 +41,7 @@ const G_SET_USERINFO: isize = 21;
 const G_GET_SERVERINFO: isize = 22;
 const G_GET_USERCMD: isize = 36;
 const G_ENTITIES_IN_BOX: isize = 32;
+const G_IN_PVS: isize = 26;
 const BOTLIB_PC_LOAD_SOURCE: isize = 578;
 const G_ARGC: isize = 8;
 const G_ARGV: isize = 9;
@@ -172,6 +173,13 @@ pub fn trapGetServerinfo(buf: [*]u8, len: c_int) void {
 /// entities whose bounds overlap [mins,maxs], up to `count` results.
 pub fn trapEntitiesInBox(mins: *const [3]f32, maxs: *const [3]f32, out: [*]c_int, count: c_int, contentmask: c_int) c_int {
     return @intCast(sc(G_ENTITIES_IN_BOX, .{ mins, maxs, out, count, contentmask }));
+}
+
+/// `trap_InPVS` (g_public.h:26) — is `p1` visible from the point `p2`
+/// (both world coordinates).  The game uses this to decide which
+/// `target_location` regions a live player can currently sense.
+pub fn trapInPVS(p1: *const [3]f32, p2: *const [3]f32) bool {
+    return sc(G_IN_PVS, .{ p1, p2 }) != 0;
 }
 
 /// `trap_BotLoadSource` (g_public.h:388) — hand the botlib a script source
@@ -622,6 +630,8 @@ fn spawnEntities() void {
         }
         if (idx >= MAX_GENTITIES) break;
         const ent = &g_entities[idx];
+        @memset(&ent_class[idx], 0);
+        @memcpy(ent_class[idx][0..@min(classname.len, 63)], classname[0..@min(classname.len, 63)]);
         ent.r.current_origin = origin;
         ent.r.mins = .{ -1, -1, -1 };
         ent.r.maxs = .{ 1, 1, 1 };
@@ -720,17 +730,23 @@ fn spawnEntities() void {
         // at level.time 500.  Collect both in spawn order; the frame
         // loop replays them through the shared capped table.
         if (std.mem.eql(u8, classname, "target_location") and location_count < MAX_LOCATIONS) {
+            if (loc_entity_count < MAX_GENTITIES) {
+                loc_entities[loc_entity_count] = @intCast(idx);
+                loc_entity_count += 1;
+            }
             const n = @min(message.len, 127);
             @memcpy(location_names[location_count][0..n], message[0..n]);
             location_names[location_count][n] = 0;
             location_count += 1;
         } else if (std.mem.eql(u8, classname, "trigger_location") and trigger_loc_count < MAX_LOCATIONS) {
+            trigger_loc_ents[trigger_loc_count] = @intCast(idx);
             const n = @min(message.len, 127);
             @memcpy(trigger_loc_names[trigger_loc_count][0..n], message[0..n]);
             trigger_loc_names[trigger_loc_count][n] = 0;
             trigger_loc_count += 1;
         }
     }
+    dumpEntClasses();
 }
 
 /// Entity classes that G_Spawn allocates then immediately frees (they
@@ -922,13 +938,12 @@ fn isNeverUpdate(name: []const u8) bool {
 /// every GAME_RUN_FRAME: read the clock, refresh the cvar list, and
 /// broadcast the server settings to clients.
 /// Append a batch of region names to the CS_LOCATION table.  The table
-/// spans cs 640..699: slot 640 is the implicit "unknown" region and is
-/// written once, just before the first real name.  At most
-/// MAX_CS_LOC_NAMES (59) names fit, so a long trigger list is truncated
-/// there (mandolin live: 47 target + 12 trigger = 59).
+/// starts at cs 640 with the implicit "unknown" region, written once
+/// just before the first real name, then grows contiguously.  There is
+/// no observed cap: mandolin reaches cs 718.
 fn emitLocationBatch(names: []const [128:0]u8) void {
     for (names) |*nm| {
-        if (loc_written >= MAX_CS_LOC_NAMES) break;
+        if (loc_written + 641 > 1024) break; // configstring space bound
         if (!loc_unknown_written) {
             trapSetConfigstring(640, "unknown");
             loc_unknown_written = true;
@@ -987,17 +1002,6 @@ fn runFrame() void {
     }
     _ = trapCvarIntegerValue("sv_allowDownload");
     _ = trapMilliseconds();
-    // Drain temp-entity lifetime expiries: the oracle unlinks the
-    // spawned bodies here (~350 ms after creation), between the first
-    // clock read and the trailing three.  Bare unlink, no reposition.
-    var pi: usize = 0;
-    while (pi < pending_unlink_count) {
-        if (pending_unlink[pi] >= 0 and level_time >= pending_unlink[pi]) {
-            trapUnlinkEntity(&g_entities[MAX_CLIENTS]);
-            pending_unlink[pi] = pending_unlink[pending_unlink_count - 1];
-            pending_unlink_count -= 1;
-        } else pi += 1;
-    }
     // CS_LOCATION broadcast.  Two one-shot passes share one table: the
     // target_location names go out at level.time 200, the
     // trigger_location names are appended at level.time 500.  cs[640] is
@@ -1009,10 +1013,9 @@ fn runFrame() void {
         target_loc_pass = true;
         emitLocationBatch(location_names[0..location_count]);
     }
-    if (!trigger_loc_pass and level_time >= 500) {
-        trigger_loc_pass = true;
-        emitLocationBatch(trigger_loc_names[0..trigger_loc_count]);
-    }
+    // The trigger_location half of the CS_LOCATION table is NOT emitted
+    // here; it joins the ascending-entity-index pass below.
+    //
     // Deferred door init + per-frame mover repositioning.
     //
     // func_rotating movers run an unlink / box-query / relink cycle on
@@ -1036,8 +1039,52 @@ fn runFrame() void {
             }
         }
     } else {
+        // Every other frame the same ascending-entity-index queue also
+        // carries the expiring temp bodies and the one-shot
+        // trigger_location registration, so all three interleave.
+        // Mandolin F11 shows it plainly: the 28 triggers below the
+        // first mover (ents 132..160) emit their configstrings, then
+        // the three func_rotating cycles (196, 197, 319), then the
+        // last 3 triggers (320, 321, 323) land after the movers.
+        const Job = struct { ent: c_int, kind: u8, idx: usize };
+        var jobs: [MAX_GENTITIES]Job = undefined;
+        var njobs: usize = 0;
         var mj: usize = 0;
-        while (mj < mover_count) : (mj += 1) moverCycle(movers[mj]);
+        while (mj < mover_count) : (mj += 1) {
+            jobs[njobs] = .{ .ent = movers[mj], .kind = 0, .idx = 0 };
+            njobs += 1;
+        }
+        var pi: usize = 0;
+        while (pi < pending_unlink_count) {
+            if (pending_unlink[pi] >= 0 and level_time >= pending_unlink[pi]) {
+                jobs[njobs] = .{ .ent = pending_unlink_ent[pi], .kind = 1, .idx = 0 };
+                njobs += 1;
+                pending_unlink[pi] = pending_unlink[pending_unlink_count - 1];
+                pending_unlink_ent[pi] = pending_unlink_ent[pending_unlink_count - 1];
+                pending_unlink_count -= 1;
+            } else pi += 1;
+        }
+        if (!trigger_loc_pass and level_time >= 500) {
+            trigger_loc_pass = true;
+            var ti: usize = 0;
+            while (ti < trigger_loc_count) : (ti += 1) {
+                jobs[njobs] = .{ .ent = trigger_loc_ents[ti], .kind = 2, .idx = ti };
+                njobs += 1;
+            }
+        }
+        std.mem.sort(Job, jobs[0..njobs], {}, struct {
+            fn lt(_: void, a: Job, b: Job) bool {
+                if (a.ent != b.ent) return a.ent < b.ent;
+                return a.kind < b.kind;
+            }
+        }.lt);
+        for (jobs[0..njobs]) |j| {
+            switch (j.kind) {
+                0 => moverCycle(j.ent),
+                1 => trapUnlinkEntity(&g_entities[@intCast(j.ent)]),
+                else => emitLocationBatch(trigger_loc_names[j.idx .. j.idx + 1]),
+            }
+        }
     }
     var t: usize = 0;
     while (t < 3) : (t += 1) _ = trapMilliseconds();
@@ -1055,7 +1102,8 @@ fn runFrame() void {
         }
     }
     trapCvarSet("g_needpass", "0");
-    // Trailing spawn-area box check, one per live player.
+    // Trailing spawn-area box check, one per live player, followed by
+    // the per-location PVS sweep (descending slot order).
     var inbox: [16]c_int = undefined;
     var cj: usize = 0;
     while (cj < MAX_CLIENTS) : (cj += 1) {
@@ -1063,6 +1111,15 @@ fn runFrame() void {
             const mins = [3]f32{ -128, -128, -128 };
             const maxs = [3]f32{ 128, 128, 128 };
             _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
+            var li: usize = loc_entity_count;
+            // The region sweep only begins once the CS_LOCATION table has
+            // been broadcast (level.time 200); before that the game has
+            // no registered regions to test against, so the oracle emits
+            // no G_IN_PVS in frames 1..4.
+            while (li > 0 and target_loc_pass) : (li -= 1) {
+                const e = g_entities[@intCast(loc_entities[li - 1])];
+                _ = trapInPVS(&e.r.current_origin, &clients[cj].state.origin);
+            }
         }
     }
 }
@@ -1111,7 +1168,7 @@ fn spawnCompletion(cn: usize) void {
     num_entities += 1;
     locateGameData();
     linkPlayer(cn);
-    addPendingUnlink(); // temp body 121 expires ~350ms later
+    addPendingUnlink(num_entities - 1); // temp body 121 expires ~350ms later
 }
 
 /// True when `name` is one of the gameplay cvars G_LogServerSettings
@@ -1504,11 +1561,11 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
     num_entities += 1;
     locateGameData();
     linkPlayer(cn);
-    addPendingUnlink(); // temp body 119 expires ~350ms later
+    addPendingUnlink(num_entities - 1); // temp body 119 expires ~350ms later
     num_entities += 1;
     locateGameData();
     linkPlayer(cn);
-    addPendingUnlink(); // temp body 120 expires ~350ms later
+    addPendingUnlink(num_entities - 1); // temp body 120 expires ~350ms later
     // 36..37: spawn announcement + welcome.
     var cc2: [128:0]u8 = undefined;
     const cc2_s = std.fmt.bufPrint(&cc2, "ccprint \"4\" \"{c}\" \"{s}\"", .{ team_digit, "Tester" }) catch return;
@@ -1592,6 +1649,22 @@ var last_locate_args = struct {
 /// time so the server sees the growing entity list.
 var num_entities: c_int = 64;
 
+/// Debug aid: classname recorded per entity slot, so a trace's raw
+/// `&g_entities[i]` pointers can be resolved back to map content.
+var ent_class: [MAX_GENTITIES][64:0]u8 = std.mem.zeroes([MAX_GENTITIES][64:0]u8);
+
+/// Debug aid: classname recorded per entity slot, so a trace's raw
+/// `&g_entities[i]` pointers can be resolved back to map content.
+/// Populated during the spawn loop; dumped on request by the diff tool.
+pub fn dumpEntClasses() void {
+    var i: usize = 0;
+    while (i < MAX_GENTITIES) : (i += 1) {
+        if (ent_class[i][0] != 0) {
+            std.debug.print("ENT {d} {s}\n", .{ i, ent_class[i][0..] });
+        }
+    }
+}
+
 /// Candidate spawn points for team-play spawn selection, collected during
 /// the spawn loop in map order.  Two classes feed it:
 ///   - `info_player_deathmatch` always qualifies (firingrange: 16)
@@ -1608,7 +1681,9 @@ var spawn_point_count: usize = 0;
 /// spawn loop, broadcast as CS_LOCATION_* configstrings once the round
 /// starts (oracle: at level.time 500).  `location_names[0]` is the
 /// implicit "unknown" region; the collected messages fill 1..N.
-const MAX_LOCATIONS: usize = 64;
+/// Sized for the largest observed map: mandolin registers 47
+/// target_location + 31 trigger_location = 78 names (cs 641..718).
+const MAX_LOCATIONS: usize = 256;
 
 /// Spawn-point origins collected during the spawn loop, split by type.
 /// G_ClientBegin's spawn selection bulk-checks every deathmatch spawn
@@ -1637,15 +1712,23 @@ var door_count: usize = 0;
 var doors_linked: bool = false;
 var location_names: [MAX_LOCATIONS][128:0]u8 = std.mem.zeroes([MAX_LOCATIONS][128:0]u8);
 var location_count: usize = 0;
+/// Entity slots of the `target_location` brushes.  Each frame a live
+/// player is present the oracle walks these in descending slot order and
+/// issues one G_IN_PVS per location to decide which region to report.
+/// Mandolin has 47 (hence 47 queries per frame); firingrange has none,
+/// which is why the trap never appears there.
+var loc_entities: [MAX_GENTITIES]c_int = undefined;
+var loc_entity_count: usize = 0;
 var trigger_loc_names: [MAX_LOCATIONS][128:0]u8 = std.mem.zeroes([MAX_LOCATIONS][128:0]u8);
 var trigger_loc_count: usize = 0;
+/// Entity slots behind each collected `trigger_location` name, so the
+/// registration can be interleaved with the movers by entity index.
+var trigger_loc_ents: [MAX_LOCATIONS]c_int = @splat(-1);
 /// Names written into the CS_LOCATION table so far (excludes cs[640]).
 var loc_written: usize = 0;
 var loc_unknown_written: bool = false;
 var target_loc_pass: bool = false;
 var trigger_loc_pass: bool = false;
-/// cs 640..699 is 60 slots; slot 640 is "unknown", leaving 59 names.
-const MAX_CS_LOC_NAMES: usize = 59;
 
 /// Temp entities created during a live spawn have a short lifetime; the
 /// oracle unlinks them ~350 ms later (the team-join bodies at frame 7,
@@ -1653,11 +1736,13 @@ const MAX_CS_LOC_NAMES: usize = 59;
 /// as the level_time at which it fires and drain them in run_frame.
 const TEMP_ENTITY_LIFETIME_MS: c_int = 350;
 var pending_unlink: [MAX_CLIENTS]c_int = @splat(-1);
+var pending_unlink_ent: [MAX_CLIENTS]c_int = @splat(-1);
 var pending_unlink_count: usize = 0;
 
-fn addPendingUnlink() void {
+fn addPendingUnlink(ent_idx: c_int) void {
     if (pending_unlink_count < pending_unlink.len) {
         pending_unlink[pending_unlink_count] = level_time + TEMP_ENTITY_LIFETIME_MS;
+        pending_unlink_ent[pending_unlink_count] = ent_idx;
         pending_unlink_count += 1;
     }
 }
@@ -1891,6 +1976,7 @@ pub export fn vmMain(
             // 173: initial locate (base count 64)
             num_entities = 64;
             location_count = 0;
+            loc_entity_count = 0;
             trigger_loc_count = 0;
             loc_written = 0;
             loc_unknown_written = false;

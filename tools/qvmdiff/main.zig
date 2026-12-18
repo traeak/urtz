@@ -186,6 +186,7 @@ pub fn main(init: std.process.Init) !void {
         _ = callNative(&rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
     }
     file_writer.end() catch {};
+    if (init.environ_map.get("QAGAME_DUMPENTS") != null) native.dumpEntClasses();
     std.debug.print("qvmdiff: wrote {d} lines to {s}\n", .{ rec.seq, native_path });
 
     // ---- read both traces and diff the trap-name sequences ----
