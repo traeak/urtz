@@ -81,6 +81,25 @@ const Qvm = struct {
         if (end == off) return null;
         return seg[off..end];
     }
+
+    /// Like `str`, but a valid address holding an immediate NUL yields
+    /// the empty string instead of null.  Cvar defaults legitimately
+    /// include `""` (sv_cheats, sv_mapname, g_redTeamList, ...); via
+    /// `str` those were indistinguishable from an unresolvable pointer,
+    /// so the `orelse "0"` fallback silently rewrote 13 of them.
+    fn strAllowEmpty(self: *const Qvm, addr: i32) ?[]const u8 {
+        if (addr < 0) return null;
+        const a: usize = @intCast(addr);
+        const seg, const off = if (a < self.data.len)
+            .{ self.data, a }
+        else if (a - self.data.len < self.lit.len)
+            .{ self.lit, a - self.data.len }
+        else
+            return null;
+        var end = off;
+        while (end < seg.len and seg[end] != 0) end += 1;
+        return seg[off..end];
+    }
 };
 
 fn readQvm(alloc: std.mem.Allocator, io: std.Io, dir: []const u8, name: []const u8) !Qvm {
@@ -232,7 +251,7 @@ fn extractCvarTable(alloc: std.mem.Allocator, qvm: *const Qvm) ![]CvarDef {
         const flags = std.mem.readInt(i32, qvm.data[(i + 2) * 4 ..][0..4], .little);
         // sanity: flags must be a small bitmask (filters the trailing false hits)
         if (flags < 0 or flags > 4095) break;
-        const dfl = qvm.str(std.mem.readInt(i32, qvm.data[(i + 1) * 4 ..][0..4], .little)) orelse "0";
+        const dfl = qvm.strAllowEmpty(std.mem.readInt(i32, qvm.data[(i + 1) * 4 ..][0..4], .little)) orelse "0";
         try out.append(alloc, .{ .name = nm, .default = dfl, .flags = flags });
     }
     return out.toOwnedSlice(alloc);
@@ -369,7 +388,7 @@ pub fn main(init: std.process.Init) !void {
                         flags_c.op == @backingInt(Op.const_))
                     {
                         if (qvm.str(name_c.param)) |nm| {
-                            if (qvm.str(dfl_c.param)) |dfl| {
+                            if (qvm.strAllowEmpty(dfl_c.param)) |dfl| {
                                 try cvars.append(alloc, .{ .name = nm, .default = dfl, .flags = flags_c.param, .vm = vn });
                             }
                         }
@@ -492,13 +511,18 @@ pub fn main(init: std.process.Init) !void {
     // ---- cvar-definition table (round / objective tunables) ----
     if (qagame_qvm) |*aq| {
         var cdefs_list = std.ArrayList(CvarDef).empty;
-        try cdefs_list.appendSlice(alloc, try extractCvarTable(alloc, aq));
+        const static_defs = try extractCvarTable(alloc, aq);
 
-        // Merge the oracle trace's boot-time registrations (authoritative).
+        // The oracle trace records the QVM's real boot-time
+        // registration ORDER, which the static stride-7 array does not
+        // preserve: the c_* animation cvars are registered first at
+        // runtime but sit near the end of the declaration table, and
+        // sv_master1 / g_modversion / the c_* trio only appear via
+        // helper wrappers the static scan cannot see.  So emit in trace
+        // order and append any static-only entries afterwards.
+        var emitted = std.StringHashMap(void).init(alloc);
         if (oracle_trace) |tpath| {
             const ttext = std.Io.Dir.cwd().readFileAlloc(io, tpath, alloc, .limited(1 << 26)) catch "";
-            var seen = std.StringHashMap(void).init(alloc);
-            for (cdefs_list.items) |cd| try seen.put(cd.name, {});
             var it = std.mem.splitScalar(u8, ttext, '\n');
             while (it.next()) |line| {
                 const t = std.mem.trim(u8, line, " \t");
@@ -507,16 +531,21 @@ pub fn main(init: std.process.Init) !void {
                 const rest = t[pfx.len..]; // NAME = "DEFAULT" flags=N
                 const eq = std.mem.indexOfScalar(u8, rest, ' ') orelse continue;
                 const nm = rest[0..eq];
-                if (seen.contains(nm)) continue;
+                if (emitted.contains(nm)) continue;
                 // default between the first pair of quotes
                 const q1 = std.mem.indexOfScalar(u8, rest, '"') orelse continue;
                 const q2 = std.mem.indexOfScalar(u8, rest[q1 + 1 ..], '"') orelse continue;
                 const dfl = rest[q1 + 1 .. q1 + 1 + q2];
                 const fpos = std.mem.indexOf(u8, rest, "flags=") orelse continue;
                 const flags = std.fmt.parseInt(i32, rest[fpos + 6 ..], 10) catch 0;
-                try cdefs_list.append(alloc, .{ .name = try alloc.dupe(u8, nm), .default = try alloc.dupe(u8, dfl), .flags = flags });
-                try seen.put(nm, {});
+                try cdefs_list.append(alloc, .{ .name = try alloc.dupe(u8, nm), .default = try alloc.dupe(u8, dfl), .flags = @intCast(flags) });
+                try emitted.put(nm, {});
             }
+        }
+        for (static_defs) |cd| {
+            if (emitted.contains(cd.name)) continue;
+            try cdefs_list.append(alloc, cd);
+            try emitted.put(cd.name, {});
         }
         const cdefs = cdefs_list.items;
         var out = std.ArrayList(u8).empty;
@@ -636,7 +665,8 @@ test "extractCvarTable walks the stride-7 table" {
     const lit_slice = lit.items;
     const datalen: usize = 14 * 4;
     var data = std.ArrayList(u8).empty;
-    // entry 0: sv_cheats (default empty -> "0", flags 0)
+    // entry 0: sv_cheats has an EMPTY default (a real "" in the QVM,
+    // not a missing string) and must round-trip as "".
     // entry 1: g_RoundTime default "3" flags 5
     const ptrs = [14]i32{
         @intCast(datalen + o_cheats), @intCast(datalen + o_empty), 0, 0, 0, 0, 0,
@@ -650,7 +680,7 @@ test "extractCvarTable walks the stride-7 table" {
     defer test_alloc.free(defs);
     try std.testing.expectEqual(@as(usize, 2), defs.len);
     try std.testing.expectEqualStrings("sv_cheats", defs[0].name);
-    try std.testing.expectEqualStrings("0", defs[0].default);
+    try std.testing.expectEqualStrings("", defs[0].default);
     try std.testing.expectEqualStrings("g_RoundTime", defs[1].name);
     try std.testing.expectEqualStrings("3", defs[1].default);
     try std.testing.expectEqual(@as(i32, 5), defs[1].flags);

@@ -97,6 +97,104 @@ fn trapSequence(alloc: std.mem.Allocator, text: []const u8) ![]const []const u8 
     return list.toOwnedSlice(alloc);
 }
 
+/// One trap invocation plus the decoded annotation lines the recorder
+/// wrote underneath it (`cs[640] = "unknown"`, `set: g_stamina = "0"`,
+/// `link ent 65`, `srvcmd[-1]: print "..."`).  The raw integer args on
+/// the trap line are a mix of QVM data-segment offsets and host pointers,
+/// so they are meaningless to compare across the two implementations;
+/// the annotations are the recorder's decoded view of the same call and
+/// are directly comparable.  This is what turns the harness from a
+/// call-order check into a value check.
+const Call = struct {
+    name: []const u8,
+    ann: [][]const u8,
+};
+
+fn parseCalls(alloc: std.mem.Allocator, text: []const u8) ![]const Call {
+    var calls = std.ArrayList(Call).empty;
+    var ann = std.ArrayList([]const u8).empty;
+    var cur: ?[]const u8 = null;
+
+    var it = std.mem.splitScalar(u8, text, '\n');
+    while (it.next()) |line| {
+        if (line.len == 0) continue;
+        if (line[0] == ' ') {
+            if (cur != null) {
+                var s: usize = 0;
+                while (s < line.len and line[s] == ' ') s += 1;
+                try ann.append(alloc, line[s..]);
+            }
+            continue;
+        }
+        if (line[0] == '=' or line[0] == '!') continue;
+        const sp1 = std.mem.indexOfScalar(u8, line, ' ') orelse continue;
+        const rest = line[sp1 + 1 ..];
+        const sp2 = std.mem.indexOfScalar(u8, rest, ' ') orelse rest.len;
+        if (cur) |n| try calls.append(alloc, .{ .name = n, .ann = try ann.toOwnedSlice(alloc) });
+        cur = rest[0..sp2];
+        ann = std.ArrayList([]const u8).empty;
+    }
+    if (cur) |n| try calls.append(alloc, .{ .name = n, .ann = try ann.toOwnedSlice(alloc) });
+    return calls.toOwnedSlice(alloc);
+}
+
+/// Compare two annotation lists, ignoring the per-call sequence numbers
+/// the recorder embeds in some of them (they differ between runs).
+fn annDiff(a: []const []const u8, b: []const []const u8) ?[2][]const u8 {
+    const n = @min(a.len, b.len);
+    for (0..n) |i| {
+        if (!std.mem.eql(u8, a[i], b[i])) return .{ a[i], b[i] };
+    }
+    if (a.len != b.len) {
+        if (a.len > b.len) return .{ a[b.len], "<no corresponding call>" };
+        return .{ "<no corresponding call>", b[a.len] };
+    }
+    return null;
+}
+
+/// Walk the two call streams in lockstep over the logic-trap sequence and
+/// report value (annotation) divergence.  Stops at the first ordering
+/// divergence, since past that point the streams no longer correspond.
+fn valueDiff(
+    ocalls: []const Call,
+    ncalls: []const Call,
+    max_show: usize,
+) struct { checked: usize, bad: usize, stopped: bool } {
+    var oi: usize = 0;
+    var ni: usize = 0;
+    var checked: usize = 0;
+    var bad: usize = 0;
+    var shown: usize = 0;
+    var stopped = false;
+    while (oi < ocalls.len and ni < ncalls.len) {
+        const oc = ocalls[oi];
+        const nc = ncalls[ni];
+        if (isStructuralTrap(oc.name)) {
+            oi += 1;
+            continue;
+        }
+        if (isStructuralTrap(nc.name)) {
+            ni += 1;
+            continue;
+        }
+        if (!std.mem.eql(u8, oc.name, nc.name)) {
+            stopped = true;
+            break;
+        }
+        checked += 1;
+        if (annDiff(oc.ann, nc.ann)) |d| {
+            bad += 1;
+            if (shown < max_show) {
+                shown += 1;
+                std.debug.print("  #{d} {s}\n      oracle: {s}\n      native: {s}\n", .{ checked, oc.name, d[0], d[1] });
+            }
+        }
+        oi += 1;
+        ni += 1;
+    }
+    return .{ .checked = checked, .bad = bad, .stopped = stopped };
+}
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.arena.allocator();
@@ -281,7 +379,29 @@ pub fn main(init: std.process.Init) !void {
         std.debug.print("  (common prefix matches; lengths differ)\n", .{});
     }
 
-    std.debug.print("\nqvmdiff: {d} missing, {d} extra\n", .{ missing, extra });
+    // ---- value (argument) divergence ----
+    // The name-sequence diff above proves the native calls the right traps
+    // in the right order.  This section proves the calls carry the same
+    // decoded values: configstring contents, cvar sets, server-command
+    // text, link/unlink targets, entity tokens.
+    std.debug.print("\n-- value divergence (decoded call arguments) --\n", .{});
+    const ocalls = try parseCalls(gpa, oracle_text);
+    const ncalls = try parseCalls(gpa, native_text);
+    const vd = valueDiff(ocalls, ncalls, 400);
+    if (vd.checked == 0) {
+        std.debug.print("  (no aligned logic traps to compare)\n", .{});
+    } else if (vd.bad == 0 and !vd.stopped) {
+        std.debug.print("  ({d} logic calls compared, all values identical)\n", .{vd.checked});
+    } else {
+        std.debug.print("  {d} of {d} compared calls differ in value{s}\n", .{
+            vd.bad,
+            vd.checked,
+            if (vd.bad == 1) "" else "s",
+        });
+        if (vd.stopped) std.debug.print("  (comparison halted at the first ordering divergence)\n", .{});
+    }
+
+    std.debug.print("\nqvmdiff: {d} missing, {d} extra, {d} value-diff\n", .{ missing, extra, vd.bad });
 }
 
 fn joinSeq(a: std.mem.Allocator, seq: []const []const u8) []const u8 {

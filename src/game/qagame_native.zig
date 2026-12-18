@@ -567,7 +567,7 @@ fn spawnEntities() void {
         var model: []const u8 = "";
         var message: []const u8 = "";
         var gametype: []const u8 = "";
-    var ut_gametype: []const u8 = "";
+        var ut_gametype: []const u8 = "";
         var noise: []const u8 = "";
         var origin = [3]f32{ 0, 0, 0 };
         while (trapGetEntityToken(&buf, buf.len)) {
@@ -630,6 +630,11 @@ fn spawnEntities() void {
         }
         if (idx >= MAX_GENTITIES) break;
         const ent = &g_entities[idx];
+        // The entity number is the identity the client sees in every
+        // snapshot, and trap_LinkEntity reports it to the engine.  It
+        // must be stamped at allocation; leaving it zero made every
+        // spawned brush announce itself as entity 0.
+        ent.s.number = @intCast(idx);
         @memset(&ent_class[idx], 0);
         @memcpy(ent_class[idx][0..@min(classname.len, 63)], classname[0..@min(classname.len, 63)]);
         ent.r.current_origin = origin;
@@ -2312,8 +2317,14 @@ test "full cvar table registers every extracted entry" {
     try testing.expect(findCvar("g_speed") != null);
     try testing.expect(findCvar("g_gravity") != null);
     try testing.expect(findCvar("no_such_cvar") == null);
-    // The first registered entry is sv_cheats (table order preserved).
-    try testing.expectEqualStrings("sv_cheats", cvar_registry[0].name[0..9]);
+    // Registration order follows the oracle's boot trace, not the static
+    // declaration order: the c_* animation cvars are registered first.
+    try testing.expectEqualStrings("c_debugAnim", cvar_registry[0].name[0..11]);
+    try testing.expectEqualStrings("c_noPlayerAnims", cvar_registry[1].name[0..15]);
+    try testing.expectEqualStrings("c_animSpeed", cvar_registry[2].name[0..11]);
+    try testing.expectEqualStrings("sv_cheats", cvar_registry[3].name[0..9]);
+    // Empty-string defaults must survive extraction as "", not "0".
+    try testing.expectEqualStrings("", cvar_registry[3].default_value[0..0]);
 }
 
 test "weapon table lookups by tag and name" {

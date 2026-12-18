@@ -8,6 +8,7 @@ qagame	bot_testrchat	0	0
 qagame	bot_challenge	0	0
 qagame	bot_predictobstacles	1	0
 qagame	g_spSkill	2	0
+qagame	mapname		44
 qagame	bot_thinktime	100	200
 qagame	bot_memorydump	0	200
 qagame	bot_saveroutingcache	0	200
@@ -16,12 +17,23 @@ qagame	bot_report	0	200
 qagame	bot_testsolid	0	200
 qagame	bot_testclusters	0	200
 qagame	bot_developer	0	200
+qagame	bot_interbreedchar		0
 qagame	bot_interbreedbots	10	0
 qagame	bot_interbreedcycle	20	0
+qagame	bot_interbreedwrite		0
+qagame	g_arenasFile		50
+qagame	g_botsFile		50
 qagame	bot_minplayers	0	4
 cgame	racered	2	3
 cgame	raceblue	2	3
 cgame	racefree	2	3
+cgame	funred		3
+cgame	funblue		3
+cgame	funfree		3
 cgame	cg_rgb	128 128 128	3
 cgame	gear	GLAORWA	3
+cgame	weapmodes		42
 cgame	weapmodes_save	00000110220000020002	41
+ui	debug_protocol		0
+ui	g_arenasFile		50
+ui	g_botsFile		50

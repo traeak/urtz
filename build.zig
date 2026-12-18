@@ -303,6 +303,13 @@ pub fn build(b: *std.Build) void {
     // into extracted/qvm/.  Override inputs with -Dqvm-dir / -Drepo / -Dout.
     const qvm_dir = b.option([]const u8, "qvm-dir", "dir containing qagame/cgame/ui .qvm") orelse "/tmp/urtx/vm";
     const out_dir = b.option([]const u8, "out", "output dir for extracted tables") orelse "extracted/qvm";
+    // Optional oracle trace.  Its boot-time `cvar: NAME = ...` lines are
+    // merged into cvar_defs as authoritative, which is the only way to
+    // pick up cvars registered through helper wrappers (the c_*
+    // animation cvars, sv_master1, g_modversion).  Omitting it silently
+    // drops those five entries, so the default points at the firingrange
+    // boot trace rather than nothing.
+    const oracle = b.option([]const u8, "oracle", "qvmrec boot trace to merge cvar registrations from") orelse "/tmp/oracle.jsonl";
     const qvmtables_step = b.step("qvmtables", "Extract cvar/trap tables from UrT QVMs into extracted/qvm/");
     const qvmtables_mod = b.createModule(.{
         .root_source_file = b.path("tools/qvmtables/main.zig"),
@@ -314,6 +321,7 @@ pub fn build(b: *std.Build) void {
     qvmtables_run.addArg(qvm_dir);
     qvmtables_run.addFileArg(b.path("."));
     qvmtables_run.addArg(out_dir);
+    qvmtables_run.addArg(oracle);
     qvmtables_step.dependOn(&qvmtables_run.step);
 
     const test_step = b.step("test", "Run Zig-vs-C differential tests");
