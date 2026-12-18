@@ -378,13 +378,93 @@ pub fn airMove(
 
     // PM_StepSlideMove (collision) — applied when a trace callback is wired.
     if (trace) |tf| {
+        // URT's step-slide shape, per the decoded bytecode: two ground
+        // probes bracketing two gravity=1 calls, then the gravity=0 call
+        // and the thin-hull probe, with the real velocity sweep last.
+        groundTraceURT(state, tf);
+        stepSlideMoveURT(state, tf, wishdir, 1);
+        groundTraceURT(state, tf);
+        stepSlideMoveURT(state, tf, wishdir, 1);
+        stepSlideMoveURT(state, tf, wishdir, 0);
+        thinProbeURT(state, tf, wishdir);
         var impact: f32 = 0;
-        stepSlideMoveFull(state, tf, frametime, true, ground_plane, ground_normal, &impact);
+        _ = slideMove(state, tf, frametime, true, ground_plane, ground_normal, &impact);
     }
 }
 
 /// `STEPSIZE` (bg_local.h:27) — max step height.
 pub const STEPSIZE: f32 = 18.0;
+
+/// Content masks the URT step-slide passes to `trap_Trace`.  Read straight
+/// out of the bytecode immediates at `0x27829` and `0x27a07`.
+pub const URT_SOLID_MASK: i32 = 33619969; // 0x2010001
+pub const URT_TRIGGER_MASK: i32 = 65537; // 0x10001
+
+/// The head probe sits this far above the origin (`playerState+164`, read
+/// as a float at `0x2779f`).  Observed 38 on every dump.
+pub const URT_HEAD_OFFSET: f32 = 38.0;
+
+/// `PM_GroundTrace`'s step probe: a quarter-unit drop straight down from
+/// the origin with the solid mask.  Fires twice per moving think.
+pub fn groundTraceURT(state: *State, tf: TraceFn) void {
+    const o = state.origin;
+    var tr = TraceResult{};
+    tf(&tr, o, state.mins, state.maxs, .{ o[0], o[1], o[2] - 0.25 }, state.client_num, URT_SOLID_MASK);
+}
+
+/// URT's `PM_StepSlideMove`, translated from `func54981` (code offsets
+/// `0x27587..0x27b0a`) in the qagame QVM disassembly.
+///
+/// The `gravity` argument picks the branch, and the two branches are not
+/// symmetric — that asymmetry is what makes the oracle's trace shape look
+/// wrong for a Quake 3 slide:
+///
+///   gravity != 0  jumps straight to the solid-mask probe at feet level
+///                 with ten units of reach, and never issues the
+///                 trigger-mask probe at all.
+///   gravity == 0  issues the trigger-mask probe at head level with one
+///                 unit of reach, then falls through to the solid-mask
+///                 probe at the origin.
+///
+/// So one gravity=1 call is one trace, and one gravity=0 call is two.
+/// The oracle issues two of the former and one of the latter per think.
+pub fn stepSlideMoveURT(
+    state: *State,
+    tf: TraceFn,
+    dir: Vec3,
+    gravity: i32,
+) void {
+    const o = state.origin;
+    var tr = TraceResult{};
+    if (gravity != 0) {
+        const start: Vec3 = .{ o[0], o[1], o[2] - 24.0 };
+        const end: Vec3 = .{
+            start[0] + dir[0] * 10.0,
+            start[1] + dir[1] * 10.0,
+            start[2] + dir[2] * 10.0,
+        };
+        tf(&tr, start, state.mins, state.maxs, end, state.client_num, URT_SOLID_MASK);
+        return;
+    }
+    const hs: Vec3 = .{ o[0], o[1], o[2] + URT_HEAD_OFFSET };
+    tf(&tr, hs, state.mins, state.maxs,
+        .{ hs[0] + dir[0], hs[1] + dir[1], hs[2] + dir[2] }, state.client_num, URT_TRIGGER_MASK);
+    tf(&tr, o, state.mins, state.maxs,
+        .{ o[0] + dir[0], o[1] + dir[1], o[2] + dir[2] }, state.client_num, URT_SOLID_MASK);
+}
+
+/// The thin-hull step probe (`func56639`, trace site `0x28d0f`): a 4-unit
+/// reach at head height through a flat 8-unit-tall box, trigger mask.
+pub fn thinProbeURT(state: *State, tf: TraceFn, dir: Vec3) void {
+    const o = state.origin;
+    const hs: Vec3 = .{ o[0], o[1], o[2] + URT_HEAD_OFFSET };
+    const mins: Vec3 = .{ state.mins[0], state.mins[1], -4.0 };
+    const maxs: Vec3 = .{ state.maxs[0], state.maxs[1], 4.0 };
+    var tr = TraceResult{};
+    tf(&tr, hs, mins, maxs,
+        .{ hs[0] + dir[0] * 4.0, hs[1] + dir[1] * 4.0, hs[2] + dir[2] * 4.0 },
+        state.client_num, URT_TRIGGER_MASK);
+}
 const MAX_CLIP_PLANES = 5;
 
 pub fn cross(a: Vec3, b: Vec3) Vec3 {
@@ -832,7 +912,10 @@ pub const PLAYER_WIDTH: f32 = 15;
 /// `MINS_Z` (bg_public.h:50).
 pub const MINS_Z: f32 = -24;
 /// `DEFAULT_HEIGHT` / `CROUCH_HEIGHT` / `DEAD_HEIGHT` (bg_public.h:51-55).
-pub const DEFAULT_HEIGHT: f32 = 32;
+/// The standing height is URT's, not ioq3's: the oracle traces the player
+/// box as (-15,-15,-24)-(15,15,45), a 69-unit-tall hull, read straight
+/// off `pmove_t+184/+196` with QVMREC_DUMP=1.  The port had Quake 3's 32.
+pub const DEFAULT_HEIGHT: f32 = 45;
 pub const CROUCH_HEIGHT: f32 = 16;
 pub const DEAD_HEIGHT: f32 = -8;
 /// view heights (bg_public.h:52-56).
