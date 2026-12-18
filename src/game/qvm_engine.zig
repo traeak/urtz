@@ -139,6 +139,11 @@ const Cvar = struct {
 pub const Engine = struct {
     vm: *Vm = undefined,
     rec: *Recorder = undefined,
+    /// One-shot diagnostic: dump the pmove context struct the first time a
+    /// trace is issued, so the QVM's field offsets can be mapped by value
+    /// instead of guessed.  Set with QVMREC_DUMP=1.
+    dump_pmove: bool = false,
+    dump_trace_n: usize = 0,
     clock_ms: i64 = 0,
     error_flag: bool = false,
     error_text: [256]u8 = undefined,
@@ -175,6 +180,34 @@ pub const Engine = struct {
     entity_index: usize = 0,
 
     // -- scenario control ---------------------------------------------------
+
+    /// Walk the `CONST 0x2166ca0; LOAD4; LOAD4` chain the step-slide
+    /// bytecode uses and dump every offset it touches, with int and float
+    /// readings, so the QVM struct layout is established by value rather
+    /// than guessed.  X is the pmove_t (mins/maxs/trace-fn live on it);
+    /// Y = *X is the playerState_t (origin lives on it).
+    fn dumpPmoveStruct(self: *Engine) void {
+        const mask: usize = @intCast(self.vm.dataMask);
+        const img: [*]align(1) i32 = @ptrCast(self.vm.dataBase.?);
+        const X = img[(0x2166ca0 & mask) / 4];
+        const Y = img[(@as(usize, @as(u32, @bitCast(X))) & mask) / 4];
+        self.rec.line("    --- pmove context dump ---", .{});
+        self.rec.line("    X (pmove_t) = {x}   Y (playerState) = {x}", .{
+            @as(u32, @bitCast(X)), @as(u32, @bitCast(Y)),
+        });
+        var i: i32 = 0;
+        while (i <= 232) : (i += 4) {
+            const v = img[(@as(usize, @as(u32, @bitCast(Y + i))) & mask) / 4];
+            const f: f32 = @bitCast(v);
+            self.rec.line("      Y+{d:<4} = {d:>12}  0x{x:>8}  f={d:.4}", .{ i, v, @as(u32, @bitCast(v)), f });
+        }
+        i = 0;
+        while (i <= 232) : (i += 4) {
+            const v = img[(@as(usize, @as(u32, @bitCast(X + i))) & mask) / 4];
+            const f: f32 = @bitCast(v);
+            self.rec.line("      X+{d:<4} = {d:>12}  0x{x:>8}  f={d:.4}", .{ i, v, @as(u32, @bitCast(v)), f });
+        }
+    }
 
     pub fn setArgv(self: *Engine, args: []const []const u8) void {
         self.argc = @min(args.len, self.argv.len);
@@ -340,6 +373,13 @@ pub const Engine = struct {
 
     fn hTrace(self: *Engine, args: [*]const isize) isize {
         const call = trapNum("G_TRACE");
+        if (self.dump_pmove) {
+            self.dump_trace_n += 1;
+            // Skip the spawn-completion's 8 traces; dump two steady-state
+            // thinks so the guard fields are seen in their moving values.
+            if (self.dump_trace_n >= 10 and self.dump_trace_n <= 25) self.dumpPmoveStruct();
+            if (self.dump_trace_n > 25) self.dump_pmove = false;
+        }
         const start = self.peekVec3(call, args[2]);
         const mins = self.peekVec3(call, args[3]);
         const maxs = self.peekVec3(call, args[4]);

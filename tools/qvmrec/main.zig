@@ -219,6 +219,7 @@ pub fn main(init: std.process.Init) !void {
     if (init.environ_map.get("QVMREC_PC") != null) {
         harness.interp.trace_syscalls = true;
     }
+    if (init.environ_map.get("QVMREC_DUMP") != null) eng.dump_pmove = true;
 
     // Provide the map's entity strings so G_GET_ENTITY_TOKEN feeds the
     // game real spawn points / entities (otherwise it boots with none and
