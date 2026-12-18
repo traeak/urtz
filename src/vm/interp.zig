@@ -25,6 +25,16 @@ const Op = t.Op;
 
 extern var vm_debugLevel: c_int;
 
+/// Code offset of the most recent system (trap) call, so the trace log can
+/// tie a trap back to a line of the QVM disassembly.  Only meaningful
+/// while the interpreter is inside a trap.
+pub var last_syscall_pc: u32 = 0;
+
+/// When set, every system call prints `TRAP <num> pc=<hex>` to stderr.
+/// Lets a trap seen in the oracle trace be tied back to a specific line of
+/// the QVM disassembly without polluting the compared trace itself.
+pub var trace_syscalls: bool = false;
+
 /// Translate the bytecode into one i32 per code byte: the opcode at each
 /// instruction start, its operand in the next slot, branch operands turned
 /// into code offsets.  Instruction numbers -> code offsets go to
@@ -199,6 +209,11 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                     st32(image, mask, ps, @intCast(pc));
                     sp -%= 1;
                     if (r0 < 0) {
+                        // Record where the trap was issued from, so the
+                        // trace log can be tied back to a line of the
+                        // QVM disassembly.
+                        last_syscall_pc = pc;
+                        if (trace_syscalls) std.debug.print("TRAP {d} pc={x}\n", .{ -1 - r0, pc });
                         // system call: save the stack to allow recursive VM entry
                         const saved_level = vm.callLevel;
                         vm.programStack = ps -% 4;

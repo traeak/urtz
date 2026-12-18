@@ -213,6 +213,12 @@ pub fn main(init: std.process.Init) !void {
     eng.fs_root = "extracted/pk3";
     qvm_engine.attach(&eng);
     vm.systemCall = qvm_engine.engineSyscall;
+    // QVMREC_PC=1 dumps `TRAP <num> pc=<hex>` to stderr for every trap,
+    // so a trap seen in the oracle trace can be tied back to a line of
+    // extracted/disasm/qagame.qvm.txt.
+    if (init.environ_map.get("QVMREC_PC") != null) {
+        harness.interp.trace_syscalls = true;
+    }
 
     // Provide the map's entity strings so G_GET_ENTITY_TOKEN feeds the
     // game real spawn points / entities (otherwise it boots with none and

@@ -2352,7 +2352,7 @@ fn readUsercmd(cn: usize) void {
     c.cmd.forwardmove = @bitCast(ubuf[21]);
     c.cmd.rightmove = @bitCast(ubuf[22]);
     c.cmd.upmove = @bitCast(ubuf[23]);
-    const ang: *const align(4) [3]i32 = @ptrCast(ubuf[4..16]);
+    const ang: *align(4) const [3]i32 = @ptrCast(ubuf[4..16]);
     const to_deg: f32 = 360.0 / 65536.0;
     c.viewangles = .{
         @as(f32, @floatFromInt(ang.*[0])) * to_deg,
