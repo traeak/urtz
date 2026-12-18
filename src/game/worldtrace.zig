@@ -28,6 +28,22 @@ pub fn clearWorld() void {
     clearBModels();
 }
 
+/// Loads a real BSP into the world clip map so `trap_Trace` sees actual
+/// collision geometry.  `CM_LoadMap` pulls the file through `FS_ReadFile`,
+/// which falls back to `$MAPDIR` (default `extracted/pk3`) when the host
+/// installs no reader of its own.
+///
+/// The oracle recorder used to install an empty world instead, which made
+/// every `trap_Trace` come back `fraction = 1.0`.  That is fine for
+/// comparing what the QVM *asked* for, but it means the oracle records
+/// no real collision result at all, so a native module tracing against
+/// the actual BSP can never agree with it.
+pub fn loadWorld(qpath: [*:0]const u8) bool {
+    var checksum: c_int = 0;
+    load.CM_LoadMap(qpath, 0, &checksum);
+    return load.cm.numNodes != 0;
+}
+
 /// A brush model registered for tracing: an inline model (its clip
 /// handle), moved to origin and turned by angles.
 pub const BModel = struct {

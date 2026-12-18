@@ -230,9 +230,23 @@ pub fn main(init: std.process.Init) !void {
         std.debug.print("qvmrec: loaded {d} entities from {s}\n", .{ eng.entity_tokens.len, bsp_path });
     }
 
-    // Install an empty world so trap_Trace returns fraction 1.0 rather
-    // than faulting.  (A map-loaded scenario would set a real clip map.)
-    qvm_engine.world.clearWorld();
+    // Install the real BSP so trap_Trace returns actual collision results.
+    // This used to be clearWorld(), which made every trace come back
+    // fraction 1.0 -- the oracle recorded what the QVM asked for but never
+    // what it hit, so a native module tracing against the real map could
+    // not agree with it on any clipped result.
+    if (map_name) |mn| {
+        var path: [512:0]u8 = undefined;
+        const s = std.fmt.bufPrint(&path, "maps/{s}.bsp", .{mn}) catch "maps/none.bsp";
+        path[s.len] = 0;
+        if (qvm_engine.world.loadWorld(&path)) {
+            std.debug.print("qvmrec: world collision loaded from {s}\n", .{s});
+        } else {
+            std.debug.print("qvmrec: world collision FAILED to load {s}\n", .{s});
+        }
+    } else {
+        qvm_engine.world.clearWorld();
+    }
 
     std.debug.print("qvmrec: running '{s}' scenario...\n", .{scenario});
 
