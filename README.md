@@ -8,7 +8,7 @@ videogame Urban Terror 4.x serie (http://www.urbanterror.info).
 
 ## Building with Zig (modernization branch)
 
-Requires Zig 0.17.x plus SDL 3.2+, libcurl and libvorbis/libogg; on Linux
+Requires Zig 0.17.x plus SDL 3.2+ and libvorbis/libogg; on Linux
 also libX11/libXxf86vm (X11 hardware gamma for the OpenGL renderer). Ogg
 Vorbis can be left out with `-Dvorbis=false`. There is no OpenAL backend:
 sound is the dmaHD mixer through SDL3.
@@ -24,7 +24,7 @@ Platforms: Linux, macOS and Windows, on x86_64 and arm64. Binaries are
 named `Quake3-UrT.<arch>` / `Quake3-UrT-Ded.<arch>` (`x86_64`, `arm64`;
 `.exe` on Windows).
 
-* **macOS:** `brew install sdl3 libvorbis` (libcurl comes with macOS), then
+* **macOS:** `brew install sdl3 libvorbis`, then
   `zig build -Doptimize=fast`; Homebrew's prefix is found automatically
   (`-Ddeps=PREFIX` to override). It renders with Metal (`+set r_renderer gl`
   for OpenGL).
@@ -38,8 +38,7 @@ named `Quake3-UrT.<arch>` / `Quake3-UrT-Ded.<arch>` (`x86_64`, `arm64`;
   (cross-compiled; building on Windows itself is untested), where `PREFIX` holds SDL3's headers in
   `include/` and MinGW import libraries in `lib/` (`SDL3.lib` or
   `libSDL3.dll.a`, likewise vorbis/ogg unless `-Dvorbis=false`); ship
-  `SDL3.dll` (and the vorbis/ogg DLLs) next to the exe. libcurl is optional
-  and loaded at run time (`libcurl-4.dll`, for `cl_allowDownload`). The
+  `SDL3.dll` (and the vorbis/ogg DLLs) next to the exe. The
   dedicated server needs no DLLs. System layer: `code/win32/win_sys.c`
   (the old `win32/` window/input/sound code is not used; SDL3 does that).
   `fs_basepath` defaults to the exe's directory, the home path to
@@ -59,7 +58,7 @@ named `Quake3-UrT.<arch>` / `Quake3-UrT-Ded.<arch>` (`x86_64`, `arm64`;
   other than the static Linux dedicated server under qemu (QVM layer);
   the Metal shaders have not been compiled; the Homebrew steps are
   untested.
-* Cross-compiling a macOS client needs macOS builds of SDL3/curl/vorbis to
+* Cross-compiling a macOS client needs macOS builds of SDL3/vorbis to
   link against (`-Ddeps`); the dedicated server cross-compiles with no
   extra files.
 
@@ -825,6 +824,7 @@ the file it replaces and checked against it by a differential test:
 | `src/client/console.zig` | `code/client/cl_console.c` (the console's text, word wrap and colours, the notify lines, the drawn console, toggleconsole, messagemode, clear, condump) |
 | `src/client/scrn.zig` | `code/client/cl_scrn.c` (drawing at the 640x480 virtual screen: pictures, boxes, chars and strings with colour codes; the demo notice, clock and spree; the debug graph; each frame by connection state) |
 | `src/client/avi.zig` | `code/client/cl_avi.c` (recording video: the AVI file of pictures and sound, its index and headers) |
+| `src/client/download.zig`, `http.zig` | `code/client/cl_curl.c` and libcurl (map downloads over HTTP and HTTPS, on Zig's own client; tested against a web server in the test, not the C) |
 | `src/vm/vm.zig` | `code/qcommon/vm.c` (QVM loading, VM table; the variadic `VM_Call` / `VM_DllSyscall` stay in C, `code/qcommon/vm_call.c`) |
 | `src/vm/interp.zig` | `code/qcommon/vm_interpreted.c` (bytecode interpreter) |
 | `src/vm/jit.zig`, `jit_x64.zig`, `jit_a64.zig` | `code/qcommon/vm_x86_64.c`, `vm_x86_64_assembler.c` (JIT; adds Windows x64 and arm64) |

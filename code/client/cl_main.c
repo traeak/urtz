@@ -823,9 +823,7 @@ void CL_NextDemo(void) {
  */
 void CL_ShutdownAll(void) {
 
-    #if USE_CURL
-    CL_cURL_Shutdown();
-    #endif
+    CL_HTTP_Stop();
     // clear sounds
     S_DisableSounds();
     // shutdown CGame
@@ -964,6 +962,8 @@ void CL_Disconnect(qboolean showMainMenu) {
     if (clc.demorecording) {
         CL_StopRecord_f ();
     }
+
+    CL_HTTP_Stop();
 
     if (clc.download) {
         FS_FCloseFile(clc.download);
@@ -1423,22 +1423,20 @@ void CL_Clientinfo_f(void) {
  */
 void CL_DownloadsComplete(void) {
 
-    #if USE_CURL
-    // if we downloaded with cURL
-    if (clc.cURLUsed) {
-        clc.cURLUsed = qfalse;
-        CL_cURL_Shutdown();
-        if (clc.cURLDisconnected) {
+    // if we downloaded over HTTP
+    if (clc.httpUsed) {
+        clc.httpUsed = qfalse;
+        CL_HTTP_Stop();
+        if (clc.httpDisconnected) {
             if (clc.downloadRestart) {
                 FS_Restart(clc.checksumFeed);
                 clc.downloadRestart = qfalse;
             }
-            clc.cURLDisconnected = qfalse;
+            clc.httpDisconnected = qfalse;
             CL_Reconnect_f();
             return;
         }
     }
-    #endif
 
     // if we downloaded files we need to restart the file system
     if (clc.downloadRestart) {
@@ -1559,7 +1557,6 @@ void CL_NextDownload(void) {
 
     char        *s;
     char        *remoteName, *localName;
-    qboolean    useCURL = qfalse;
 
     // We are looking to start a download here
     if (*clc.downloadList) {
@@ -1599,28 +1596,15 @@ void CL_NextDownload(void) {
             s = localName + strlen(localName); // point at the nul byte
         }
 
-        #if USE_CURL
         if (!*clc.sv_dlURL) {
             Com_Error(ERR_DROP, "%s[%sWARNING%s] Could not autodownload missing file(s), because the server "
                                 "does not have a download URL set \n\nYou can try disabling autodownload or "
                                 "searching for the map on an UrT mapsite", S_COLOR_WHITE, S_COLOR_YELLOW,
                                 S_COLOR_WHITE);
             return;
-        } else if(!CL_cURL_Init()) {
-            Com_Error(ERR_DROP, "%s[%sWARNING%s] Can not autodownload missing file(s), because "
-                                "the cURL library could not be loaded\n", S_COLOR_WHITE, S_COLOR_YELLOW,
-                                S_COLOR_WHITE);
-            return;
-        } else {
-            CL_cURL_BeginDownload(localName, va("%s/%s", clc.sv_dlURL, remoteName));
-            useCURL = qtrue;
         }
-        #endif /* USE_CURL */
 
-        if (!useCURL) {
-            Com_Error(ERR_DROP, "%sERROR%s: unknown error in autodownload", S_COLOR_RED, S_COLOR_WHITE);
-            return;
-        }
+        CL_HTTP_BeginDownload(localName, va("%s/%s", clc.sv_dlURL, remoteName));
 
         clc.downloadRestart = qtrue;
 
@@ -1697,11 +1681,7 @@ void CL_DownloadMenu(int key) {
  * @return qtrue is the client is downloading, qfalse otherwise
  */
 qboolean CL_IsDownloading(void) {
-    #ifdef USE_CURL
-    return clc.cURLUsed;
-    #else
-    return qfalse;
-    #endif
+    return clc.httpUsed;
 }
 
 /**
@@ -2242,13 +2222,12 @@ void CL_Frame (int msec) {
         return;
     }
 
-    #if USE_CURL
-    if (clc.downloadCURLM) {
-        CL_cURL_PerformDownload();
+    if (CL_HTTP_Active()) {
+        CL_HTTP_PerformDownload();
         // we can't process frames normally when in disconnected
         // download mode since the ui vm expects cls.state to be
         // CA_CONNECTED
-        if (clc.cURLDisconnected) {
+        if (clc.httpDisconnected) {
             cls.realFrametime = msec;
             cls.frametime = msec;
             cls.realtime += cls.frametime;
@@ -2259,7 +2238,6 @@ void CL_Frame (int msec) {
             return;
         }
     }
-    #endif
 
     CL_CheckMasters();
 
@@ -2707,9 +2685,6 @@ void CL_Init(void) {
     cl_chatArrow = Cvar_Get("cl_chatArrow", "0", CVAR_ARCHIVE);
 
     cl_autoDownload = Cvar_Get ("cl_autoDownload", "1", CVAR_ARCHIVE);
-#if USE_CURL
-    cl_cURLLib = Cvar_Get("cl_cURLLib", DEFAULT_CURL_LIB, CVAR_ARCHIVE);
-#endif
 
     cl_conXOffset = Cvar_Get("cl_conXOffset", "0", 0);
 

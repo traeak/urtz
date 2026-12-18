@@ -8,11 +8,10 @@
 //!   zig build -Doptimize=fast
 //!
 //! Targets: Linux, macOS and Windows, x86_64 and arm64 (aarch64).  QVMs
-//! are JIT-compiled (src/vm/jit.zig).  Client dependencies (SDL3, libcurl,
+//! are JIT-compiled (src/vm/jit.zig).  Client dependencies (SDL3,
 //! libvorbis/libogg) come from the system: on Linux the usual library
 //! paths, on macOS Homebrew (/opt/homebrew or /usr/local), on Windows a
-//! -Ddeps=PREFIX holding include/ and lib/ (MinGW import libraries); libcurl
-//! is loaded at run time on Windows (libcurl-4.dll, optional).
+//! -Ddeps=PREFIX holding include/ and lib/ (MinGW import libraries).
 const std = @import("std");
 
 const common_defines = [_][2][]const u8{
@@ -27,11 +26,8 @@ const common_defines = [_][2][]const u8{
 
 /// What the client's C is compiled with on top of common_defines, and what
 /// src/c/client.h is translated with (an empty name is no define).
-fn clientDefines(os: std.Target.Os.Tag, use_vorbis: bool) [4][2][]const u8 {
+fn clientDefines(os: std.Target.Os.Tag, use_vorbis: bool) [2][2][]const u8 {
     return .{
-        .{ "USE_CURL", "1" },
-        // Windows has no system libcurl: load it at run time if present.
-        if (os == .windows) .{ "USE_CURL_DLOPEN", "1" } else .{ "", "" },
         if (use_vorbis) .{ "USE_CODEC_VORBIS", "1" } else .{ "", "" },
         // XF86VidMode hardware gamma for the OpenGL renderer on X11.
         if (os == .linux) .{ "USE_ALTGAMMA", "1" } else .{ "", "" },
@@ -102,7 +98,6 @@ const null_src = [_][]const u8{
 
 const client_src = [_][]const u8{
     "code/client/cl_main.c",
-    "code/client/cl_curl.c",
 };
 // The C sound mixer, replaced by src/sound/mixer.zig and kept as the
 // reference for its test (test/snd_ref.c builds each with its globals
@@ -164,9 +159,9 @@ pub fn build(b: *std.Build) void {
         .linux, .macos, .windows => {},
         else => std.debug.panic("unsupported target OS {t} (linux, macos and windows are)", .{os}),
     }
-    // Where SDL3/curl/vorbis live when they are not in the toolchain's
+    // Where SDL3/vorbis live when they are not in the toolchain's
     // default search paths (Homebrew on macOS).
-    const deps_prefix: ?[]const u8 = b.option([]const u8, "deps", "Prefix holding include/ and lib/ for SDL3, curl, vorbis, ogg") orelse
+    const deps_prefix: ?[]const u8 = b.option([]const u8, "deps", "Prefix holding include/ and lib/ for SDL3, vorbis, ogg") orelse
         if (os == .macos and target.query.isNative())
             (if (arch == .aarch64) "/opt/homebrew" else "/usr/local")
         else
@@ -932,8 +927,6 @@ pub fn build(b: *std.Build) void {
     const ded_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
     addCommon(b, ded_mod, default_basedir, optimize, platform);
     ded_mod.addCMacro("DEDICATED", "1");
-    ded_mod.addCMacro("USE_CURL", "1");
-    ded_mod.addCMacro("USE_CURL_DLOPEN", "1");
     ded_mod.addCSourceFiles(.{ .files = &null_src, .flags = &c_flags });
     ded_mod.linkLibrary(zig_lib);
     platform.linkLibc(ded_mod);
@@ -1106,6 +1099,22 @@ pub fn build(b: *std.Build) void {
     avi_test_mod.linkSystemLibrary("m", .{});
     const avi_test_run = b.addRunArtifact(b.addTest(.{ .root_module = avi_test_mod }));
     test_step.dependOn(&avi_test_run.step);
+
+    // Downloading maps (src/client/download.zig, http.zig) from a web server
+    // of the test's own; DOWNLOAD_URL=https://... is fetched as well.
+    const download_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/client/download_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "client_c", .module = client_c.createModule() }},
+    });
+    download_test_mod.addCSourceFiles(.{ .files = &.{ "test/download_stubs.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c" }, .flags = &c_flags });
+    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) download_test_mod.addCMacro(d[0], d[1]);
+    download_test_mod.linkSystemLibrary("m", .{});
+    const download_test_run = b.addRunArtifact(b.addTest(.{ .root_module = download_test_mod }));
+    test_step.dependOn(&download_test_run.step);
+    b.step("download-test", "Test downloading maps").dependOn(&download_test_run.step);
     // D3D12: embed the DXIL shaders (src/render/shaders/*.dxil, made by
     // `zig build shaders` with the DirectX Shader Compiler).  -Dd3d12=false
     // leaves them out (SPIR-V and MSL only; Windows then uses Vulkan).
@@ -1142,7 +1151,6 @@ pub fn build(b: *std.Build) void {
     cl_mod.linkSystemLibrary("SDL3", .{ .use_pkg_config = .no });
     if (use_vorbis) for ([_][]const u8{ "vorbisfile", "vorbis", "ogg" }) |lib|
         cl_mod.linkSystemLibrary(lib, .{ .use_pkg_config = .no });
-    if (os != .windows) cl_mod.linkSystemLibrary("curl", .{ .use_pkg_config = .no });
     if (os == .linux) {
         // XF86VidMode hardware gamma for the OpenGL renderer on X11; other
         // platforms use the SDL GPU renderer's shader gamma or none.

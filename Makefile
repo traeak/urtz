@@ -35,7 +35,6 @@ BUILD_GAME_QVM=0
 OPTIMIZE=1
 USE_SDL=1
 USE_OPENAL=0
-USE_CURL=1
 USE_CODEC_VORBIS=0
 USE_AUTH=1
 USE_DEMO_FORMAT_42=1
@@ -115,18 +114,6 @@ endif
 
 ifndef USE_OPENAL_DLOPEN
 USE_OPENAL_DLOPEN=0
-endif
-
-ifndef USE_CURL
-USE_CURL=1
-endif
-
-ifndef USE_CURL_DLOPEN
-  ifeq ($(PLATFORM),mingw32)
-    USE_CURL_DLOPEN=0
-  else
-    USE_CURL_DLOPEN=1
-  endif
 endif
 
 ifndef USE_CODEC_VORBIS
@@ -218,13 +205,6 @@ ifeq ($(PLATFORM),linux)
     endif
   endif
 
-  ifeq ($(USE_CURL),1)
-    BASE_CFLAGS += -DUSE_CURL=1
-    ifeq ($(USE_CURL_DLOPEN),1)
-      BASE_CFLAGS += -DUSE_CURL_DLOPEN=1
-    endif
-  endif
-
   ifeq ($(USE_CODEC_VORBIS),1)
     BASE_CFLAGS += -DUSE_CODEC_VORBIS=1
   endif
@@ -291,12 +271,6 @@ ifeq ($(PLATFORM),linux)
     endif
   endif
  
-  ifeq ($(USE_CURL),1)
-    ifneq ($(USE_CURL_DLOPEN),1)
-      CLIENT_LDFLAGS += -lcurl
-    endif
-  endif
-
   ifeq ($(USE_CODEC_VORBIS),1)
     CLIENT_LDFLAGS += -lvorbisfile -lvorbis -logg
   endif
@@ -389,15 +363,6 @@ ifeq ($(PLATFORM),darwin)
     endif
   endif
 
-  ifeq ($(USE_CURL),1)
-    BASE_CFLAGS += -DUSE_CURL=1
-    ifneq ($(USE_CURL_DLOPEN),1)
-      CLIENT_LDFLAGS += -lcurl
-    else
-      BASE_CFLAGS += -DUSE_CURL_DLOPEN=1
-    endif
-  endif
-
   ifeq ($(USE_CODEC_VORBIS),1)
     BASE_CFLAGS += -DUSE_CODEC_VORBIS=1
     CLIENT_LDFLAGS += -lvorbisfile -lvorbis -logg
@@ -454,13 +419,6 @@ endif
     BASE_CFLAGS += -DUSE_OPENAL=1 -DUSE_OPENAL_DLOPEN=1
   endif
 
-  ifeq ($(USE_CURL),1)
-    BASE_CFLAGS += -DUSE_CURL=1
-    ifneq ($(USE_CURL_DLOPEN),1)
-      BASE_CFLAGS += -DCURL_STATICLIB
-    endif
-  endif
-
   ifeq ($(USE_CODEC_VORBIS),1)
     BASE_CFLAGS += -DUSE_CODEC_VORBIS=1
   endif
@@ -482,12 +440,6 @@ endif
 
   LDFLAGS= -mwindows -lwsock32 -lgdi32 -lwinmm -lole32
   CLIENT_LDFLAGS=
-
-  ifeq ($(USE_CURL),1)
-    ifneq ($(USE_CURL_DLOPEN),1)
-      CLIENT_LDFLAGS += $(LIBSDIR)/win32/libcurl.a
-    endif
-  endif
 
   ifeq ($(USE_CODEC_VORBIS),1)
     CLIENT_LDFLAGS += -lvorbisfile -lvorbis -logg
@@ -975,7 +927,6 @@ Q3OBJ = \
   $(B)/client/snd_codec_ogg.o \
   \
   \
-  $(B)/client/cl_curl.o \
   \
   $(B)/client/sv_bot.o \
   $(B)/client/sv_ccmds.o \

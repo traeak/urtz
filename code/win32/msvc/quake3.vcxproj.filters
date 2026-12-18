@@ -27,9 +27,6 @@
     <ClCompile Include="..\..\client\cl_console.c">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="..\..\client\cl_curl.c">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="..\..\client\cl_input.c">
       <Filter>Source Files</Filter>
     </ClCompile>

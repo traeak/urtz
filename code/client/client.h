@@ -30,9 +30,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../cgame/cg_public.h"
 #include "../game/bg_public.h"
 
-#if USE_CURL
-#include "cl_curl.h"
-#endif /* USE_CURL */
 
 // file full of random crap that gets used to create cl_guid
 #define QKEY_FILE "qkey"
@@ -195,14 +192,9 @@ typedef struct {
     char        downloadTempName[MAX_OSPATH];
     char        downloadName[MAX_OSPATH];
     qboolean    dlquerying;
-#ifdef USE_CURL
-    qboolean    cURLEnabled;
-    qboolean    cURLUsed;
-    qboolean    cURLDisconnected;
+    qboolean    httpUsed;           // downloading from sv_dlURL
+    qboolean    httpDisconnected;   // and off the game server meanwhile
     char        downloadURL[MAX_OSPATH];
-    CURL        *downloadCURL;
-    CURLM        *downloadCURLM;
-#endif /* USE_CURL */
     int         sv_allowDownload;
     char        mapname[MAX_QPATH];
     char        sv_dlURL[MAX_CVAR_VALUE_STRING];
@@ -602,3 +594,11 @@ void CL_WriteAVIVideoFrame( const byte *imageBuffer, int size );
 void CL_WriteAVIAudioFrame( const byte *pcmBuffer, int size );
 qboolean CL_CloseAVI( void );
 qboolean CL_VideoRecording( void );
+
+//
+// src/client/download.zig
+//
+void CL_HTTP_BeginDownload( const char *localName, const char *remoteURL );
+void CL_HTTP_PerformDownload( void );
+void CL_HTTP_Stop( void );
+qboolean CL_HTTP_Active( void );
