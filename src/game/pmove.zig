@@ -1483,6 +1483,18 @@ pub fn pmoveSingle(ctx: Context) void {
 
     // post-move: refresh ground + water, drop timers
     groundTrace(st, &pml, ctx.cmd.*, ctx.trace);
+    // The spawn-completion re-settles after the move.  The oracle's frame-1
+    // block is `GND FEET DOWN64 TRIG HORIZ VEL GND FEET DOWN64` -- the
+    // trailing feet-probe + 64-unit drop mirror the pre-move pair, so the
+    // body is pressed against the map both before and after it moves.
+    // Without this the native stops at the post-move ground trace and runs
+    // two traces short of the oracle on every spawn completion.
+    if (ctx.params.spawn_shape) {
+        var settle_dir: Vec3 = .{ forward[0], forward[1], 0 };
+        _ = normalize(&settle_dir);
+        stepSlideMoveURT(st, ctx.trace, settle_dir, 1);
+        longDownTraceURT(st, ctx.trace);
+    }
     setWaterLevel(st, ctx.pointcontents);
     dropTimers(st, pml.msec);
 
