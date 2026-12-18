@@ -60,7 +60,9 @@ const COMMAND_HISTORY = c.COMMAND_HISTORY;
 const MAX_EDIT_LINE = c.MAX_EDIT_LINE;
 const MAX_KEYS = c.MAX_KEYS;
 
-pub export var historyEditLines: [COMMAND_HISTORY]c.field_t = std.mem.zeroes([COMMAND_HISTORY]c.field_t);
+// align(16) here and on the others C sees: on x86-64 it takes an array of
+// 16 bytes or more to be, and its optimized loops fault on one that isn't.
+pub export var historyEditLines: [COMMAND_HISTORY]c.field_t align(16) = std.mem.zeroes([COMMAND_HISTORY]c.field_t);
 /// the number the next line entered gets (not masked)
 pub export var nextHistoryLine: c_int = 0;
 /// the line shown from the history, nextHistoryLine at most
@@ -71,7 +73,7 @@ pub export var chat_team: c.qboolean = qfalse;
 pub export var chat_playerNum: c_int = 0;
 pub export var key_overstrikeMode: c.qboolean = qfalse;
 pub export var anykeydown: c_int = 0;
-pub export var keys: [MAX_KEYS]c.qkey_t = std.mem.zeroes([MAX_KEYS]c.qkey_t);
+pub export var keys: [MAX_KEYS]c.qkey_t align(16) = std.mem.zeroes([MAX_KEYS]c.qkey_t);
 
 const KeyName = struct { name: [*:0]const u8, keynum: c_int };
 

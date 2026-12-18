@@ -2789,6 +2789,7 @@ void Com_Frame( void ) {
 		if ( !com_dedicated->integer ) {
 			CL_Init();
 			Sys_ShowConsole( com_viewlog->integer, qfalse );
+			CL_StartHunkUsers();	// the frame below needs the menus
 		} else {
 			CL_Shutdown();
 			Sys_ShowConsole( 1, qtrue );

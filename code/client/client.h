@@ -395,13 +395,6 @@ extern    cvar_t    *cl_autoRecordDemo;
 extern    cvar_t    *cl_altTab;
 extern    cvar_t    *cl_chatArrow;
 
-#ifdef USE_AUTH
-extern    cvar_t    *cl_auth_engine;
-extern    cvar_t    *cl_auth;
-extern    cvar_t    *authc;
-extern    cvar_t    *authl; // auth login
-#endif
-
 extern  cvar_t      *cl_mouseAccelOffset;
 extern  cvar_t      *cl_mouseAccelStyle;
 
@@ -423,8 +416,6 @@ void CL_StartHunkUsers( void );
 
 void CL_Disconnect_f (void);
 void CL_GetChallengePacket (void);
-void CL_Vid_Restart_f( void );
-void CL_Snd_Restart_f (void);
 void CL_StartDemoLoop( void );
 void CL_NextDemo( void );
 void CL_ReadDemoMessage( void );
@@ -459,7 +450,6 @@ void CL_ClearPing( int n );
 int CL_GetPingQueueCount( void );
 
 void CL_ShutdownRef( void );
-void CL_InitRef( void );
 qboolean CL_CDKeyValidate( const char *key, const char *checksum );
 int CL_ServerStatus( char *serverAddress, char *serverStatusString, int maxLen );
 

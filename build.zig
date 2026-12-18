@@ -97,7 +97,7 @@ const null_src = [_][]const u8{
 };
 
 const client_src = [_][]const u8{
-    "code/client/cl_main.c",
+    "code/client/cl_refprintf.c",
 };
 // The C sound mixer, replaced by src/sound/mixer.zig and kept as the
 // reference for its test (test/snd_ref.c builds each with its globals
@@ -1156,6 +1156,22 @@ pub fn build(b: *std.Build) void {
     for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) connect_test_mod.addCMacro(d[0], d[1]);
     const connect_test_run = b.addRunArtifact(b.addTest(.{ .root_module = connect_test_mod }));
     test_step.dependOn(&connect_test_run.step);
+
+    // The client's start, frame and end (src/client/main.zig) vs. cl_main.c,
+    // which stays in the tree as the reference (test/main_ref.c renames it).
+    // MAIN_FUZZ=n, MAIN_OPS=n, MAIN_FIRST=k and MAIN_VERBOSE=1|2|3 are read
+    // by the test itself.
+    const main_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/client/main_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "client_c", .module = client_c.createModule() }},
+    });
+    main_test_mod.addCSourceFiles(.{ .files = &.{ "test/main_ref.c", "test/main_ref_stubs.c", "code/client/cl_refprintf.c", "code/qcommon/q_shared.c" }, .flags = &c_flags });
+    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) main_test_mod.addCMacro(d[0], d[1]);
+    const main_test_run = b.addRunArtifact(b.addTest(.{ .root_module = main_test_mod }));
+    test_step.dependOn(&main_test_run.step);
 
     // Downloading maps (src/client/download.zig, http.zig) from a web server
     // of the test's own; DOWNLOAD_URL=https://... is fetched as well.

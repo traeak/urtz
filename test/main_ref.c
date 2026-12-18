@@ -1,0 +1,71 @@
+/* code/client/cl_main.c as the reference for src/client/main_test.zig: its
+ * functions, cvars and the client state renamed ref_*, so that the Zig's own
+ * (the C names) link beside them. */
+#define cl ref_cl
+#define clc ref_clc
+#define cls ref_cls
+#define cgvm ref_cgvm
+#define re ref_re
+#define CL_CDDialog ref_CL_CDDialog
+#define CL_ShutdownAll ref_CL_ShutdownAll
+#define CL_FlushMemory ref_CL_FlushMemory
+#define CL_Setenv_f ref_CL_Setenv_f
+#define CL_Vid_Restart_f ref_CL_Vid_Restart_f
+#define CL_Snd_Restart_f ref_CL_Snd_Restart_f
+#define CL_Frame ref_CL_Frame
+#define CL_ShutdownRef ref_CL_ShutdownRef
+#define CL_InitRenderer ref_CL_InitRenderer
+#define CL_StartHunkUsers ref_CL_StartHunkUsers
+#define CL_RefMalloc ref_CL_RefMalloc
+#define CL_ScaledMilliseconds ref_CL_ScaledMilliseconds
+#define CL_InitRef ref_CL_InitRef
+#define CL_SetModel_f ref_CL_SetModel_f
+#define CL_Video_f ref_CL_Video_f
+#define CL_StopVideo_f ref_CL_StopVideo_f
+#define CL_Init ref_CL_Init
+#define CL_Shutdown ref_CL_Shutdown
+#define cl_nodelta ref_cl_nodelta
+#define cl_debugMove ref_cl_debugMove
+#define cl_masters ref_cl_masters
+#define cl_noprint ref_cl_noprint
+#define cl_timeout ref_cl_timeout
+#define cl_timeNudge ref_cl_timeNudge
+#define cl_shownet ref_cl_shownet
+#define cl_showSend ref_cl_showSend
+#define cl_showTimeDelta ref_cl_showTimeDelta
+#define cl_netstats ref_cl_netstats
+#define cl_timeSync ref_cl_timeSync
+#define cl_freezeDemo ref_cl_freezeDemo
+#define rcon_client_password ref_rcon_client_password
+#define cl_activeAction ref_cl_activeAction
+#define cl_timedemo ref_cl_timedemo
+#define cl_autoRecordDemo ref_cl_autoRecordDemo
+#define cl_aviFrameRate ref_cl_aviFrameRate
+#define cl_aviMotionJpeg ref_cl_aviMotionJpeg
+#define rconAddress ref_rconAddress
+#define cl_maxpackets ref_cl_maxpackets
+#define cl_packetdup ref_cl_packetdup
+#define cl_sensitivity ref_cl_sensitivity
+#define cl_platformSensitivity ref_cl_platformSensitivity
+#define cl_mouseAccel ref_cl_mouseAccel
+#define cl_freelook ref_cl_freelook
+#define cl_mouseAccelStyle ref_cl_mouseAccelStyle
+#define cl_mouseAccelOffset ref_cl_mouseAccelOffset
+#define cl_showMouseRate ref_cl_showMouseRate
+#define cl_lastServerAddress ref_cl_lastServerAddress
+#define cl_chatArrow ref_cl_chatArrow
+#define cl_autoDownload ref_cl_autoDownload
+#define cl_conXOffset ref_cl_conXOffset
+#define cl_inGameVideo ref_cl_inGameVideo
+#define cl_serverStatusResendTime ref_cl_serverStatusResendTime
+#define m_pitch ref_m_pitch
+#define m_yaw ref_m_yaw
+#define m_forward ref_m_forward
+#define m_side ref_m_side
+#define m_filter ref_m_filter
+#define cl_lanForcePackets ref_cl_lanForcePackets
+#define cl_guidServerUniq ref_cl_guidServerUniq
+#define cl_altTab ref_cl_altTab
+#include "../code/client/cl_main.c"
+
+void ref_main_reset(void) { recursive = qfalse; }

@@ -20,6 +20,7 @@ comptime {
     _ = @import("client/console.zig"); // the console (was cl_console.c)
     _ = @import("client/scrn.zig"); // drawing to the screen, the frame (was cl_scrn.c)
     _ = @import("client/avi.zig"); // recording video (was cl_avi.c)
+    _ = @import("client/main.zig"); // the client's start, frame and end (was cl_main.c)
     _ = @import("client/servers.zig"); // the server browser (was in cl_main.c)
     _ = @import("client/connect.zig"); // connecting, reliable commands, packets, missing maps (was in cl_main.c)
     _ = @import("client/demo.zig"); // recording and playing demos (was in cl_main.c)

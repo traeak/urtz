@@ -57,7 +57,7 @@ export var in_strafe: c.kbutton_t = std.mem.zeroes(c.kbutton_t);
 export var in_speed: c.kbutton_t = std.mem.zeroes(c.kbutton_t);
 export var in_up: c.kbutton_t = std.mem.zeroes(c.kbutton_t);
 export var in_down: c.kbutton_t = std.mem.zeroes(c.kbutton_t);
-export var in_buttons: [16]c.kbutton_t = std.mem.zeroes([16]c.kbutton_t);
+export var in_buttons: [16]c.kbutton_t align(16) = std.mem.zeroes([16]c.kbutton_t);
 export var in_mlooking: c.qboolean = qfalse;
 
 // cl_main.c's CL_Init gets these

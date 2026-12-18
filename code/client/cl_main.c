@@ -72,7 +72,6 @@ cvar_t  *cl_conXOffset;
 cvar_t  *cl_inGameVideo;
 
 cvar_t  *cl_serverStatusResendTime;
-cvar_t  *cl_trn;
 
 cvar_t  *cl_lanForcePackets;
 cvar_t  *cl_guidServerUniq;
@@ -105,7 +104,8 @@ refexport_t    re;
 void hA3Dg_ExportRenderGeom (refexport_t *incoming_re);
 #endif
 
-extern void SV_BotFrame(int time);
+void QDECL CL_RefPrintf(int print_level, const char *fmt, ...); // cl_refprintf.c
+void CL_InitRef(void);
 
 /**
  * CL_CDDialog
@@ -192,18 +192,7 @@ void CL_Setenv_f(void) {
 
     if (argc > 2) {
 
-        char buffer[1024];
-        int i;
-
-        strcpy(buffer, Cmd_Argv(1));
-        strcat(buffer, "=");
-
-        for (i = 2; i < argc; i++) {
-            strcat(buffer, Cmd_Argv(i));
-            strcat(buffer, " ");
-        }
-
-        putenv(buffer);
+        Sys_SetEnv(Cmd_Argv(1), Cmd_ArgsFrom(2));
 
     } else if (argc == 2) {
         char *env = getenv(Cmd_Argv(1));
@@ -295,6 +284,18 @@ void CL_Snd_Restart_f(void) {
 }
 
 /**
+ * CL_FloatToInt
+ *
+ * @description The nearest int there is, when there is none for the float
+ */
+static int CL_FloatToInt(float f) {
+    if (f != f) return 0;
+    if (f >= 2147483648.0f) return INT_MAX;
+    if (f < -2147483648.0f) return INT_MIN;
+    return (int)f;
+}
+
+/**
  * CL_Frame
  *
  * @description Run a client frame
@@ -328,12 +329,16 @@ void CL_Frame (int msec) {
     if (cls.cddialog) {
         // bring up the cd error dialog if needed
         cls.cddialog = qfalse;
-        VM_Call(uivm, UI_SET_ACTIVE_MENU, UIMENU_NEED_CD);
+        if (uivm) {
+            VM_Call(uivm, UI_SET_ACTIVE_MENU, UIMENU_NEED_CD);
+        }
     } else if (cls.state == CA_DISCONNECTED && !(cls.keyCatchers & KEYCATCH_UI)
         && !com_sv_running->integer) {
         // if disconnected, bring up the menu
         S_StopAllSounds();
-        VM_Call(uivm, UI_SET_ACTIVE_MENU, UIMENU_MAIN);
+        if (uivm) {
+            VM_Call(uivm, UI_SET_ACTIVE_MENU, UIMENU_MAIN);
+        }
     }
 
     // if recording an avi, lock to a fixed fps
@@ -343,8 +348,11 @@ void CL_Frame (int msec) {
             float fps = MIN(cl_aviFrameRate->value * com_timescale->value, 1000.0f);
             float frameDuration = MAX(1000.0f / fps, 1.0f) + clc.aviVideoFrameRemainder;
             CL_TakeVideoFrame();
-            msec = (int)frameDuration;
-            clc.aviVideoFrameRemainder = frameDuration - msec;
+            // (timescale 0 makes it infinite)
+            if (frameDuration < 1000000.0f) {
+                msec = (int)frameDuration;
+                clc.aviVideoFrameRemainder = frameDuration - msec;
+            }
         }
     }
 
@@ -391,8 +399,6 @@ void CL_Frame (int msec) {
             cl.spawnCount = cl.snap.ps.persistant[PERS_SPAWN_COUNT];
             cl.spreeCount = 0;
         }
-
-        static int lastMilli = 0;
     }
 
     // update the screen
@@ -408,30 +414,6 @@ void CL_Frame (int msec) {
     Con_RunConsole();
 
     cls.framecount++;
-}
-
-/**
- * CL_RefPrintf
- *
- * @description DLL glue
- */
-void QDECL CL_RefPrintf(int print_level, const char *fmt, ...) {
-
-    va_list argptr;
-    char    msg[MAXPRINTMSG];
-
-    va_start(argptr,fmt);
-    Q_vsnprintf(msg, sizeof(msg), fmt, argptr);
-    va_end(argptr);
-
-    if (print_level == PRINT_ALL) {
-        Com_Printf("%s", msg);
-    } else if (print_level == PRINT_WARNING) {
-        Com_Printf(S_COLOR_YELLOW "%s", msg);      // yellow
-    } else if (print_level == PRINT_DEVELOPER) {
-        Com_DPrintf(S_COLOR_RED "%s", msg);        // red
-    }
-
 }
 
 /**
@@ -481,6 +463,10 @@ void CL_StartHunkUsers(void) {
 
     if (!cls.rendererStarted) {
         cls.rendererStarted = qtrue;
+        if (!re.BeginRegistration) {
+            // an error in the middle of vid_restart
+            CL_InitRef();
+        }
         CL_InitRenderer();
     }
 
@@ -511,7 +497,7 @@ void *CL_RefMalloc(int size) {
  * CL_ScaledMilliseconds
  */
 int CL_ScaledMilliseconds(void) {
-    return Sys_Milliseconds() * com_timescale->value;
+    return CL_FloatToInt(Sys_Milliseconds() * com_timescale->value);
 }
 
 /**
@@ -698,12 +684,47 @@ static void CL_GenerateQKey(void) {
     }
 } 
 
+#ifndef ARRAY_LEN
+#define ARRAY_LEN(x) ((int)(sizeof(x) / sizeof(*(x))))
+#endif
+
+// what CL_Init adds and CL_Shutdown removes
+static const struct { const char *name; void (*function)(void); } commands[] = {
+    { "cmd", CL_ForwardToServer_f },
+    { "configstrings", CL_Configstrings_f },
+    { "clientinfo", CL_Clientinfo_f },
+    { "snd_restart", CL_Snd_Restart_f },
+    { "vid_restart", CL_Vid_Restart_f },
+    { "disconnect", CL_Disconnect_f },
+    { "record", CL_Record_f },
+    { "recorddemo", CL_Record_f },
+    { "demo", CL_PlayDemo_f },
+    { "cinematic", CL_PlayCinematic_f },
+    { "stoprecord", CL_StopRecord_f },
+    { "connect", CL_Connect_f },
+    { "reconnect", CL_Reconnect_f },
+    { "localservers", CL_LocalServers_f },
+    { "globalservers", CL_GlobalServers_f },
+    { "rcon", CL_Rcon_f },
+    { "setenv", CL_Setenv_f },
+    { "ping", CL_Ping_f },
+    { "serverstatus", CL_ServerStatus_f },
+    { "showip", CL_ShowIP_f },
+    { "fs_openedList", CL_OpenedPK3List_f },
+    { "fs_referencedList", CL_ReferencedPK3List_f },
+    { "model", CL_SetModel_f },
+    { "video", CL_Video_f },
+    { "stopvideo", CL_StopVideo_f },
+};
+
 /**
  * CL_Init
  *
  * @description Initialize the client
  */
 void CL_Init(void) {
+
+    int i;
 
     Com_Printf("----- Client Initialization -----\n");
 
@@ -825,31 +846,10 @@ void CL_Init(void) {
     Cvar_Get("cg_viewsize", "100", CVAR_ARCHIVE);
 
     // register our commands
-    Cmd_AddCommand("cmd", CL_ForwardToServer_f);
-    Cmd_AddCommand("configstrings", CL_Configstrings_f);
-    Cmd_AddCommand("clientinfo", CL_Clientinfo_f);
-    Cmd_AddCommand("snd_restart", CL_Snd_Restart_f);
-    Cmd_AddCommand("vid_restart", CL_Vid_Restart_f);
-    Cmd_AddCommand("disconnect", CL_Disconnect_f);
-    Cmd_AddCommand("record", CL_Record_f);
-    Cmd_AddCommand("recorddemo", CL_Record_f);
-    Cmd_AddCommand("demo", CL_PlayDemo_f);
-    Cmd_AddCommand("cinematic", CL_PlayCinematic_f);
-    Cmd_AddCommand("stoprecord", CL_StopRecord_f);
-    Cmd_AddCommand("connect", CL_Connect_f);
-    Cmd_AddCommand("reconnect", CL_Reconnect_f);
-    Cmd_AddCommand("localservers", CL_LocalServers_f);
-    Cmd_AddCommand("globalservers", CL_GlobalServers_f);
-    Cmd_AddCommand("rcon", CL_Rcon_f);
-    Cmd_AddCommand("setenv", CL_Setenv_f);
-    Cmd_AddCommand("ping", CL_Ping_f);
-    Cmd_AddCommand("serverstatus", CL_ServerStatus_f);
-    Cmd_AddCommand("showip", CL_ShowIP_f);
-    Cmd_AddCommand("fs_openedList", CL_OpenedPK3List_f);
-    Cmd_AddCommand("fs_referencedList", CL_ReferencedPK3List_f);
-    Cmd_AddCommand("model", CL_SetModel_f);
-    Cmd_AddCommand("video", CL_Video_f);
-    Cmd_AddCommand("stopvideo", CL_StopVideo_f);
+    for (i = 0; i < ARRAY_LEN(commands); i++) {
+        Cmd_AddCommand(commands[i].name, commands[i].function);
+    }
+
     CL_InitRef();
 
     SCR_Init();
@@ -865,6 +865,8 @@ void CL_Init(void) {
     Com_Printf("----- Client Initialization Complete -----\n");
 }
 
+static qboolean recursive = qfalse;
+
 /**
  * CL_Shutdown
  *
@@ -872,7 +874,7 @@ void CL_Init(void) {
  */
 void CL_Shutdown(void) {
 
-    static qboolean recursive = qfalse;
+    int i;
 
     // check whether the client is running at all
     if (!(com_cl_running && com_cl_running->integer)) {
@@ -882,7 +884,7 @@ void CL_Shutdown(void) {
     Com_Printf("----- CL_Shutdown -----\n");
 
     if (recursive) {
-        printf("recursive shutdown\n");
+        Com_Printf("recursive shutdown\n");
         return;
     }
 
@@ -891,30 +893,14 @@ void CL_Shutdown(void) {
     CL_Disconnect(qtrue);
 
     S_Shutdown();
-    CL_ShutdownRef();
+    // the menus and the game while there is a renderer to call
     CL_ShutdownUI();
+    CL_ShutdownCGame();
+    CL_ShutdownRef();
 
-    Cmd_RemoveCommand("cmd");
-    Cmd_RemoveCommand("configstrings");
-    Cmd_RemoveCommand("userinfo");
-    Cmd_RemoveCommand("snd_restart");
-    Cmd_RemoveCommand("vid_restart");
-    Cmd_RemoveCommand("disconnect");
-    Cmd_RemoveCommand("record");
-    Cmd_RemoveCommand("demo");
-    Cmd_RemoveCommand("cinematic");
-    Cmd_RemoveCommand("stoprecord");
-    Cmd_RemoveCommand("connect");
-    Cmd_RemoveCommand("localservers");
-    Cmd_RemoveCommand("globalservers");
-    Cmd_RemoveCommand("rcon");
-    Cmd_RemoveCommand("setenv");
-    Cmd_RemoveCommand("ping");
-    Cmd_RemoveCommand("serverstatus");
-    Cmd_RemoveCommand("showip");
-    Cmd_RemoveCommand("model");
-    Cmd_RemoveCommand("video");
-    Cmd_RemoveCommand("stopvideo");
+    for (i = 0; i < ARRAY_LEN(commands); i++) {
+        Cmd_RemoveCommand(commands[i].name);
+    }
 
     Cvar_Set("cl_running", "0");
 

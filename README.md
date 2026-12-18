@@ -824,6 +824,7 @@ the file it replaces and checked against it by a differential test:
 | `src/client/console.zig` | `code/client/cl_console.c` (the console's text, word wrap and colours, the notify lines, the drawn console, toggleconsole, messagemode, clear, condump) |
 | `src/client/scrn.zig` | `code/client/cl_scrn.c` (drawing at the 640x480 virtual screen: pictures, boxes, chars and strings with colour codes; the demo notice, clock and spree; the debug graph; each frame by connection state) |
 | `src/client/avi.zig` | `code/client/cl_avi.c` (recording video: the AVI file of pictures and sound, its index and headers) |
+| `src/client/main.zig` | `code/client/cl_main.c` (the client's start and end, its cvars and commands, each frame, `vid_restart`; the variadic `CL_RefPrintf` stays in C, `code/client/cl_refprintf.c`) |
 | `src/client/servers.zig` | `code/client/cl_servers.c`, which was in `cl_main.c` (the server browser: the masters' and local network's lists, pings, server status, the CD key check) |
 | `src/client/connect.zig` | `code/client/cl_connect.c`, which was in `cl_main.c` (connect, disconnect, reconnect, rcon; the reliable commands; the packets that come; timeouts; which missing maps to download) |
 | `src/client/demo.zig` | `code/client/cl_demo.c`, which was in `cl_main.c` (recording and playing demos: record, stoprecord, demo, timedemo's result, nextdemo) |
