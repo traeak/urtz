@@ -192,3 +192,55 @@ firingrange move 87 missing, 0 extra, 4 value-diff
 ```
 
 Native emits 60 of the oracle's 153 move traces. Tests: 47 pass.
+
+## RESOLVED: local104 / local108 / local112 are trace_t fields
+
+The blocker was that these three locals are read but never written inside
+`func54981`.  They are written by the `trap_Trace` call itself: the
+destination is `local60` (`OP_LOCAL 60 / OP_ARG 8` at `0x277dc`), and
+`trace_t` (`code/qcommon/q_shared.h:867`) is 56 bytes:
+
+| offset | local | field |
+|---|---|---|
+| 0  | 60 | allsolid |
+| 4  | 64 | startsolid |
+| 8  | 68 | **fraction** |
+| 12–20 | 72,76,80 | endpos |
+| 24–32 | 84,88,92 | plane.normal |
+| 36 | 96 | plane.dist |
+| 40 | 100 | plane.type |
+| 41 | — | plane.signbits |
+| 44 | **104** | **surfaceFlags** |
+| 48 | **108** | **contents** |
+| 52 | **112** | **entityNum** |
+
+`fraction` at `local68` confirms the base (`0x2783f: LOCAL 68; LOAD4;
+CONST 1.0; GEF`), and the shim writes exactly 56 bytes
+(`vmargs.block(..., args[1], 56)`).
+
+## What the clipped path actually does: SURF_LADDER
+
+`SURF_LADDER = 0x8` (`code/qcommon/surfaceflags.h:65`).  So the guard
+
+```c
+if (trace.fraction >= 1.0) skip;
+if ((trace.surfaceFlags & 8) == 0) skip;
+pm->flags |= 8;
+```
+
+is **ladder detection**: a clipped trace whose surface is flagged ladder
+sets `PMF_BACKWARDS_JUMP` (8).  The three sites differ only in mask:
+
+- `0x2783d` (site1, trigger mask 0x10001) — ladder probe at head level
+- `0x2791b` (site2, trigger mask, `passent = trace.entityNum`) — the
+  second ladder probe, gated on `contents == 0 && surfaceFlags != 0`
+- `0x27a1b` (site3, solid mask 0x2010001) — the move probe; on a
+  ladder hit with gravity != 0 it recurses with gravity = 0
+
+## OP_STORE4 direction (corrected reading)
+
+`interp.zig:172`: `st32(image, mask, r1, r0)` where `r0 = stack[sp]`
+(top) and `r1 = stack[sp-1]`.  So **the address is `r1` (deeper), the
+value is `r0` (top)**.  This is why `0x27865..0x27877` stores the
+*address* `Y+12` into `local136`, and the following
+`LOCAL 136; LOAD4; LOAD4` chain dereferences it to reach `pm_flags`.
