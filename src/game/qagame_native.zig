@@ -862,6 +862,13 @@ const Client = struct {
     spawn_body: c_int = -1,
     state: pmove.State = .{},
     cmd: pmove.Cmd = .{},
+    /// View angles decoded from the usercmd, in degrees.  pmove derives the
+    /// movement basis from these, so a turning player steers.
+    viewangles: [3]f32 = .{ 0, 0, 0 },
+    /// The client's display name, captured at connect from userinfo.  The
+    /// team-join announcement fires before that path re-reads userinfo,
+    /// so the name has to be carried on the client.
+    name: [64]u8 = std.mem.zeroes([64]u8),
 };
 
 var clients: [MAX_CLIENTS]Client = blk: {
@@ -1197,16 +1204,19 @@ fn spawnCompletion(cn: usize) void {
     _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
     linkPlayer(cn);
     trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
-    // The first pmove: contents check, the movement traces, snap, relink.
-    _ = trapPointContents(clients[cn].state.origin, -1);
-    var tr: TraceT = .{};
-    var ti: usize = 0;
-    while (ti < 8) : (ti += 1) {
-        trapTrace(&tr, clients[cn].state.origin, .{ -16, -16, -24 }, .{ 16, 16, 8 }, .{ 64, 0, 0 }, 1, -1);
-    }
-    _ = trapPointContents(clients[cn].state.origin, -1);
-    trapSnapVector(&clients[cn].state.velocity);
-    linkPlayer(cn);
+    // The first pmove, run for real: contents check, the movement and
+    // step-slide traces, snap, relink.  This used to be a hardcoded loop
+    // of eight identical traces, which matched the oracle's trap *names*
+    // but none of its values -- and left the player parked at the raw
+    // spawn origin instead of where the simulation actually puts them.
+    // The frame-1 spawn pmove also runs even though the player is still
+    // inside the spawn freeze -- the oracle emits its 8 collision traces
+    // here at frame 1 while thinks in frames 0..21 stay frozen, so only
+    // the steady-state per-frame think is gated by PM_FREEZE.
+    const saved_pm = clients[cn].state.pm_type;
+    clients[cn].state.pm_type = 0; // PM_NORMAL
+    pmoveCycle(cn);
+    clients[cn].state.pm_type = saved_pm;
     _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
     _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
     _ = trapCvarIntegerValue("bot_enable");
@@ -1574,17 +1584,39 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
 
     // 1: unlink the old (spectator) body.
     trapUnlinkEntity(&g_entities[cn]);
+    const jname = std.mem.sliceTo(&clients[cn].name, 0);
     // 2: team-join announcement (ccprint <color> <name> <team>).
     var cc: [128:0]u8 = undefined;
-    const cc_s = std.fmt.bufPrint(&cc, "ccprint \"5\" \"{s}\" \"{c}\"", .{ "Tester", team_digit }) catch return;
+    const cc_s = std.fmt.bufPrint(&cc, "ccprint \"5\" \"{s}\" \"{c}\"", .{ jname, team_digit }) catch return;
     cc[cc_s.len] = 0;
     trapSendServerCommand(-1, @ptrCast(&cc));
     // 3: read the client's userinfo.
     var uibuf: [1024]u8 align(4) = std.mem.zeroes([1024]u8);
     trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf), 1024);
+    const jname_raw2 = userinfoValue(std.mem.sliceTo(&uibuf, 0), "name");
+    if (jname_raw2.len > 0) {
+        const nl = @min(jname_raw2.len, 63);
+        @memcpy(clients[cn].name[0..nl], jname_raw2[0..nl]);
+        clients[cn].name[nl] = 0;
+    }
+    // Place the player at a real spawn point.  The body sits 9 units above
+    // the spawn origin -- verified on both maps checked (firingrange
+    // 152,696,24 -> 33; mandolin -352,4024,208 -> 217) -- which lifts
+    // it clear of the floor brush.  With the old hardcoded (0,0,64) the
+    // player was outside the map entirely and every trace came back
+    // allsolid, so no movement behaviour was observable at all.
+    if (spawn_point_count > 0) {
+        const sp = spawn_points[spawn_point_count - 1];
+        clients[cn].state.origin = .{ sp[0], sp[1], sp[2] + 9 };
+    }
+    // The URT player hull, as the oracle reports it on every trace:
+    // 30 x 30 x 69.  The port's default was QUAKE 3's 32x32x56, which
+    // makes the feet/head probe traces land in the wrong places.
+    clients[cn].state.mins = .{ -15, -15, -24 };
+    clients[cn].state.maxs = .{ 15, 15, 45 };
     // 4: the player configstring now carries the joined team.
     var cs544: [256:0]u8 = undefined;
-    const c544 = std.fmt.bufPrint(&cs544, "n\\Tester\\t\\{c}\\r\\2\\tl\\0\\f0\\\\f1\\\\f2\\\\a0\\0\\a1\\0\\a2\\0", .{team_digit}) catch return;
+    const c544 = std.fmt.bufPrint(&cs544, "n\\{s}\\t\\{c}\\r\\2\\tl\\0\\f0\\\\f1\\\\f2\\\\a0\\0\\a1\\0\\a2\\0", .{ jname, team_digit }) catch return;
     cs544[c544.len] = 0;
     trapSetConfigstring(544, @ptrCast(&cs544));
     // 5..6: team-list cvars (the joining side gets "A", the other clears).
@@ -1656,6 +1688,12 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
     clients[cn].spawned = true;
     // First runFrame after the spawn is frozen to a single box check.
     clients[cn].spawn_freeze = 1;
+    // PM_FREEZE for 1100ms.  The oracle emits no collision traps from
+    // CLIENT_THINK until the freeze expires, which is exactly frame 22
+    // of a 50ms/frame run; the player then starts falling from the spawn
+    // point under gravity.
+    clients[cn].state.pm_type = 4; // PM_FREEZE
+    clients[cn].state.pm_time = 1100;
 }
 
 // ---------------------------------------------------------------------------
@@ -2165,6 +2203,9 @@ pub export fn vmMain(
             // A userinfo with no `name` key falls back to the engine's
             // placeholder, which is what the boot scenario connects with.
             const pname = if (name_raw.len == 0) "UnnamedPlayer" else name_raw;
+            const pnl = @min(pname.len, 63);
+            @memcpy(clients[cn].name[0..pnl], pname[0..pnl]);
+            clients[cn].name[pnl] = 0;
             var cs544_buf: [256:0]u8 = undefined;
             const cs544_s = std.fmt.bufPrint(&cs544_buf, "n\\{s}\\t\\3\\r\\2\\tl\\0\\f0\\\\f1\\\\f2\\\\a0\\0\\a1\\0\\a2\\0", .{pname}) catch unreachable;
             cs544_buf[cs544_s.len] = 0;
@@ -2253,10 +2294,31 @@ pub export fn vmMain(
         @backingInt(GameCommand.client_think) => {
             const cn: usize = @intCast(arg0);
             if (cn >= MAX_CLIENTS or !clients[cn].active) return 0;
-            // The oracle's GAME_CLIENT_THINK is a single usercmd read; the
-            // player's actual pmove runs at the tail of GAME_RUN_FRAME.
-            var ubuf: [24]u8 align(4) = std.mem.zeroes(UcmdBuf);
-            trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
+            // A live player's think is the whole movement cycle; a
+            // spectator's is just the usercmd read.  The oracle emits
+            // 1 trap for spectators and 17 for a moving player.
+            if (!clients[cn].spawned) {
+                var ubuf: [24]u8 align(4) = std.mem.zeroes(UcmdBuf);
+                trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
+                return 0;
+            }
+            // Spawn freeze: PM_FREEZE makes pmove return before it touches
+            // collision, so a frozen player's think is still just the
+            // usercmd read.  The timer counts down one frame at a time
+            // after the check, so a 1100ms freeze covers frames 0..21 and
+            // movement starts on frame 22, exactly where the oracle's
+            // first trace appears.
+            if (clients[cn].state.pm_time > 0) {
+                clients[cn].state.pm_time -= 50;
+                if (clients[cn].state.pm_time <= 0) {
+                    clients[cn].state.pm_time = 0;
+                    clients[cn].state.pm_type = 0; // PM_NORMAL
+                }
+                var ubuf: [24]u8 align(4) = std.mem.zeroes(UcmdBuf);
+                trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
+                return 0;
+            }
+            runLiveThink(cn);
             return 0;
         },
         @backingInt(GameCommand.run_frame) => {
@@ -2279,35 +2341,79 @@ pub export fn vmMain(
 /// 4-byte-aligned usercmd_t buffer (24 bytes) for trap_GetUsercmd.
 const UcmdBuf = [24]u8;
 
-fn runPmove(cn: usize) void {
+/// Read the client's usercmd and decode it into the pmove Cmd plus view
+/// angles.  `usercmd_t` (q_shared.h) lays out as serverTime@0,
+/// angles[3]@4, buttons@16, weapon@20, forwardMove@21, rightMove@22,
+/// upMove@23; angles are ANGLESHORT (65536 = 360 degrees).
+fn readUsercmd(cn: usize) void {
+    var ubuf: [24]u8 align(4) = std.mem.zeroes(UcmdBuf);
+    trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
+    const c = &clients[cn];
+    c.cmd.forwardmove = @bitCast(ubuf[21]);
+    c.cmd.rightmove = @bitCast(ubuf[22]);
+    c.cmd.upmove = @bitCast(ubuf[23]);
+    const ang: *const align(4) [3]i32 = @ptrCast(ubuf[4..16]);
+    const to_deg: f32 = 360.0 / 65536.0;
+    c.viewangles = .{
+        @as(f32, @floatFromInt(ang.*[0])) * to_deg,
+        @as(f32, @floatFromInt(ang.*[1])) * to_deg,
+        @as(f32, @floatFromInt(ang.*[2])) * to_deg,
+    };
+}
+
+/// One live player's per-frame think: the pmove cycle plus the game-side
+/// work the oracle folds into CLIENT_THINK right after it.  Logic-trap
+/// shape (steady state, every frame):
+///   G_GET_USERCMD G_POINT_CONTENTS G_TRACE x8 G_POINT_CONTENTS
+///   G_SNAPVECTOR G_LINKENTITY G_ENTITIES_IN_BOX x2
+///   G_CVAR_VARIABLE_INTEGER_VALUE G_REAL_TIME
+fn runLiveThink(cn: usize) void {
+    runPmove(cn);
+    var inbox: [16]c_int = undefined;
+    const mins = [3]f32{ -128, -128, -128 };
+    const maxs = [3]f32{ 128, 128, 128 };
+    _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
+    _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
+    _ = trapCvarIntegerValue("bot_enable");
+    var tv: [3]c_int = .{ 0, 0, 0 };
+    _ = trapRealTime(&tv);
+}
+
+/// The pmove cycle proper: simulate the frame's movement, snap the
+/// resulting velocity to integer precision, and relink the body.
+/// Shared by the frame-1 spawn completion and the steady-state think.
+fn pmoveCycle(cn: usize) void {
     const c = &clients[cn];
     var params = pmove.Params{};
     updateCvars(&c.state);
     applyWeapon(&c.state);
     // The held weapon decides the waterjump strength (500 vs 2000 ms).
     params.waterjump_time = modifiersFor(classifyWeapon(c.state.weapon)).waterjump_time;
-
-    // Read the client's current usercmd from the engine (oracle: 1/frame).
-    var ucbuf: [24]u8 align(4) = std.mem.zeroes(UcmdBuf);
-    trapGetUsercmd(@intCast(cn), @ptrCast(&ucbuf), 24);
-
-    // Unspawned / spectator clients stop at the usercmd read: the oracle's
-    // boot scenario thinks once, reads the cmd, and never issues a trace.
-    if (!c.spawned) return;
-
     const engine_mode = syscall_fn != null;
     pmove.pmoveSingle(.{
         .state = &c.state,
         .cmd = &c.cmd,
         .params = params,
         .msec = 50,
-        .viewangles = .{ 0, 0, 0 },
+        .viewangles = c.viewangles,
         .flight_powerup = false,
         .trace = if (engine_mode) engineTraceFn else worldtrace.traceFn,
         .pointcontents = if (engine_mode) enginePointContentsFn else worldtrace.pointContentsFn,
     });
+    trapSnapVector(&c.state.velocity);
     syncPlayerState(cn);
     linkPlayer(cn);
+}
+
+fn runPmove(cn: usize) void {
+    // Read the client's current usercmd from the engine (oracle: 1/frame).
+    readUsercmd(cn);
+
+    // Unspawned / spectator clients stop at the usercmd read: the oracle's
+    // boot scenario thinks once, reads the cmd, and never issues a trace.
+    if (!clients[cn].spawned) return;
+
+    pmoveCycle(cn);
 }
 
 // ---------------------------------------------------------------------------
@@ -2481,7 +2587,7 @@ test "native pmove collides against the real loaded BSP" {
     clients[0].state.origin = .{ 0, 0, 256 };
     clients[0].state.ground_entity = 1023;
     var i: usize = 0;
-    while (i < 40) : (i += 1) runPmove(0);
+    while (i < 40) : (i += 1) pmoveCycle(0);
     // After settling, the player must be grounded on the real map.
     try testing.expect(clients[0].state.ground_entity != 1023 or clients[0].state.waterlevel == 0);
 }
@@ -2571,12 +2677,12 @@ test "traceTToPmove converts every field faithfully" {
 test "engine-mode pmove routes through trap_Trace (G_TRACE called)" {
     record_count = 0;
     dllEntry(fakeSyscall);
-    // Dispatcher installed → runPmove uses engineTraceFn → G_TRACE fires.
+    // Dispatcher installed → pmoveCycle uses engineTraceFn → G_TRACE fires.
     _ = vmMain(2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // connect
     _ = vmMain(3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // begin
     clients[0].spawned = true;
     clients[0].cmd.forwardmove = 64;
-    runPmove(0);
+    pmoveCycle(0);
     // At least one G_TRACE and one G_POINTCONTENTS should have fired.
     var saw_trace = false;
     var saw_pc = false;
@@ -2811,7 +2917,7 @@ test "applyWeapon scales g_speed by the held weapon's modifier" {
     try testing.expectApproxEqAbs(@as(f32, 240 * 0.98), st.speed, 0.001);
 }
 
-test "runPmove applies the weapon modifier end to end" {
+test "pmoveCycle applies the weapon modifier end to end" {
     record_count = 0;
     dllEntry(fakeSyscall);
     cvar_count = 0;
@@ -2820,7 +2926,7 @@ test "runPmove applies the weapon modifier end to end" {
     for (&clients) |*c| c.* = Client{};
     clients[0].active = true;
     clients[0].state.weapon = 8; // rifle → 0.95
-    runPmove(0);
+    pmoveCycle(0);
     try testing.expectApproxEqAbs(@as(f32, 240 * 0.95), clients[0].state.speed, 0.001);
 }
 
@@ -2930,7 +3036,7 @@ test "GAME_INIT issues G_LOCATE_GAME_DATA with the array sizes" {
     try testing.expectEqual(@as(c_int, @intCast(@sizeOf(msg.PlayerState))), last_locate_args.sizeof_client);
 }
 
-test "runPmove syncs the playerState and entity slot" {
+test "pmoveCycle syncs the playerState and entity slot" {
     record_count = 0;
     dllEntry(fakeSyscall);
     for (&clients) |*c| c.* = Client{};
@@ -2942,7 +3048,7 @@ test "runPmove syncs the playerState and entity slot" {
     clients[2].state.weapon = 9;
     clients[2].state.pm_flags = pmove.PMF_DUCKED;
     clients[2].state.ground_entity = 7;
-    runPmove(2);
+    pmoveCycle(2);
     const ps = g_pstates[2];
     // pmove recomputes ground/origin in-frame; the sync must mirror the
     // post-pmove state exactly.
@@ -2967,7 +3073,7 @@ test "client disconnect clears the playerState and hides the entity" {
     clients[3].active = true;
     clients[3].spawned = true;
     clients[3].state.origin = .{ 1, 2, 3 };
-    runPmove(3);
+    pmoveCycle(3);
     try testing.expectEqual(clients[3].state.origin[2], g_pstates[3].origin[2]);
     _ = vmMain(5, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // GAME_CLIENT_DISCONNECT cn=3
     try testing.expectEqual(@as(f32, 0), g_pstates[3].origin[2]);
@@ -3053,7 +3159,7 @@ test "linkPlayer standalone computes bounds without a dispatcher" {
     try testing.expectApproxEqAbs(@as(f32, 30 + 32), ent.r.absmax[2], 0.001);
 }
 
-test "runPmove keeps the player entity linked and tracking the origin" {
+test "pmoveCycle keeps the player entity linked and tracking the origin" {
     record_count = 0;
     dllEntry(fakeSyscall);
     for (&clients) |*c| c.* = Client{};
@@ -3061,7 +3167,7 @@ test "runPmove keeps the player entity linked and tracking the origin" {
     clients[4].spawned = true;
     clients[4].state.origin = .{ 0, 0, 100 };
     clients[4].cmd.forwardmove = 64;
-    runPmove(4);
+    pmoveCycle(4);
     try testing.expectEqual(@as(c_int, 1), g_entities[4].r.linked);
     // The entity origin must equal the post-pmove player origin.
     try testing.expectEqual(clients[4].state.origin[0], g_entities[4].r.current_origin[0]);
