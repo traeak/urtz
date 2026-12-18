@@ -184,6 +184,11 @@ then buffer them and make sure they get sent in correct order
 
 void SV_Netchan_Transmit(client_t *client, msg_t *msg) {    //int length, const byte *data) {
     MSG_WriteByte(msg, svc_EOF);
+    // a message that ends with a byte still counts the next one, which
+    // nobody has written
+    if (msg->cursize > 0 && !(msg->bit & 7)) {
+        msg->data[msg->cursize - 1] = 0;
+    }
     if (client->netchan.unsentFragments) {
         netchan_buffer_t *netbuf;
         Com_DPrintf("#462 SV_Netchan_Transmit: unsent fragments, stacked\n");
@@ -191,6 +196,11 @@ void SV_Netchan_Transmit(client_t *client, msg_t *msg) {    //int length, const 
         // store the msg, we can't store it encoded, as the encoding depends on stuff we still have to finish sending
         MSG_Copy(&netbuf->msg, netbuf->msgBuffer, sizeof(netbuf->msgBuffer), msg);
         netbuf->next = NULL;
+        // (when empty, the end may still point into the client as it was
+        // before SV_ChangeMaxClients moved it)
+        if (!client->netchan_start_queue) {
+            client->netchan_end_queue = &client->netchan_start_queue;
+        }
         // insert it in the queue, the message will be encoded and sent later
         *client->netchan_end_queue = netbuf;
         client->netchan_end_queue = &(*client->netchan_end_queue)->next;

@@ -57,9 +57,8 @@ const c_flags = [_][]const u8{
 };
 
 const server_src = [_][]const u8{
-    "code/server/sv_bot.c",      "code/server/sv_client.c",   "code/server/sv_ccmds.c",
-    "code/server/sv_game.c",     "code/server/sv_init.c",     "code/server/sv_main.c",
-    "code/server/sv_net_chan.c", "code/server/sv_snapshot.c", "code/server/sv_world.c",
+    "code/server/sv_bot.c",  "code/server/sv_client.c", "code/server/sv_ccmds.c",
+    "code/server/sv_game.c", "code/server/sv_init.c",   "code/server/sv_main.c",
 };
 
 const qcommon_src = [_][]const u8{
@@ -234,6 +233,17 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    // The server's headers (code/server/server.h) for src/server, with the
+    // defines the server's C is compiled with, so sv, svs and the clients
+    // are laid out the same on both sides.
+    const server_c = b.addTranslateC(.{
+        .root_source_file = b.path("src/c/server.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    for (common_defines) |d| server_c.defineCMacro(d[0], d[1]);
+    if (os == .windows) server_c.defineCMacro("__USE_MINGW_SETJMP_NON_SEH", "1");
+    if (optimize != .debug) server_c.defineCMacro("NDEBUG", "1");
     const zig_lib = b.addLibrary(.{
         .name = "urt_zig",
         .root_module = b.createModule(.{
@@ -246,6 +256,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "pk3", .module = pk3_mod },
                 .{ .name = "msg", .module = msg_mod },
                 .{ .name = "bsp", .module = bsp_mod },
+                .{ .name = "server_c", .module = server_c.createModule() },
             },
         }),
     });
@@ -930,6 +941,39 @@ pub fn build(b: *std.Build) void {
     });
     ts_mod.addCSourceFiles(.{ .files = &.{"test/timesync_ref.c"}, .flags = &c_flags });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = ts_mod })).step);
+
+    // What the server sends and where its entities are (src/server) vs.
+    // sv_net_chan.c, sv_snapshot.c and sv_world.c, which stay in the tree as
+    // the reference (test/server_ref.c renames them).  SV_FUZZ=n, SV_OPS=n,
+    // SV_FIRST=k and SV_VERBOSE=1|2|3 are read by the test itself.
+    const server_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/server/server_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "server_c", .module = server_c.createModule() },
+            .{ .name = "msg", .module = msg_mod },
+        },
+    });
+    for ([_][]const u8{ "sv_net_chan.c", "sv_snapshot.c", "sv_world.c" }) |name| {
+        server_test_mod.addCSourceFile(.{
+            .file = b.path("test/server_ref.c"),
+            .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", b.fmt("-DREF_FILE=\"../code/server/{s}\"", .{name}) }),
+        });
+    }
+    server_test_mod.addCSourceFiles(.{ .files = &.{ "test/server_ref_stubs.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c" }, .flags = &c_flags });
+    for (common_defines) |d| server_test_mod.addCMacro(d[0], d[1]);
+    server_test_mod.linkSystemLibrary("m", .{});
+    const server_test = b.addTest(.{ .root_module = server_test_mod });
+    const server_test_run = b.addRunArtifact(server_test);
+    for ([_][]const u8{ "SV_FUZZ", "SV_OPS", "SV_FIRST", "SV_VERBOSE" }) |name| {
+        if (b.graph.environ_map.get(name)) |v| {
+            server_test_run.setEnvironmentVariable(name, v);
+            server_test_run.has_side_effects = true;
+        }
+    }
+    test_step.dependOn(&server_test_run.step);
 
     // ---- dedicated server -------------------------------------------------
     const ded_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });

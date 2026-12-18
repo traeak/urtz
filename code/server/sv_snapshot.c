@@ -22,6 +22,18 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "server.h"
 
+/////////////////////////////////////////////////////////////////////
+// Name        : SV_FloatToInt
+// Description : The nearest int there is, when there is none for
+//               the float
+/////////////////////////////////////////////////////////////////////
+static int SV_FloatToInt(double f) {
+    if (f != f) return 0;
+    if (f >= 2147483647.0) return 2147483647;
+    if (f <= -2147483648.0) return -2147483647 - 1;
+    return (int)f;
+}
+
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////
 //                                                                                                          //
 //  DELTA ENCODE A CLIENT FRAME ONTO THE NETWORK CHANNEL                                                    //
@@ -130,7 +142,8 @@ static void SV_WriteSnapshotToClient(client_t *client, msg_t *msg) {
         oldframe = NULL;
         lastframe = 0;
     
-    } else if (client->netchan.outgoingSequence - client->deltaMessage >= (PACKET_BACKUP - 3)) {
+    } else if (client->netchan.outgoingSequence - client->deltaMessage >= (PACKET_BACKUP - 3) ||
+               client->netchan.outgoingSequence - client->deltaMessage <= 0) {
     
         // client hasn't gotten a good message through in a long time
         Com_DPrintf ("%s: Delta request from out of date packet.\n", client->name);
@@ -228,7 +241,7 @@ static void SV_WriteSnapshotToClient(client_t *client, msg_t *msg) {
 
     // padding for rate debugging
     if (sv_padPackets->integer) {
-        for (i = 0; i < sv_padPackets->integer; i++) {
+        for (i = 0; i < sv_padPackets->integer && !msg->overflowed; i++) {
             MSG_WriteByte (msg, svc_nop);
         }
     }
@@ -240,18 +253,35 @@ static void SV_WriteSnapshotToClient(client_t *client, msg_t *msg) {
 // Description : Send all server commands the client hasn't 
 //               acknowledged yet
 /////////////////////////////////////////////////////////////////////
-void SV_UpdateServerCommandsToClient(client_t *client, msg_t *msg) {
+static void SV_WriteServerCommands(client_t *client, msg_t *msg, qboolean whatFits) {
     
-    int i;
+    int i, count;
+    const char *cmd;
+
+    // the client says what it has acknowledged: it may be anything
+    count = client->reliableSequence - client->reliableAcknowledge;
+    if (count > MAX_RELIABLE_COMMANDS) {
+        count = MAX_RELIABLE_COMMANDS; // all there are
+    }
 
     // write any unacknowledged serverCommands
-    for (i = client->reliableAcknowledge + 1 ; i <= client->reliableSequence ; i++) {
+    for ( ; count > 0 ; count--) {
+        i = client->reliableSequence - count + 1;
+        cmd = client->reliableCommands[ i & (MAX_RELIABLE_COMMANDS-1) ];
+        // no byte takes more than two, and an svc_EOF is still to come
+        if (whatFits && msg->maxsize - msg->cursize < 2 * ((int)strlen(cmd) + 6) + 16) {
+            break;
+        }
         MSG_WriteByte(msg, svc_serverCommand);
         MSG_WriteLong(msg, i);
-        MSG_WriteString(msg, client->reliableCommands[ i & (MAX_RELIABLE_COMMANDS-1) ]);
+        MSG_WriteString(msg, cmd);
     }
-    client->reliableSent = client->reliableSequence;
+    client->reliableSent = client->reliableSequence - (count > 0 ? count : 0);
     
+}
+
+void SV_UpdateServerCommandsToClient(client_t *client, msg_t *msg) {
+    SV_WriteServerCommands(client, msg, qfalse);
 }
 
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -379,11 +409,8 @@ static void SV_AddEntitiesVisibleFromPoint(vec3_t origin, clientSnapshot_t *fram
         // entities can be flagged to be sent to a given mask of clients
         if (ent->r.svFlags & SVF_CLIENTMASK) {
             
-            if (frame->ps.clientNum >= 32) {
-                Com_Error(ERR_DROP, "SVF_CLIENTMASK: clientNum > 32\n");
-            }
-            
-            if (~ent->r.singleClient & (1 << frame->ps.clientNum)) {
+            // (the mask has no bit for client 32 on)
+            if (frame->ps.clientNum >= 32 || (~ent->r.singleClient & (1 << frame->ps.clientNum))) {
                 continue;
             }
             
@@ -437,9 +464,8 @@ static void SV_AddEntitiesVisibleFromPoint(vec3_t origin, clientSnapshot_t *fram
                         break;
                     }
                 }
-                if (l == svEnt->lastCluster) {
-                    continue; // not visible
-                }
+                // sent whether one was found or not: the clusters that
+                // didn't fit needn't lie between these two
                 
             } else {
                 continue;
@@ -576,7 +602,6 @@ static void SV_BuildClientSnapshot(client_t *client) {
 static int SV_RateMsec(client_t *client, int messageSize) {
     
     int rate;
-    int rateMsec;
 
     // individual messages will never be larger than fragment size
     if (messageSize > 1500) {
@@ -602,8 +627,11 @@ static int SV_RateMsec(client_t *client, int messageSize) {
         }
     }
 
-    rateMsec = (messageSize + HEADER_RATE_BYTES) * 1000 / ((int) (rate * com_timescale->value));
-    return rateMsec;
+    rate = SV_FloatToInt(rate * com_timescale->value);
+    if (rate < 1) {
+        rate = 1;
+    }
+    return (messageSize + HEADER_RATE_BYTES) * 1000 / rate;
     
 }
 
@@ -636,7 +664,7 @@ void SV_SendMessageToClient(msg_t *msg, client_t *client) {
     // added sv_lanForceRate check
     if (client->netchan.remoteAddress.type == NA_LOOPBACK || 
         (sv_lanForceRate->integer && Sys_IsLANAddress(client->netchan.remoteAddress))) {
-        client->nextSnapshotTime = svs.time + ((int) (1000.0 / sv_fps->integer * com_timescale->value));
+        client->nextSnapshotTime = svs.time + SV_FloatToInt(1000.0 / sv_fps->integer * com_timescale->value);
         return;
     }
     
@@ -645,13 +673,13 @@ void SV_SendMessageToClient(msg_t *msg, client_t *client) {
 
     if (rateMsec < client->snapshotMsec * com_timescale->value) {
         // never send more packets than this, no matter what the rate is at
-        rateMsec = (int) (client->snapshotMsec * com_timescale->value);
+        rateMsec = SV_FloatToInt(client->snapshotMsec * com_timescale->value);
         client->rateDelayed = qfalse;
     } else {
         client->rateDelayed = qtrue;
     }
 
-    client->nextSnapshotTime = svs.time + ((int) (rateMsec * com_timescale->value));
+    client->nextSnapshotTime = svs.time + SV_FloatToInt(rateMsec * com_timescale->value);
 
     // don't pile up empty snapshots while connecting
     if (client->state != CS_ACTIVE) {
@@ -659,8 +687,8 @@ void SV_SendMessageToClient(msg_t *msg, client_t *client) {
         // a gigantic connection message may have already put the nextSnapshotTime
         // more than a second away, so don't shorten it
         // do shorten if client is downloading
-        if (!*client->downloadName && client->nextSnapshotTime < svs.time + 1000 * com_timescale->value) {
-            client->nextSnapshotTime = (int) (svs.time + 1000 * com_timescale->value);
+        if (!*client->downloadName && client->nextSnapshotTime < svs.time + SV_FloatToInt(1000 * com_timescale->value)) {
+            client->nextSnapshotTime = svs.time + SV_FloatToInt(1000 * com_timescale->value);
         }
         
     }
@@ -701,10 +729,14 @@ void SV_SendClientSnapshot(client_t *client) {
     // Add any download data if the client is downloading
     SV_WriteDownloadToClient(client, &msg);
 
-    // check for overflow
-    if (msg.overflowed) {
+    // check for overflow (SV_Netchan_Transmit still adds an svc_EOF)
+    if (msg.overflowed || msg.maxsize - msg.cursize < 16) {
+        // no snapshot this time, but a message the client can read, with the
+        // commands that fit: the next one has room for more
         Com_Printf ("WARNING: msg overflowed for %s\n", client->name);
         MSG_Clear (&msg);
+        MSG_WriteLong (&msg, client->lastClientCommand);
+        SV_WriteServerCommands (client, &msg, qtrue);
     }
 
     SV_SendMessageToClient(&msg, client);

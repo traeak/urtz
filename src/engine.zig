@@ -10,6 +10,9 @@ comptime {
     _ = @import("cm/boxtrace.zig"); // replaces code/qcommon/cm_trace.c (box, point and capsule traces)
     _ = @import("cm/patchcollide.zig"); // replaces code/qcommon/cm_patch.c and cm_polylib.c (curved surfaces)
     _ = @import("vm"); // replaces code/qcommon/vm.c and vm_interpreted.c
+    _ = @import("server/world.zig"); // replaces code/server/sv_world.c (where the entities are)
+    _ = @import("server/snapshot.zig"); // replaces code/server/sv_snapshot.c (what each client is sent)
+    _ = @import("server/net_chan.zig"); // replaces code/server/sv_net_chan.c
     _ = @import("net/netsim.zig"); // replaces the packet queue in net_chan.c
     _ = @import("net/netstats.zig"); // cl_netstats / sv_netstats telemetry
     _ = @import("net/timesync.zig"); // CL_AdjustTimeDelta decision (cl_timeSync)

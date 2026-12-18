@@ -829,6 +829,9 @@ the file it replaces and checked against it by a differential test:
 | `src/client/connect.zig` | `code/client/cl_connect.c`, which was in `cl_main.c` (connect, disconnect, reconnect, rcon; the reliable commands; the packets that come; timeouts; which missing maps to download) |
 | `src/client/demo.zig` | `code/client/cl_demo.c`, which was in `cl_main.c` (recording and playing demos: record, stoprecord, demo, timedemo's result, nextdemo) |
 | `src/client/download.zig`, `http.zig` | `code/client/cl_curl.c` and libcurl (map downloads over HTTP and HTTPS, on Zig's own client; tested against a web server in the test, not the C) |
+| `src/server/world.zig` | `code/server/sv_world.c` (where the entities are: linking them into the world's sectors, the entities in a box, traces and point contents against them) |
+| `src/server/snapshot.zig` | `code/server/sv_snapshot.c` (what each client is sent: the entities it can see, as the difference from a snapshot it has, the commands it hasn't acknowledged, and how often, by its rate) |
+| `src/server/net_chan.zig` | `code/server/sv_net_chan.c` (the server's side of a connection: the netchan XOR, and messages waiting while one goes out in fragments) |
 | `src/vm/vm.zig` | `code/qcommon/vm.c` (QVM loading, VM table; the variadic `VM_Call` / `VM_DllSyscall` stay in C, `code/qcommon/vm_call.c`) |
 | `src/vm/interp.zig` | `code/qcommon/vm_interpreted.c` (bytecode interpreter) |
 | `src/vm/jit.zig`, `jit_x64.zig`, `jit_a64.zig` | `code/qcommon/vm_x86_64.c`, `vm_x86_64_assembler.c` (JIT; adds Windows x64 and arm64) |

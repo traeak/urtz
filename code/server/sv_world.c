@@ -26,6 +26,18 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "server.h"
 
 /////////////////////////////////////////////////////////////////////
+// Name        : SV_FloatToInt
+// Description : The nearest int there is, when there is none for
+//               the float
+/////////////////////////////////////////////////////////////////////
+static int SV_FloatToInt(double f) {
+    if (f != f) return 0;
+    if (f >= 2147483647.0) return 2147483647;
+    if (f <= -2147483648.0) return -2147483647 - 1;
+    return (int)f;
+}
+
+/////////////////////////////////////////////////////////////////////
 // Name        : SV_ClipHandleForEntity
 // Description : Returns a headnode that can be used for testing or 
 //               clipping to a given entity.  If the entity is a bsp 
@@ -232,13 +244,13 @@ void SV_LinkEntity(sharedEntity_t *gEnt) {
     } else if (gEnt->r.contents & (CONTENTS_SOLID | CONTENTS_BODY)) {
         
         // assume that x/y are equal and symetric
-        i = (int)Com_Clamp(1, 255, gEnt->r.maxs[0]);
+        i = SV_FloatToInt(Com_Clamp(1, 255, gEnt->r.maxs[0]));
 
         // z is not symetric
-        j = (int)Com_Clamp(1, 255, -gEnt->r.mins[2]);
+        j = SV_FloatToInt(Com_Clamp(1, 255, -gEnt->r.mins[2]));
 
         // and z maxs can be negative...
-        k = (int)Com_Clamp(1, 255, gEnt->r.maxs[2] + 32);
+        k = SV_FloatToInt(Com_Clamp(1, 255, gEnt->r.maxs[2] + 32));
 
         gEnt->s.solid = (k << 16) | (j << 8) | i;
         
@@ -395,7 +407,7 @@ void SV_AreaEntities_r(worldSector_t *node, areaParms_t *ap) {
             continue;
         }
 
-        if (ap->count == ap->maxcount) {
+        if (ap->count >= ap->maxcount) {
             Com_Printf("SV_AreaEntities: MAXCOUNT\n");
             return;
         }
@@ -506,7 +518,7 @@ void SV_ClipMoveToEntities(moveclip_t *clip) {
 
     num = SV_AreaEntities(clip->boxmins, clip->boxmaxs, touchlist, MAX_GENTITIES);
 
-    if (clip->passEntityNum != ENTITYNUM_NONE) {
+    if (clip->passEntityNum >= 0 && clip->passEntityNum < ENTITYNUM_NONE) {
         
         passOwnerNum = (SV_GentityNum(clip->passEntityNum))->r.ownerNum;
         if (passOwnerNum == ENTITYNUM_NONE) {
