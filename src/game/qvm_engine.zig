@@ -363,6 +363,18 @@ pub const Engine = struct {
         @as(*align(4) i32, @ptrCast(b + 44)).* = res.surface_flags;
         @as(*align(4) i32, @ptrCast(b + 48)).* = 0; // contents: not carried in TraceResult
         @as(*align(4) i32, @ptrCast(b + 52)).* = res.entity;
+        // Decode the trace inputs and the result the engine handed back.
+        // Both the QVM oracle and the native module run through this same
+        // handler, so these lines are directly comparable -- without them
+        // the value diff sees a bare G_TRACE with no movement data at all.
+        self.rec.line("    trace ({d:.2},{d:.2},{d:.2})->({d:.2},{d:.2},{d:.2}) mask={d} clip={d} | f={d:.4} end=({d:.2},{d:.2},{d:.2}) norm=({d:.2},{d:.2},{d:.2}) ent={d} allsolid={d} start={d}", .{
+            start[0],      start[1],       start[2],
+            end[0],        end[1],         end[2],
+            @as(i32, @truncate(args[6])), @as(i32, @truncate(args[7])),
+            res.fraction,  res.endpos[0],  res.endpos[1],  res.endpos[2],
+            res.plane_normal[0], res.plane_normal[1], res.plane_normal[2],
+            res.entity,    @intFromBool(res.allsolid), @intFromBool(res.start_solid),
+        });
         return 0;
     }
 
