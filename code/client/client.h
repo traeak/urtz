@@ -491,6 +491,11 @@ void    CL_GlobalServers_f( void );
 void    CL_FavoriteServers_f( void );
 void    CL_Ping_f( void );
 qboolean CL_UpdateVisiblePings_f( int source );
+void    CL_ServersResponsePacket( netadr_t from, msg_t *msg );
+void    CL_CheckMasters( void );
+void    CL_ServerStatus_f( void );
+void    CL_ServerStatusResponse( netadr_t from, msg_t *msg );
+void    CL_ShowIP_f( void );
 
 
 //

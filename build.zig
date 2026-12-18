@@ -1108,6 +1108,24 @@ pub fn build(b: *std.Build) void {
     const avi_test_run = b.addRunArtifact(b.addTest(.{ .root_module = avi_test_mod }));
     test_step.dependOn(&avi_test_run.step);
 
+    // The server browser (src/client/servers.zig) vs. cl_servers.c, which
+    // stays in the tree as the reference (test/servers_ref.c renames it).
+    // SRV_FUZZ=n, SRV_OPS=n, SRV_FIRST=k and SRV_VERBOSE=1|2|3 are read by
+    // the test itself.
+    const servers_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/client/servers_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "client_c", .module = client_c.createModule() }},
+    });
+    servers_test_mod.addCSourceFiles(.{ .files = &.{ "test/servers_ref.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c" }, .flags = &c_flags });
+    servers_test_mod.addCSourceFiles(.{ .files = &.{"test/servers_ref_stubs.c"}, .flags = &(c_flags ++ [_][]const u8{"-O2"}) });
+    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) servers_test_mod.addCMacro(d[0], d[1]);
+    servers_test_mod.linkSystemLibrary("m", .{});
+    const servers_test_run = b.addRunArtifact(b.addTest(.{ .root_module = servers_test_mod }));
+    test_step.dependOn(&servers_test_run.step);
+
     // Downloading maps (src/client/download.zig, http.zig) from a web server
     // of the test's own; DOWNLOAD_URL=https://... is fetched as well.
     const download_test_mod = b.createModule(.{
