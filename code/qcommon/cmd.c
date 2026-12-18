@@ -53,6 +53,9 @@ bind g "cmd use rocket ; +attack ; wait ; -attack ; cmd use blaster"
 void Cmd_Wait_f( void ) {
 	if ( Cmd_Argc() == 2 ) {
 		cmd_wait = atoi( Cmd_Argv( 1 ) );
+		if ( cmd_wait < 0 ) {
+			cmd_wait = 0;	// it would hold the buffer back for good
+		}
 	} else {
 		cmd_wait = 1;
 	}
@@ -169,7 +172,7 @@ Cbuf_Execute
 */
 void Cbuf_Execute (void)
 {
-	int		i;
+	int		i, len;
 	char	*text;
 	char	line[MAX_CMD_LINE];
 	int		quotes;
@@ -197,12 +200,15 @@ void Cbuf_Execute (void)
 				break;
 		}
 
-		if( i >= (MAX_CMD_LINE - 1)) {
-			i = MAX_CMD_LINE - 1;
+		// a line too long is cut short; what is past the cut is dropped
+		// with it, not run as a command of its own
+		len = i;
+		if( len >= (MAX_CMD_LINE - 1)) {
+			len = MAX_CMD_LINE - 1;
 		}
 				
-		Com_Memcpy (line, text, i);
-		line[i] = 0;
+		Com_Memcpy (line, text, len);
+		line[len] = 0;
 		
 // delete the text from the command buffer and move remaining commands down
 // this is necessary because commands (exec) can insert data at the
@@ -412,9 +418,9 @@ char	*Cmd_Args( void ) {
 
 	cmd_args[0] = 0;
 	for ( i = 1 ; i < cmd_argc ; i++ ) {
-		strcat( cmd_args, cmd_argv[i] );
+		Q_strcat( cmd_args, sizeof( cmd_args ), cmd_argv[i] );
 		if ( i != cmd_argc-1 ) {
-			strcat( cmd_args, " " );
+			Q_strcat( cmd_args, sizeof( cmd_args ), " " );
 		}
 	}
 
@@ -436,9 +442,9 @@ char *Cmd_ArgsFrom( int arg ) {
 	if (arg < 0)
 		arg = 0;
 	for ( i = arg ; i < cmd_argc ; i++ ) {
-		strcat( cmd_args, cmd_argv[i] );
+		Q_strcat( cmd_args, sizeof( cmd_args ), cmd_argv[i] );
 		if ( i != cmd_argc-1 ) {
-			strcat( cmd_args, " " );
+			Q_strcat( cmd_args, sizeof( cmd_args ), " " );
 		}
 	}
 
@@ -601,7 +607,9 @@ static void Cmd_TokenizeString2( const char *text_in, qboolean ignoreQuotes ) {
 	
 	Q_strncpyz( cmd_cmd, text_in, sizeof(cmd_cmd) );
 
-	text = text_in;
+	// the copy, which is cut to fit: the text itself could be longer than
+	// cmd_tokenized
+	text = cmd_cmd;
 	textOut = cmd_tokenized;
 
 	while ( 1 ) {

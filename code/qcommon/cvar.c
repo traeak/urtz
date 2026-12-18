@@ -46,12 +46,12 @@ static long generateHashValue(const char *fname) {
     
     int     i;
     long    hash;
-    char    letter;
+    unsigned char letter;
 
     hash = 0;
     i = 0;
     while (fname[i] != '\0') {
-        letter = tolower(fname[i]);
+        letter = tolower((unsigned char)fname[i]);
         hash+=(long)(letter) * (i + 119);
         i++;
     }
@@ -398,7 +398,7 @@ void Cvar_SetValue(const char *var_name, float value) {
     
     char val[32];
 
-    if (value == (int)value) {
+    if (value >= -2147483648.0f && value < 2147483648.0f && value == (int)value) {
         Com_sprintf (val, sizeof(val), "%i",(int)value);
     } else {
         Com_sprintf (val, sizeof(val), "%f",value);
@@ -505,15 +505,17 @@ Toggles a cvar for easy single key binding
 */
 void Cvar_Toggle_f(void) {
     
-    int  v;
+    int   v;
+    float f;
 
     if (Cmd_Argc() != 2) {
         Com_Printf ("Usage: toggle <variable>\n");
         return;
     }
 
-    v = Cvar_VariableValue(Cmd_Argv(1));
-    v = !v;
+    // 1 for what is 0 as an int, 0 for the rest (and for what no int holds)
+    f = Cvar_VariableValue(Cmd_Argv(1));
+    v = f > -1.0f && f < 1.0f;
 
     Cvar_Set2 (Cmd_Argv(1), va("%i", v), qfalse);
 }
@@ -540,7 +542,7 @@ void Cvar_Set_f(void) {
     combined[0] = 0;
     l = 0;
     for (i = 2 ; i < c ; i++) {
-        len = strlen (Cmd_Argv(i) + 1);
+        len = strlen (Cmd_Argv(i)) + 1;   // with the space after it
         if (l + len >= MAX_STRING_TOKENS - 2) {
             break;
         }
@@ -770,7 +772,15 @@ void Cvar_Restart_f(void) {
 
         // throw out any variables the user created
         if (var->flags & CVAR_USER_CREATED) {
+            cvar_t **link;
             *prev = var->next;
+            // and out of its hash chain, which it would otherwise cut
+            for (link = &hashTable[generateHashValue(var->name)]; *link; link = &(*link)->hashNext) {
+                if (*link == var) {
+                    *link = var->hashNext;
+                    break;
+                }
+            }
             if (var->name) {
                 Z_Free(var->name);
             }

@@ -62,8 +62,7 @@ const server_src = [_][]const u8{
 };
 
 const qcommon_src = [_][]const u8{
-    "code/qcommon/cmd.c",      "code/qcommon/common.c",
-    "code/qcommon/cvar.c",     "code/qcommon/files.c",
+    "code/qcommon/common.c",   "code/qcommon/files.c",
     "code/qcommon/net_chan.c", "code/qcommon/net_ip.c",
     "code/qcommon/q_math.c",   "code/qcommon/q_shared.c",
     "code/qcommon/vm_call.c",
@@ -1036,6 +1035,34 @@ pub fn build(b: *std.Build) void {
         }
     }
     test_step.dependOn(&server_main_run.step);
+
+    // The command buffer and the cvars (src/qcommon/cmd.zig, cvar.zig) vs.
+    // cmd.c and cvar.c, which stay in the tree as the reference
+    // (test/qcommon_cmd_ref.c and qcommon_cvar_ref.c rename them).
+    const qcommon_cmd_mod = b.createModule(.{
+        .root_source_file = b.path("src/qcommon/cmd_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "server_c", .module = server_c.createModule() }},
+    });
+    qcommon_cmd_mod.addCSourceFiles(.{ .files = &.{
+        "test/qcommon_cmd_ref.c",   "test/qcommon_cvar_ref.c",
+        "test/qcommon_cmd_stubs.c", "code/qcommon/q_shared.c",
+        "code/qcommon/q_math.c",
+    }, .flags = &c_flags });
+    for (common_defines) |d| qcommon_cmd_mod.addCMacro(d[0], d[1]);
+    if (optimize != .debug) qcommon_cmd_mod.addCMacro("NDEBUG", "1");
+    qcommon_cmd_mod.linkSystemLibrary("m", .{});
+    const qcommon_cmd_test = b.addTest(.{ .root_module = qcommon_cmd_mod });
+    const qcommon_cmd_run = b.addRunArtifact(qcommon_cmd_test);
+    for ([_][]const u8{ "QC_FUZZ", "QC_OPS", "QC_FIRST", "QC_VERBOSE" }) |name| {
+        if (b.graph.environ_map.get(name)) |v| {
+            qcommon_cmd_run.setEnvironmentVariable(name, v);
+            qcommon_cmd_run.has_side_effects = true;
+        }
+    }
+    test_step.dependOn(&qcommon_cmd_run.step);
 
     // ---- dedicated server -------------------------------------------------
     const ded_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
