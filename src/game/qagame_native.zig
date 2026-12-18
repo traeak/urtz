@@ -583,6 +583,7 @@ fn spawnEntities() void {
         var noise: []const u8 = "";
         var team_val: []const u8 = "";
         var origin = [3]f32{ 0, 0, 0 };
+        var spawn_angle: f32 = 0;
         while (trapGetEntityToken(&buf, buf.len)) {
             // Copy the key out before the next trap_GetEntityToken overwrites
             // the shared buffer (a slice into buf would go stale).
@@ -595,6 +596,8 @@ fn spawnEntities() void {
                 classname = copyTo(&classname_buf, val);
             } else if (std.mem.eql(u8, key, "origin")) {
                 origin = parseVec3(val);
+            } else if (std.mem.eql(u8, key, "angle")) {
+                spawn_angle = std.fmt.parseFloat(f32, std.mem.trim(u8, val, " \t\r\n")) catch 0;
             } else if (std.mem.eql(u8, key, "model")) {
                 model = copyTo(&model_buf, val);
             } else if (std.mem.eql(u8, key, "message")) {
@@ -692,6 +695,7 @@ fn spawnEntities() void {
         {
             if (spawn_point_count < MAX_SPAWN_POINTS) {
                 spawn_points[spawn_point_count] = origin;
+                spawn_angles[spawn_point_count] = spawn_angle;
                 spawn_point_count += 1;
             }
         }
@@ -1200,7 +1204,12 @@ fn spawnCompletion(cn: usize) void {
     // Decode the spawn frame's usercmd rather than just pulling the bytes:
     // the oracle's first velocity sweep already carries the player's
     // forwardmove, so the cmd has to be live before pmoveCycle runs.
+    // The cmd's *angles* are not used yet though -- the oracle's spawn
+    // probes point along the spawn yaw (exactly +x on firingrange), not
+    // the already-rotated cmd yaw, so restore the spawn yaw afterwards.
+    const spawn_yaw = clients[cn].viewangles[1];
     readUsercmd(cn);
+    clients[cn].viewangles[1] = spawn_yaw;
     trapUnlinkEntity(&g_entities[cn]);
     const mins = [3]f32{ -128, -128, -128 };
     const maxs = [3]f32{ 128, 128, 128 };
@@ -1611,6 +1620,8 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
     if (spawn_point_count > 0) {
         const sp = spawn_points[spawn_point_count - 1];
         clients[cn].state.origin = .{ sp[0], sp[1], sp[2] + 9 };
+        // The spawn yaw carries into the frame-1 step-slide probe direction.
+        clients[cn].viewangles[1] = spawn_angles[spawn_point_count - 1];
     }
     // The URT player hull, as the oracle reports it on every trace:
     // 30 x 30 x 69.  The port's default was QUAKE 3's 32x32x56, which
@@ -1785,6 +1796,13 @@ pub fn dumpEntClasses() void {
 /// this list's length and varies by map.
 const MAX_SPAWN_POINTS: usize = 256;
 var spawn_points: [MAX_SPAWN_POINTS][3]f32 = undefined;
+/// The `angle` spawnarg of each spawn point, in degrees.  Most maps omit it
+/// (yaw 0, looking down +x).  This is the player's view yaw at spawn, and
+/// the step-slide probe direction tracks it -- the oracle's frame-1 spawn
+/// probes point exactly +x on firingrange even though the usercmd yaw has
+/// already rotated a degree, because the viewangles are not taken from the
+/// cmd until the spawn freeze releases.
+var spawn_angles: [MAX_SPAWN_POINTS]f32 = undefined;
 var spawn_point_count: usize = 0;
 
 /// Map region names collected from `trigger_location` entities during the
@@ -3128,10 +3146,10 @@ test "calcAbsBounds: yaw 90 swaps x/y extents of an asymmetric box" {
     ent.r.maxs = .{ 10, 6, 32 };
     ent.r.current_angles = .{ 0, 90, 0 };
     calcAbsBounds(&ent);
-    // forward = +y, right = -x: the x extent comes from |y| range [-2..6],
-    // the y extent from the x range [-10..10].
-    try testing.expectApproxEqAbs(@as(f32, 94), ent.r.absmin[0], 0.001);
-    try testing.expectApproxEqAbs(@as(f32, 102), ent.r.absmax[0], 0.001);
+    // forward = +y, right = +x (ioq3 convention): the x extent comes from
+    // the |y| range [-2..6], the y extent from the x range [-10..10].
+    try testing.expectApproxEqAbs(@as(f32, 98), ent.r.absmin[0], 0.001);
+    try testing.expectApproxEqAbs(@as(f32, 106), ent.r.absmax[0], 0.001);
     try testing.expectApproxEqAbs(@as(f32, 190), ent.r.absmin[1], 0.001);
     try testing.expectApproxEqAbs(@as(f32, 210), ent.r.absmax[1], 0.001);
     try testing.expectApproxEqAbs(@as(f32, -24), ent.r.absmin[2], 0.001);

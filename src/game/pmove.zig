@@ -406,7 +406,12 @@ pub fn airMove(
             stepSlideMoveURT(state, tf, view_dir, 1);
         }
         stepSlideMoveURT(state, tf, view_dir, 0);
-        thinProbeURT(state, tf, view_dir);
+        // The spawn-completion pass has no thin probe.  The oracle's spawn
+        // shape is `GND FEET DOWN64 TRIG HORIZ VEL` -- the long 64-unit
+        // drop replaces both the second ground/slide pair *and* the thin
+        // step probe, so emitting it here puts the native one trace ahead
+        // of the oracle for the rest of the run.
+        if (!p.spawn_shape) thinProbeURT(state, tf, view_dir);
         var impact: f32 = 0;
         _ = slideMove(state, tf, frametime, true, ground_plane, ground_normal, &impact);
     }
@@ -870,7 +875,11 @@ pub fn angleVectors(angles: Vec3, forward: *Vec3, right: *Vec3, up: *Vec3) void 
     const sy = @sin(yaw);
     const cy = @cos(yaw);
     forward.* = .{ cp * cy, cp * sy, -sp };
-    right.* = .{ -sr * sp * cy + cr * -sy, -sr * sp * sy + cr * cy, sr * cp };
+    // `right` is the ioq3 convention: at yaw 0 (looking down +x) the
+    // player's right hand points at -y, not +y.  The port had this exactly
+    // negated, which was invisible until a scenario actually strafed --
+    // every earlier test only asserted `forward`.
+    right.* = .{ -sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp };
     up.* = .{ cr * sp * cy + -sr * -sy, cr * sp * sy + -sr * cy, cr * cp };
 }
 
@@ -1806,6 +1815,24 @@ test "angleVectors pitch up gives -z forward" {
     var u: Vec3 = undefined;
     angleVectors(.{ 90, 0, 0 }, &f, &r, &u);
     try testing.expectApproxEqAbs(@as(f32, -1), f[2], 1e-6); // looking straight up
+}
+
+test "angleVectors right at zero angles is -y" {
+    var f: Vec3 = undefined;
+    var r: Vec3 = undefined;
+    var u: Vec3 = undefined;
+    angleVectors(.{ 0, 0, 0 }, &f, &r, &u);
+    try testing.expectApproxEqAbs(@as(f32, 0), r[0], 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, -1), r[1], 1e-6);
+    try testing.expectApproxEqAbs(@as(f32, 0), r[2], 1e-6);
+}
+
+test "angleVectors right is perpendicular to forward" {
+    var f: Vec3 = undefined;
+    var r: Vec3 = undefined;
+    var u: Vec3 = undefined;
+    angleVectors(.{ 37.5, -112.25, 11.0 }, &f, &r, &u);
+    try testing.expectApproxEqAbs(@as(f32, 0), f[0] * r[0] + f[1] * r[1] + f[2] * r[2], 1e-5);
 }
 
 test "waterMove sinks when no input" {

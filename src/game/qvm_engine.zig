@@ -195,6 +195,27 @@ pub const Engine = struct {
         self.rec.line("    X (pmove_t) = {x}   Y (playerState) = {x}", .{
             @as(u32, @bitCast(X)), @as(u32, @bitCast(Y)),
         });
+        // The step-slide probe direction reads two bare globals, not pmove
+        // fields: 0x2166c14 / 0x2166c18 (z forced to 0).  Dump them next
+        // to the player's own origin/velocity/viewangles so the identity of
+        // that vector stops being guesswork.
+        {
+            const g14 = img[(0x2166c14 & mask) / 4];
+            const g18 = img[(0x2166c18 & mask) / 4];
+            const f14: f32 = @bitCast(g14);
+            const f18: f32 = @bitCast(g18);
+            self.rec.line("    probe globals 0x2166c14={d:.4} 0x2166c18={d:.4} angle={d:.2}", .{
+                f14, f18, std.math.atan2(f18, f14) * 180.0 / std.math.pi,
+            });
+            const ox: f32 = @bitCast(img[(@as(usize, @as(u32, @bitCast(Y + 20))) & mask) / 4]);
+            const oy: f32 = @bitCast(img[(@as(usize, @as(u32, @bitCast(Y + 24))) & mask) / 4]);
+            const vx: f32 = @bitCast(img[(@as(usize, @as(u32, @bitCast(Y + 32))) & mask) / 4]);
+            const vy: f32 = @bitCast(img[(@as(usize, @as(u32, @bitCast(Y + 36))) & mask) / 4]);
+            self.rec.line("    Y+20/24 origin=({d:.2},{d:.2}) angle={d:.2}   Y+32/36 vel=({d:.2},{d:.2}) angle={d:.2}", .{
+                ox, oy, std.math.atan2(oy, ox) * 180.0 / std.math.pi,
+                vx, vy, std.math.atan2(vy, vx) * 180.0 / std.math.pi,
+            });
+        }
         var i: i32 = 0;
         while (i <= 232) : (i += 4) {
             const v = img[(@as(usize, @as(u32, @bitCast(Y + i))) & mask) / 4];
