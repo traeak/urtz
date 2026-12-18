@@ -2083,7 +2083,9 @@ Returns last event time
 int Com_EventLoop( void ) {
 	sysEvent_t	ev;
 	netadr_t	evFrom;
-	byte		bufData[MAX_MSGLEN];
+	// a whole message, with the sequence number Netchan_Process puts in
+	// front of one it puts together from fragments
+	byte		bufData[MAX_MSGLEN + 4];
 	msg_t		buf;
 
 	MSG_Init( &buf, bufData, sizeof( bufData ) );

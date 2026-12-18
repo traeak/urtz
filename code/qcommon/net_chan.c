@@ -246,7 +246,7 @@ void Netchan_Transmit( netchan_t *chan, int length, const byte *data ) {
 	msg_t		send;
 	byte		send_buf[MAX_PACKETLEN];
 
-	if ( length > MAX_MSGLEN ) {
+	if ( length < 0 || length > MAX_MSGLEN ) {
 		Com_Error( ERR_DROP, "Netchan_Transmit: length = %i", length );
 	}
 	chan->unsentFragmentStart = 0;
@@ -423,7 +423,8 @@ qboolean Netchan_Process( netchan_t *chan, msg_t *msg ) {
 			return qfalse;
 		}
 
-		if ( chan->fragmentLength > msg->maxsize ) {
+		// with the sequence number before it
+		if ( chan->fragmentLength + 4 > msg->maxsize ) {
 			Com_Printf( "%s:fragmentLength %i > msg->maxsize\n"
 				, NET_AdrToString (chan->remoteAddress ),
 				chan->fragmentLength );
@@ -496,6 +497,9 @@ const char	*NET_AdrToString (netadr_t a)
 	} else if (a.type == NA_IP) {
 		Com_sprintf (s, sizeof(s), "%i.%i.%i.%i:%hu",
 			a.ip[0], a.ip[1], a.ip[2], a.ip[3], BigShort(a.port));
+	} else {
+		// not the last address asked for
+		Com_sprintf (s, sizeof(s), "bad");
 	}
 
 	return s;
@@ -540,8 +544,10 @@ LOOPBACK BUFFERS FOR LOCAL PLAYER
 // gamestate of maximum size
 #define	MAX_LOOPBACK	16
 
+// a whole message: out-of-band replies (a server status) can be longer
+// than a packet over the network
 typedef struct {
-	byte	data[MAX_PACKETLEN];
+	byte	data[MAX_MSGLEN];
 	int		datalen;
 } loopmsg_t;
 
@@ -563,11 +569,17 @@ qboolean	NET_GetLoopPacket (netsrc_t sock, netadr_t *net_from, msg_t *net_messag
 	if (loop->send - loop->get > MAX_LOOPBACK)
 		loop->get = loop->send - MAX_LOOPBACK;
 
-	if (loop->get >= loop->send)
-		return qfalse;
+	while (1) {
+		if (loop->get >= loop->send)
+			return qfalse;
 
-	i = loop->get & (MAX_LOOPBACK-1);
-	loop->get++;
+		i = loop->get & (MAX_LOOPBACK-1);
+		loop->get++;
+		if (loop->msgs[i].datalen <= net_message->maxsize)
+			break;
+		// as a packet too big from the network is
+		Com_Printf ("Oversize packet from loopback\n");
+	}
 
 	Com_Memcpy (net_message->data, loop->msgs[i].data, loop->msgs[i].datalen);
 	net_message->cursize = loop->msgs[i].datalen;
@@ -584,6 +596,11 @@ void NET_SendLoopPacket (netsrc_t sock, int length, const void *data, netadr_t t
 	loopback_t	*loop;
 
 	loop = &loopbacks[sock^1];
+
+	if (length < 0 || length > (int)sizeof(loop->msgs[0].data)) {
+		Com_Printf ("NET_SendLoopPacket: dropped a packet of %i bytes\n", length);
+		return;
+	}
 
 	i = loop->send & (MAX_LOOPBACK-1);
 	loop->send++;
@@ -689,6 +706,10 @@ void QDECL NET_OutOfBandData( netsrc_t sock, netadr_t adr, byte *format, int len
 	int			i;
 	msg_t		mbuf;
 
+	if ( len < 0 || len > MAX_MSGLEN ) {
+		Com_Error( ERR_DROP, "NET_OutOfBandData: length %i", len );
+	}
+
 	// set the header
 	string[0] = 0xff;
 	string[1] = 0xff;
@@ -699,7 +720,9 @@ void QDECL NET_OutOfBandData( netsrc_t sock, netadr_t adr, byte *format, int len
 		string[i+4] = format[i];
 	}
 
+	Com_Memset( &mbuf, 0, sizeof( mbuf ) );
 	mbuf.data = string;
+	mbuf.maxsize = sizeof( string );
 	mbuf.cursize = len+4;
 	Huff_Compress( &mbuf, 12);
 	// send the datagram

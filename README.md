@@ -836,6 +836,7 @@ the file it replaces and checked against it by a differential test:
 | `src/server/main.zig` | `code/server/sv_main.c` (what comes without a connection: status, info, rcon and its rate limits, floods of them; commands waiting for each client; masters; pings, timeouts and the frame; the variadic `SV_SendServerCommand`, `SV_BroadcastMessageToClient` and `SV_LogPrintf` stay in C, `code/server/sv_varargs.c`) |
 | `src/qcommon/cmd.zig` | `code/qcommon/cmd.c` (the command buffer, cut into lines at a newline or a `;` outside quotes; the tokenizer every command, rcon and server command goes through; the commands and what runs them) |
 | `src/qcommon/cvar.zig` | `code/qcommon/cvar.c` (the cvars: found by name in any case, what each may be set to, what goes into userinfo, serverinfo and the config, and their console commands) |
+| `src/qcommon/net_chan.zig` | `code/qcommon/net_chan.c` (a connection's sequenced packets, long messages sent in fragments and put back together, the local player's loopback, addresses, and the way every packet goes out; the variadic `NET_OutOfBandPrint` stays in C, `code/qcommon/net_varargs.c`) |
 | `src/server/ccmds.zig` | `code/server/sv_ccmds.c` (the operator's commands: kick, map, map_restart, status, say, tell, forcecvar and the rest; finding a player by slot or name; server-side demos) |
 | `src/vm/vm.zig` | `code/qcommon/vm.c` (QVM loading, VM table; the variadic `VM_Call` / `VM_DllSyscall` stay in C, `code/qcommon/vm_call.c`) |
 | `src/vm/interp.zig` | `code/qcommon/vm_interpreted.c` (bytecode interpreter) |

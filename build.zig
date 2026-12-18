@@ -62,9 +62,9 @@ const server_src = [_][]const u8{
 };
 
 const qcommon_src = [_][]const u8{
-    "code/qcommon/common.c",   "code/qcommon/files.c",
-    "code/qcommon/net_chan.c", "code/qcommon/net_ip.c",
-    "code/qcommon/q_math.c",   "code/qcommon/q_shared.c",
+    "code/qcommon/common.c",      "code/qcommon/files.c",
+    "code/qcommon/net_varargs.c", "code/qcommon/net_ip.c",
+    "code/qcommon/q_math.c",      "code/qcommon/q_shared.c",
     "code/qcommon/vm_call.c",
 };
 
@@ -1063,6 +1063,37 @@ pub fn build(b: *std.Build) void {
         }
     }
     test_step.dependOn(&qcommon_cmd_run.step);
+
+    // The network channel (src/qcommon/net_chan.zig) vs. net_chan.c, which
+    // stays in the tree as the reference (test/qcommon_net_chan_ref.c renames
+    // it).  NC_FUZZ, NC_OPS, NC_FIRST and NC_VERBOSE are read by the test.
+    const qcommon_nc_mod = b.createModule(.{
+        .root_source_file = b.path("src/qcommon/net_chan_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "server_c", .module = server_c.createModule() },
+            .{ .name = "msg", .module = msg_mod },
+        },
+    });
+    qcommon_nc_mod.addCSourceFiles(.{ .files = &.{
+        "test/qcommon_net_chan_ref.c", "test/qcommon_net_chan_stubs.c",
+        "code/qcommon/net_varargs.c",  "code/qcommon/q_shared.c",
+        "code/qcommon/q_math.c",
+    }, .flags = &c_flags });
+    for (common_defines) |d| qcommon_nc_mod.addCMacro(d[0], d[1]);
+    if (optimize != .debug) qcommon_nc_mod.addCMacro("NDEBUG", "1");
+    qcommon_nc_mod.linkSystemLibrary("m", .{});
+    const qcommon_nc_test = b.addTest(.{ .root_module = qcommon_nc_mod });
+    const qcommon_nc_run = b.addRunArtifact(qcommon_nc_test);
+    for ([_][]const u8{ "NC_FUZZ", "NC_OPS", "NC_FIRST", "NC_VERBOSE" }) |name| {
+        if (b.graph.environ_map.get(name)) |v| {
+            qcommon_nc_run.setEnvironmentVariable(name, v);
+            qcommon_nc_run.has_side_effects = true;
+        }
+    }
+    test_step.dependOn(&qcommon_nc_run.step);
 
     // ---- dedicated server -------------------------------------------------
     const ded_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
