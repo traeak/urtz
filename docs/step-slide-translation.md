@@ -147,10 +147,26 @@ Do not translate it literally — assert instead.
 
 ## Open questions before translating
 
-1. **`Y+12` identity.** Is it `pm_time` or `pm_flags`? The ioq3 layout says
-   `pm_flags=+8, pm_time=+12`, and `Y+8` reads 0 in both dumps, so `Y+12`
-   is `pm_time` — but the guard tests it like a flag set. Needs one more
-   dump correlated against the native's `pm_flags` / `pm_time`.
+1. **`Y+12` identity — RESOLVED as `pm_flags`.** The guard only makes sense
+   against the `PMF_*` bits (`code/game/bg_public.h:148-163`):
+
+   | bit | name | use in step-slide |
+   |---|---|---|
+   | 12 | `PMF_JUMP_HELD(2) \| PMF_BACKWARDS_JUMP(8)` | entry: required with 32 |
+   | 13 | `&= ~13` clears `PMF_DUCKED(1)` + bits 2,3 | entry cleanup |
+   | 16 | `PMF_BACKWARDS_RUN` | entry: must be **clear** |
+   | 32 | `PMF_TIME_LAND` | entry: the bit that lets steady state through |
+   | 8 | `PMF_BACKWARDS_JUMP` | set after a clipped probe |
+   | 4 | unnamed in this header | set in the tail |
+
+   Observed: **64** (`PMF_TIME_KNOCKBACK`) at the spawn-completion — neither
+   12 nor 32 set, so step-slide bails and only `PM_GroundTrace` fires.
+   **4192 = 0x1060** (`PMF_FOLLOW|PMF_TIME_KNOCKBACK|PMF_TIME_LAND`) in
+   steady state — bit 5 set, so step-slide proceeds.
+
+   Note this means URT's `pmove_t` puts `pm_flags` at +12, not +8 as in
+   ioq3. `Y+8` reads 0 in both dumps. The native's `State.pm_flags` maps
+   to `Y+12`.
 2. **`local104`, `local108`, `local112`** are read but their writers are in
    the earlier part of the function (the `0x27619`–`0x276e5` region sets
    `dir`, not these). Locate their definitions before translating the
