@@ -803,7 +803,7 @@ void SV_CheckClientUserinfoTimer(void) {
         }
         
         if ((sv_floodProtect->integer) && (svs.time >= cl->nextReliableUserTime) && 
-            (cl->state >= CS_ACTIVE) && (cl->userinfobuffer[0]!=0))  {
+            (cl->state >= CS_CONNECTED) && (cl->userinfobuffer[0]!=0))  {
             // we have something in the buffer
             // and its time to process it
             sprintf(bigbuffer,"userinfo \"%s\"",cl->userinfobuffer);

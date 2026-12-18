@@ -408,7 +408,7 @@ export fn SV_SendClientMessages() void {
 /// the last
 export fn SV_CheckClientUserinfoTimer() void {
     for (clients()) |*client| {
-        if (client.state < c.CS_ACTIVE or c.sv_floodProtect.*.integer == 0) continue;
+        if (client.state < c.CS_CONNECTED or c.sv_floodProtect.*.integer == 0) continue;
         if (c.svs.time < client.nextReliableUserTime or client.userinfobuffer[0] == 0) continue;
         var line: [2 * c.MAX_INFO_STRING]u8 = undefined;
         const info = std.mem.sliceTo(&client.userinfobuffer, 0);

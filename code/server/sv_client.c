@@ -26,6 +26,56 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 static void SV_CloseDownload(client_t *cl);
 
+// more messages than this waiting for a client: no new gamestate for now
+#define MAX_QUEUED_GAMESTATES 4
+
+/////////////////////////////////////////////////////////////////////
+// Name        : SV_FloatToInt
+// Description : The nearest int there is, when there is none for the 
+//               float; NaN is 0
+/////////////////////////////////////////////////////////////////////
+static int SV_FloatToInt(double f) {
+    if (f != f) {
+        return 0;
+    }
+    return f <= -2147483648.0 ? (-2147483647 - 1) : f >= 2147483647.0 ? 2147483647 : (int) f;
+}
+
+/////////////////////////////////////////////////////////////////////
+// Name        : SV_ForceIp
+// Description : Force the "ip" info key, which the game bans by: 
+//               false if the userinfo has no room for it
+/////////////////////////////////////////////////////////////////////
+static qboolean SV_ForceIp(char *userinfo, const char *ip) {
+    Info_SetValueForKey(userinfo, "ip", ip);
+    return strcmp(Info_ValueForKey(userinfo, "ip"), ip) ? qfalse : qtrue;
+}
+
+/////////////////////////////////////////////////////////////////////
+// Name        : SV_ClearClient
+// Description : Empty a client's slot for a new connection, giving
+//               back what the last one still held
+/////////////////////////////////////////////////////////////////////
+static void SV_ClearClient(client_t *cl) {
+
+    netchan_buffer_t  *next;
+
+    if (com_dedicated->integer && cl->demo_recording) {
+        Cbuf_ExecuteText(EXEC_NOW, va("stopserverdemo %d", (int)(cl - svs.clients)));
+    }
+
+    SV_CloseDownload(cl);
+
+    while (cl->netchan_start_queue) {
+        next = cl->netchan_start_queue->next;
+        Z_Free(cl->netchan_start_queue);
+        cl->netchan_start_queue = next;
+    }
+
+    Com_Memset(cl, 0, sizeof(client_t));
+
+}
+
 /////////////////////////////////////////////////////////////////////
 // Name        : SV_GetChallenge
 // Description : A "getchallenge" OOB command has been received
@@ -202,9 +252,9 @@ void SV_DirectConnect(netadr_t from) {
     char            userinfo[MAX_INFO_STRING];
     char            *password;
     intptr_t        denied;
-    client_t        temp;
     client_t        *cl, *newcl;
     sharedEntity_t  *ent;
+    qboolean        hasIp;
     int             i, j;
     int             clientNum;
     int             version;
@@ -265,7 +315,7 @@ void SV_DirectConnect(netadr_t from) {
         }
 
         // force the IP key/value pair so the game can filter based on ip
-        Info_SetValueForKey(userinfo, "ip", NET_AdrToString(from));
+        hasIp = SV_ForceIp(userinfo, NET_AdrToString(from));
 
         // Note that it is totally possible to flood the console and qconsole.log by being rejected
         // (high ping, ban, server full, or other) and repeatedly sending a connect packet against the same
@@ -325,11 +375,15 @@ void SV_DirectConnect(netadr_t from) {
 
     } else {
         // force the "ip" info key to "localhost"
-        Info_SetValueForKey(userinfo, "ip", "localhost");
+        hasIp = SV_ForceIp(userinfo, "localhost");
     }
 
-    newcl = &temp;
-    Com_Memset(newcl, 0, sizeof(client_t));
+    if (!hasIp) {
+        // the game couldn't tell whether this ip is banned
+        NET_OutOfBandPrint(NS_SERVER, from, "print\nUserinfo string length exceeded.\n");
+        Com_DPrintf("Userinfo too long: rejected connection from %s\n", NET_AdrToString(from));
+        return;
+    }
 
     // if there is already a slot for this ip, reuse it
     for (i = 0,cl=svs.clients ; i < sv_maxclients->integer ; i++,cl++) {
@@ -358,11 +412,11 @@ void SV_DirectConnect(netadr_t from) {
 
     // check for privateClient password
     password = Info_ValueForKey(userinfo, "password");
-    if (!strcmp(password, sv_privatePassword->string)) {
+    if (!strcmp(password, sv_privatePassword->string) || NET_IsLocalAddress(from)) {
         startIndex = 0;
     } else {
         // skip past the reserved slots
-        startIndex = sv_privateClients->integer;
+        startIndex = sv_privateClients->integer < 0 ? 0 : sv_privateClients->integer;
     }
 
     newcl = NULL;
@@ -404,15 +458,11 @@ void SV_DirectConnect(netadr_t from) {
 
     }
 
-    // we got a newcl, so reset the reliableSequence and reliableAcknowledge
-    cl->reliableAcknowledge = 0;
-    cl->reliableSequence = 0;
-
 gotnewcl:
     // build a new connection
     // accept the new client
     // this is the only place a client_t is ever initialized
-    *newcl = temp;
+    SV_ClearClient(newcl);
     clientNum = (int) (newcl - svs.clients);
     ent = SV_GentityNum(clientNum);
     newcl->gentity = ent;
@@ -446,6 +496,9 @@ gotnewcl:
     }
 
     SV_UserinfoChanged(newcl);
+    if (newcl->state == CS_ZOMBIE) {
+        return; // dropped: the game made the userinfo too long
+    }
 
     // send the connect packet to the client
     NET_OutOfBandPrint(NS_SERVER, from, "connectResponse");
@@ -512,10 +565,8 @@ void SV_DropClient(client_t *drop, const char *reason) {
     // kill any download
     SV_CloseDownload(drop);
     SV_BroadcastMessageToClient(NULL, "%s %s%s", drop->name, S_COLOR_WHITE, reason);
-
-    if (drop->download)    {
-        FS_FCloseFile(drop->download);
-        drop->download = 0;
+    if (drop->state == CS_ZOMBIE) {
+        return; // that was one command too many, which dropped the client
     }
     
     if (com_dedicated->integer && drop->demo_recording) {
@@ -580,10 +631,6 @@ void SV_DropClient(client_t *drop, const char *reason) {
 void SV_Auth_DropClient(client_t *drop, const char *reason, const char *message) {
 
     int            i;
-    fileHandle_t   file;
-    char           buffer[MAX_STRING_CHARS];
-    char           *guid;
-    char           *qpath;
     challenge_t    *challenge;
 
     if (drop->state == CS_ZOMBIE) {
@@ -608,10 +655,8 @@ void SV_Auth_DropClient(client_t *drop, const char *reason, const char *message)
     // tell everyone why they got dropped
     SV_BroadcastMessageToClient(NULL, "%s %swas %sauth banned %sby an admin", 
                                 drop->name, S_COLOR_WHITE, S_COLOR_RED, S_COLOR_WHITE);
-
-    if (drop->download)    {
-        FS_FCloseFile(drop->download);
-        drop->download = 0;
+    if (drop->state == CS_ZOMBIE) {
+        return; // that was one command too many, which dropped the client
     }
 
     if (com_dedicated->integer && drop->demo_recording) {
@@ -630,35 +675,8 @@ void SV_Auth_DropClient(client_t *drop, const char *reason, const char *message)
         SV_BotFreeClient(drop - svs.clients);
     }
     
-    // check if we have to save client positions
-    if (sv_gametype->integer == GT_JUMP) {
-    
-        if ((Cvar_VariableIntegerValue("g_allowPosSaving") > 0) && 
-            (Cvar_VariableIntegerValue("g_persistentPositions") > 0)) {
-        
-            // get the client guid from the userinfo string
-            guid = Info_ValueForKey(drop->userinfo, "cl_guid");
-            if (guid != NULL && guid[0] != '\0' && (drop->savedPosition[0] != 0 || 
-                                                    drop->savedPosition[1] != 0 || 
-                                                    drop->savedPosition[2] != 0)) {
-                
-                qpath = va("positions/%s/%s.pos", sv_mapname->string, guid);
-                FS_FOpenFileByMode(qpath, &file, FS_WRITE);      
-                
-                if (file) {
-                    Com_sprintf(buffer, sizeof(buffer), "%f,%f,%f\n", drop->savedPosition[0], 
-                                                                      drop->savedPosition[1], 
-                                                                      drop->savedPosition[2]);
-                    FS_Write(buffer, strlen(buffer), file);
-                    FS_FCloseFile(file);                                                          
-                    
-                }                               
-                     
-            }
-            
-        }
-        
-    }
+    // save client position to a file
+    SV_SavePositionToFile(drop, sv_mapname->string);
     
     // nuke user info
     SV_SetUserinfo(drop - svs.clients, "");
@@ -697,6 +715,17 @@ void SV_SendClientGameState(client_t *client) {
     entityState_t    *base, nullstate;
     msg_t            msg;
     byte             msgBuffer[MAX_MSGLEN];
+    netchan_buffer_t *waiting;
+    qboolean         commands;
+
+    // a client can ask for any number of these: each one waiting takes memory
+    for (start = 0, waiting = client->netchan_start_queue; waiting; waiting = waiting->next) {
+        start++;
+    }
+    if (start >= MAX_QUEUED_GAMESTATES) {
+        Com_DPrintf("%s : too many messages waiting, no gamestate\n", client->name);
+        return;
+    }
 
     Com_DPrintf ("SV_SendClientGameState() for %s\n", client->name);
     Com_DPrintf("Going from CS_CONNECTED to CS_PRIMED for %s\n", client->name);
@@ -709,6 +738,9 @@ void SV_SendClientGameState(client_t *client) {
     // gamestate message was not just sent, forcing a retransmit
     client->gamestateMessageNum = client->netchan.outgoingSequence;
 
+    commands = qtrue;
+
+again:
     MSG_Init(&msg, msgBuffer, sizeof(msgBuffer));
 
     // NOTE, MRE: all server->client messages now acknowledge
@@ -719,11 +751,13 @@ void SV_SendClientGameState(client_t *client) {
     // we have to do this cause we send the client->reliableSequence
     // with a gamestate and it sets the clc.serverCommandSequence at
     // the client side
-    SV_UpdateServerCommandsToClient(client, &msg);
+    if (commands) {
+        SV_UpdateServerCommandsToClient(client, &msg);
+    }
 
     // send the gamestate
     MSG_WriteByte(&msg, svc_gamestate);
-    MSG_WriteLong(&msg, client->reliableSequence);
+    MSG_WriteLong(&msg, commands ? client->reliableSequence : client->reliableAcknowledge);
 
     // write the configstrings
     for (start = 0 ; start < MAX_CONFIGSTRINGS ; start++) {
@@ -750,6 +784,12 @@ void SV_SendClientGameState(client_t *client) {
 
     // write the checksum feed
     MSG_WriteLong(&msg, sv.checksumFeed);
+
+    if (commands && msg.overflowed && client->reliableSequence != client->reliableAcknowledge) {
+        // the commands left no room for it: they come with the next messages
+        commands = qfalse;
+        goto again;
+    }
 
     // deliver this to the client
     SV_SendMessageToClient(&msg, client);
@@ -863,7 +903,8 @@ void SV_NextDownload_f(client_t *cl) {
     
     int block = atoi(Cmd_Argv(1));
 
-    if (block == cl->downloadClientBlock) {
+    // only of a block there is
+    if (block == cl->downloadClientBlock && block < cl->downloadCurrentBlock) {
         Com_DPrintf("clientDownload: %d : client acknowledge of block %d\n", (int)(cl - svs.clients), block);
 
         // find out if we are done. a zero-length block indicates EOF
@@ -913,6 +954,7 @@ void SV_WriteDownloadToClient(client_t *cl , msg_t *msg) {
     int  rate;
     int  blockspersnap;
     int  numRefPaks;
+    long long bytes;
     int  idPack = 0, missionPack = 0, unreferenced = 1;
     char errorMessage[1024];
     char pakbuf[MAX_QPATH], *pakptr;
@@ -992,7 +1034,7 @@ void SV_WriteDownloadToClient(client_t *cl , msg_t *msg) {
             }
             else if (!(sv_allowDownload->integer & DLF_ENABLE) || (sv_allowDownload->integer & DLF_NO_UDP)) {
 
-                Com_Printf("clientDownload: %d : \"%s\" download disabled", (int)(cl - svs.clients), 
+                Com_Printf("clientDownload: %d : \"%s\" download disabled\n", (int)(cl - svs.clients), 
                                                                              cl->downloadName);
                 if (sv_pure->integer) {
                     Com_sprintf(errorMessage, sizeof(errorMessage), 
@@ -1090,7 +1132,8 @@ void SV_WriteDownloadToClient(client_t *cl , msg_t *msg) {
     if (!rate) {
         blockspersnap = 1;
     } else {
-        blockspersnap = ((rate * cl->snapshotMsec) / 1000 + MAX_DOWNLOAD_BLKSIZE) / MAX_DOWNLOAD_BLKSIZE;
+        bytes = ((long long) rate * cl->snapshotMsec) / 1000 + MAX_DOWNLOAD_BLKSIZE;
+        blockspersnap = (int) (bytes / MAX_DOWNLOAD_BLKSIZE);
     }
 
     if (blockspersnap < 0) {
@@ -1121,6 +1164,11 @@ void SV_WriteDownloadToClient(client_t *cl , msg_t *msg) {
 
         // send current block
         curindex = (cl->downloadXmitBlock % MAX_DOWNLOAD_WINDOW);
+
+        // with the next message, if there's no room (no byte takes more than two)
+        if (msg->maxsize - msg->cursize < 2 * (cl->downloadBlockSize[curindex] + 9) + 16) {
+            return;
+        }
 
         MSG_WriteByte(msg, svc_download);
         MSG_WriteShort(msg, cl->downloadXmitBlock);
@@ -1392,7 +1440,7 @@ if (cl->rate < sv_minRate->integer) {
     }
     
     // snaps command removed clients will now always run at the servers sv_fps
-          cl->snapshotMsec = 1000 / sv_fps->integer;
+          cl->snapshotMsec = 1000 / (sv_fps->integer < 1 ? 1 : sv_fps->integer);
     
  
     
@@ -1432,9 +1480,12 @@ if (cl->rate < sv_minRate->integer) {
 /////////////////////////////////////////////////////////////////////
 void SV_UpdateUserinfo_f(client_t *cl) {
     
-    if ((sv_floodProtect->integer) && (cl->state >= CS_ACTIVE) && (svs.time < cl->nextReliableUserTime)) {
+    // also before the client is in the game: each one can be a command to everyone
+    if ((sv_floodProtect->integer) && (svs.time < cl->nextReliableUserTime)) {
         Q_strncpyz(cl->userinfobuffer, Cmd_Argv(1), sizeof(cl->userinfobuffer));
-        SV_BroadcastMessageToClient(cl, "^7[^3WARNING^7] Command ^1delayed ^7due to sv_floodprotect!");
+        if (cl->state >= CS_ACTIVE) {
+            SV_BroadcastMessageToClient(cl, "^7[^3WARNING^7] Command ^1delayed ^7due to sv_floodprotect!");
+        }
         return;
     }
     
@@ -1443,6 +1494,9 @@ void SV_UpdateUserinfo_f(client_t *cl) {
     Q_strncpyz(cl->userinfo, Cmd_Argv(1), sizeof(cl->userinfo));
 
     SV_UserinfoChanged(cl);
+    if (cl->state == CS_ZOMBIE) {
+        return; // dropped: too long
+    }
     
     // call prog code to allow overrides
     VM_Call(gvm, GAME_CLIENT_USERINFO_CHANGED, cl - svs.clients);
@@ -1560,7 +1614,7 @@ static void SV_LoadPosition_f(client_t *cl) {
     ps = SV_GameClientNum(cid);
     
     // if there is no position saved
-    if (!cl->savedPosition[0] || !cl->savedPosition[1] || !cl->savedPosition[2]) {
+    if (!cl->savedPosition[0] && !cl->savedPosition[1] && !cl->savedPosition[2]) {
         SV_BroadcastMessageToClient(cl, "There is no position to load");
         return;
     }
@@ -1582,7 +1636,7 @@ static void SV_LoadPosition_f(client_t *cl) {
     
     // set the view angle
     for (i = 0; i < 3; i++) {
-        angle = ANGLE2SHORT(cl->savedPositionAngle[i]);
+        angle = SV_FloatToInt(cl->savedPositionAngle[i] * 65536 / 360) & 65535;
         ps->delta_angles[i] = angle - cl->lastUsercmd.angles[i];
     }
     
@@ -1625,6 +1679,9 @@ static void SV_Tell_f(client_t *cl) {
         return;
     }
     
+    // no new lines, which would forge lines in the log
+    Cmd_Args_Sanitize();
+
     // get the target client
     target = SV_GetPlayerByParam(Cmd_Argv(1));
     if (!target) {
@@ -1673,6 +1730,7 @@ static void SV_Follow_f(client_t *cl) {
 typedef struct {
     char  *name;
     void  (*func)(client_t *cl);
+    qboolean ingame;    // only for a client that is in the game
 } ucmd_t;
 
 static ucmd_t ucmds[] = {
@@ -1684,12 +1742,12 @@ static ucmd_t ucmds[] = {
     {"nextdl", SV_NextDownload_f},
     {"stopdl", SV_StopDownload_f},
     {"donedl", SV_DoneDownload_f},
-    {"save", SV_SavePosition_f},
-    {"savepos", SV_SavePosition_f},
-    {"load", SV_LoadPosition_f},
-    {"loadpos", SV_LoadPosition_f},
-    {"tell", SV_Tell_f},
-    {"follow", SV_Follow_f},
+    {"save", SV_SavePosition_f, qtrue},
+    {"savepos", SV_SavePosition_f, qtrue},
+    {"load", SV_LoadPosition_f, qtrue},
+    {"loadpos", SV_LoadPosition_f, qtrue},
+    {"tell", SV_Tell_f, qtrue},
+    {"follow", SV_Follow_f, qtrue},
     {NULL, NULL}
 };
 
@@ -1717,7 +1775,7 @@ void SV_ExecuteClientCommand(client_t *cl, const char *s, qboolean clientOK) {
     
     for (u = ucmds; u->name ; u++) {
         if (!Q_stricmp(Cmd_Argv(0), u->name)) {
-            if (clientOK) {
+            if (clientOK && (!u->ingame || cl->state == CS_ACTIVE)) {
                 u->func(cl);
             }
             bProcessed = qtrue;
@@ -1816,7 +1874,7 @@ void SV_ExecuteClientCommand(client_t *cl, const char *s, qboolean clientOK) {
                                     text = wtime != 1 ? "seconds" : "second";
                                 } else {
                                     // more than 60 seconds => convert to minutes
-                                    wtime = (int)ceil(wtime/60);
+                                    wtime = (wtime + 59) / 60;
                                     text = wtime != 1 ? "minutes" : "minute";
                                 }
                                 
@@ -1911,7 +1969,7 @@ static qboolean SV_ClientCommand(client_t *cl, msg_t *msg) {
     // drop the connection if we have somehow lost commands
     if (seq > cl->lastClientCommand + 1) {
         Com_Printf("Client %s lost %i clientCommands\n", cl->name, 
-            seq - cl->lastClientCommand + 1);
+            seq - cl->lastClientCommand - 1);
         SV_DropClient(cl, "Lost reliable commands");
         return qfalse;
     }
@@ -2216,7 +2274,9 @@ void SV_ExecuteClientMessage(client_t *cl, msg_t *msg) {
     // NOTE: when the client message is fux0red the acknowledgement numbers
     // can be out of range, this could cause the server to send thousands of server
     // commands which the server thinks are not yet acknowledged in SV_UpdateServerCommandsToClient
-    if (cl->reliableAcknowledge < cl->reliableSequence - MAX_RELIABLE_COMMANDS) {
+    // (nor can a client have commands there haven't been)
+    if (cl->reliableAcknowledge < cl->reliableSequence - MAX_RELIABLE_COMMANDS ||
+        cl->reliableAcknowledge > cl->reliableSequence) {
         // usually only hackers create messages like this
         // it is more annoying for them to let them hanging
         #ifndef NDEBUG

@@ -57,8 +57,8 @@ const c_flags = [_][]const u8{
 };
 
 const server_src = [_][]const u8{
-    "code/server/sv_bot.c",  "code/server/sv_client.c", "code/server/sv_ccmds.c",
-    "code/server/sv_game.c", "code/server/sv_init.c",   "code/server/sv_main.c",
+    "code/server/sv_bot.c",  "code/server/sv_ccmds.c", "code/server/sv_game.c",
+    "code/server/sv_init.c", "code/server/sv_main.c",
 };
 
 const qcommon_src = [_][]const u8{
@@ -974,6 +974,36 @@ pub fn build(b: *std.Build) void {
         }
     }
     test_step.dependOn(&server_test_run.step);
+
+    // The server's clients (src/server/client.zig) vs. sv_client.c, which
+    // stays in the tree as the reference (test/server_client_ref.c renames
+    // it).  It reads the same SV_* variables.
+    const server_client_mod = b.createModule(.{
+        .root_source_file = b.path("src/server/client_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "server_c", .module = server_c.createModule() },
+            .{ .name = "msg", .module = msg_mod },
+        },
+    });
+    server_client_mod.addCSourceFiles(.{ .files = &.{
+        "test/server_client_ref.c", "test/server_client_stubs.c",
+        "code/qcommon/q_shared.c",  "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
+    for (common_defines) |d| server_client_mod.addCMacro(d[0], d[1]);
+    if (optimize != .debug) server_client_mod.addCMacro("NDEBUG", "1");
+    server_client_mod.linkSystemLibrary("m", .{});
+    const server_client_test = b.addTest(.{ .root_module = server_client_mod });
+    const server_client_run = b.addRunArtifact(server_client_test);
+    for ([_][]const u8{ "SV_FUZZ", "SV_OPS", "SV_FIRST", "SV_VERBOSE" }) |name| {
+        if (b.graph.environ_map.get(name)) |v| {
+            server_client_run.setEnvironmentVariable(name, v);
+            server_client_run.has_side_effects = true;
+        }
+    }
+    test_step.dependOn(&server_client_run.step);
 
     // ---- dedicated server -------------------------------------------------
     const ded_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
