@@ -124,7 +124,11 @@ char *Sys_GetClipboardData( void ) {
 	if ( ( h = GetClipboardData( CF_TEXT ) ) != NULL ) {
 		const char *cliptext = GlobalLock( h );
 		if ( cliptext ) {
+			// (a line of it is wanted, and the zone is small)
 			size_t len = strlen( cliptext ) + 1;
+			if ( len > MAX_STRING_CHARS ) {
+				len = MAX_STRING_CHARS;
+			}
 			data = Z_Malloc( len );
 			Q_strncpyz( data, cliptext, len );
 			GlobalUnlock( h );
@@ -309,6 +313,10 @@ void Sys_ListFilteredFiles( const char *basedir, char *subdirs, char *filter, ch
 	}
 
 	do {
+		// (cut short, it could be this directory again, and again)
+		if ( strlen( basedir ) + 1 + strlen( subdirs ) + 1 + strlen( findinfo.name ) + 2 >= sizeof( search ) ) {
+			continue;
+		}
 		if ( findinfo.attrib & _A_SUBDIR ) {
 			if ( Q_stricmp( findinfo.name, "." ) && Q_stricmp( findinfo.name, ".." ) ) {
 				if ( strlen( subdirs ) ) {
@@ -402,6 +410,11 @@ char **Sys_ListFiles( const char *directory, const char *extension, char *filter
 	}
 
 	do {
+		// (*.cfg also finds x.cfg_old, by the short name that Windows gives it)
+		int more = strlen( findinfo.name ) - strlen( extension );
+		if ( more < 0 || Q_stricmp( findinfo.name + more, extension ) ) {
+			continue;
+		}
 		if ( ( !wantsubs && ( flag ^ ( findinfo.attrib & _A_SUBDIR ) ) ) || ( wantsubs && ( findinfo.attrib & _A_SUBDIR ) ) ) {
 			if ( nfiles == MAX_FOUND_FILES - 1 ) {
 				break;
@@ -533,11 +546,34 @@ static char				conLine[MAX_STRING_CHARS];
 static qboolean			conLineReady;
 static HANDLE			conThread;
 
+// Not with stdio: exit() closes its files, and may wait for the one this
+// thread is reading (by the documentation; Wine doesn't).
+static qboolean Sys_ReadLine( HANDLE in, char *line, int size ) {
+	static char	buffer[1024];
+	static DWORD	have, used;
+	int		len = 0;
+
+	while ( len < size - 1 ) {
+		if ( used == have ) {
+			used = 0;
+			if ( !ReadFile( in, buffer, sizeof( buffer ), &have, NULL ) || !have ) {
+				have = 0;
+				break;
+			}
+		}
+		line[len++] = buffer[used++];
+		if ( line[len - 1] == '\n' ) {
+			break;
+		}
+	}
+	line[len] = 0;
+	return len > 0;
+}
+
 static DWORD WINAPI Sys_ConsoleThread( LPVOID arg ) {
 	char line[MAX_STRING_CHARS];
 
-	(void)arg;
-	while ( fgets( line, sizeof( line ), stdin ) ) {
+	while ( Sys_ReadLine( (HANDLE)arg, line, sizeof( line ) ) ) {
 		size_t len = strlen( line );
 		while ( len && ( line[len - 1] == '\n' || line[len - 1] == '\r' ) ) {
 			line[--len] = 0;
@@ -564,7 +600,7 @@ void Sys_ConsoleInputInit( void ) {
 	InitializeCriticalSection( &conLock );
 	// No reader when stdin is absent (a client started from Explorer).
 	if ( GetStdHandle( STD_INPUT_HANDLE ) && GetFileType( GetStdHandle( STD_INPUT_HANDLE ) ) != FILE_TYPE_UNKNOWN ) {
-		conThread = CreateThread( NULL, 0, Sys_ConsoleThread, NULL, 0, NULL );
+		conThread = CreateThread( NULL, 0, Sys_ConsoleThread, GetStdHandle( STD_INPUT_HANDLE ), 0, NULL );
 	}
 }
 
@@ -606,11 +642,11 @@ void QDECL Sys_Error( const char *error, ... ) {
 	va_list	argptr;
 	char	string[1024];
 
-	CL_Shutdown();
-
+	// (before CL_Shutdown, which frees what the arguments may point to)
 	va_start( argptr, error );
 	Q_vsnprintf( string, sizeof( string ), error, argptr );
 	va_end( argptr );
+	CL_Shutdown();
 	fprintf( stderr, "Sys_Error: %s\n", string );
 #ifndef DEDICATED
 	MessageBoxA( NULL, string, "Urban Terror error", MB_OK | MB_ICONERROR );
@@ -666,7 +702,7 @@ sysEvent_t Sys_GetEvent( void ) {
 	msg_t		netmsg;
 	netadr_t	adr;
 
-	if ( eventHead > eventTail ) {
+	if ( eventHead - eventTail > 0 ) { // (they wrap around in the end)
 		eventTail++;
 		return eventQue[( eventTail - 1 ) & MASK_QUED_EVENTS];
 	}
@@ -692,7 +728,7 @@ sysEvent_t Sys_GetEvent( void ) {
 		Sys_QueEvent( 0, SE_PACKET, 0, 0, len, buf );
 	}
 
-	if ( eventHead > eventTail ) {
+	if ( eventHead - eventTail > 0 ) { // (they wrap around in the end)
 		eventTail++;
 		return eventQue[( eventTail - 1 ) & MASK_QUED_EVENTS];
 	}
@@ -724,7 +760,7 @@ void Sys_Init( void ) {
 }
 
 int main( int argc, char **argv ) {
-	char	exePath[MAX_OSPATH];
+	char	exePath[MAX_OSPATH] = "";
 	char	*cmdline, *slash;
 	int		len, i;
 
@@ -740,6 +776,7 @@ int main( int argc, char **argv ) {
 	// fs_basepath defaults to the executable's directory, where UrT's
 	// Windows releases keep q3ut4\ (-Dbasedir overrides at build time).
 	if ( GetModuleFileNameA( NULL, exePath, sizeof( exePath ) ) ) {
+		exePath[sizeof( exePath ) - 1] = 0; // (a path cut short may have no end)
 		slash = strrchr( exePath, '\\' );
 		if ( slash ) {
 			*slash = 0;

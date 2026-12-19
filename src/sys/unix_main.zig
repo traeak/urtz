@@ -33,6 +33,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("server_c");
 const terminal = @import("terminal.zig");
+const process = @import("process.zig");
 
 comptime {
     _ = @import("events.zig");
@@ -44,8 +45,6 @@ extern fn Com_Init(command_line: [*:0]u8) void;
 extern fn Com_Frame() void;
 extern fn NET_Init() void;
 extern fn CL_Shutdown() void;
-extern fn IN_Init() void;
-extern fn IN_Shutdown() void;
 extern fn InitSig() void; // unix.zig
 extern fn Sys_SetDefaultCDPath(path: [*:0]const u8) void;
 extern fn Sys_SetDefaultInstallPath(path: [*:0]const u8) void;
@@ -182,13 +181,10 @@ export fn Sys_GetClipboardData() [*c]u8 {
 
     var buffer: [c.MAX_STRING_CHARS]u8 = undefined;
     const text = std.mem.span(fgets(&buffer, buffer.len - 1, pipe) orelse return null);
-    // up to the first of these after something else
-    const ends = "\n\r\x08";
-    const start = std.mem.findNone(u8, text, ends) orelse text.len;
-    const end = std.mem.findAnyPos(u8, text, start, ends) orelse text.len;
+    const line = process.firstLine(text);
     const data: [*]u8 = @ptrCast(c.Z_Malloc(c.MAX_STRING_CHARS + 1));
-    @memcpy(data[0..end], text[0..end]);
-    data[end] = 0;
+    @memcpy(data[0..line.len], line);
+    data[line.len] = 0;
     return data;
 }
 
@@ -206,32 +202,11 @@ export fn Sys_LowPhysicalMemory() c.qboolean {
     return c.qfalse;
 }
 
-/// Sys_DetectAltivec: on PowerPC
-export fn Sys_DetectAltivec() c.qboolean {
-    return c.qfalse;
-}
-
-/// Sys_BeginProfiling
-export fn Sys_BeginProfiling() void {}
-
-// a cinematic's file, read as it plays (src/client/cinematic.zig)
-export fn Sys_BeginStreamedFile(_: c.fileHandle_t, _: c_int) void {}
-export fn Sys_EndStreamedFile(_: c.fileHandle_t) void {}
-export fn Sys_StreamedRead(buffer: ?*anyopaque, size: c_int, count: c_int, file: c.fileHandle_t) c_int {
-    return c.FS_Read(buffer, size *% count, file);
-}
-
 // ---- the start ---------------------------------------------------------------------------
-
-/// in_restart
-fn restartInput() callconv(.c) void {
-    IN_Shutdown();
-    IN_Init();
-}
 
 /// Sys_Init
 export fn Sys_Init() void {
-    c.Cmd_AddCommand("in_restart", restartInput);
+    c.Cmd_AddCommand("in_restart", process.restartInput);
     c.Cvar_Set("arch", c.OS_STRING ++ " " ++ c.ARCH_STRING);
     c.Cvar_Set("username", c.Sys_GetCurrentUser());
 }
@@ -299,14 +274,7 @@ export fn Sys_Main(argc: c_int, argv: [*]const [*:0]const u8) c_int {
         Sys_SetDefaultInstallPath(@ptrCast(&dirz));
     } else Sys_SetDefaultInstallPath(c.Sys_DefaultCDPath());
 
-    // the arguments as one line; it stays, as Com_Init keeps what it points to
-    const line = std.mem.joinZ(std.heap.c_allocator, " ", joined: {
-        const list = std.heap.c_allocator.alloc([]const u8, args.len - 1) catch @panic("out of memory");
-        for (list, args[1..]) |*to, arg| to.* = std.mem.span(arg);
-        break :joined list;
-    }) catch @panic("out of memory");
-
-    Com_Init(line);
+    Com_Init(process.commandLine(args[1..]));
     NET_Init();
     terminal.init();
     terminal.setBlocking(false);

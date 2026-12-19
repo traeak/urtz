@@ -1,11 +1,10 @@
-/* The part of unix_main.c that stays in C: Sys_Error, which takes printf
- * arguments, main, and what depends on how this file is compiled (DEDICATED,
- * DEFAULT_BASEDIR, the date).  The rest is src/sys/unix_main.zig, terminal.zig
- * and events.zig. */
+/* The part of unix_main.c and win32/win_sys.c that stays in C: Sys_Error, which
+ * takes printf arguments, main, and what depends on how this file is compiled
+ * (DEDICATED, DEFAULT_BASEDIR, the date).  The rest is in src/sys. */
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qcommon.h"
 
-// src/sys/unix_main.zig
+// src/sys/unix_main.zig, windows_main.zig
 void Sys_ErrorMessage( const char *message );
 int Sys_Main( int argc, char **argv );
 

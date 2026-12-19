@@ -1,9 +1,12 @@
 //! The queue of what happens to the engine, in Zig (port of a part of
-//! code/unix/unix_main.c): keys and the mouse from the window, lines from the
-//! terminal, packets from the network, each with the time it came.
+//! code/unix/unix_main.c and code/win32/win_sys.c): keys and the mouse from the
+//! window, lines from the terminal, packets from the network, each with the
+//! time it came.
 const std = @import("std");
 const c = @import("server_c");
-const terminal = @import("terminal.zig");
+const builtin = @import("builtin");
+const windows = builtin.os.tag == .windows;
+const console = if (windows) @import("windows_console.zig") else @import("terminal.zig");
 
 extern fn Com_Printf(fmt: [*:0]const u8, ...) void;
 extern fn Sys_SendKeyEvents() void;
@@ -11,6 +14,14 @@ extern fn IN_Frame() void;
 extern fn Sys_GetPacket(from: *c.netadr_t, message: *c.msg_t) c.qboolean;
 
 const Event = c.sysEvent_t;
+
+/// Sys_Milliseconds: a function, but on Windows a pointer to one
+const milliseconds = if (windows) struct {
+    extern var Sys_Milliseconds: *const fn () callconv(.c) c_int;
+    fn get() c_int {
+        return Sys_Milliseconds();
+    }
+}.get else c.Sys_Milliseconds;
 
 var queue: [256]Event = undefined;
 var first: usize = 0;
@@ -34,7 +45,7 @@ export fn Sys_QueEvent(time: c_int, kind: c.sysEventType_t, value: c_int, value2
         if (lost.evPtr != null) c.Z_Free(lost.evPtr);
     }
     queue[(first + count) % queue.len] = .{
-        .evTime = if (time == 0) c.Sys_Milliseconds() else time,
+        .evTime = if (time == 0) milliseconds() else time,
         .evType = kind,
         .evValue = value,
         .evValue2 = value2,
@@ -50,7 +61,7 @@ export fn Sys_GetEvent() Event {
 
     Sys_SendKeyEvents(); // (the window's)
 
-    if (terminal.input()) |line| {
+    if (console.input()) |line| {
         const len: c_int = @intCast(line.len + 1);
         const copy: [*]u8 = @ptrCast(c.Z_Malloc(len));
         @memcpy(copy[0..line.len], line);
@@ -75,6 +86,6 @@ export fn Sys_GetEvent() Event {
 
     if (next()) |event| return event;
     var none = std.mem.zeroes(Event);
-    none.evTime = c.Sys_Milliseconds();
+    none.evTime = milliseconds();
     return none;
 }

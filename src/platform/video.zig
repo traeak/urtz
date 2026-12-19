@@ -62,7 +62,7 @@ export fn Plat_GL_GetProcAddress(name: [*:0]const u8) ?*anyopaque {
     return if (p) |f| @ptrCast(@constCast(f)) else null;
 }
 
-/// Called once per main-loop iteration (src/sys/unix_main.zig, win_sys.c): idle when unfocused.
+/// Called once per main-loop iteration (src/sys/unix_main.zig, windows_main.zig): idle when unfocused.
 export fn Plat_FrameSleep() void {
     const w = window orelse return;
     const flags = c.SDL_GetWindowFlags(w);

@@ -39,7 +39,7 @@ named `Quake3-UrT.<arch>` / `Quake3-UrT-Ded.<arch>` (`x86_64`, `arm64`;
   `include/` and MinGW import libraries in `lib/` (`SDL3.lib` or
   `libSDL3.dll.a`, likewise vorbis/ogg unless `-Dvorbis=false`); ship
   `SDL3.dll` (and the vorbis/ogg DLLs) next to the exe. The
-  dedicated server needs no DLLs. System layer: `code/win32/win_sys.c`
+  dedicated server needs no DLLs. System layer: `src/sys/windows*.zig`
   (the old `win32/` window/input/sound code is not used; SDL3 does that).
   `fs_basepath` defaults to the exe's directory, the home path to
   `%APPDATA%\Quake3` (the old Windows engine kept configs beside the exe;
@@ -842,6 +842,7 @@ the file it replaces and checked against it by a differential test:
 | `src/qcommon/net_chan.zig` | `code/qcommon/net_chan.c` (a connection's sequenced packets, long messages sent in fragments and put back together, the local player's loopback, addresses, and the way every packet goes out; the variadic `NET_OutOfBandPrint` stays in C, `code/qcommon/net_varargs.c`) |
 | `src/qcommon/net_ip.zig` | `code/qcommon/net_ip.c` (the UDP socket, packets through a SOCKS5 server, the local addresses, a dedicated server's sleep until a packet comes) |
 | `src/sys/unix_main.zig`, `src/sys/terminal.zig`, `src/sys/events.zig` | `code/unix/unix_main.c` (on Linux and macOS: the start and the end, the terminal's console, commands through a pipe, the queue of events, native game modules, the clipboard; the variadic `Sys_Error` and `main` stay in C, `code/unix/sys_varargs.c`) |
+| `src/sys/windows.zig`, `windows_main.zig`, `windows_console.zig`, `win32.zig` | `code/win32/win_sys.c` (the same on Windows, with `events.zig` and `sys_varargs.c` too; what it shares with Linux and macOS is in `shared.zig` and `process.zig`). Tested under Wine: `zig build sys-windows -Dtarget=x86_64-windows-gnu -fwine` |
 | `src/sys/unix.zig` | `code/unix/unix_shared.c` and `linux_signals.c` (on Linux and macOS: the clock, the paths, what is in a directory, random bytes, an end in good order on a signal) |
 | `src/qcommon/q_shared.zig` | `code/qcommon/q_shared.c` (file names, the tokenizer scripts are read with, strings with limits, colour codes, info strings, byte order; the printf-like `va`, `Com_sprintf`, `COM_ParseError` and `COM_ParseWarning` stay in C, `code/qcommon/q_varargs.c`) |
 | `src/qcommon/common.zig`, `src/qcommon/memory.zig`, `src/qcommon/complete.zig` | `code/qcommon/common.c` (printing, errors, the command line, events and their journal, the CD key and config files, the start, the frame; the zone and the hunk; completing a console line; what takes printf arguments or calls `setjmp` is C still, in `code/qcommon/com_varargs.c`) |

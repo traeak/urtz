@@ -79,13 +79,8 @@ const botlib_src = [_][]const u8{
     "code/botlib/l_struct.c",
 };
 
-const unix_src = [_][]const u8{
+const sys_src = [_][]const u8{
     "code/unix/sys_varargs.c",
-};
-
-/// Windows system layer for the SDL3 builds (the old win32/ files are unused).
-const win_src = [_][]const u8{
-    "code/win32/win_sys.c",
 };
 
 const null_src = [_][]const u8{
@@ -168,7 +163,7 @@ pub fn build(b: *std.Build) void {
     const qvm_jit = b.option(bool, "qvm-jit", "Compile QVMs to native code (x86_64 and arm64; default on)") orelse jit_arch;
     if (qvm_jit and !jit_arch) std.debug.panic("-Dqvm-jit needs an x86_64 or arm64 target", .{});
     const platform: Platform = .{ .os = os, .arch = arch, .deps = deps_prefix, .qvm_jit = qvm_jit };
-    // Without DEFAULT_BASEDIR, sys_varargs.c / win_sys.c use the binary's
+    // Without DEFAULT_BASEDIR, sys_varargs.c uses the binary's
     // directory (minus any .app bundle on macOS), where UrT's Mac and
     // Windows releases keep q3ut4.
     const default_basedir: ?[]const u8 = basedir_opt orelse if (os == .linux) "/usr/share/urbanterror" else null;
@@ -1357,6 +1352,54 @@ pub fn build(b: *std.Build) void {
         }
     }
 
+    // The same on Windows (src/sys/windows*.zig) vs. win_sys.c
+    // (test/sys_win_ref.c renames it), also alone, as the other tests take long
+    // under Wine: zig build sys-windows -Dtarget=x86_64-windows-gnu -fwine.
+    // SW_* (FUZZ, OPS, FIRST, VERBOSE) are read by the test (a change of them is
+    // only seen with --cache-poison=poisoned).  "failed to respond" after a
+    // minute: the tests started Wine, whose own processes have their pipes open
+    // for as long as another program runs in it.
+    if (os == .windows) {
+        const step = b.step("sys-windows", "Test the Windows system layer");
+        const dlls = b.addOptions();
+        for ([_][2][]const u8{ .{ "whole", "-DWHOLE" }, .{ "nomain", "-DNO_MAIN" }, .{ "noentry", "-DNO_ENTRY" } }) |d| {
+            const mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
+            mod.addCSourceFiles(.{ .files = &.{"test/sys_dll.c"}, .flags = &.{d[1]} });
+            const lib = b.addLibrary(.{ .name = b.fmt("sys-{s}", .{d[0]}), .linkage = .dynamic, .root_module = mod });
+            dlls.addOptionPath(d[0], lib.getEmittedBin());
+        }
+        for ([_][]const u8{ "sys-win-client", "sys-win-ded" }) |name| {
+            const mod = b.createModule(.{
+                .root_source_file = b.path("src/sys/windows_test.zig"),
+                .target = target,
+                .optimize = optimize,
+                .link_libc = true,
+                .imports = &.{
+                    .{ .name = "server_c", .module = server_c.createModule() },
+                    .{ .name = "dlls", .module = dlls.createModule() },
+                },
+            });
+            mod.addCSourceFiles(.{ .files = &.{
+                "test/sys_win_ref.c", "test/sys_win_stubs.c", "code/qcommon/q_shared.c",
+            }, .flags = &c_flags });
+            for (common_defines) |d| mod.addCMacro(d[0], d[1]);
+            if (std.mem.eql(u8, name, "sys-win-ded")) mod.addCMacro("DEDICATED", "1");
+            mod.addCMacro("__USE_MINGW_SETJMP_NON_SEH", "1");
+            if (optimize != .debug) mod.addCMacro("NDEBUG", "1");
+            for ([_][]const u8{ "winmm", "advapi32", "user32", "shell32" }) |lib| mod.linkSystemLibrary(lib, .{});
+            const t = b.addTest(.{ .name = name, .root_module = mod });
+            const run = b.addRunArtifact(t);
+            for ([_][]const u8{ "SW_FUZZ", "SW_OPS", "SW_FIRST", "SW_VERBOSE" }) |env| {
+                if (b.graph.environ_map.get(env)) |v| {
+                    run.setEnvironmentVariable(env, v);
+                    run.has_side_effects = true;
+                }
+            }
+            step.dependOn(&run.step);
+            test_step.dependOn(&run.step);
+        }
+    }
+
     // The sockets (src/qcommon/net_ip.zig) vs. net_ip.c, which stays in the tree
     // as the reference (test/qcommon_net_ip_ref.c renames it), on a network
     // that the test makes up.  NI_* (FUZZ, OPS, FIRST, VERBOSE) are read by it.
@@ -1733,5 +1776,5 @@ fn addCommon(b: *std.Build, m: *std.Build.Module, basedir: ?[]const u8, optimize
     m.addCSourceFiles(.{ .files = &server_src, .flags = &c_flags });
     m.addCSourceFiles(.{ .files = &qcommon_src, .flags = &c_flags });
     m.addCSourceFiles(.{ .files = &botlib_src, .flags = &(c_flags ++ [_][]const u8{"-DBOTLIB"}) });
-    m.addCSourceFiles(.{ .files = if (p.os == .windows) &win_src else &unix_src, .flags = &c_flags });
+    m.addCSourceFiles(.{ .files = &sys_src, .flags = &c_flags });
 }
