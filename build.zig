@@ -99,18 +99,18 @@ const snd_ref_src = [_][]const u8{
 const codec_ref_src = [_][]const u8{ "snd_codec.c", "snd_codec_wav.c", "snd_codec_ogg.c" };
 
 const renderer_src = [_][]const u8{
-    "code/renderer/tr_backend.c",     "code/renderer/tr_bsp_glue.c",
-    "code/renderer/tr_cmds.c",        "code/renderer/tr_curve_glue.c",
-    "code/renderer/tr_flares.c",      "code/renderer/tr_font.c",
-    "code/renderer/tr_image.c",       "code/renderer/tr_init.c",
-    "code/renderer/tr_light.c",       "code/renderer/tr_main.c",
-    "code/renderer/tr_marks.c",       "code/renderer/tr_mesh_glue.c",
-    "code/renderer/tr_model_glue.c",  "code/renderer/tr_noise.c",
-    "code/renderer/tr_scene.c",       "code/renderer/tr_shade.c",
-    "code/renderer/tr_rhi_gpu.c",     "code/renderer/tr_shade_calc.c",
-    "code/renderer/tr_shader_glue.c", "code/renderer/tr_shadows.c",
-    "code/renderer/tr_skin.c",        "code/renderer/tr_sky.c",
-    "code/renderer/tr_surface.c",     "code/renderer/tr_world.c",
+    "code/renderer/tr_backend.c",    "code/renderer/tr_bsp_glue.c",
+    "code/renderer/tr_cmds.c",       "code/renderer/tr_curve_glue.c",
+    "code/renderer/tr_flares.c",     "code/renderer/tr_font.c",
+    "code/renderer/tr_init.c",       "code/renderer/tr_light.c",
+    "code/renderer/tr_main.c",       "code/renderer/tr_marks.c",
+    "code/renderer/tr_mesh_glue.c",  "code/renderer/tr_model_glue.c",
+    "code/renderer/tr_noise.c",      "code/renderer/tr_scene.c",
+    "code/renderer/tr_shade.c",      "code/renderer/tr_rhi_gpu.c",
+    "code/renderer/tr_shade_calc.c", "code/renderer/tr_shader_glue.c",
+    "code/renderer/tr_shadows.c",    "code/renderer/tr_skin.c",
+    "code/renderer/tr_sky.c",        "code/renderer/tr_surface.c",
+    "code/renderer/tr_world.c",
 };
 
 // The IJG JPEG library 6, replaced by src/image/jpeg.zig and kept as the
@@ -605,6 +605,45 @@ pub fn build(b: *std.Build) void {
     for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) client_c.defineCMacro(d[0], d[1]);
     if (os == .windows) client_c.defineCMacro("__USE_MINGW_SETJMP_NON_SEH", "1");
     if (optimize != .debug) client_c.defineCMacro("NDEBUG", "1");
+
+    // The renderer's headers (code/renderer/tr_local.h) for the Zig that
+    // uses its state (src/render/image.zig), likewise.
+    const renderer_c = b.addTranslateC(.{
+        .root_source_file = b.path("src/c/renderer.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) renderer_c.defineCMacro(d[0], d[1]);
+    if (os == .windows) renderer_c.defineCMacro("__USE_MINGW_SETJMP_NON_SEH", "1");
+    if (optimize != .debug) renderer_c.defineCMacro("NDEBUG", "1");
+
+    // The renderer's images (src/render/image.zig) vs. tr_image.c, which
+    // stays in the tree as the reference (test/r_image_ref.c).
+    // R_IMAGE_FUZZ=n runs n random scenarios (300) and IMAGE_CORPUS=dir also
+    // finds every image in dir/*.pk3 both ways.  The test reads them itself
+    // (zig 0.17 caches the configuration, so a build.zig env read would go
+    // stale), and a passing run is cached: change them alone and nothing
+    // reruns, so run the test's binary in .zig-cache/o directly.
+    const r_image_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/render/image_test.zig"),
+        .target = target,
+        // pixels are most of the time: safe, but optimized
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "renderer_c", .module = renderer_c.createModule() },
+            .{ .name = "image", .module = image_mod },
+            .{ .name = "pk3", .module = pk3_mod },
+        },
+    });
+    r_image_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/r_image_ref.c", "code/qcommon/q_shared.c",
+    }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) r_image_test_mod.addCMacro(d[0], d[1]);
+    r_image_test_mod.linkSystemLibrary("m", .{});
+    const r_image_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_image_test_mod }));
+    test_step.dependOn(&r_image_test_run.step);
+    b.step("render-image-test", "Test the renderer's images").dependOn(&r_image_test_run.step);
 
     // The sound mixer (src/sound/mixer.zig) vs. snd_dma.c and snd_dmahd.c.
     // SND_FUZZ=n runs n scenarios; the test reads it itself (zig 0.17
@@ -1693,6 +1732,7 @@ pub fn build(b: *std.Build) void {
             .imports = &.{
                 .{ .name = "c", .module = platform_c.createModule() },
                 .{ .name = "client_c", .module = client_c.createModule() },
+                .{ .name = "renderer_c", .module = renderer_c.createModule() },
                 .{ .name = "gpu_options", .module = gpu_opts.createModule() },
                 .{ .name = "image", .module = image_mod },
                 .{ .name = "bsp", .module = bsp_mod },

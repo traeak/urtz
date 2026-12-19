@@ -176,7 +176,7 @@ the C header in a test). `-Dqvm-jit=false` runs QVMs in the interpreter.
 JPEG (`src/image/jpeg.zig`, client only): the decoder behind texture
 loading and the encoder behind `screenshotJPEG` and motion-JPEG `video`,
 replacing the IJG JPEG library 6 (`code/jpeg-6`, now only built as the
-test's reference) and the libjpeg glue in `tr_image.c`.
+test's reference) and the libjpeg glue that was in `tr_image.c`.
 * Output is bit-for-bit jpeg-6's: the float inverse and forward DCTs,
   "fancy" upsampling, the YCbCr tables, the encoder's subsampling,
   edge padding, quantiser rounding and header layout are ported step for
@@ -217,10 +217,10 @@ TGA, BMP, PCX and PNG (`src/image/tga.zig`, `bmp.zig`, `pcx.zig`,
 `png.zig`, client only): the decoders behind `LoadTGA`, `LoadBMP`,
 `LoadPCX32` and `LoadPNG`, replacing the C ones in `tr_image.c` (now
 `test/image_ref_loaders.c`, the test's reference) and `code/qcommon/puff.c`
-(their inflate; PNG uses `std.compress.flate`). `tr_image.c` keeps reading
+(their inflate; PNG uses `std.compress.flate`). `src/render/image.zig` reads
 the file and calls `IMG_Load`; each failure still ends as it did: a bad
 TGA or BMP drops to the menu with the same message, a bad PCX or PNG
-gives no image and `R_LoadImage` tries the next format.
+gives no image and the next format is tried.
 * `zig build test` loads generated files both ways and compares pixels,
   outcome and message: TGA types 2, 3 and 10 at every depth with RLE
   packets across rows; BMP 8/24/32 bit, negative heights too; PCX with
@@ -782,6 +782,32 @@ shared with model loading.
   bots, `r_speeds 2` showed models culled in, clipped and out on most
   frames, with no errors.
 
+Images (`src/render/image.zig`): replaces `code/renderer/tr_image.c`, which
+stays in the tree as the test's reference. It finds and loads the files,
+resizes pictures to powers of two, applies `r_picmip`, makes the mip levels,
+keeps the brightness tables (`r_gamma`, `r_intensity`, `r_overBrightBits`),
+and makes the renderer's own images (default, white, fog, dynamic light). It
+uses the renderer's state through its translated header (`src/c/renderer.h`).
+* The same pixels go to the card in the same order, with the same messages.
+  Where the C had no defined result, or none at all:
+  * a picture over the size limit and so narrow that halving it left no
+    width or height (16384x1) was halved forever: the game hung. It now stays
+    a pixel wide;
+  * `R_FogFactor` of a NaN distance read outside the fog table; it is 0;
+  * an `r_intensity` too large for an int made textures black; they are as
+    bright as they get;
+  * `R_DeleteTextures` also forgets the images' names, which pointed to
+    freed images until `R_InitImages`.
+* `zig build render-image-test` (part of `zig build test`) runs both over the
+  same calls and compares every call below the seam with its pixels, the
+  messages, the files read and written, the `image_t`s and tables, the
+  caller's pixels afterwards, and that temporary memory is freed in order.
+  `IMAGE_CORPUS=dir` adds every picture in `dir/*.pk3` (27,288 in the UrT
+  4.3.4 pk3s and a folder of maps, the same both ways); six deliberately
+  broken builds fail it. In the game, 25 scenes and eight more with picmip,
+  filtered mipmaps, 16 bit textures and other brightness are identical to
+  the C build's, on Vulkan.
+
 Skins (`code/renderer/tr_skin.c`, moved out of `tr_image.c` so a test can
 build it alone) stay C, with these fixes:
 * a skin file with more than 32 surfaces wrote past `skin_t` into the
@@ -861,6 +887,7 @@ the file it replaces and checked against it by a differential test:
 | `src/cm/patchcollide.zig` | `code/qcommon/cm_patch.c`, `cm_polylib.c` (curved surface collision) |
 | `src/render/bsp.zig` | `code/renderer/tr_bsp.c` (world map loading for the renderer) |
 | `src/render/curve.zig`, `stitch.zig` | `code/renderer/tr_curve.c`, `tr_stitch.c` (patch subdivision, LoD crack stitching; renderer glue in `tr_curve_glue.c`) |
+| `src/render/image.zig` | `code/renderer/tr_image.c` (finding, loading and resizing images, mip levels, brightness, the renderer's own images; the decoders are in `src/image`) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |
 | `src/render/model.zig` | `code/renderer/tr_model.c` (MD3 model loading, tags, bounds; renderer glue in `tr_model_glue.c`) |
 | `src/render/mesh.zig` | `code/renderer/tr_mesh.c` (adding MD3 models to the scene: frames, level of detail, culling, fog, shaders; renderer glue in `tr_mesh_glue.c`) |
