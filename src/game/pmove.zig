@@ -507,7 +507,21 @@ pub fn stepSlideMoveURT(
         return;
     }
     const hs: Vec3 = .{ o[0], o[1], o[2] + URT_HEAD_OFFSET };
-    tf(&tr, hs, state.mins, state.maxs, .{ hs[0] + dir[0], hs[1] + dir[1], hs[2] + dir[2] }, state.client_num, URT_TRIGGER_MASK);
+    const hend: Vec3 = .{ hs[0] + dir[0], hs[1] + dir[1], hs[2] + dir[2] };
+    // site1 (`0x2783d`): head-level trigger probe, skipping our own client.
+    tf(&tr, hs, state.mins, state.maxs, hend, state.client_num, URT_TRIGGER_MASK);
+    // site2 (`0x2791b`): the second ladder probe.  Reached only when site1
+    // clipped (`fraction < 1.0`), the hit surface is NOT a ladder
+    // (`surfaceFlags & 8 == 0`), and it hit a real entity
+    // (`entityNum != 0`).  The bytecode's fourth gate, `contents == 0`, is
+    // vacuous here: the trace shim never carries contents, so it is always
+    // zero.  Same start/end as site1, but passEntity is the entity we just
+    // hit, so the probe re-sweeps the head box through that brush.
+    if (tr.fraction < 1.0 and (tr.surface_flags & 8) == 0 and tr.entity != 0) {
+        var tr2 = TraceResult{};
+        tf(&tr2, hs, state.mins, state.maxs, hend, tr.entity, URT_TRIGGER_MASK);
+    }
+    // site3 (`0x27a1b`): origin-level solid probe, always fires.
     tf(&tr, o, state.mins, state.maxs, .{ o[0] + dir[0], o[1] + dir[1], o[2] + dir[2] }, state.client_num, URT_SOLID_MASK);
 }
 
@@ -614,6 +628,13 @@ fn urtStepSlideMove(
 
 /// The thin-hull step probe (`func56639`, trace site `0x28d0f`): a 4-unit
 /// reach at head height through a flat 8-unit-tall box, trigger mask.
+///
+/// When that first probe clips (`fraction < 1.0`), the oracle immediately
+/// re-probes one hull-height higher with double the reach (site `0x28ea7`).
+/// The raised start is `hs[2] += maxs[2] - mins[2]` (the bytecode at
+/// `0x28def` adds `local92 - local80`, i.e. the thin hull's own height = 8),
+/// and the reach constant at `0x28e1a` is `0x41000000` = 8.0.  Same thin
+/// hull, same trigger mask, same pass entity.
 pub fn thinProbeURT(state: *State, tf: TraceFn, dir: Vec3) void {
     const o = state.origin;
     const hs: Vec3 = .{ o[0], o[1], o[2] + URT_HEAD_OFFSET };
@@ -621,6 +642,11 @@ pub fn thinProbeURT(state: *State, tf: TraceFn, dir: Vec3) void {
     const maxs: Vec3 = .{ state.maxs[0], state.maxs[1], 4.0 };
     var tr = TraceResult{};
     tf(&tr, hs, mins, maxs, .{ hs[0] + dir[0] * 4.0, hs[1] + dir[1] * 4.0, hs[2] + dir[2] * 4.0 }, state.client_num, URT_TRIGGER_MASK);
+    if (tr.fraction < 1.0) {
+        const hs2: Vec3 = .{ hs[0], hs[1], hs[2] + (maxs[2] - mins[2]) };
+        var tr2 = TraceResult{};
+        tf(&tr2, hs2, mins, maxs, .{ hs2[0] + dir[0] * 8.0, hs2[1] + dir[1] * 8.0, hs2[2] + dir[2] * 8.0 }, state.client_num, URT_TRIGGER_MASK);
+    }
 }
 const MAX_CLIP_PLANES = 5;
 
@@ -937,8 +963,16 @@ pub fn walkMove(
         const pre = state.velocity;
         std.debug.print("WALK yaw={d:.2} fwd=({d:.2},{d:.2}) rgt=({d:.2},{d:.2}) wd=({d:.2},{d:.2}) ws={d:.1} v_in=({d:.1},{d:.1}) v_in_ang={d:.1}\n", .{
             std.math.atan2(forward_in[1], forward_in[0]) * 57.29578,
-            fwd[0], fwd[1], right[0], right[1], wishdir[0], wishdir[1], wishspeed,
-            pre[0], pre[1], std.math.atan2(pre[1], pre[0]) * 57.29578,
+            fwd[0],
+            fwd[1],
+            right[0],
+            right[1],
+            wishdir[0],
+            wishdir[1],
+            wishspeed,
+            pre[0],
+            pre[1],
+            std.math.atan2(pre[1], pre[0]) * 57.29578,
         });
     }
     if (state.pm_flags & PMF_DUCKED != 0) {
@@ -977,7 +1011,14 @@ pub fn walkMove(
 
     if (trace) |tf| {
         var impact: f32 = 0;
-        stepSlideMoveFull(state, tf, frametime, false, true, ground.plane_normal, &impact);
+        // URT's walk step-up is the same `PM_StepSlideMove` decision layer
+        // (`func60091`) the air path uses, NOT the GPL `PM_StepSlideMove`
+        // with its down-then-up probe at the unraised origin.  The oracle's
+        // walk trace shape is `pre-slide, raised slide (shortened hull),
+        // step-down (shortened), self-check (full hull)` — exactly
+        // `urtStepSlideMove`/`urtStepUp`.  `stepSlideMoveFull` emits a
+        // `DOWN -18 / UP +18` pair the oracle never issues while walking.
+        urtStepSlideMove(state, tf, frametime, false, true, ground.plane_normal, &impact);
     }
     return .walked;
 }
@@ -1569,9 +1610,8 @@ pub fn pmoveSingle(ctx: Context) void {
     if (debug_dump) {
         const v = st.velocity;
         std.debug.print("PM pm_type={d} walk={d} v=({d:.1},{d:.1},{d:.1}) ang={d:.1} yaw={d:.1}\n", .{
-            st.pm_type, @intFromBool(false), v[0], v[1], v[2],
-            std.math.atan2(v[1], v[0]) * 57.29578,
-            ctx.viewangles[1] * 57.29578,
+            st.pm_type,                            @intFromBool(false),          v[0], v[1], v[2],
+            std.math.atan2(v[1], v[0]) * 57.29578, ctx.viewangles[1] * 57.29578,
         });
     }
 
