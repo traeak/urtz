@@ -256,7 +256,7 @@ gives no image and `R_LoadImage` tries the next format.
 
 pk3 reading (`src/fs/pk3.zig`, through `code/qcommon/pk3.h`): replaces
 `code/qcommon/unzip.c` (unzip 0.15 with a copy of zlib 1.1.3's inflate,
-now only built as the test's reference). `files.c` opens a pk3 once,
+now only built as the test's reference). `files.zig` opens a pk3 once,
 parses its central directory into memory and opens a reader per file;
 inflate is `std.compress.flate`.
 * The same pk3s load with the same entries, CRCs and sizes, so pure
@@ -839,6 +839,7 @@ the file it replaces and checked against it by a differential test:
 | `src/qcommon/net_chan.zig` | `code/qcommon/net_chan.c` (a connection's sequenced packets, long messages sent in fragments and put back together, the local player's loopback, addresses, and the way every packet goes out; the variadic `NET_OutOfBandPrint` stays in C, `code/qcommon/net_varargs.c`) |
 | `src/qcommon/q_shared.zig` | `code/qcommon/q_shared.c` (file names, the tokenizer scripts are read with, strings with limits, colour codes, info strings, byte order; the printf-like `va`, `Com_sprintf`, `COM_ParseError` and `COM_ParseWarning` stay in C, `code/qcommon/q_varargs.c`) |
 | `src/qcommon/common.zig`, `src/qcommon/memory.zig`, `src/qcommon/complete.zig` | `code/qcommon/common.c` (printing, errors, the command line, events and their journal, the CD key and config files, the start, the frame; the zone and the hunk; completing a console line; what takes printf arguments or calls `setjmp` is C still, in `code/qcommon/com_varargs.c`) |
+| `src/qcommon/files.zig` | `code/qcommon/files.c` (finding a file in the folders and pk3 files of the search path, reading and writing, lists of files and mods, pure servers and which pk3 files a client lacks; the variadic `FS_Printf` stays in C, `code/qcommon/fs_varargs.c`) |
 | `src/qcommon/q_math.zig` | `code/qcommon/q_math.c` (vectors, angles, planes, bounds, the 162 byte directions, colours; the collision package for the native qagame and the QVM tools still builds the C) |
 | `src/server/ccmds.zig` | `code/server/sv_ccmds.c` (the operator's commands: kick, map, map_restart, status, say, tell, forcecvar and the rest; finding a player by slot or name; server-side demos) |
 | `src/vm/vm.zig` | `code/qcommon/vm.c` (QVM loading, VM table; the variadic `VM_Call` / `VM_DllSyscall` stay in C, `code/qcommon/vm_call.c`) |
@@ -847,7 +848,7 @@ the file it replaces and checked against it by a differential test:
 | `src/vm/args.zig` | new: bounds checks for system-call pointer arguments (`VMS`/`VMB`/`VMT`/`VMV`/`VMN`, replacing `VMA`) |
 | `src/image/jpeg.zig` | `code/jpeg-6` (IJG JPEG library 6) and the libjpeg glue in `code/renderer/tr_image.c` |
 | `src/image/tga.zig`, `bmp.zig`, `pcx.zig`, `png.zig`, `root.zig` | the TGA, BMP, PCX and PNG loaders in `code/renderer/tr_image.c` and `code/qcommon/puff.c` (`IMG_Load`) |
-| `src/fs/pk3.zig` | `code/qcommon/unzip.c` (pk3 reading; `files.c` uses it through `code/qcommon/pk3.h`) |
+| `src/fs/pk3.zig` | `code/qcommon/unzip.c` (pk3 reading; `src/qcommon/files.zig` uses it) |
 | `src/net/msg.zig`, `msg_c.zig` | `code/qcommon/msg.c`, `huffman.c` (network messages, Huffman coding, deltas) |
 | `src/cm/load.zig`, `src/bsp/bsp.zig` | `code/qcommon/cm_load.c` (collision map loading from BSP files) |
 | `src/cm/query.zig` | `code/qcommon/cm_test.c` (leaf, contents, PVS and area queries) |

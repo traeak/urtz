@@ -1,4 +1,4 @@
-//! pk3 (zip) archive reading for files.c, replacing code/qcommon/unzip.c
+//! pk3 (zip) archive reading for src/qcommon/files.zig, replacing code/qcommon/unzip.c
 //! (Gilles Vollant's unzip 0.15 with its bundled zlib 1.1.3 inflate).
 //!
 //! An archive is opened once: its central directory is parsed into memory

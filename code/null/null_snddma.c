@@ -63,3 +63,6 @@ void S_StartLocalSound( sfxHandle_t sfxHandle, int channelNum ) {
 
 void S_ClearSoundBuffer( void ) {
 }
+
+void S_StopBackgroundTrack( void ) {
+}

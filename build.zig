@@ -62,7 +62,7 @@ const server_src = [_][]const u8{
 };
 
 const qcommon_src = [_][]const u8{
-    "code/qcommon/com_varargs.c", "code/qcommon/files.c",
+    "code/qcommon/com_varargs.c", "code/qcommon/fs_varargs.c",
     "code/qcommon/net_varargs.c", "code/qcommon/net_ip.c",
     "code/qcommon/q_varargs.c",   "code/qcommon/vm_call.c",
 };
@@ -1152,6 +1152,43 @@ pub fn build(b: *std.Build) void {
         const t = b.addTest(.{ .name = name, .root_module = mod });
         const run = b.addRunArtifact(t);
         for ([_][]const u8{ "CQ_FUZZ", "CQ_OPS", "CQ_FIRST", "CQ_VERBOSE" }) |env| {
+            if (b.graph.environ_map.get(env)) |v| {
+                run.setEnvironmentVariable(env, v);
+                run.has_side_effects = true;
+            }
+        }
+        test_step.dependOn(&run.step);
+    }
+
+    // The file system (src/qcommon/files.zig) vs. files.c, which stays in the
+    // tree as the reference (test/qcommon_files_ref.c renames it), on real
+    // files.  FQ_* (FUZZ, OPS, FIRST, VERBOSE) are read by the test.
+    if (os != .windows) {
+        const mod = b.createModule(.{
+            .root_source_file = b.path("src/qcommon/files_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "server_c", .module = server_c.createModule() },
+                .{ .name = "pk3", .module = b.createModule(.{
+                    .root_source_file = b.path("src/fs/pk3.zig"),
+                    .target = target,
+                    .optimize = optimize,
+                    .link_libc = true,
+                }) },
+            },
+        });
+        mod.addCSourceFiles(.{ .files = &.{
+            "test/qcommon_files_ref.c", "test/qcommon_files_stubs.c", "code/qcommon/fs_varargs.c",
+            "code/qcommon/q_shared.c",  "code/qcommon/q_math.c",      "code/qcommon/md4.c",
+        }, .flags = &c_flags });
+        for (common_defines) |d| mod.addCMacro(d[0], d[1]);
+        if (optimize != .debug) mod.addCMacro("NDEBUG", "1");
+        mod.linkSystemLibrary("m", .{});
+        const t = b.addTest(.{ .name = "files-test", .root_module = mod });
+        const run = b.addRunArtifact(t);
+        for ([_][]const u8{ "FQ_FUZZ", "FQ_OPS", "FQ_FIRST", "FQ_VERBOSE" }) |env| {
             if (b.graph.environ_map.get(env)) |v| {
                 run.setEnvironmentVariable(env, v);
                 run.has_side_effects = true;

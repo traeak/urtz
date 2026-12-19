@@ -289,7 +289,6 @@ static qboolean fs_reordered;
 // never load anything from pk3 files that are not present at the server when pure
 static int        fs_numServerPaks;
 static int        fs_serverPaks[MAX_SEARCH_PATHS];                // checksums
-static char        *fs_serverPakNames[MAX_SEARCH_PATHS];            // pk3 names
 
 // only used for autodownload, to make sure the client has at least
 // all the pk3 files that are referenced at the server side
@@ -403,10 +402,47 @@ static fileHandle_t FS_HandleForFile(void) {
     return 0;
 }
 
-static FILE *FS_FileForHandle(fileHandle_t f) {
-    if (f < 0 || f > MAX_FILE_HANDLES) {
+// the game's modules give handles and lengths as they like
+static void FS_CheckHandle(fileHandle_t f) {
+    if (f < 0 || f >= MAX_FILE_HANDLES) {
         Com_Error(ERR_DROP, "FS_FileForHandle: out of reange");
     }
+}
+
+static void FS_CheckOpen(fileHandle_t f, int len) {
+    FS_CheckHandle(f);
+    if (!fsh[f].handleFiles.file.o) {
+        Com_Error(ERR_DROP, "FS_FileForHandle: NULL");
+    }
+    if (len < 0) {
+        Com_Error(ERR_DROP, "FS: bad length %i", len);
+    }
+}
+
+static qboolean FS_EndsWith(const char *s, const char *end) {
+    size_t l = strlen(s), e = strlen(end);
+    return l >= e && !Q_stricmp(s + l - e, end);
+}
+
+// NULL also for what can be opened, but has no length we can read: a
+// directory, or 2 GB and more
+static FILE *FS_OpenForReading(const char *ospath) {
+    FILE *f = fopen(ospath, "rb");
+    long len;
+
+    if (!f) {
+        return NULL;
+    }
+    if (fseek(f, 0, SEEK_END) || (len = ftell(f)) < 0 || len >= 0x7fffffff) {
+        fclose(f);
+        return NULL;
+    }
+    rewind(f);
+    return f;
+}
+
+static FILE *FS_FileForHandle(fileHandle_t f) {
+    FS_CheckHandle(f);
     if (fsh[f].zipFile == qtrue) {
         Com_Error(ERR_DROP, "FS_FileForHandle: can't get FILE on zip file");
     }
@@ -434,8 +470,8 @@ size of the file.
 ================
 */
 int FS_filelength(fileHandle_t f) {
-    int        pos;
-    int        end;
+    long    pos;    // (it can be past 2 GB, if not in a file that long)
+    long    end;
     FILE*    h;
 
     h = FS_FileForHandle(f);
@@ -525,45 +561,42 @@ FS_CopyFile
 Copy a fully specified file from one place to another
 =================
 */
-static void FS_CopyFile(char *fromOSPath, char *toOSPath) {
-    FILE    *f;
-    int        len;
-    byte    *buf;
+static qboolean FS_CopyFile(char *fromOSPath, char *toOSPath) {
+    FILE    *from, *to;
+    size_t    len;
+    qboolean    ok;
+    static byte    buf[65536];
 
     Com_Printf("copy %s to %s\n", fromOSPath, toOSPath);
 
     if (strstr(fromOSPath, "journal.dat") || strstr(fromOSPath, "journaldata.dat")) {
         Com_Printf("Ignoring journal files\n");
-        return;
+        return qfalse;
     }
 
-    f = fopen(fromOSPath, "rb");
-    if (!f) {
-        return;
+    from = FS_OpenForReading(fromOSPath);
+    if (!from) {
+        return qfalse;
     }
-    fseek (f, 0, SEEK_END);
-    len = ftell (f);
-    fseek (f, 0, SEEK_SET);
-
-    // we are using direct malloc instead of Z_Malloc here, so it
-    // probably won't work on a mac... Its only for developers anyway...
-    buf = malloc(len);
-    if (fread(buf, 1, len, f) != len)
-        Com_Error(ERR_FATAL, "Short read in FS_Copyfiles()\n");
-    fclose(f);
-
-    if(FS_CreatePath(toOSPath)) {
-        return;
+    if (FS_CreatePath(toOSPath) || !(to = fopen(toOSPath, "wb"))) {
+        fclose(from);
+        return qfalse;
     }
-
-    f = fopen(toOSPath, "wb");
-    if (!f) {
-        return;
+    ok = qtrue;
+    while (ok && (len = fread(buf, 1, sizeof(buf), from)) > 0) {
+        ok = fwrite(buf, 1, len, to) == len;
     }
-    if (fwrite(buf, 1, len, f) != len)
-        Com_Error(ERR_FATAL, "Short write in FS_Copyfiles()\n");
-    fclose(f);
-    free(buf);
+    if (ferror(from)) {
+        ok = qfalse;
+    }
+    fclose(from);
+    if (fclose(to)) {
+        ok = qfalse;
+    }
+    if (!ok) {
+        Com_Printf("couldn't copy %s\n", fromOSPath);
+    }
+    return ok;
 }
 
 /*
@@ -709,7 +742,7 @@ int FS_SV_FOpenFileRead(const char *filename, fileHandle_t *fp) {
         Com_Printf("FS_SV_FOpenFileRead (fs_homepath): %s\n", ospath);
     }
 
-    fsh[f].handleFiles.file.o = fopen(ospath, "rb");
+    fsh[f].handleFiles.file.o = FS_OpenForReading(ospath);
     fsh[f].handleSync = qfalse;
     if (!fsh[f].handleFiles.file.o)
     {
@@ -725,7 +758,7 @@ int FS_SV_FOpenFileRead(const char *filename, fileHandle_t *fp) {
                 Com_Printf("FS_SV_FOpenFileRead (fs_basepath): %s\n", ospath);
             }
 
-            fsh[f].handleFiles.file.o = fopen(ospath, "rb");
+            fsh[f].handleFiles.file.o = FS_OpenForReading(ospath);
             fsh[f].handleSync = qfalse;
         }
 
@@ -770,8 +803,9 @@ void FS_SV_Rename(const char *from, const char *to) {
 
     if (rename(from_ospath, to_ospath)) {
         // Failed, try copying it and deleting the original
-        FS_CopyFile (from_ospath, to_ospath);
-        FS_Remove (from_ospath);
+        // (which is all there is if that fails too)
+        if (FS_CopyFile (from_ospath, to_ospath))
+            FS_Remove (from_ospath);
     }
 }
 
@@ -802,8 +836,9 @@ void FS_Rename(const char *from, const char *to) {
 
     if (rename(from_ospath, to_ospath)) {
         // Failed, try copying it and deleting the original
-        FS_CopyFile (from_ospath, to_ospath);
-        FS_Remove (from_ospath);
+        // (which is all there is if that fails too)
+        if (FS_CopyFile (from_ospath, to_ospath))
+            FS_Remove (from_ospath);
     }
 }
 
@@ -822,6 +857,7 @@ void FS_FCloseFile(fileHandle_t f) {
         Com_Error(ERR_FATAL, "Filesystem call made without initialization\n");
     }
 
+    FS_CheckHandle(f);
     if (fsh[f].zipFile == qtrue) {
         // every pk3 file has a reader of its own, unique or not
         PK3_CloseFile(fsh[f].handleFiles.file.z);
@@ -975,7 +1011,6 @@ int FS_FOpenFileRead(const char *filename, fileHandle_t *file, qboolean uniqueFI
     long            hash;
     pk3File_t       *zf;
     FILE            *temp;
-    int             l;
     asset_t         *p;
     char            demoExt[16];
 
@@ -983,6 +1018,10 @@ int FS_FOpenFileRead(const char *filename, fileHandle_t *file, qboolean uniqueFI
 
     if (!fs_searchpaths) {
         Com_Error(ERR_FATAL, "Filesystem call made without initialization\n");
+    }
+
+    if (!filename) {
+        Com_Error(ERR_FATAL, "FS_FOpenFileRead: NULL 'filename' parameter passed\n");
     }
 
     if (file == NULL) {
@@ -1009,7 +1048,7 @@ int FS_FOpenFileRead(const char *filename, fileHandle_t *file, qboolean uniqueFI
                 dir = search->dir;
             
                 netpath = FS_BuildOSPath(dir->path, dir->gamedir, filename);
-                temp = fopen (netpath, "rb");
+                temp = FS_OpenForReading (netpath);
                 if (!temp) {
                     continue;
                 }
@@ -1020,9 +1059,6 @@ int FS_FOpenFileRead(const char *filename, fileHandle_t *file, qboolean uniqueFI
         return qfalse;
     }
 
-    if (!filename) {
-        Com_Error(ERR_FATAL, "FS_FOpenFileRead: NULL 'filename' parameter passed\n");
-    }
     
     #ifdef USE_DEMO_FORMAT_42
         Com_sprintf (demoExt, sizeof(demoExt), ".urtdemo");
@@ -1061,6 +1097,9 @@ int FS_FOpenFileRead(const char *filename, fileHandle_t *file, qboolean uniqueFI
     
         if (!Q_stricmp(filename, p->path)) {
             FILE *replacement = tmpfile();
+            if (!replacement) {
+                break;    // what the paks have
+            }
             fwrite(p->contents, 1, *p->size, replacement);
             rewind(replacement);
             fsh[*file].handleFiles.file.o = replacement;
@@ -1091,6 +1130,10 @@ int FS_FOpenFileRead(const char *filename, fileHandle_t *file, qboolean uniqueFI
                 if (!FS_FilenameCompare(pakFile->name, filename)) {
                     // found it!
                     zf = PK3_OpenFile(pak->handle, pakFile->index);
+                    if (zf && PK3_FileSize(pak->handle, pakFile->index) >= 0x7fffffff) {
+                        PK3_CloseFile(zf);
+                        zf = NULL;
+                    }
                     if (!zf) {
                         Com_Printf(S_COLOR_YELLOW "WARNING: %s in %s is damaged or in an unsupported format\n",
                                    pakFile->name, pak->pakFilename);
@@ -1102,16 +1145,15 @@ int FS_FOpenFileRead(const char *filename, fileHandle_t *file, qboolean uniqueFI
                     // shaders, txt, arena files  by themselves do not count as a reference as
                     // these are loaded from all pk3s
                     // from every pk3 file..
-                    l = strlen(filename);
                     if (!(pak->referenced & FS_GENERAL_REF)) {
-                        if (Q_stricmp(filename + l - 7, ".shader") != 0 &&
-                            Q_stricmp(filename + l - 4, ".txt") != 0 &&
-                            Q_stricmp(filename + l - 4, ".cfg") != 0 &&
-                            Q_stricmp(filename + l - 7, ".config") != 0 &&
+                        if (!FS_EndsWith(filename, ".shader") &&
+                            !FS_EndsWith(filename, ".txt") &&
+                            !FS_EndsWith(filename, ".cfg") &&
+                            !FS_EndsWith(filename, ".config") &&
                             strstr(filename, "levelshots") == NULL &&
-                            Q_stricmp(filename + l - 4, ".bot") != 0 &&
-                            Q_stricmp(filename + l - 6, ".arena") != 0 &&
-                            Q_stricmp(filename + l - 5, ".menu") != 0) {
+                            !FS_EndsWith(filename, ".bot") &&
+                            !FS_EndsWith(filename, ".arena") &&
+                            !FS_EndsWith(filename, ".menu")) {
                             pak->referenced |= FS_GENERAL_REF;
                         }
                     }
@@ -1143,7 +1185,6 @@ int FS_FOpenFileRead(const char *filename, fileHandle_t *file, qboolean uniqueFI
 
             // if we are running restricted, the only files we
             // will allow to come from the directory are .cfg files
-            l = strlen(filename);
             // FIXME TTimo I'm not sure about the fs_numServerPaks test
             // if you are using FS_ReadFile to find out if a file exists,
             //   this test can make the search fail although the file is in the directory
@@ -1151,11 +1192,11 @@ int FS_FOpenFileRead(const char *filename, fileHandle_t *file, qboolean uniqueFI
             // turned out I used FS_FileExists instead
             if (fs_numServerPaks) {
 
-                if (Q_stricmp(filename + l - 4, ".cfg")        // for config files
-                    && Q_stricmp(filename + l - 5, ".menu")    // menu files
-                    && Q_stricmp(filename + l - 5, ".game")    // menu files
-                    && Q_stricmp(filename + l - strlen(demoExt), demoExt)    // menu files
-                    && Q_stricmp(filename + l - 4, ".dat")) {    // for journal files
+                if (!FS_EndsWith(filename, ".cfg")        // for config files
+                    && !FS_EndsWith(filename, ".menu")    // menu files
+                    && !FS_EndsWith(filename, ".game")    // menu files
+                    && !FS_EndsWith(filename, demoExt)    // menu files
+                    && !FS_EndsWith(filename, ".dat")) {    // for journal files
                     continue;
                 }
             }
@@ -1163,16 +1204,16 @@ int FS_FOpenFileRead(const char *filename, fileHandle_t *file, qboolean uniqueFI
             dir = search->dir;
             
             netpath = FS_BuildOSPath(dir->path, dir->gamedir, filename);
-            fsh[*file].handleFiles.file.o = fopen (netpath, "rb");
+            fsh[*file].handleFiles.file.o = FS_OpenForReading (netpath);
             if (!fsh[*file].handleFiles.file.o) {
                 continue;
             }
 
-            if (Q_stricmp(filename + l - 4, ".cfg")        // for config files
-                && Q_stricmp(filename + l - 5, ".menu")    // menu files
-                && Q_stricmp(filename + l - 5, ".game")    // menu files
-                && Q_stricmp(filename + l - strlen(demoExt), demoExt)    // menu files
-                && Q_stricmp(filename + l - 4, ".dat")) {    // for journal files
+            if (!FS_EndsWith(filename, ".cfg")        // for config files
+                && !FS_EndsWith(filename, ".menu")    // menu files
+                && !FS_EndsWith(filename, ".game")    // menu files
+                && !FS_EndsWith(filename, demoExt)    // menu files
+                && !FS_EndsWith(filename, ".dat")) {    // for journal files
                 fs_fakeChkSum = random();
             }
 
@@ -1212,6 +1253,7 @@ int FS_Read2(void *buffer, int len, fileHandle_t f) {
     if (!f) {
         return 0;
     }
+    FS_CheckOpen(f, len);
     if (fsh[f].streamed) {
         int r;
         fsh[f].streamed = qfalse;
@@ -1236,6 +1278,8 @@ int FS_Read(void *buffer, int len, fileHandle_t f) {
     if (!f) {
         return 0;
     }
+
+    FS_CheckOpen(f, len);
 
     buf = (byte *)buffer;
     fs_readCount += len;
@@ -1291,6 +1335,7 @@ int FS_Write(const void *buffer, int len, fileHandle_t h) {
         return 0;
     }
 
+    FS_CheckOpen(h, len);
     f = FS_FileForHandle(h);
     buf = (byte *)buffer;
 
@@ -1349,6 +1394,8 @@ int FS_Seek(fileHandle_t f, long offset, int origin) {
         return -1;
     }
 
+    FS_CheckOpen(f, 0);
+    // (so a seek from where it is goes twice as far, which mods may count on)
     if (fsh[f].streamed) {
         fsh[f].streamed = qfalse;
          FS_Seek(f, offset, origin);
@@ -1491,9 +1538,17 @@ int FS_ReadFile(const char *qpath, void **buffer) {
     byte*            buf;
     qboolean        isConfig;
     int                len;
+    static fileHandle_t    loading;
 
     if (!fs_searchpaths) {
         Com_Error(ERR_FATAL, "Filesystem call made without initialization\n");
+    }
+
+    // the last one's, if there was no memory for it
+    if (loading) {
+        h = loading;
+        loading = 0;
+        FS_FCloseFile(h);
     }
 
     if (!qpath || !qpath[0]) {
@@ -1514,6 +1569,9 @@ int FS_ReadFile(const char *qpath, void **buffer) {
             if (r != sizeof(len)) {
                 if (buffer != NULL) *buffer = NULL;
                 return -1;
+            }
+            if (len < 0 || len == 0x7fffffff) {
+                Com_Error(ERR_FATAL, "Read from journalDataFile failed");
             }
             // if the file didn't exist when the journal was created
             if (!len) {
@@ -1573,11 +1631,13 @@ int FS_ReadFile(const char *qpath, void **buffer) {
         return len;
     }
 
+    loading = h;
+    buf = Hunk_AllocateTempMemory(len+1);
+    loading = 0;
+    *buffer = buf;
+
     fs_loadCount++;
     fs_loadStack++;
-
-    buf = Hunk_AllocateTempMemory(len+1);
-    *buffer = buf;
 
     FS_Read (buf, len, h);
 
@@ -1761,11 +1821,10 @@ DIRECTORY SCANNING FUNCTIONS
 
 #define    MAX_FOUND_FILES    0x1000
 
-static int FS_ReturnPath(const char *zname, char *zpath, int *depth) {
+static int FS_ReturnPath(const char *zname, int *depth) {
     int len, at, newdep;
 
     newdep = 0;
-    zpath[0] = 0;
     len = 0;
     at = 0;
 
@@ -1777,8 +1836,6 @@ static int FS_ReturnPath(const char *zname, char *zpath, int *depth) {
         }
         at++;
     }
-    strcpy(zpath, zname);
-    zpath[len] = 0;
     *depth = newdep;
 
     return len;
@@ -1825,7 +1882,6 @@ char **FS_ListFilteredFiles(const char *path, const char *extension, char *filte
     int                length, pathDepth, temp;
     pack_t            *pak;
     fileInPack_t    *buildBuffer;
-    char            zpath[MAX_ZPATH];
 
     if (!fs_searchpaths) {
         Com_Error(ERR_FATAL, "Filesystem call made without initialization\n");
@@ -1840,12 +1896,12 @@ char **FS_ListFilteredFiles(const char *path, const char *extension, char *filte
     }
 
     pathLength = strlen(path);
-    if (path[pathLength-1] == '\\' || path[pathLength-1] == '/') {
+    if (pathLength && (path[pathLength-1] == '\\' || path[pathLength-1] == '/')) {
         pathLength--;
     }
     extensionLength = strlen(extension);
     nfiles = 0;
-    FS_ReturnPath(path, zpath, &pathDepth);
+    FS_ReturnPath(path, &pathDepth);
 
     //
     // search through the path, one element at a time, adding to list
@@ -1879,7 +1935,7 @@ char **FS_ListFilteredFiles(const char *path, const char *extension, char *filte
                 }
                 else {
 
-                    zpathLen = FS_ReturnPath(name, zpath, &depth);
+                    zpathLen = FS_ReturnPath(name, &depth);
 
                     if ((depth-pathDepth)>2 || pathLength > zpathLen || Q_stricmpn(name, path, pathLength)) {
                         continue;
@@ -2146,9 +2202,7 @@ int    FS_GetModList(char *listbuf, int bufsize) {
                 nLen = strlen(name) + 1;
                 // nLen is the length of the mod path
                 // we need to see if there is a description available
-                descPath[0] = '\0';
-                strcpy(descPath, name);
-                strcat(descPath, "/description.txt");
+                Com_sprintf(descPath, sizeof(descPath), "%s/description.txt", name);
                 nDescLen = FS_SV_FOpenFileRead(descPath, &descHandle);
                 if (nDescLen > 0 && descHandle) {
                     FILE *file;
@@ -2158,9 +2212,11 @@ int    FS_GetModList(char *listbuf, int bufsize) {
                     if (nDescLen >= 0) {
                         descPath[nDescLen] = '\0';
                     }
-                    FS_FCloseFile(descHandle);
                 } else {
-                    strcpy(descPath, name);
+                    Q_strncpyz(descPath, name, sizeof(descPath));
+                }
+                if (descHandle) {
+                    FS_FCloseFile(descHandle);
                 }
                 nDescLen = strlen(descPath) + 1;
 
@@ -2447,14 +2503,15 @@ void FS_AddGameDirectory(const char *path, const char *dir) {
 
     pakfiles = Sys_ListFiles(pakfile, ".pk3", NULL, &numfiles, qfalse);
 
-    qsort(pakfiles, numfiles, sizeof(char*), paksort);
+    if (pakfiles)
+        qsort(pakfiles, numfiles, sizeof(char*), paksort);
 
     for (i = 0 ; i < numfiles ; i++) {
         pakfile = FS_BuildOSPath(path, dir, pakfiles[i]);
         if ((pak = FS_LoadZipFile(pakfile, pakfiles[i])) == 0)
             continue;
         // store the game name for downloading
-        strcpy(pak->pakGamename, dir);
+        Q_strncpyz(pak->pakGamename, dir, sizeof(pak->pakGamename));
 
         search = Z_Malloc (sizeof(searchpath_t));
         search->pack = pak;
@@ -2550,8 +2607,9 @@ qboolean FS_ComparePaks(char *neededpaks, int len, qboolean dlstring) {
             continue;
         }
 
-        // Make sure the server cannot make us write to non-quake3 directories.
-        if(FS_CheckDirTraversal(fs_serverReferencedPakNames[i]))
+        // Make sure the server cannot make us write to non-quake3 directories,
+        // nor, by an @, which ends a name in the list, files that aren't pk3s.
+        if(FS_CheckDirTraversal(fs_serverReferencedPakNames[i]) || strchr(fs_serverReferencedPakNames[i], '@'))
         {
             Com_Printf("WARNING: Invalid download name %s\n", fs_serverReferencedPakNames[i]);
             continue;
@@ -2585,11 +2643,10 @@ qboolean FS_ComparePaks(char *neededpaks, int len, qboolean dlstring) {
                 // Do we have one with the same name?
                 if (FS_SV_FileExists(va("%s.pk3", fs_serverReferencedPakNames[i])))
                 {
-                    char st[MAX_ZPATH];
                     // We already have one called this, we need to download it to another name
                     // Make something up with the checksum in it
-                    Com_sprintf(st, sizeof(st), "%s.%08x.pk3", fs_serverReferencedPakNames[i], fs_serverReferencedPaks[i]);
-                    Q_strcat(neededpaks, len, st);
+                    Q_strcat(neededpaks, len, fs_serverReferencedPakNames[i]);
+                    Q_strcat(neededpaks, len, va(".%08x.pk3", fs_serverReferencedPaks[i]));
                 }
                 else
                 {
@@ -2637,8 +2694,12 @@ void FS_Shutdown(qboolean closemfp) {
     searchpath_t    *p, *next;
     int    i;
 
+    // the music is read from a file that is closed here
+    S_StopBackgroundTrack();
+
     for(i = 0; i < MAX_FILE_HANDLES; i++) {
-        if (fsh[i].fileSize) {
+        // (a file in a pk3 can't be read once that is closed)
+        if (fsh[i].fileSize || fsh[i].zipFile) {
             FS_FCloseFile(i);
         }
     }
@@ -2660,6 +2721,7 @@ void FS_Shutdown(qboolean closemfp) {
 
     // any FS_ calls will now be an error until reinitialized
     fs_searchpaths = NULL;
+    fs_packFiles = 0;
 
     Cmd_RemoveCommand("path");
     Cmd_RemoveCommand("dir");
@@ -2690,11 +2752,12 @@ static void FS_ReorderPurePaks(void)
     searchpath_t **p_insert_index, // for linked list reordering
         **p_previous; // when doing the scan
 
+    // (also without a pure server, or each restart would want another one)
+    fs_reordered = qfalse;
+
     // only relevant when connected to pure server
     if (!fs_numServerPaks)
         return;
-
-    fs_reordered = qfalse;
 
     p_insert_index = &fs_searchpaths; // we insert in order at the beginning of the list
     for (i = 0 ; i < fs_numServerPaks ; i++) {
@@ -3165,7 +3228,7 @@ exception of .cfg and .dat files.
 =====================
 */
 void FS_PureServerSetLoadedPaks(const char *pakSums, const char *pakNames) {
-    int        i, c, d;
+    int        i, c;
 
     Cmd_TokenizeString(pakSums);
 
@@ -3192,25 +3255,6 @@ void FS_PureServerSetLoadedPaks(const char *pakSums, const char *pakNames) {
             Com_DPrintf("FS search reorder is required\n");
             FS_Restart(fs_checksumFeed);
             return;
-        }
-    }
-
-    for (i = 0 ; i < c ; i++) {
-        if (fs_serverPakNames[i]) {
-            Z_Free(fs_serverPakNames[i]);
-        }
-        fs_serverPakNames[i] = NULL;
-    }
-    if (pakNames && *pakNames) {
-        Cmd_TokenizeString(pakNames);
-
-        d = Cmd_Argc();
-        if (d > MAX_SEARCH_PATHS) {
-            d = MAX_SEARCH_PATHS;
-        }
-
-        for (i = 0 ; i < d ; i++) {
-            fs_serverPakNames[i] = CopyString(Cmd_Argv(i));
         }
     }
 }
@@ -3353,7 +3397,7 @@ void FS_Restart(int checksumFeed) {
         if (lastValidBase[0]) {
             FS_PureServerSetLoadedPaks("", "");
             Cvar_Set("fs_basepath", lastValidBase);
-            Cvar_Set("fs_gamedirvar", lastValidGame);
+            Cvar_Set("fs_game", lastValidGame);
             lastValidBase[0] = '\0';
             lastValidGame[0] = '\0';
             FS_Restart(checksumFeed);
@@ -3401,6 +3445,10 @@ int        FS_FOpenFileByMode(const char *qpath, fileHandle_t *f, fsMode_t mode)
     int        r;
     qboolean    sync;
 
+    if (!f && mode != FS_READ) {
+        return -1;
+    }
+
     sync = qfalse;
 
     switch(mode) {
@@ -3444,8 +3492,8 @@ int        FS_FOpenFileByMode(const char *qpath, fileHandle_t *f, fsMode_t mode)
         if (mode == FS_READ) {
             fsh[*f].streamed = qtrue;
         }
+        fsh[*f].handleSync = sync;
     }
-    fsh[*f].handleSync = sync;
 
     return r;
 }
@@ -3464,6 +3512,10 @@ int FS_FSeek(fileHandle_t f, long offset, int whence) {
 
 int FS_FTell(fileHandle_t f) {
     int pos;
+    FS_CheckHandle(f);
+    if (!fsh[f].handleFiles.file.o) {
+        return -1;
+    }
     if (fsh[f].zipFile == qtrue) {
         pos = PK3_Tell(fsh[f].handleFiles.file.z);
     } else {
@@ -3473,7 +3525,10 @@ int FS_FTell(fileHandle_t f) {
 }
 
 void FS_Flush(fileHandle_t f) {
-    fflush(fsh[f].handleFiles.file.o);
+    FS_CheckHandle(f);
+    if (fsh[f].handleFiles.file.o && !fsh[f].zipFile) {
+        fflush(fsh[f].handleFiles.file.o);
+    }
 }
 
 void FS_FilenameCompletion(const char *dir, const char *ext,
