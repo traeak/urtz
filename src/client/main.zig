@@ -19,7 +19,7 @@
 //!    renderer.
 //!  - After `dedicated 0` the first frame asked menus for the main menu
 //!    that nothing had loaded, an error that ended the game.  Com_Frame
-//!    (common.c) starts them now, and no frame asks menus that aren't there.
+//!    (common.zig) starts them now, and no frame asks menus that aren't there.
 //!  - An error in the middle of vid_restart, as when too many commands wait
 //!    for the server, called the renderer that had just been shut down to
 //!    get back to the menu: a crash.  CL_StartHunkUsers sets it up again.

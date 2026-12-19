@@ -282,7 +282,7 @@ void QDECL Com_Error( int code, const char *fmt, ... ) {
 	com_errorEntered = qtrue;
 
 	va_start (argptr,fmt);
-	vsprintf (com_errorMessage,fmt,argptr);
+	Q_vsnprintf (com_errorMessage, sizeof(com_errorMessage), fmt, argptr);
 	va_end (argptr);
 
 	if (code != ERR_DISCONNECT && code != ERR_NEED_CD)
@@ -312,6 +312,7 @@ void QDECL Com_Error( int code, const char *fmt, ... ) {
 			CL_CDDialog();
 		} else {
 			Com_Printf("Server didn't have CD\n" );
+			com_errorEntered = qfalse;
 		}
 		FS_PureServerSetLoadedPaks("", "");
 		longjmp (abortframe, -1);
@@ -492,8 +493,8 @@ qboolean Com_AddStartupCommands( void ) {
 //============================================================================
 
 void Info_Print( const char *s ) {
-	char	key[512];
-	char	value[512];
+	char	key[BIG_INFO_KEY];
+	char	value[BIG_INFO_VALUE];
 	char	*o;
 	int		l;
 
@@ -502,8 +503,9 @@ void Info_Print( const char *s ) {
 	while (*s)
 	{
 		o = key;
-		while (*s && *s != '\\')
-			*o++ = *s++;
+		for (; *s && *s != '\\'; s++)
+			if (o < key + sizeof(key) - 1)
+				*o++ = *s;
 
 		l = o - key;
 		if (l < 20)
@@ -523,8 +525,9 @@ void Info_Print( const char *s ) {
 
 		o = value;
 		s++;
-		while (*s && *s != '\\')
-			*o++ = *s++;
+		for (; *s && *s != '\\'; s++)
+			if (o < value + sizeof(value) - 1)
+				*o++ = *s;
 		*o = 0;
 
 		if (*s)
@@ -550,7 +553,7 @@ char *Com_StringContains(char *str1, char *str2, int casesensitive) {
 				}
 			}
 			else {
-				if (toupper(str1[j]) != toupper(str2[j])) {
+				if (toupper((unsigned char)str1[j]) != toupper((unsigned char)str2[j])) {
 					break;
 				}
 			}
@@ -578,6 +581,7 @@ int Com_Filter(char *filter, char *name, int casesensitive)
 			filter++;
 			for (i = 0; *filter; i++) {
 				if (*filter == '*' || *filter == '?') break;
+				if (i == sizeof(buf) - 1) return qfalse;
 				buf[i] = *filter;
 				filter++;
 			}
@@ -589,6 +593,7 @@ int Com_Filter(char *filter, char *name, int casesensitive)
 			}
 		}
 		else if (*filter == '?') {
+			if (!*name) return qfalse;
 			filter++;
 			name++;
 		}
@@ -596,6 +601,7 @@ int Com_Filter(char *filter, char *name, int casesensitive)
 			filter++;
 		}
 		else if (*filter == '[') {
+			if (!*name) return qfalse;
 			filter++;
 			found = qfalse;
 			while(*filter && !found) {
@@ -605,8 +611,8 @@ int Com_Filter(char *filter, char *name, int casesensitive)
 						if (*name >= *filter && *name <= *(filter+2)) found = qtrue;
 					}
 					else {
-						if (toupper(*name) >= toupper(*filter) &&
-							toupper(*name) <= toupper(*(filter+2))) found = qtrue;
+						if (toupper((unsigned char)*name) >= toupper((unsigned char)*filter) &&
+							toupper((unsigned char)*name) <= toupper((unsigned char)*(filter+2))) found = qtrue;
 					}
 					filter += 3;
 				}
@@ -615,7 +621,7 @@ int Com_Filter(char *filter, char *name, int casesensitive)
 						if (*filter == *name) found = qtrue;
 					}
 					else {
-						if (toupper(*filter) == toupper(*name)) found = qtrue;
+						if (toupper((unsigned char)*filter) == toupper((unsigned char)*name)) found = qtrue;
 					}
 					filter++;
 				}
@@ -625,7 +631,7 @@ int Com_Filter(char *filter, char *name, int casesensitive)
 				if (*filter == ']' && *(filter+1) != ']') break;
 				filter++;
 			}
-			filter++;
+			if (*filter) filter++;
 			name++;
 		}
 		else {
@@ -633,7 +639,7 @@ int Com_Filter(char *filter, char *name, int casesensitive)
 				if (*filter != *name) return qfalse;
 			}
 			else {
-				if (toupper(*filter) != toupper(*name)) return qfalse;
+				if (toupper((unsigned char)*filter) != toupper((unsigned char)*name)) return qfalse;
 			}
 			filter++;
 			name++;
@@ -759,6 +765,15 @@ typedef struct {
 	memblock_t	blocklist;	// start / end cap for linked list
 	memblock_t	*rover;
 } memzone_t;
+
+// sizes that still fit an int with a header and rounding
+#define	MAX_ALLOC_SIZE	( 0x7fffffff - 256 )
+#define	MAX_MEGS		2047
+
+// x86's conversion, for what no int holds too
+static int FloatToInt( double f ) {
+	return f > -2147483649.0 && f < 2147483648.0 ? (int)f : (int)0x80000000;
+}
 
 // main zone for all "dynamic" memory allocation
 memzone_t	*mainzone;
@@ -928,6 +943,9 @@ void *Z_TagMalloc( int size, int tag ) {
 
 	if (!tag) {
 		Com_Error( ERR_FATAL, "Z_TagMalloc: tried to use a 0 tag" );
+	}
+	if ( size < 0 || size > MAX_ALLOC_SIZE ) {
+		Com_Error( ERR_DROP, "Z_TagMalloc: bad size %i", size );
 	}
 
 	if ( tag == TAG_SMALL ) {
@@ -1356,7 +1374,7 @@ void Com_TouchMemory( void ) {
 	}
 
 	i = ( s_hunkTotal - hunk_high.permanent ) >> 2;
-	j = hunk_high.permanent >> 2;
+	j = s_hunkTotal >> 2;
 	for (  ; i < j ; i+=64 ) {			// only need to touch each page
 		sum += ((int *)s_hunkData)[i];
 	}
@@ -1410,7 +1428,7 @@ void Com_InitZoneMemory( void ) {
 	if ( cv->integer < DEF_COMZONEMEGS ) {
 		s_zoneTotal = 1024 * 1024 * DEF_COMZONEMEGS;
 	} else {
-		s_zoneTotal = cv->integer * 1024 * 1024;
+		s_zoneTotal = ( cv->integer > MAX_MEGS ? MAX_MEGS : cv->integer ) * 1024 * 1024;
 	}
 
 	// bk001205 - was malloc
@@ -1535,12 +1553,12 @@ void Com_InitHunkMemory( void ) {
 		s_hunkTotal = 1024 * 1024 * nMinAlloc;
 	    Com_Printf(pMsg, nMinAlloc, s_hunkTotal / (1024 * 1024));
 	} else {
-		s_hunkTotal = cv->integer * 1024 * 1024;
+		s_hunkTotal = ( cv->integer > MAX_MEGS ? MAX_MEGS : cv->integer ) * 1024 * 1024;
 	}
 
 
 	// bk001205 - was malloc
-	s_hunkData = calloc( s_hunkTotal + 31, 1 );
+	s_hunkData = calloc( (size_t)s_hunkTotal + 31, 1 );
 	if ( !s_hunkData ) {
 		Com_Error( ERR_FATAL, "Hunk data failed to allocate %i megs", s_hunkTotal / (1024*1024) );
 	}
@@ -1702,9 +1720,10 @@ void *Hunk_Alloc( int size, ha_pref preference ) {
 #endif
 
 	// round to cacheline
-	size = (size+31)&~31;
+	if ( size >= 0 && size <= MAX_ALLOC_SIZE )
+		size = (size+31)&~31;
 
-	if ( hunk_low.temp + hunk_high.temp + size > s_hunkTotal ) {
+	if ( size < 0 || size > s_hunkTotal - hunk_low.temp - hunk_high.temp ) {
 #ifdef HUNK_DEBUG
 		Hunk_Log();
 		Hunk_SmallLog();
@@ -1765,9 +1784,10 @@ void *Hunk_AllocateTempMemory( int size ) {
 
 	Hunk_SwapBanks();
 
-	size = PAD(size, sizeof(intptr_t)) + sizeof( hunkHeader_t );
+	if ( size >= 0 && size <= MAX_ALLOC_SIZE )
+		size = PAD(size, sizeof(intptr_t)) + sizeof( hunkHeader_t );
 
-	if ( hunk_temp->temp + hunk_permanent->permanent + size > s_hunkTotal ) {
+	if ( size < 0 || size > s_hunkTotal - hunk_temp->temp - hunk_permanent->permanent ) {
 		Com_Error( ERR_DROP, "Hunk_AllocateTempMemory: failed on %i", size );
 	}
 
@@ -1907,6 +1927,8 @@ journaled file
 // FIXME TTimo blunt upping from 256 to 1024
 // https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=5
 #define	MAX_PUSHED_EVENTS	            1024
+// no event has more data with it
+#define	MAX_JOURNAL_BLOCK	            0x10000
 // bk001129 - init, also static
 static int com_pushedEventsHead = 0;
 static int com_pushedEventsTail = 0;
@@ -1936,7 +1958,11 @@ void Com_InitJournaling( void ) {
 	}
 
 	if ( !com_journalFile || !com_journalDataFile ) {
-		Cvar_Set( "com_journal", "0" );
+		Cvar_Set( "journal", "0" );
+		if ( com_journalFile )
+			FS_FCloseFile( com_journalFile );
+		if ( com_journalDataFile )
+			FS_FCloseFile( com_journalDataFile );
 		com_journalFile = 0;
 		com_journalDataFile = 0;
 		Com_Printf( "Couldn't open journal files\n" );
@@ -1958,8 +1984,12 @@ sysEvent_t	Com_GetRealEvent( void ) {
 		if ( r != sizeof(ev) ) {
 			Com_Error( ERR_FATAL, "Error reading from journal file" );
 		}
+		ev.evPtr = NULL;	// what the file has was a pointer once
+		if ( ev.evPtrLength < 0 || ev.evPtrLength > MAX_JOURNAL_BLOCK ) {
+			Com_Error( ERR_FATAL, "Error reading from journal file" );
+		}
 		if ( ev.evPtrLength ) {
-			ev.evPtr = Z_Malloc( ev.evPtrLength );
+			ev.evPtr = Z_Malloc( ev.evPtrLength + 1 );
 			r = FS_Read( ev.evPtr, ev.evPtrLength, com_journalFile );
 			if ( r != ev.evPtrLength ) {
 				Com_Error( ERR_FATAL, "Error reading from journal file" );
@@ -2132,8 +2162,10 @@ int Com_EventLoop( void ) {
 			CL_JoystickEvent( ev.evValue, ev.evValue2, ev.evTime );
 			break;
 		case SE_CONSOLE:
-			Cbuf_AddText( (char *)ev.evPtr );
-			Cbuf_AddText( "\n" );
+			if ( ev.evPtr ) {
+				Cbuf_AddText( (char *)ev.evPtr );
+				Cbuf_AddText( "\n" );
+			}
 			break;
 		case SE_PACKET:
 			// this cvar allows simulation of connections that
@@ -2147,8 +2179,7 @@ int Com_EventLoop( void ) {
 				}
 			}
 
-			evFrom = *(netadr_t *)ev.evPtr;
-			buf.cursize = ev.evPtrLength - sizeof( evFrom );
+			buf.cursize = ev.evPtr ? ev.evPtrLength - (int)sizeof( evFrom ) : -1;
 
 			// we must copy the contents of the message out, because
 			// the event buffers are only large enough to hold the
@@ -2156,9 +2187,13 @@ int Com_EventLoop( void ) {
 			// enough to hold fragment reassembly
 			if ( (unsigned)buf.cursize > buf.maxsize ) {
 				Com_Printf("Com_EventLoop: oversize packet\n");
-				continue;
+				break;
 			}
+			evFrom = *(netadr_t *)ev.evPtr;
 			Com_Memcpy( buf.data, (byte *)((netadr_t *)ev.evPtr + 1), buf.cursize );
+			// before anything that can end in an error, which doesn't come back
+			Z_Free( ev.evPtr );
+			ev.evPtr = NULL;
 			if ( com_sv_running->integer ) {
 				Com_RunAndTimeServerPacket( &evFrom, &buf );
 			} else {
@@ -2239,7 +2274,7 @@ static void Com_Freeze_f (void) {
 
 	while ( 1 ) {
 		now = Com_Milliseconds();
-		if ( ( now - start ) * 0.001 > s ) {
+		if ( !( ( now - start ) * 0.001 <= s ) ) {
 			break;
 		}
 	}
@@ -2276,7 +2311,7 @@ void Com_ReadCDKey( const char *filename ) {
 	char			buffer[33];
 	char			fbuffer[MAX_OSPATH];
 
-	sprintf(fbuffer, "%s/q3key", filename);
+	Com_sprintf(fbuffer, sizeof(fbuffer), "%s/q3key", filename);
 
 	FS_SV_FOpenFileRead( fbuffer, &f );
 	if ( !f ) {
@@ -2306,7 +2341,7 @@ void Com_AppendCDKey( const char *filename ) {
 	char			buffer[33];
 	char			fbuffer[MAX_OSPATH];
 
-	sprintf(fbuffer, "%s/q3key", filename);
+	Com_sprintf(fbuffer, sizeof(fbuffer), "%s/q3key", filename);
 
 	FS_SV_FOpenFileRead( fbuffer, &f );
 	if (!f) {
@@ -2320,7 +2355,7 @@ void Com_AppendCDKey( const char *filename ) {
 	FS_FCloseFile( f );
 
 	if (CL_CDKeyValidate(buffer, NULL)) {
-		strcat( &cl_cdkey[16], buffer );
+		Q_strncpyz( &cl_cdkey[16], buffer, 17 );
 	} else {
 		Q_strncpyz( &cl_cdkey[16], "                ", 17 );
 	}
@@ -2341,7 +2376,7 @@ static void Com_WriteCDKey( const char *filename, const char *ikey ) {
 #endif
 
 
-	sprintf(fbuffer, "%s/q3key", filename);
+	Com_sprintf(fbuffer, sizeof(fbuffer), "%s/q3key", filename);
 
 
 	Q_strncpyz( key, ikey, 17 );
@@ -2653,9 +2688,9 @@ int Com_ModifyMsec( int msec ) {
 	if ( com_fixedtime->integer ) {
 		msec = com_fixedtime->integer;
 	} else if ( com_timescale->value ) {
-		msec *= com_timescale->value;
+		msec = FloatToInt( msec * com_timescale->value );
 	} else if (com_cameraMode->integer) {
-		msec *= com_timescale->value;
+		msec = 0;
 	}
 	
 	// don't let it scale below 1 msec
@@ -2882,6 +2917,10 @@ void Com_Shutdown (void) {
 		com_journalFile = 0;
 	}
 
+	if ( com_journalDataFile ) {
+		FS_FCloseFile( com_journalDataFile );
+		com_journalDataFile = 0;
+	}
 }
 
 //------------------------------------------------------------------------
@@ -3014,6 +3053,30 @@ static char *Field_FindFirstSeparator( char *s )
 	return NULL;
 }
 
+/*
+===============
+Field_PutMatch
+
+Puts the match in place of what was typed.  Returns qtrue if it's the only one.
+===============
+*/
+static qboolean Field_PutMatch( void )
+{
+	int offset = strlen( completionField->buffer ) - strlen( completionString );
+
+	Q_strncpyz( &completionField->buffer[ offset ], shortestMatch,
+		sizeof( completionField->buffer ) - offset );
+	if( matchCount == 1 )
+		Q_strcat( completionField->buffer, sizeof( completionField->buffer ), " " );
+	completionField->cursor = strlen( completionField->buffer );
+
+	if( matchCount == 1 )
+		return qtrue;
+
+	Com_Printf( "]%s\n", completionField->buffer );
+	return qfalse;
+}
+
 #ifndef DEDICATED
 /*
 ===============
@@ -3030,19 +3093,8 @@ static void Field_CompleteKeyname( void )
 	if( matchCount == 0 )
 		return;
 
-	Q_strncpyz( &completionField->buffer[ strlen( completionField->buffer ) -
-		strlen( completionString ) ], shortestMatch,
-		sizeof( completionField->buffer ) );
-	completionField->cursor = strlen( completionField->buffer );
-
-	if( matchCount == 1 )
-	{
-		Q_strcat( completionField->buffer, sizeof( completionField->buffer ), " " );
-		completionField->cursor++;
+	if( Field_PutMatch( ) )
 		return;
-	}
-
-	Com_Printf( "]%s\n", completionField->buffer );
 	
 	Key_KeynameCompletion( PrintMatches );
 }
@@ -3064,19 +3116,8 @@ void Field_CompleteFilename( const char *dir,
 	if( matchCount == 0 )
 		return;
 
-	Q_strncpyz( &completionField->buffer[ strlen( completionField->buffer ) -
-		strlen( completionString ) ], shortestMatch,
-		sizeof( completionField->buffer ) );
-	completionField->cursor = strlen( completionField->buffer );
-
-	if( matchCount == 1 )
-	{
-		Q_strcat( completionField->buffer, sizeof( completionField->buffer ), " " );
-		completionField->cursor++;
+	if( Field_PutMatch( ) )
 		return;
-	}
-
-	Com_Printf( "]%s\n", completionField->buffer );
 	
 	FS_FilenameCompletion( dir, ext, stripExt, PrintMatches );
 }
@@ -3099,7 +3140,7 @@ static void Field_CompleteCommand( char *cmd,
 	completionArgument = Cmd_Argc( );
 
 	// If there is trailing whitespace on the cmd
-	if( *( cmd + strlen( cmd ) - 1 ) == ' ' )
+	if( *cmd && *( cmd + strlen( cmd ) - 1 ) == ' ' )
 	{
 		completionString = "";
 		completionArgument++;
@@ -3243,20 +3284,8 @@ static void Field_CompleteCommand( char *cmd,
 		if( matchCount == 0 )
 			return; // no matches
 
-		Q_strncpyz( &completionField->buffer[ strlen( completionField->buffer ) -
-			strlen( completionString ) ], shortestMatch,
-			sizeof( completionField->buffer ) );
-
-		completionField->cursor = strlen( completionField->buffer );
-
-		if( matchCount == 1 )
-		{
-			Q_strcat( completionField->buffer, sizeof( completionField->buffer ), " " );
-			completionField->cursor++;
+		if( Field_PutMatch( ) )
 			return;
-		}
-
-		Com_Printf( "]%s\n", completionField->buffer );
 
 		// run through again, printing matches
 		if( doCommands )

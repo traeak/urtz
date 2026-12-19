@@ -62,7 +62,7 @@ const server_src = [_][]const u8{
 };
 
 const qcommon_src = [_][]const u8{
-    "code/qcommon/common.c",      "code/qcommon/files.c",
+    "code/qcommon/com_varargs.c", "code/qcommon/files.c",
     "code/qcommon/net_varargs.c", "code/qcommon/net_ip.c",
     "code/qcommon/q_varargs.c",   "code/qcommon/vm_call.c",
 };
@@ -1117,6 +1117,41 @@ pub fn build(b: *std.Build) void {
         const run = b.addRunArtifact(t);
         for ([_][]const u8{ "FUZZ", "OPS", "FIRST", "VERBOSE" }) |what| {
             const env = b.fmt("{s}_{s}", .{ prefix, what });
+            if (b.graph.environ_map.get(env)) |v| {
+                run.setEnvironmentVariable(env, v);
+                run.has_side_effects = true;
+            }
+        }
+        test_step.dependOn(&run.step);
+    }
+
+    // What client and server stand on (src/qcommon/common.zig, memory.zig,
+    // complete.zig) vs. common.c, which stays in the tree as the reference
+    // (test/qcommon_common_ref.c renames it), as either binary has it.  CQ_*
+    // (FUZZ, OPS, FIRST, VERBOSE) are read by the test.
+    for ([_][]const u8{ "common-client", "common-ded" }) |name| {
+        const mod = b.createModule(.{
+            .root_source_file = b.path("src/qcommon/common_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "server_c", .module = server_c.createModule() }},
+        });
+        // (one date, whenever each file was compiled)
+        mod.addCSourceFiles(.{ .files = &.{
+            "test/qcommon_common_ref.c", "test/qcommon_common_stubs.c", "code/qcommon/com_varargs.c",
+        }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-Wno-builtin-macro-redefined", "-D__DATE__=\"today\"" }) });
+        // (its errors go to the side that is running)
+        mod.addCSourceFiles(.{ .files = &.{"code/qcommon/q_shared.c"}, .flags = &(c_flags ++ [_][]const u8{ "-DCom_Error=sh_Com_Error", "-DCom_Printf=sh_Com_Printf" }) });
+        mod.addCSourceFiles(.{ .files = &.{"code/qcommon/q_math.c"}, .flags = &c_flags });
+        for (common_defines) |d| mod.addCMacro(d[0], d[1]);
+        if (std.mem.eql(u8, name, "common-ded")) mod.addCMacro("DEDICATED", "1");
+        if (os == .windows) mod.addCMacro("__USE_MINGW_SETJMP_NON_SEH", "1");
+        if (optimize != .debug) mod.addCMacro("NDEBUG", "1");
+        mod.linkSystemLibrary("m", .{});
+        const t = b.addTest(.{ .name = name, .root_module = mod });
+        const run = b.addRunArtifact(t);
+        for ([_][]const u8{ "CQ_FUZZ", "CQ_OPS", "CQ_FIRST", "CQ_VERBOSE" }) |env| {
             if (b.graph.environ_map.get(env)) |v| {
                 run.setEnvironmentVariable(env, v);
                 run.has_side_effects = true;

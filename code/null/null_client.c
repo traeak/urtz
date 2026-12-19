@@ -93,3 +93,10 @@ void CL_ShutdownAll(void) {}
 
 // bk001208 - added new dummy (RC4)
 qboolean CL_CDKeyValidate( const char *key, const char *checksum ) { return qtrue; }
+
+// what common.zig calls in the client's binary only, but both link it
+void CL_ShutdownCGame( void ) {}
+void CL_ShutdownUI( void ) {}
+void CIN_CloseAllVideos( void ) {}
+void Key_KeynameCompletion( void(*callback)(const char *s) ) {}
+qboolean UI_usesUniqueCDKey( void ) { return qfalse; }

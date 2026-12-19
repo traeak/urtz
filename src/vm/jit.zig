@@ -22,7 +22,7 @@
 //! Errors found by generated code don't longjmp from inside it: it unwinds
 //! to the entry stub, which returns an error code that VM_CallCompiled
 //! raises.  Engine errors inside a system call do longjmp through generated
-//! frames; on Windows common.c's setjmp is built without SEH unwinding for
+//! frames; on Windows com_varargs.c's setjmp is built without SEH unwinding for
 //! that (build.zig: __USE_MINGW_SETJMP_NON_SEH).
 const std = @import("std");
 const builtin = @import("builtin");

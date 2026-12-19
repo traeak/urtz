@@ -14,7 +14,7 @@
 //!    not the sequence number in front of it, fit the buffer it is put back
 //!    together in: a message of 16381 to 16384 bytes, which the server can
 //!    send, went up to 4 bytes past the end of it.  Com_EventLoop's buffer
-//!    (code/qcommon/common.c) has room for those 4 bytes now, so they still
+//!    (src/qcommon/common.zig) has room for those 4 bytes now, so they still
 //!    come through.
 //!  - A loopback slot held a packet (1400 bytes), but out-of-band replies
 //!    to the local client can be longer (a server status with many players
