@@ -74,6 +74,7 @@ typedef struct flare_s {
 
 	int			windowX, windowY;
 	float		eyeZ;
+	qboolean	clear;				// RB_TestFlares: nothing in front of it
 
 	vec3_t		origin;
 	vec3_t		color;
@@ -255,6 +256,56 @@ FLARE BACK END
 
 /*
 ==================
+RB_TestFlares
+
+Asks for all flares of this view at once whether something is in front of
+them, as RB_TestFlare's readback does one by one on OpenGL.
+==================
+*/
+static void RB_TestFlares( void ) {
+	const float		*m = backEnd.viewParms.projectionMatrix;
+	flare_t			*f;
+	flare_t			*tested[MAX_FLARES];
+	rhiDepthTest_t	points[MAX_FLARES];
+	qboolean		visible[MAX_FLARES];
+	int				i, n;
+	float			dist, depth;
+
+	n = 0;
+	for ( f = r_activeFlares ; f ; f = f->next ) {
+		if ( f->addedFrame < backEnd.viewParms.frameCount - 1
+			|| f->frameSceneNum != backEnd.viewParms.frameSceneNum
+			|| f->inPortal != backEnd.viewParms.isPortal ) {
+			continue;
+		}
+
+		// anything up to 24 units in front of the flare doesn't hide it
+		f->clear = qtrue;
+		dist = -f->eyeZ - 24;
+		if ( dist <= 0 ) {
+			continue;
+		}
+		depth = ( ( m[14] - m[10] * dist ) / dist + 1 ) * 0.5f;
+		if ( depth <= 0 ) {
+			continue;		// nothing is drawn that close
+		}
+		points[n].x = f->windowX;
+		points[n].y = f->windowY;
+		points[n].depth = depth < 1 ? depth : 1;
+		tested[n] = f;
+		n++;
+	}
+
+	if ( n ) {
+		rhi.TestDepth( n, points, visible );
+		for ( i = 0 ; i < n ; i++ ) {
+			tested[i]->clear = visible[i];
+		}
+	}
+}
+
+/*
+==================
 RB_TestFlare
 ==================
 */
@@ -266,17 +317,21 @@ void RB_TestFlare( flare_t *f ) {
 
 	backEnd.pc.c_flareTests++;
 
-	// doing a readpixels is as good as doing a glFinish(), so
-	// don't bother with another sync
-	glState.finishCalled = qfalse;
+	if ( !rhi.isGL ) {
+		visible = f->clear;
+	} else {
+		// doing a readpixels is as good as doing a glFinish(), so
+		// don't bother with another sync
+		glState.finishCalled = qfalse;
 
-	// read back the z buffer contents
-	qglReadPixels( f->windowX, f->windowY, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth );
+		// read back the z buffer contents
+		qglReadPixels( f->windowX, f->windowY, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth );
 
-	screenZ = backEnd.viewParms.projectionMatrix[14] / 
-		( ( 2*depth - 1 ) * backEnd.viewParms.projectionMatrix[11] - backEnd.viewParms.projectionMatrix[10] );
+		screenZ = backEnd.viewParms.projectionMatrix[14] / 
+			( ( 2*depth - 1 ) * backEnd.viewParms.projectionMatrix[11] - backEnd.viewParms.projectionMatrix[10] );
 
-	visible = ( -f->eyeZ - -screenZ ) < 24;
+		visible = ( -f->eyeZ - -screenZ ) < 24;
+	}
 
 	if ( visible ) {
 		if ( !f->visible ) {
@@ -466,6 +521,10 @@ void RB_RenderFlares (void) {
 
 //	RB_AddDlightFlares();
 
+	if ( !rhi.isGL ) {
+		RB_TestFlares();
+	}
+
 	// perform z buffer readback on each flare in this view
 	draw = qfalse;
 	prev = &r_activeFlares;
@@ -499,6 +558,40 @@ void RB_RenderFlares (void) {
 
 	if ( !draw ) {
 		return;		// none visible
+	}
+
+	if ( !rhi.isGL ) {
+		static const float	identity[16] = {
+			1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
+		const viewParms_t	*v = &backEnd.viewParms;
+		float				ortho[16];
+
+		// glOrtho( left, right, bottom, top, -99999, 99999 ) of the viewport
+		Com_Memset( ortho, 0, sizeof( ortho ) );
+		ortho[0] = 2.0f / v->viewportWidth;
+		ortho[5] = 2.0f / v->viewportHeight;
+		ortho[10] = -1.0f / 99999;
+		ortho[12] = -( 2.0f * v->viewportX + v->viewportWidth ) / v->viewportWidth;
+		ortho[13] = -( 2.0f * v->viewportY + v->viewportHeight ) / v->viewportHeight;
+		ortho[15] = 1;
+
+		if ( v->isPortal ) {
+			rhi.SetClipPlane( NULL );
+		}
+		rhi.SetProjection( ortho );
+		rhi.SetModelView( identity );
+
+		for ( f = r_activeFlares ; f ; f = f->next ) {
+			if ( f->frameSceneNum == v->frameSceneNum
+				&& f->inPortal == v->isPortal
+				&& f->drawIntensity ) {
+				RB_RenderFlare( f );
+			}
+		}
+
+		rhi.SetProjection( v->projectionMatrix );
+		rhi.SetModelView( v->world.modelMatrix );
+		return;
 	}
 
 	if ( backEnd.viewParms.isPortal ) {

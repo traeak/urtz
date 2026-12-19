@@ -109,6 +109,8 @@ var scene: ?*c.SDL_GPUTexture = null;
 var depth: ?*c.SDL_GPUTexture = null;
 var depth_format: c.SDL_GPUTextureFormat = c.SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
 const scene_format = c.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+/// UrtGpu_TestDepth's target, made on first use
+var probe_tex: ?*c.SDL_GPUTexture = null;
 var scene_w: u32 = 0;
 var scene_h: u32 = 0;
 var scene_fresh = true;
@@ -259,7 +261,7 @@ pub fn shutdown() void {
         if (s.*) |x| c.SDL_ReleaseGPUShader(dev, x);
         s.* = null;
     }
-    for ([_]*?*c.SDL_GPUTexture{ &scene, &depth, &white, &ramp }) |t| {
+    for ([_]*?*c.SDL_GPUTexture{ &scene, &depth, &white, &ramp, &probe_tex }) |t| {
         if (t.*) |x| c.SDL_ReleaseGPUTexture(dev, x);
         t.* = null;
     }
@@ -481,7 +483,9 @@ const Key = packed struct(u32) {
     clear_color: bool = false,
     clear_depth: bool = false,
     clear_stencil: bool = false,
-    _pad: u12 = 0,
+    line_list: bool = false,
+    stencil: u2 = 0,
+    _pad: u9 = 0,
 };
 
 fn blendFactor(f: u4, alpha: bool) c.SDL_GPUBlendFactor {
@@ -530,7 +534,7 @@ fn pipeline(key: Key) ?*c.SDL_GPUGraphicsPipeline {
         .vertex_attributes = &attrs,
         .num_vertex_attributes = if (key.clear) 1 else attrs.len,
     };
-    info.primitive_type = c.SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    info.primitive_type = if (key.line_list) c.SDL_GPU_PRIMITIVETYPE_LINELIST else c.SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     info.rasterizer_state.fill_mode = if (key.line) c.SDL_GPU_FILLMODE_LINE else c.SDL_GPU_FILLMODE_FILL;
     info.rasterizer_state.front_face = c.SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
     info.rasterizer_state.cull_mode = switch (key.cull) {
@@ -584,6 +588,28 @@ fn pipeline(key: Key) ?*c.SDL_GPUGraphicsPipeline {
         ds.enable_depth_test = key.depth_test;
         ds.enable_depth_write = key.depth_test and key.depth_write;
         ds.compare_op = if (key.depth_equal) c.SDL_GPU_COMPAREOP_EQUAL else c.SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+        if (key.stencil != c.GPU_STENCIL_OFF) {
+            // the reference value is 0 (flush); GL's INCR and DECR clamp
+            const op: c.SDL_GPUStencilOpState = .{
+                .fail_op = c.SDL_GPU_STENCILOP_KEEP,
+                .pass_op = switch (key.stencil) {
+                    c.GPU_STENCIL_INCR => c.SDL_GPU_STENCILOP_INCREMENT_AND_CLAMP,
+                    c.GPU_STENCIL_DECR => c.SDL_GPU_STENCILOP_DECREMENT_AND_CLAMP,
+                    else => c.SDL_GPU_STENCILOP_KEEP,
+                },
+                .depth_fail_op = c.SDL_GPU_STENCILOP_KEEP,
+                .compare_op = if (key.stencil == c.GPU_STENCIL_NONZERO) c.SDL_GPU_COMPAREOP_NOT_EQUAL else c.SDL_GPU_COMPAREOP_ALWAYS,
+            };
+            ds.enable_stencil_test = true;
+            ds.front_stencil_state = op;
+            ds.back_stencil_state = op;
+            ds.compare_mask = 0xFF;
+            ds.write_mask = 0xFF;
+            if (key.stencil != c.GPU_STENCIL_NONZERO) {
+                ct.blend_state.enable_color_write_mask = true;
+                ct.blend_state.color_write_mask = 0;
+            }
+        }
     }
     info.target_info = .{
         .color_target_descriptions = &ct,
@@ -657,6 +683,11 @@ fn ensureTransfer(need: u32) bool {
 
 /// Replay everything recorded since the last flush into the scene texture.
 fn flush() void {
+    replay(null);
+}
+
+/// The same into `probe`, cleared first, against the scene's depth buffer.
+fn replay(probe: ?*c.SDL_GPUTexture) void {
     const dev = device orelse return;
     defer {
         vertices.clearRetainingCapacity();
@@ -683,10 +714,10 @@ fn flush() void {
     c.SDL_EndGPUCopyPass(copy);
 
     var color = std.mem.zeroes(c.SDL_GPUColorTargetInfo);
-    color.texture = scene;
-    color.load_op = if (scene_fresh) c.SDL_GPU_LOADOP_CLEAR else c.SDL_GPU_LOADOP_LOAD;
+    color.texture = probe orelse scene;
+    color.load_op = if (scene_fresh or probe != null) c.SDL_GPU_LOADOP_CLEAR else c.SDL_GPU_LOADOP_LOAD;
     color.store_op = c.SDL_GPU_STOREOP_STORE;
-    color.clear_color = .{ .r = 0, .g = 0, .b = 0, .a = 1 };
+    color.clear_color = .{ .r = 0, .g = 0, .b = 0, .a = if (probe != null) 0 else 1 };
     var ds = std.mem.zeroes(c.SDL_GPUDepthStencilTargetInfo);
     ds.texture = depth;
     ds.clear_depth = 1;
@@ -851,6 +882,8 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
         .depth_write = d.depthWrite != 0,
         .depth_equal = d.depthEqual != 0,
         .line = d.lineMode != 0,
+        .line_list = d.lineList != 0,
+        .stencil = @intCast(d.stencil),
         .cull = @intCast(d.cull),
         .polygon_offset = d.polygonOffset != 0,
     };
@@ -867,6 +900,83 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
     cmd.vs = .{ .proj = proj, .modelview = modelview, .clip_plane = clip_plane, .flags = .{ if (clip_on) 1 else 0, 0, 0, 0 } };
     cmd.fs = .{ d.texEnv, d.alphaTest, 0, 0 };
     cmds.append(gpa, cmd) catch return;
+}
+
+/// Is the depth buffer at each point at `depth` or beyond?  Depth textures
+/// can't be downloaded portably, so this draws one white pixel per point at
+/// that depth into a texture of its own and downloads those pixels.
+export fn UrtGpu_TestDepth(count: c_int, points: [*]const c.gpuDepthTest_t, visible: [*]c_int) void {
+    const n: usize = @intCast(@max(count, 0));
+    @memset(visible[0..n], 0);
+    const dev = device orelse return;
+    if (n == 0) return;
+    flush();
+    if (probe_tex == null) probe_tex = createTexture(scene_format, scene_w, scene_h, 1, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+    const target = probe_tex orelse return;
+
+    var tinfo = std.mem.zeroes(c.SDL_GPUTransferBufferCreateInfo);
+    tinfo.usage = c.SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+    tinfo.size = @intCast(n * 4);
+    const tb = c.SDL_CreateGPUTransferBuffer(dev, &tinfo) orelse return;
+    defer c.SDL_ReleaseGPUTransferBuffer(dev, tb);
+
+    const key: Key = .{ .depth_test = true };
+    for (points[0..n]) |pt| {
+        const s = probeRect(pt) orelse continue;
+        const base: u32 = @intCast(vertices.items.len);
+        const first: u32 = @intCast(indices.items.len);
+        const z = pt.depth * 2 - 1; // the shader maps it back to 0..1
+        for ([_][2]f32{ .{ -1, -1 }, .{ 3, -1 }, .{ -1, 3 } }) |p|
+            vertices.append(gpa, .{ .pos = .{ p[0], p[1], z }, .color = .{ 255, 255, 255, 255 }, .st0 = .{ 0, 0 }, .st1 = .{ 0, 0 } }) catch return;
+        indices.appendSlice(gpa, &.{ 0, 1, 2 }) catch return;
+        cmds.append(gpa, .{
+            .clear = false,
+            .pipe_key = @bitCast(key),
+            .viewport = .{ .x = 0, .y = 0, .w = @floatFromInt(scene_w), .h = @floatFromInt(scene_h), .min_depth = 0, .max_depth = 1 },
+            .scissor = s,
+            .first_index = first,
+            .num_indices = 3,
+            .vertex_offset = @intCast(base),
+            .tex = .{ -1, -1 },
+            .vs = .{ .proj = identity, .modelview = identity, .clip_plane = .{ 0, 0, 0, 0 }, .flags = .{ 0, 0, 0, 0 } },
+            .fs = .{ 0, 0, 0, 0 },
+            .clear_color = .{ 0, 0, 0, 0 },
+        }) catch return;
+    }
+    if (cmds.items.len == 0) return;
+    replay(target);
+
+    const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
+    const copy = c.SDL_BeginGPUCopyPass(cb);
+    for (points[0..n], 0..) |pt, i| {
+        const s = probeRect(pt) orelse continue;
+        var src = std.mem.zeroes(c.SDL_GPUTextureRegion);
+        src.texture = target;
+        src.x = @intCast(s.x);
+        src.y = @intCast(s.y);
+        src.w = 1;
+        src.h = 1;
+        src.d = 1;
+        c.SDL_DownloadFromGPUTexture(copy, &src, &.{ .transfer_buffer = tb, .offset = @intCast(i * 4) });
+    }
+    c.SDL_EndGPUCopyPass(copy);
+    const fence = c.SDL_SubmitGPUCommandBufferAndAcquireFence(cb) orelse return;
+    _ = c.SDL_WaitForGPUFences(dev, true, &fence, 1);
+    c.SDL_ReleaseGPUFence(dev, fence);
+
+    const map: [*]const u8 = @ptrCast(c.SDL_MapGPUTransferBuffer(dev, tb, false) orelse return);
+    defer c.SDL_UnmapGPUTransferBuffer(dev, tb);
+    for (points[0..n], 0..) |pt, i| {
+        if (probeRect(pt) != null) visible[i] = @intFromBool(map[i * 4] != 0);
+    }
+}
+
+/// The pixel of a point (GL counts rows from the bottom); null when outside.
+fn probeRect(pt: c.gpuDepthTest_t) ?c.SDL_Rect {
+    const sw: i32 = @intCast(scene_w);
+    const sh: i32 = @intCast(scene_h);
+    if (pt.x < 0 or pt.y < 0 or sw <= pt.x or sh <= pt.y) return null;
+    return .{ .x = pt.x, .y = sh - 1 - pt.y, .w = 1, .h = 1 };
 }
 
 fn texcoord(st: [*c]const f32, stride: c_int, i: usize) [2]f32 {

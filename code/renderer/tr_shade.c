@@ -140,6 +140,20 @@ static void DrawNormals (shaderCommands_t *input) {
 	int		i;
 	vec3_t	temp;
 
+	if ( !rhi.isGL ) {
+		static const float	white[4] = { 1, 1, 1, 1 };
+		static vec4_t		xyz[SHADER_MAX_VERTEXES*2];
+
+		for (i = 0 ; i < input->numVertexes ; i++) {
+			VectorCopy (input->xyz[i], xyz[i*2]);
+			VectorMA (input->xyz[i], 2, input->normal[i], xyz[i*2+1]);
+		}
+		rhi.SetDepthRange( 0, 0 );	// never occluded
+		RB_DrawDebugLines( input->numVertexes, (const vec4_t *)xyz, white, GLS_DEPTHMASK_TRUE );
+		rhi.SetDepthRange( 0, 1 );
+		return;
+	}
+
 	GL_Bind( tr.whiteImage );
 	qglColor3f (1,1,1);
 	qglDepthRange( 0, 0 );	// never occluded

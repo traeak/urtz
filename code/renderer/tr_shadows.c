@@ -45,6 +45,9 @@ static	edgeDef_t	edgeDefs[SHADER_MAX_VERTEXES][MAX_EDGE_DEFS];
 static	int			numEdgeDefs[SHADER_MAX_VERTEXES];
 static	int			facing[SHADER_MAX_INDEXES/3];
 
+// every edge of every triangle, two triangles each
+static	glIndex_t	shadowIndexes[SHADER_MAX_INDEXES*6];
+
 void R_AddEdgeDef( int i1, int i2, int facing ) {
 	int		c;
 
@@ -56,6 +59,51 @@ void R_AddEdgeDef( int i1, int i2, int facing ) {
 	edgeDefs[ i1 ][ c ].facing = facing;
 
 	numEdgeDefs[ i1 ]++;
+}
+
+/*
+=================
+RB_ShadowSides
+
+The sides of the shadow volume, from the silhouette edges out to the
+vertexes projected away from the light: the same selection, order and
+winding as R_RenderShadowEdges.
+=================
+*/
+static int RB_ShadowSides( glIndex_t *out ) {
+	int		i, j, k;
+	int		i2, hit, n;
+
+	n = 0;
+	for ( i = 0 ; i < tess.numVertexes ; i++ ) {
+		for ( j = 0 ; j < numEdgeDefs[ i ] ; j++ ) {
+			if ( !edgeDefs[ i ][ j ].facing ) {
+				continue;
+			}
+
+			// not a silhouette edge if another triangle facing the
+			// light has it the other way around
+			hit = 0;
+			i2 = edgeDefs[ i ][ j ].i2;
+			for ( k = 0 ; k < numEdgeDefs[ i2 ] ; k++ ) {
+				if ( edgeDefs[ i2 ][ k ].i2 == i && edgeDefs[ i2 ][ k ].facing ) {
+					hit++;
+				}
+			}
+			if ( hit ) {
+				continue;
+			}
+
+			out[ n + 0 ] = i;
+			out[ n + 1 ] = i + tess.numVertexes;
+			out[ n + 2 ] = i2;
+			out[ n + 3 ] = i2;
+			out[ n + 4 ] = i + tess.numVertexes;
+			out[ n + 5 ] = i2 + tess.numVertexes;
+			n += 6;
+		}
+	}
+	return n;
 }
 
 void R_RenderShadowEdges( void ) {
@@ -209,6 +257,33 @@ void RB_ShadowTessEnd( void ) {
 
 	// draw the silhouette edges
 
+	if ( !rhi.isGL ) {
+		rhiDraw_t	d;
+
+		Com_Memset( &d, 0, sizeof( d ) );
+		d.source = RHI_SRC_SHADOW;
+		d.stateBits = GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO;
+		d.numVertexes = tess.numVertexes * 2;
+		d.numIndexes = RB_ShadowSides( shadowIndexes );
+		if ( !d.numIndexes ) {
+			return;
+		}
+		d.indexes = shadowIndexes;
+		d.xyz = tess.xyz[0];
+		d.xyzStride = sizeof( tess.xyz[0] );
+		d.image[0] = tr.whiteImage;
+
+		// the seam swaps the sides in a mirror
+		d.cullType = CT_BACK_SIDED;
+		d.stencil = RHI_STENCIL_INCR;
+		rhi.Draw( &d );
+
+		d.cullType = CT_FRONT_SIDED;
+		d.stencil = RHI_STENCIL_DECR;
+		rhi.Draw( &d );
+		return;
+	}
+
 	GL_Bind( tr.whiteImage );
 	qglEnable( GL_CULL_FACE );
 	GL_State( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO );
@@ -266,6 +341,37 @@ void RB_ShadowFinish( void ) {
 	if ( glConfig.stencilBits < 4 ) {
 		return;
 	}
+
+	if ( !rhi.isGL ) {
+		static const glIndex_t	indexes[6] = { 0, 1, 2, 0, 2, 3 };
+		static const vec4_t		xyz[4] = {
+			{ -100, 100, -10 }, { 100, 100, -10 }, { 100, -100, -10 }, { -100, -100, -10 } };
+		static const float		identity[16] = {
+			1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
+		rhiDraw_t	d;
+
+		rhi.SetClipPlane( NULL );
+		rhi.SetModelView( identity );
+
+		Com_Memset( &d, 0, sizeof( d ) );
+		d.source = RHI_SRC_SHADOW;
+		d.stencil = RHI_STENCIL_NONZERO;
+		d.stateBits = GLS_DEPTHMASK_TRUE | GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO;
+		d.cullType = CT_TWO_SIDED;
+		d.numVertexes = 4;
+		d.numIndexes = 6;
+		d.indexes = indexes;
+		d.xyz = xyz[0];
+		d.xyzStride = sizeof( xyz[0] );
+		d.color[0] = d.color[1] = d.color[2] = 0.6f;
+		d.color[3] = 1;
+		d.image[0] = tr.whiteImage;
+		rhi.Draw( &d );
+
+		rhi.SetModelView( backEnd.viewParms.world.modelMatrix );
+		return;
+	}
+
 	qglEnable( GL_STENCIL_TEST );
 	qglStencilFunc( GL_NOTEQUAL, 0, 255 );
 

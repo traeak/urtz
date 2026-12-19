@@ -151,6 +151,13 @@ static void GPUR_Draw( const rhiDraw_t *d ) {
 	case GLS_ATEST_GE_80:	g.alphaTest = GPU_ATEST_GE_80; break;
 	default:				g.alphaTest = GPU_ATEST_NONE; break;
 	}
+	g.lineList = d->primitive == RHI_PRIM_LINES;
+	switch ( d->stencil ) {
+	case RHI_STENCIL_INCR:		g.stencil = GPU_STENCIL_INCR; break;
+	case RHI_STENCIL_DECR:		g.stencil = GPU_STENCIL_DECR; break;
+	case RHI_STENCIL_NONZERO:	g.stencil = GPU_STENCIL_NONZERO; break;
+	default:					g.stencil = GPU_STENCIL_OFF; break;
+	}
 	g.cull = GPUR_Cull( d->cullType );
 	g.polygonOffset = d->polygonOffset ? 1 : 0;
 
@@ -176,6 +183,26 @@ static void GPUR_Draw( const rhiDraw_t *d ) {
 	}
 
 	UrtGpu_Draw( &g );
+}
+
+static void GPUR_TestDepth( int count, const rhiDepthTest_t *points, qboolean *visible ) {
+	gpuDepthTest_t	p[64];
+	int				v[64];
+	int				i, n;
+
+	COUNT(TESTDEPTH);
+	for ( ; count > 0 ; count -= n, points += n, visible += n ) {
+		n = count < 64 ? count : 64;
+		for ( i = 0 ; i < n ; i++ ) {
+			p[i].x = points[i].x;
+			p[i].y = points[i].y;
+			p[i].depth = points[i].depth;
+		}
+		UrtGpu_TestDepth( n, p, v );
+		for ( i = 0 ; i < n ; i++ ) {
+			visible[i] = v[i] ? qtrue : qfalse;
+		}
+	}
 }
 
 /*
@@ -247,6 +274,7 @@ void RHI_InitGPU( void ) {
 	rhi.Finish = GPUR_Finish;
 	rhi.ReadPixels = GPUR_ReadPixels;
 	rhi.Draw = GPUR_Draw;
+	rhi.TestDepth = GPUR_TestDepth;
 	rhi.ImageBegin = GPUR_ImageBegin;
 	rhi.ImageLevel = GPUR_ImageLevel;
 	rhi.ImageSubLevel = GPUR_ImageSubLevel;

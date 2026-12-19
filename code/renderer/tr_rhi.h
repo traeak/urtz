@@ -18,10 +18,10 @@ Rules for implementations
   * Enum values for blend/depth state are the GLS_* bits; texture filter,
     wrap and texenv values use the GL enum numbers as plain identifiers.
 
-Not yet behind the seam (GL-only, listed for the SDL GPU port):
-  stencil shadows (tr_shadows.c), sky boxes (tr_sky.c), flares, debug
-  lines/normals/axis/beam, r_showImages, cinematic StretchRaw quad,
-  overdraw measurement, display lists.
+GL-only, not behind the seam: r_measureOverdraw, stereo, r_drawBuffer.
+The stencil shadows, flares and debug views keep their original immediate
+mode code under rhi.isGL, so the GL path stays a reference for the other;
+the line primitive, the stencil modes and TestDepth are never used on GL.
 ===========================================================================
 */
 #ifndef TR_RHI_H
@@ -42,11 +42,28 @@ typedef enum {
 	RHI_SRC_TRIS,           /* r_showtris */
 	RHI_SRC_SKY,            /* sky box sides */
 	RHI_SRC_MISC,           /* beams, cinematic quad */
+	RHI_SRC_SHADOW,         /* stencil shadow volumes and the darkening quad */
+	RHI_SRC_DEBUG,          /* r_shownormals, r_debugSurface, r_showImages, axes */
 	RHI_SRC_COUNT
 } rhiSource_t;
 
+typedef enum {
+	RHI_PRIM_TRIANGLES,
+	RHI_PRIM_LINES          /* two indexes per line, one pixel wide */
+} rhiPrimitive_t;
+
+/* stencil shadows; 0 leaves the stencil buffer alone */
+typedef enum {
+	RHI_STENCIL_OFF,
+	RHI_STENCIL_INCR,       /* count up where the depth test passes, no colour */
+	RHI_STENCIL_DECR,       /* count down, no colour */
+	RHI_STENCIL_NONZERO     /* draw only where the count isn't 0 */
+} rhiStencil_t;
+
 typedef struct {
 	rhiSource_t		source;
+	rhiPrimitive_t	primitive;
+	rhiStencil_t	stencil;
 
 	unsigned long	stateBits;		/* GLS_* blend / depth / alpha test / polymode */
 	int				cullType;		/* CT_*; mirror views are handled below the seam */
@@ -70,6 +87,11 @@ typedef struct {
 } rhiDraw_t;
 
 typedef struct {
+	int		x, y;
+	float	depth;		/* 0 near .. 1 far */
+} rhiDepthTest_t;
+
+typedef struct {
 	const char *name;
 	qboolean	isGL;		/* qgl* calls outside the seam are live */
 
@@ -91,6 +113,10 @@ typedef struct {
 
 	/* ---- drawing ---- */
 	void	(*Draw)( const rhiDraw_t *d );
+	/* For each point (window x, y, as in ReadPixels, and window depth):
+	   is what has been drawn there at that depth or further away?  Waits
+	   for the GPU, so ask for all points of a view in one call. */
+	void	(*TestDepth)( int count, const rhiDepthTest_t *points, qboolean *visible );
 
 	/* ---- images ---- */
 	void	(*ImageBegin)( struct image_s *image );
@@ -116,7 +142,7 @@ void	RHI_PrintStats( void );
 typedef enum {
 	RHI_CALL_SETVIEWPORT, RHI_CALL_SETPROJECTION, RHI_CALL_SETMODELVIEW,
 	RHI_CALL_SETDEPTHRANGE, RHI_CALL_SETCLIPPLANE, RHI_CALL_CLEAR,
-	RHI_CALL_FINISH, RHI_CALL_READPIXELS, RHI_CALL_DRAW,
+	RHI_CALL_FINISH, RHI_CALL_READPIXELS, RHI_CALL_DRAW, RHI_CALL_TESTDEPTH,
 	RHI_CALL_IMAGEBEGIN, RHI_CALL_IMAGELEVEL, RHI_CALL_IMAGESUBLEVEL,
 	RHI_CALL_IMAGEFILTER, RHI_CALL_IMAGEWRAP, RHI_CALL_IMAGEBORDERCOLOR,
 	RHI_CALL_IMAGEEND, RHI_CALL_IMAGESETFILTER, RHI_CALL_DELETEALLIMAGES,

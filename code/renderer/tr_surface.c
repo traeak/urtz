@@ -1182,6 +1182,18 @@ Draws x/y/z lines from the origin for orientation debugging
 ===================
 */
 void RB_SurfaceAxis( void ) {
+	if ( !rhi.isGL ) {
+		static const vec4_t	xyz[3][2] = {
+			{ { 0, 0, 0 }, { 16, 0, 0 } }, { { 0, 0, 0 }, { 0, 16, 0 } }, { { 0, 0, 0 }, { 0, 0, 16 } } };
+		static const float	color[3][4] = { { 1, 0, 0, 1 }, { 0, 1, 0, 1 }, { 0, 0, 1, 1 } };
+		int					i;
+
+		for ( i = 0 ; i < 3 ; i++ ) {
+			RB_DrawDebugLines( 1, xyz[i], color[i], GLS_DEFAULT );
+		}
+		return;
+	}
+
 	GL_Bind( tr.whiteImage );
 	qglLineWidth( 3 );
 	qglBegin( GL_LINES );

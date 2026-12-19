@@ -735,6 +735,7 @@ void RB_DrawSun( void ) {
 	float		dist;
 	vec3_t		origin, vec1, vec2;
 	vec3_t		temp;
+	float		translate[16], modelview[16];
 
 	if ( !backEnd.skyRenderedThisView ) {
 		return;
@@ -742,8 +743,13 @@ void RB_DrawSun( void ) {
 	if ( !r_drawSun->integer ) {
 		return;
 	}
-	qglLoadMatrixf( backEnd.viewParms.world.modelMatrix );
-	qglTranslatef (backEnd.viewParms.or.origin[0], backEnd.viewParms.or.origin[1], backEnd.viewParms.or.origin[2]);
+	Com_Memset( translate, 0, sizeof( translate ) );
+	translate[0] = translate[5] = translate[10] = translate[15] = 1.0f;
+	translate[12] = backEnd.viewParms.or.origin[0];
+	translate[13] = backEnd.viewParms.or.origin[1];
+	translate[14] = backEnd.viewParms.or.origin[2];
+	myGlMultMatrix( translate, backEnd.viewParms.world.modelMatrix, modelview );
+	rhi.SetModelView( modelview );
 
 	dist = 	backEnd.viewParms.zFar / 1.75;		// div sqrt(3)
 	size = dist * 0.4;
@@ -756,7 +762,7 @@ void RB_DrawSun( void ) {
 	VectorScale( vec2, size, vec2 );
 
 	// farthest depth range
-	qglDepthRange( 1.0, 1.0 );
+	rhi.SetDepthRange( 1.0, 1.0 );
 
 	// FIXME: use quad stamp
 	RB_BeginSurface( tr.sunShader, tess.fogNum );
@@ -813,8 +819,9 @@ void RB_DrawSun( void ) {
 
 	RB_EndSurface();
 
-	// back to normal depth range
+	// back to normal depth range and the world
 	rhi.SetDepthRange( 0.0, 1.0 );
+	rhi.SetModelView( backEnd.viewParms.world.modelMatrix );
 }
 
 

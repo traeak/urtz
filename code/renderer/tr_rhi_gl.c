@@ -267,13 +267,14 @@ renderer shutdown, to prove which paths a test actually exercised.
 void RHI_PrintStats( void ) {
 	static const char *calls[RHI_CALL_COUNT] = {
 		"SetViewport", "SetProjection", "SetModelView", "SetDepthRange",
-		"SetClipPlane", "Clear", "Finish", "ReadPixels", "Draw",
+		"SetClipPlane", "Clear", "Finish", "ReadPixels", "Draw", "TestDepth",
 		"ImageBegin", "ImageLevel", "ImageSubLevel", "ImageFilter",
 		"ImageWrap", "ImageBorderColor", "ImageEnd", "ImageSetFilter",
 		"DeleteAllImages"
 	};
 	static const char *sources[RHI_SRC_COUNT] = {
-		"stage", "multitex", "vertexlit", "lightmapped", "fog", "dlight", "tris", "sky", "misc"
+		"stage", "multitex", "vertexlit", "lightmapped", "fog", "dlight", "tris", "sky", "misc",
+		"shadow", "debug"
 	};
 	int i;
 

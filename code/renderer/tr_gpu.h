@@ -28,6 +28,9 @@ enum { GPU_ATEST_NONE, GPU_ATEST_GT_0, GPU_ATEST_LT_80, GPU_ATEST_GE_80 };
 /* face culling, already resolved for mirror views (GL glCullFace names) */
 enum { GPU_CULL_NONE, GPU_CULL_FRONT, GPU_CULL_BACK };
 
+/* stencil shadows: count volume faces (no colour), then draw where != 0 */
+enum { GPU_STENCIL_OFF, GPU_STENCIL_INCR, GPU_STENCIL_DECR, GPU_STENCIL_NONZERO };
+
 /* clear bits */
 enum { GPU_CLEAR_COLOR = 1, GPU_CLEAR_DEPTH = 2, GPU_CLEAR_STENCIL = 4 };
 
@@ -36,7 +39,9 @@ typedef struct {
 	unsigned char	blend;			/* 0 = off */
 	unsigned char	srcBlend, dstBlend;
 	unsigned char	depthTest, depthWrite, depthEqual;
-	unsigned char	lineMode;
+	unsigned char	lineMode;		/* triangles as outlines */
+	unsigned char	lineList;		/* two indexes per line */
+	unsigned char	stencil;		/* GPU_STENCIL_* */
 	unsigned char	cull;
 	unsigned char	polygonOffset;
 	/* shader state */
@@ -63,6 +68,12 @@ typedef struct {
 	float	offsetUnits;
 } gpuConfig_t;
 
+/* one point of UrtGpu_TestDepth: GL window coordinates and depth */
+typedef struct {
+	int		x, y;
+	float	depth;
+} gpuDepthTest_t;
+
 /* implemented in Zig (src/render/gpu.zig) */
 int		UrtGpu_Active( void );
 void	UrtGpu_Configure( const gpuConfig_t *cfg );
@@ -74,6 +85,7 @@ void	UrtGpu_SetClipPlane( const double *plane );	/* NULL disables */
 void	UrtGpu_Clear( int bits, const float *color );
 void	UrtGpu_ReadPixels( int x, int y, int w, int h, int components, unsigned char *out );
 void	UrtGpu_Draw( const gpuDraw_t *d );
+void	UrtGpu_TestDepth( int count, const gpuDepthTest_t *points, int *visible );
 void	UrtGpu_ImageLevel( int texnum, int mipmapped, int level, int rgbOnly, int w, int h, const unsigned char *rgba );
 void	UrtGpu_ImageSubLevel( int texnum, int rgbOnly, int w, int h, const unsigned char *rgba );
 void	UrtGpu_ImageFilter( int texnum, int minFilter, int magFilter, int anisotropy );

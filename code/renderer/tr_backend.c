@@ -934,6 +934,41 @@ const void	*RB_DrawBuffer( const void *data ) {
 
 /*
 ===============
+RB_DrawDebugLines
+
+Two points for each line, in the space of the current modelview matrix.
+===============
+*/
+void RB_DrawDebugLines( int numLines, const vec4_t *xyz, const float color[4], unsigned long stateBits ) {
+	static glIndex_t	indexes[SHADER_MAX_VERTEXES*2];
+	rhiDraw_t			d;
+	int					i;
+
+	if ( numLines > SHADER_MAX_VERTEXES ) {
+		numLines = SHADER_MAX_VERTEXES;
+	}
+	for ( i = 0 ; i < numLines * 2 ; i++ ) {
+		indexes[i] = i;
+	}
+
+	Com_Memset( &d, 0, sizeof( d ) );
+	d.source = RHI_SRC_DEBUG;
+	d.primitive = RHI_PRIM_LINES;
+	d.stateBits = stateBits;
+	d.cullType = CT_TWO_SIDED;
+	d.numVertexes = numLines * 2;
+	d.numIndexes = numLines * 2;
+	d.indexes = indexes;
+	d.xyz = xyz[0];
+	d.xyzStride = sizeof( xyz[0] );
+	Vector4Copy( color, d.color );
+	d.image[0] = tr.whiteImage;
+	rhi.Draw( &d );
+}
+
+
+/*
+===============
 RB_ShowImages
 
 Draw all the images to the screen, on top of whatever
@@ -952,9 +987,14 @@ void RB_ShowImages( void ) {
 		RB_SetGL2D();
 	}
 
-	qglClear( GL_COLOR_BUFFER_BIT );
+	if ( rhi.isGL ) {
+		qglClear( GL_COLOR_BUFFER_BIT );
+		qglFinish();
+	} else {
+		static const float	black[4] = { 0, 0, 0, 1 };
 
-	qglFinish();
+		rhi.Clear( GL_COLOR_BUFFER_BIT, black );
+	}
 
 	start = ri.Milliseconds();
 
@@ -972,6 +1012,29 @@ void RB_ShowImages( void ) {
 			h *= image->uploadHeight / 512.0f;
 		}
 
+		if ( !rhi.isGL ) {
+			static const glIndex_t	indexes[6] = { 0, 1, 2, 0, 2, 3 };
+			static const vec2_t		st[4] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+			vec4_t		xyz[4] = { { x, y }, { x + w, y }, { x + w, y + h }, { x, y + h } };
+			rhiDraw_t	d;
+
+			Com_Memset( &d, 0, sizeof( d ) );
+			d.source = RHI_SRC_DEBUG;
+			d.stateBits = GLS_DEPTHTEST_DISABLE | GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA;
+			d.cullType = CT_TWO_SIDED;
+			d.numVertexes = 4;
+			d.numIndexes = 6;
+			d.indexes = indexes;
+			d.xyz = xyz[0];
+			d.xyzStride = sizeof( xyz[0] );
+			d.color[0] = d.color[1] = d.color[2] = d.color[3] = 1;
+			d.image[0] = image;
+			d.st[0] = st[0];
+			d.stStride[0] = sizeof( st[0] );
+			rhi.Draw( &d );
+			continue;
+		}
+
 		GL_Bind( image );
 		qglBegin (GL_QUADS);
 		qglTexCoord2f( 0, 0 );
@@ -983,6 +1046,10 @@ void RB_ShowImages( void ) {
 		qglTexCoord2f( 0, 1 );
 		qglVertex2f( x, y + h );
 		qglEnd();
+	}
+
+	if ( !rhi.isGL ) {
+		return;		// recorded, nothing to time yet
 	}
 
 	qglFinish();

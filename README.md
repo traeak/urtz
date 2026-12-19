@@ -917,7 +917,11 @@ OpenGL until that line is changed.
   (`r_ignoreFastPath 0`) and `r_showtris`. Differences: the HUD clock, a few
   dozen scattered pixels, and texture edges where GL's `GL_CLAMP` blends in
   the border colour; the GPU path clamps to the edge (as ioquake3 does).
-  Not yet exercised on either backend: portal/mirror views, dynamic lights.
+  Later, from demos played back frame by frame: mirrors, dynamic lights,
+  stencil shadows (also in a mirror), flares (on ut4_sands and, with a
+  patched map, in a mirror), `r_drawSun`, `r_shownormals`, `r_showImages`,
+  debug polygons and the axes drawn for a missing model, all no further from
+  OpenGL than a plain frame is; the axes are 1 pixel wide instead of 3.
 * Only tested on Linux (Vulkan, RADV). The Metal shaders are generated from
   the same source and follow SDL's Metal binding rules, but have not run on
   a Mac yet (no Metal on Linux); Windows can use the Vulkan/SPIR-V path,
@@ -928,9 +932,15 @@ OpenGL until that line is changed.
 * Speed: about 20% below the GL path in a short timedemo at 1024x768
   (689 vs 869 fps); per-draw vertex copies and uniform pushes are the
   obvious next optimisations.
-* Still OpenGL-only (drawn as no-ops on the GPU path): stencil shadows
-  (`cg_shadows 2`), `r_flares`, `r_drawSun`, debug views (`r_showImages`,
-  `r_shownormals`, debug polygons/axis), `r_measureOverdraw`, stereo.
+* Flares need to know whether something is in front of them. OpenGL read
+  the depth buffer back one flare at a time; the GPU path draws one test
+  pixel per flare at its depth and downloads those, once per view
+  (`UrtGpu_TestDepth`). It still waits for the GPU, so `r_flares 1` costs
+  frames on maps that have them.
+* Two of these can't be seen in the game as it is: UrT 4.3 sets
+  `cg_shadows` back to 0, and the call that draws the sun is compiled out
+  (`RB_RenderDrawSurfList`), as in the original Quake 3 source.
+* Still OpenGL-only (no-ops on the GPU path): `r_measureOverdraw`, stereo.
 
 ### Network timing
 

@@ -1249,7 +1249,9 @@ Touch all images to make sure they are resident
 */
 void RE_EndRegistration( void ) {
 	R_SyncRenderThread();
-	if (!Sys_LowPhysicalMemory()) {
+	// OpenGL drivers load a texture when it is first drawn; SDL GPU has
+	// uploaded them all by now
+	if (rhi.isGL && !Sys_LowPhysicalMemory()) {
 		RB_ShowImages();
 	}
 }
