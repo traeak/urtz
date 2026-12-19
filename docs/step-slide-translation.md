@@ -244,3 +244,127 @@ sets `PMF_BACKWARDS_JUMP` (8).  The three sites differ only in mask:
 value is `r0` (top)**.  This is why `0x27865..0x27877` stores the
 *address* `Y+12` into `local136`, and the following
 `LOCAL 136; LOAD4; LOAD4` chain dereferences it to reach `pm_flags`.
+
+---
+
+# PM_StepUp / PM_StepSlideMove — the step-up branch (decoded this pass)
+
+The clipped step-up path was previously noted as "cannot be translated until
+fraction < 1.0".  Real collision now exercises it, and it is the single
+shared cause behind every remaining value-diff:
+
+  firingrange/move 2 · mandolin/move 16 · abbey/move 16 · austria/move 16
+  CTF: abbey 22 · mandolin 5 · austria 23 · firingrange 31
+
+Two functions, neither previously identified:
+
+| function    | range               | role |
+|-------------|---------------------|------|
+| `func60091` | `0x2add4`–`0x2af50` | `PM_StepSlideMove` — the decision layer |
+| `func59710` | `0x2a994`–`0x2adcf` | `PM_StepUp` — the attempt, given a step size |
+
+## OP_BLOCK_COPY direction (settled, by call-site shape)
+
+`@memmove(image[dest], image[src])` with `dest = r1` (deeper), `src = r0`
+(top).  Confirmed independently at `0x2add9`, where the caller saves the
+origin:
+
+```
+LOCAL 24  ->  [ &local24 ]
+CONST 2166ca0; LOAD4; LOAD4; CONST 20; ADD  ->  [ &local24, Y+20 ]
+BLKCPY 12  ->  copy FROM Y+20 (r0) INTO &local24 (r1)
+```
+
+Top of stack is the source.  This is the opposite of what an earlier pass
+assumed, which is why the entry BLKCPYs in `func59710` read as "sets the
+origin from nowhere" — they are *restoring* it.
+
+## func60091 — PM_StepSlideMove
+
+```c
+save origin -> local24            // 0x2add9
+save vel    -> local36            // 0x2adf0
+if (PM_SlideMove(local92) == 0)  // 0x2ae14  func57714
+    return 1;                     // 0x2ae2b   free move, nothing to step
+
+save origin -> local52            // 0x2ae3b   post-slide position
+save vel    -> local64            // 0x2ae52
+
+if (PM_StepUp(local92, &local24, &local36, 18) != 0) {   // 0x2ae90
+    origin   = local52;           // 0x2aea2   adopt the stepped result
+    velocity = local64;           // 0x2aeb9
+    pm_flags |= 32;               // 0x2aed0   PMF_TIME_LAND
+    if (origin.z - arg <= 0.25)   // 0x2aef7   1073741824 = 0.25f
+        *(X+48) = (int)(*(X+28) - arg);   // 0x2af22
+    return 1;
+}
+return 0;
+```
+
+`18` is passed as a literal argument at `0x2ae7f` — STEPSIZE is a
+parameter of the step helper, not a constant buried inside it.
+
+## func59710 — PM_StepUp
+
+```c
+local104 = 1;
+pm->maxs[2] -= 18.0;            // 0x2a9b6   45 -> 27  (the shortened hull)
+pm->origin   = *saved_origin;    // 0x2a9ca   restore the PRE-move origin
+pm->velocity = *saved_vel;      // 0x2a9e2   restore the PRE-move velocity
+pm->origin[2] += 18.0;          // 0x2a9fa   raise by the step
+blocked = PM_SlideMove(...);     // 0x2aa33
+if (blocked == 0) {
+    local104 = 0;
+    pm_flags |= 32;              // 0x2aa63
+    ... trace site 0x2ab1d  (solid mask, raised) ...
+    d = dot(velocity, plane_normal);          // 0x2ab91
+    d *= (d >= 0) ? 1.001 : 0.999001;       // OVERCLIP and its reciprocal
+    velocity -= plane_normal * d;            // 0x2ac22..0x2acd1  x, y, z
+    ... trace site 0x2ad93  (step-down, shortened hull) ...
+}
+pm->maxs[2] += 18.0;            // 0x2ab3e   restore the hull
+return ...;
+```
+
+## Empirical confirmation (firingrange `move`, traces 33–36)
+
+Dumped live from the interpreter with `QVMREC_DUMP=1 QVMREC_DUMP_FROM=33
+QVMREC_DUMP_TO=36`, so these are read values, not inferred ones:
+
+```
+dump0  origin=(155.1844,695.5867,24.0000)  vel=(42.6991,-1.1934,-140.0000)
+       trace ->(157.32,695.53,17.00) maxs=45  f=0.1250  end=(155.45,695.58,23.13)
+dump1  origin=(155.4512,695.5793,23.1250)  vel=(42.6991,-1.1934,   0.1400)
+       trace ->(157.32,695.53,23.13) maxs=45  f=1.0000
+dump2  origin=(155.1844,695.5867,42.0000)  vel=(42.6991,-1.1934,-140.0000)   <- restored + raised
+       trace ->(157.32,695.53,35.00) maxs=27  f=1.0000
+dump3  origin=(157.3193,695.5270,35.0000)  vel=(42.6991,-1.1934,-160.0000)
+       trace ->(157.32,695.53,17.00) maxs=27  f=0.6597  end=(157.32,695.53,23.13)
+```
+
+`dump2` is the signature of the decode being right: the x/y are back to
+the pre-move values (24.00 z, not the 23.125 the slide reached) and the
+z is exactly `24 + 18 = 42`, with the original velocity restored.  The
+`maxs[2] = 27` in dumps 2 and 3 is the shortened hull from
+`pm->maxs[2] -= 18`.
+
+## Still to resolve before implementing
+
+1. **`local92`** — passed unchanged as arg0 to both `PM_SlideMove` calls
+   and to `PM_StepUp`.  Its producer in `func60091` is not obvious; it is
+   read, not written, at `0x2ae0c`.  Likely the gravity flag or a
+   pass-entity, but unconfirmed.
+2. **The adoption test.**  `func59710` returns 0 or 1 from several exits
+   (`0x2ab69`, `0x2adb9`, `0x2adc9`).  Which one fires on a successful
+   step, and whether there is a "stepped further than the plain slide"
+   comparison, is not yet pinned.  On this firingrange case both paths land
+   on the same `z=23.13`, so the trace alone cannot discriminate — it
+   needs a case where they differ.
+3. **`*(X+48)` write at `0x2af22`** — offset 48 in `pmove_t`, set to
+   `(int)(*(X+28) - arg)`.  Unknown field; `X+28` is the tracemask, so
+   this is not obviously meaningful and needs a value dump to identify.
+
+Items 1 and 2 are the blockers.  Both are answerable with a targeted
+interpreter dump at those pcs on a map where the stepped and unstepped
+paths diverge — abbey `move` (74 missing traces) is the likely place to
+see it.
