@@ -57,8 +57,7 @@ const c_flags = [_][]const u8{
 };
 
 const server_src = [_][]const u8{
-    "code/server/sv_bot.c",     "code/server/sv_game.c",
-    "code/server/sv_varargs.c",
+    "code/server/sv_bot.c", "code/server/sv_varargs.c",
 };
 
 const qcommon_src = [_][]const u8{
@@ -1036,6 +1035,33 @@ pub fn build(b: *std.Build) void {
         }
         test_step.dependOn(&run.step);
     }
+
+    // The game's side of the server (src/server/game.zig) vs. sv_game.c, which
+    // stays in the tree as the reference (test/server_game_ref.c renames it).
+    // It reads the same SV_* variables.
+    const server_game_mod = b.createModule(.{
+        .root_source_file = b.path("src/server/game_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "server_c", .module = server_c.createModule() }},
+    });
+    server_game_mod.addCSourceFiles(.{ .files = &.{
+        "test/server_game_ref.c",  "test/server_game_stubs.c",
+        "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
+    for (common_defines) |d| server_game_mod.addCMacro(d[0], d[1]);
+    if (optimize != .debug) server_game_mod.addCMacro("NDEBUG", "1");
+    server_game_mod.linkSystemLibrary("m", .{});
+    const server_game_test = b.addTest(.{ .name = "server-game", .root_module = server_game_mod });
+    const server_game_run = b.addRunArtifact(server_game_test);
+    for ([_][]const u8{ "SV_FUZZ", "SV_OPS", "SV_FIRST", "SV_VERBOSE" }) |env| {
+        if (b.graph.environ_map.get(env)) |v| {
+            server_game_run.setEnvironmentVariable(env, v);
+            server_game_run.has_side_effects = true;
+        }
+    }
+    test_step.dependOn(&server_game_run.step);
 
     // The server's main loop and operator commands (src/server/main.zig,
     // ccmds.zig) vs. sv_main.c and sv_ccmds.c, which stay in the tree as the

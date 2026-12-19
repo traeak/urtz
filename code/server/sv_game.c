@@ -257,7 +257,8 @@ qboolean SV_inPVS (const vec3_t p1, const vec3_t p2)
     leafnum = CM_PointLeafnum (p2);
     cluster = CM_LeafCluster (leafnum);
     area2 = CM_LeafArea (leafnum);
-    if (mask && (!(mask[cluster>>3] & (1<<(cluster&7)))))
+    // (a point in solid has no cluster, -1: it can't be seen from anywhere)
+    if (mask && (cluster < 0 || !(mask[cluster>>3] & (1<<(cluster&7)))))
         return qfalse;
     if (!CM_AreasConnected (area1, area2))
         return qfalse;        // a door blocks sight
@@ -285,7 +286,8 @@ qboolean SV_inPVSIgnorePortals(const vec3_t p1, const vec3_t p2)
     leafnum = CM_PointLeafnum (p2);
     cluster = CM_LeafCluster (leafnum);
 
-    if (mask && (!(mask[cluster>>3] & (1<<(cluster&7)))))
+    // (a point in solid has no cluster, -1: it can't be seen from anywhere)
+    if (mask && (cluster < 0 || !(mask[cluster>>3] & (1<<(cluster&7)))))
         return qfalse;
 
     return qtrue;
@@ -409,8 +411,41 @@ static intptr_t SV_PC_SourceFileAndLine(intptr_t *args) {
     return qtrue;
 }
 
+/*
+ * The calls that take a client's number first and use it as an index, in
+ * sv_bot.c and in the bot library (the EA_* calls, BOTLIB_EA_SAY to
+ * BOTLIB_EA_RESET_INPUT): the server checks it here for all of them.
+ */
+static void SV_CheckBotClient(intptr_t *args) {
+    int client = (int) args[1];
+
+    if (args[0] != BOTLIB_GET_SNAPSHOT_ENTITY && args[0] != BOTLIB_GET_CONSOLE_MESSAGE && args[0] != BOTLIB_USER_COMMAND &&
+        (args[0] < BOTLIB_EA_SAY || args[0] > BOTLIB_EA_RESET_INPUT)) {
+        return;
+    }
+    if (client < 0 || client >= sv_maxclients->integer) {
+        Com_Error(ERR_DROP, "Game system call %d: bad clientNum %d", (int) args[0], client);
+    }
+}
+
+/*
+ * The calls from BOTLIB_LIBVAR_SET on go to the bot library, but for three
+ * that are the server's.
+ */
+static void SV_CheckBotLibrary(intptr_t *args) {
+    if (botlib_export || args[0] < BOTLIB_LIBVAR_SET || args[0] >= G_NET_STRINGTOADR) {
+        return;
+    }
+    if (args[0] == BOTLIB_GET_SNAPSHOT_ENTITY || args[0] == BOTLIB_GET_CONSOLE_MESSAGE || args[0] == BOTLIB_USER_COMMAND) {
+        return;
+    }
+    Com_Error(ERR_DROP, "Game system call %d: no bot library", (int) args[0]);
+}
+
 intptr_t SV_GameSystemCalls(intptr_t *args) {
 
+    SV_CheckBotClient(args);
+    SV_CheckBotLibrary(args);
     switch(args[0]) {
     case G_PRINT:
         Com_Printf("%s", VMS(1));
@@ -607,10 +642,7 @@ intptr_t SV_GameSystemCalls(intptr_t *args) {
     case BOTLIB_GET_CONSOLE_MESSAGE:
         return SV_BotGetConsoleMessage((int) args[1], VMB(2, args[3]), (int) args[3]);
     case BOTLIB_USER_COMMAND:
-        if (args[1] < 0 || args[1] >= sv_maxclients->integer) {
-            Com_Error(ERR_DROP, "BOTLIB_USER_COMMAND: bad clientNum %d", (int) args[1]);
-        }
-        SV_ClientThink(&svs.clients[args[1]], VMT(2, usercmd_t));
+        SV_ClientThink(&svs.clients[(int) args[1]], VMT(2, usercmd_t));
         return 0;
 
     case BOTLIB_AAS_BBOX_AREAS:
