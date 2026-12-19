@@ -11,6 +11,7 @@ comptime {
     _ = @import("cm/patchcollide.zig"); // replaces code/qcommon/cm_patch.c and cm_polylib.c (curved surfaces)
     _ = @import("vm"); // replaces code/qcommon/vm.c and vm_interpreted.c
     _ = @import("qcommon/common.zig"); // replaces code/qcommon/common.c (errors, events, the start, the frame; memory.zig, complete.zig)
+    _ = @import("qcommon/net_ip.zig"); // replaces code/qcommon/net_ip.c (the sockets, SOCKS, a server's sleep)
     _ = @import("qcommon/files.zig"); // replaces code/qcommon/files.c (the search path, files and pk3s, pure servers)
     _ = @import("qcommon/q_math.zig"); // replaces code/qcommon/q_math.c (vectors, angles, planes, bounds)
     _ = @import("qcommon/q_shared.zig"); // replaces code/qcommon/q_shared.c (tokens, strings, info strings)

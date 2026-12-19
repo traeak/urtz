@@ -63,8 +63,8 @@ const server_src = [_][]const u8{
 
 const qcommon_src = [_][]const u8{
     "code/qcommon/com_varargs.c", "code/qcommon/fs_varargs.c",
-    "code/qcommon/net_varargs.c", "code/qcommon/net_ip.c",
-    "code/qcommon/q_varargs.c",   "code/qcommon/vm_call.c",
+    "code/qcommon/net_varargs.c", "code/qcommon/q_varargs.c",
+    "code/qcommon/vm_call.c",
 };
 
 const botlib_src = [_][]const u8{
@@ -1189,6 +1189,35 @@ pub fn build(b: *std.Build) void {
         const t = b.addTest(.{ .name = "files-test", .root_module = mod });
         const run = b.addRunArtifact(t);
         for ([_][]const u8{ "FQ_FUZZ", "FQ_OPS", "FQ_FIRST", "FQ_VERBOSE" }) |env| {
+            if (b.graph.environ_map.get(env)) |v| {
+                run.setEnvironmentVariable(env, v);
+                run.has_side_effects = true;
+            }
+        }
+        test_step.dependOn(&run.step);
+    }
+
+    // The sockets (src/qcommon/net_ip.zig) vs. net_ip.c, which stays in the tree
+    // as the reference (test/qcommon_net_ip_ref.c renames it), on a network
+    // that the test makes up.  NI_* (FUZZ, OPS, FIRST, VERBOSE) are read by it.
+    if (os == .linux) {
+        const mod = b.createModule(.{
+            .root_source_file = b.path("src/qcommon/net_ip_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "server_c", .module = server_c.createModule() }},
+        });
+        mod.addCSourceFiles(.{ .files = &.{
+            "test/qcommon_net_ip_ref.c", "test/qcommon_net_ip_stubs.c",
+            "code/qcommon/q_shared.c",   "code/qcommon/q_math.c",
+        }, .flags = &c_flags });
+        for (common_defines) |d| mod.addCMacro(d[0], d[1]);
+        if (optimize != .debug) mod.addCMacro("NDEBUG", "1");
+        mod.linkSystemLibrary("m", .{});
+        const t = b.addTest(.{ .name = "net-ip-test", .root_module = mod });
+        const run = b.addRunArtifact(t);
+        for ([_][]const u8{ "NI_FUZZ", "NI_OPS", "NI_FIRST", "NI_VERBOSE" }) |env| {
             if (b.graph.environ_map.get(env)) |v| {
                 run.setEnvironmentVariable(env, v);
                 run.has_side_effects = true;

@@ -760,7 +760,7 @@ export fn SV_Frame(msec: c_int) void {
         return;
     }
     if (c.com_sv_running.*.integer == 0) {
-        // nothing to do until something comes in on stdin
+        // nothing to do until something is typed on the console
         if (c.com_dedicated.*.integer != 0) c.NET_Sleep(-1);
         return;
     }
