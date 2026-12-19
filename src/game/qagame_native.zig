@@ -938,6 +938,16 @@ const Client = struct {
     /// announcement fires from the spawn-completion tail, far from the
     /// `team` string the join command carried.
     team_digit: u8 = '1',
+    /// The `angle` spawnarg of the spawn point this client was placed at,
+    /// in degrees.  Kept separately from `viewangles` because the frozen
+    /// frames between the join and the spawn-completion each run
+    /// `readUsercmd`, which overwrites `viewangles` with the (by then
+    /// zeroed) cmd -- so by frame 1 `viewangles[1]` is no longer the
+    /// spawn yaw.  The oracle's spawn-completion probes still point along
+    /// the spawn yaw, which is why abbey's 315-degree spawn showed up as
+    /// a wrong probe direction here while firingrange's 0-degree spawn hid
+    /// it completely.
+    spawn_yaw: f32 = 0,
     state: pmove.State = .{},
     cmd: pmove.Cmd = .{},
     /// View angles decoded from the usercmd, in degrees.  pmove derives the
@@ -1530,7 +1540,7 @@ fn spawnCompletionFrom(cn: usize, already_swept: bool) void {
     // The cmd's *angles* are not used yet though -- the oracle's spawn
     // probes point along the spawn yaw (exactly +x on firingrange), not
     // the already-rotated cmd yaw, so restore the spawn yaw afterwards.
-    const spawn_yaw = clients[cn].viewangles[1];
+    const spawn_yaw = clients[cn].spawn_yaw;
     readUsercmd(cn);
     clients[cn].viewangles[1] = spawn_yaw;
     trapUnlinkEntity(&g_entities[cn]);
@@ -1984,11 +1994,11 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
     // it clear of the floor brush.  With the old hardcoded (0,0,64) the
     // player was outside the map entirely and every trace came back
     // allsolid, so no movement behaviour was observable at all.
-    if (spawn_point_count > 0) {
-        const sp = spawn_points[spawn_point_count - 1];
+    if (chosenSpawn()) |sp| {
         clients[cn].state.origin = .{ sp[0], sp[1], sp[2] + 9 };
         // The spawn yaw carries into the frame-1 step-slide probe direction.
-        clients[cn].viewangles[1] = spawn_angles[spawn_point_count - 1];
+        clients[cn].viewangles[1] = chosenSpawnAngle();
+        clients[cn].spawn_yaw = chosenSpawnAngle();
         // Seed the one-frame angle pipeline with the spawn yaw too, so the
         // first lagged read still points where the player was aimed at spawn
         // rather than at a default 0 deg.
@@ -2208,6 +2218,59 @@ var ctf_flag_count: usize = 0;
 var free_list: [MAX_GENTITIES]usize = undefined;
 var free_count: usize = 0;
 var spawn_point_count: usize = 0;
+
+/// Harness hook: pin the spawn to a specific registry index instead of the
+/// default last-entry stand-in for `G_PickPlayerStart`'s seeded RNG.
+///
+/// The port does not implement that RNG (its constants are not the id Tech 3
+/// `randtab`, and no standard hash reproduces the observed `gameid`s), so
+/// every map-dependent value comparison was blocked on the native picking
+/// a different spawn point than the oracle did.  Pinning the index makes
+/// the two sides start from the same origin, which turns the blocked
+/// value-diffs into real signal about the physics and game logic -- the
+/// part we actually want to validate -- without porting the RNG.
+///
+/// Set from `QAGAME_SPAWN_INDEX` by the differential harness after
+/// GAME_INIT populates the registry and before the join runs.
+pub var force_spawn_index: i32 = -1;
+
+/// Locate a registry index from the player body origin.  The body sits 9
+/// units above the spawn point, so `body_z - 9` is the spawn origin z.
+/// Returns -1 when nothing matches.  Public so the harness can resolve the
+/// oracle's chosen spawn point against our own registry.
+pub fn findSpawnIndex(body: [3]f32) i32 {
+    var i: usize = 0;
+    while (i < spawn_point_count) : (i += 1) {
+        const p = spawn_points[i];
+        if (@abs(p[0] - body[0]) < 1.0 and @abs(p[1] - body[1]) < 1.0 and
+            @abs(p[2] + 9.0 - body[2]) < 1.0)
+        {
+            return @intCast(i);
+        }
+    }
+    return -1;
+}
+
+/// The registry entry the given index resolves to, honouring
+/// `force_spawn_index`.  Centralised so the placement site and the harness
+/// agree on what "the chosen spawn" means.
+fn chosenSpawn() ?[3]f32 {
+    if (spawn_point_count == 0) return null;
+    var idx = spawn_point_count - 1;
+    if (force_spawn_index >= 0 and @as(usize, @intCast(force_spawn_index)) < spawn_point_count) {
+        idx = @intCast(force_spawn_index);
+    }
+    return spawn_points[idx];
+}
+
+fn chosenSpawnAngle() f32 {
+    if (spawn_point_count == 0) return 0;
+    var idx = spawn_point_count - 1;
+    if (force_spawn_index >= 0 and @as(usize, @intCast(force_spawn_index)) < spawn_point_count) {
+        idx = @intCast(force_spawn_index);
+    }
+    return spawn_angles[idx];
+}
 
 /// Map region names collected from `trigger_location` entities during the
 /// spawn loop, broadcast as CS_LOCATION_* configstrings once the round

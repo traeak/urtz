@@ -195,6 +195,45 @@ fn valueDiff(
     return .{ .checked = checked, .bad = bad, .stopped = stopped };
 }
 
+/// Pull the player's spawn body origin out of an oracle trace.
+///
+/// The first `trace (x,y,z)->...` annotation is the spawn-completion
+/// ground probe, whose start point is the body origin.  That is the one
+/// number in the whole trace that pins where the oracle decided to put the
+/// player, which is what the harness needs to line the two sides up.
+fn oracleSpawnOrigin(text: []const u8) ?[3]f32 {
+    var it = std.mem.splitScalar(u8, text, '\n');
+    while (it.next()) |line| {
+        const t = std.mem.trim(u8, line, " \t");
+        if (!std.mem.startsWith(u8, t, "trace (")) continue;
+        const rest = t["trace (".len..];
+        const close = std.mem.indexOfScalar(u8, rest, ')') orelse continue;
+        var coords: [3]f32 = undefined;
+        var cit = std.mem.splitScalar(u8, rest[0..close], ',');
+        var i: usize = 0;
+        while (i < 3) : (i += 1) {
+            const tok = cit.next() orelse return null;
+            coords[i] = std.fmt.parseFloat(f32, tok) catch return null;
+        }
+        return coords;
+    }
+    return null;
+}
+
+/// Point the native at the oracle's spawn instead of its own pick.
+///
+/// The port has no `G_PickPlayerStart` RNG, so the two sides chose
+/// different spawn points and every downstream value -- trace origins,
+/// velocities, collision results -- differed by a constant translation.
+/// That made the value diff useless on any map with more than one spawn.
+/// Pinning the index removes the RNG from the comparison, so what is left
+/// is real signal about the physics and game logic.
+fn pinSpawn(oracle_text: []const u8) void {
+    const o = oracleSpawnOrigin(oracle_text) orelse return;
+    const idx = native.findSpawnIndex(o);
+    if (idx >= 0) native.force_spawn_index = idx;
+}
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.arena.allocator();
@@ -233,6 +272,13 @@ pub fn main(init: std.process.Init) !void {
     // Hand the native module the shim's variadic dispatcher.
     native.dllEntry(&qvm_engine.dllSyscall);
 
+    // Read the oracle before the scenarios run: the live paths need its
+    // spawn origin to pin the native's spawn to the same point.
+    const oracle_text = std.Io.Dir.cwd().readFileAlloc(io, oracle_path, gpa, .limited(1 << 26)) catch |e| {
+        std.debug.print("qvmdiff: cannot read oracle {s}: {s}\n", .{ oracle_path, @errorName(e) });
+        return;
+    };
+
     std.debug.print("qvmdiff: running native '{s}' scenario...\n", .{scenario});
     if (std.mem.eql(u8, scenario, "live")) {
         // Mirror qvmrec's 'live': seed a team, connect, begin, join red
@@ -243,6 +289,7 @@ pub fn main(init: std.process.Init) !void {
         _ = callNative(&rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
         _ = callNative(&rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
         _ = callNative(&rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        pinSpawn(oracle_text);
         eng.setArgv(&.{ "team", "red" });
         _ = callNative(&rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         var f: c_int = 0;
@@ -281,6 +328,7 @@ pub fn main(init: std.process.Init) !void {
         _ = callNative(&rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
         _ = callNative(&rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
         _ = callNative(&rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        pinSpawn(oracle_text);
         eng.setArgv(&.{ "team", "red" });
         _ = callNative(&rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         var f: c_int = 0;
@@ -309,6 +357,7 @@ pub fn main(init: std.process.Init) !void {
         _ = callNative(&rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
         _ = callNative(&rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
         _ = callNative(&rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        pinSpawn(oracle_text);
         eng.setArgv(&.{ "team", "red" });
         _ = callNative(&rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         var f: c_int = 0;
@@ -341,10 +390,6 @@ pub fn main(init: std.process.Init) !void {
     std.debug.print("qvmdiff: wrote {d} lines to {s}\n", .{ rec.seq, native_path });
 
     // ---- read both traces and diff the trap-name sequences ----
-    const oracle_text = std.Io.Dir.cwd().readFileAlloc(io, oracle_path, gpa, .limited(1 << 26)) catch |e| {
-        std.debug.print("qvmdiff: cannot read oracle {s}: {s}\n", .{ oracle_path, @errorName(e) });
-        return;
-    };
     const native_text = std.Io.Dir.cwd().readFileAlloc(io, native_path, gpa, .limited(1 << 26)) catch |e| {
         std.debug.print("qvmdiff: cannot read native {s}: {s}\n", .{ native_path, @errorName(e) });
         return;
