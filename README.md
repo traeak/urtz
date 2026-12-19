@@ -930,10 +930,12 @@ except `r_ext_texture_filter_anisotropic` and `r_ext_max_anisotropy`,
   it matches Linux Vulkan to a pixel; not yet on a real Windows D3D12 driver.
   Under Wine the D3D12 swapchain cannot change present mode, so it stays
   vsync.
-* Speed: slower than the OpenGL renderer was. About 20% in a short timedemo
-  at 1024x768 (689 vs 869 fps); about 45% in two 84-frame ones at 800x600
-  off-screen (around 505 vs 900 fps). Per-draw vertex copies and uniform pushes are the
-  obvious next optimisations.
+* Speed: depends on the Vulkan driver. Medians of seven runs, 454-frame
+  timedemos at 800x600 off-screen on a Radeon RX 6700 XT, with the engine's
+  limit of one frame per millisecond taken out: on three maps OpenGL made
+  1593, 1555 and 2624 fps; Vulkan with Mesa's driver (RADV) 1780, 1713 and
+  3047; with AMD's (amdvlk) 1529, 1493 and 2162. `VK_DRIVER_FILES` chooses
+  the driver when both are installed.
 * Flares need to know whether something is in front of them. OpenGL read
   the depth buffer back one flare at a time; the GPU path draws one test
   pixel per flare at its depth and downloads those, once per view

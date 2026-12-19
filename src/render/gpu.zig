@@ -76,16 +76,21 @@ const VsUniforms = extern struct {
     flags: [4]f32,
 };
 
+/// What a run of draws shares; most change only with the entity drawn.
+const View = struct {
+    viewport: c.SDL_GPUViewport,
+    scissor: c.SDL_Rect,
+    vs: VsUniforms,
+};
+
 const Cmd = struct {
     clear: bool,
     pipe_key: u32,
-    viewport: c.SDL_GPUViewport,
-    scissor: c.SDL_Rect,
+    view: u32, // index into views
     first_index: u32,
     num_indices: u32,
     vertex_offset: i32,
     tex: [2]i32,
-    vs: VsUniforms,
     fs: [4]i32,
     clear_color: [4]f32,
 };
@@ -142,6 +147,9 @@ var pipelines: std.AutoHashMapUnmanaged(u32, *c.SDL_GPUGraphicsPipeline) = .empt
 var vertices: std.ArrayListUnmanaged(Vertex) = .empty;
 var indices: std.ArrayListUnmanaged(u32) = .empty;
 var cmds: std.ArrayListUnmanaged(Cmd) = .empty;
+var views: std.ArrayListUnmanaged(View) = .empty;
+/// the entry of `views` for the current view state; null when that changed
+var cur_view: ?u32 = null;
 
 var cfg: c.gpuConfig_t = .{ .offsetFactor = -1, .offsetUnits = -2 };
 
@@ -277,6 +285,8 @@ pub fn shutdown() void {
     vertices.clearAndFree(gpa);
     indices.clearAndFree(gpa);
     cmds.clearAndFree(gpa);
+    views.clearAndFree(gpa);
+    cur_view = null;
     if (window) |w| c.SDL_ReleaseWindowFromGPUDevice(dev, w);
     c.SDL_DestroyGPUDevice(dev);
     device = null;
@@ -286,8 +296,9 @@ pub fn shutdown() void {
 /// Finish the frame: replay what was recorded, then present.
 pub fn endFrame() void {
     const dev = device orelse return;
-    flush();
+    // the scene and the present go out in one submission
     const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
+    encode(cb, null);
     var sc: ?*c.SDL_GPUTexture = null;
     var sw: u32 = 0;
     var sh: u32 = 0;
@@ -681,18 +692,28 @@ fn ensureTransfer(need: u32) bool {
     return tbuf != null;
 }
 
-/// Replay everything recorded since the last flush into the scene texture.
+/// Replay everything recorded since the last flush into the scene texture,
+/// on a command buffer of its own.
 fn flush() void {
     replay(null);
 }
 
 /// The same into `probe`, cleared first, against the scene's depth buffer.
 fn replay(probe: ?*c.SDL_GPUTexture) void {
+    if (cmds.items.len == 0) return;
+    const cb = c.SDL_AcquireGPUCommandBuffer(device orelse return) orelse return;
+    encode(cb, probe);
+    _ = c.SDL_SubmitGPUCommandBuffer(cb);
+}
+
+fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture) void {
     const dev = device orelse return;
     defer {
         vertices.clearRetainingCapacity();
         indices.clearRetainingCapacity();
         cmds.clearRetainingCapacity();
+        views.clearRetainingCapacity();
+        cur_view = null;
     }
     if (cmds.items.len == 0) return;
 
@@ -707,7 +728,6 @@ fn replay(probe: ?*c.SDL_GPUTexture) void {
     @memcpy(map[vbytes .. vbytes + ibytes], std.mem.sliceAsBytes(indices.items));
     c.SDL_UnmapGPUTransferBuffer(dev, tbuf);
 
-    const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
     const copy = c.SDL_BeginGPUCopyPass(cb);
     c.SDL_UploadToGPUBuffer(copy, &.{ .transfer_buffer = tbuf, .offset = 0 }, &.{ .buffer = vbuf, .offset = 0, .size = vbytes }, true);
     c.SDL_UploadToGPUBuffer(copy, &.{ .transfer_buffer = tbuf, .offset = vbytes }, &.{ .buffer = ibuf, .offset = 0, .size = ibytes }, true);
@@ -727,26 +747,48 @@ fn replay(probe: ?*c.SDL_GPUTexture) void {
     ds.stencil_store_op = c.SDL_GPU_STOREOP_STORE;
     scene_fresh = false;
 
-    const pass = c.SDL_BeginGPURenderPass(cb, &color, 1, &ds) orelse {
-        _ = c.SDL_SubmitGPUCommandBuffer(cb);
-        return;
-    };
+    const pass = c.SDL_BeginGPURenderPass(cb, &color, 1, &ds) orelse return;
     c.SDL_BindGPUVertexBuffers(pass, 0, &.{ .buffer = vbuf, .offset = 0 }, 1);
     c.SDL_BindGPUIndexBuffer(pass, &.{ .buffer = ibuf, .offset = 0 }, c.SDL_GPU_INDEXELEMENTSIZE_32BIT);
     c.SDL_SetGPUStencilReference(pass, 0);
 
+    // Set only what differs from the draw before: pushed uniforms last for
+    // the command buffer, and each push costs a copy and a descriptor bind.
     var bound: ?*c.SDL_GPUGraphicsPipeline = null;
+    var bound_key: u32 = 0;
+    var view: ?u32 = null;
+    var vs_view: ?u32 = null;
+    var fs: ?[4]i32 = null;
+    var tex: ?[2]i32 = null;
     for (cmds.items) |*cmd| {
-        const p = pipeline(@bitCast(cmd.pipe_key)) orelse continue;
-        if (p != bound) {
+        if (bound == null or cmd.pipe_key != bound_key) {
+            const p = pipeline(@bitCast(cmd.pipe_key)) orelse continue;
             c.SDL_BindGPUGraphicsPipeline(pass, p);
             bound = p;
+            bound_key = cmd.pipe_key;
+            tex = null;
         }
-        c.SDL_SetGPUViewport(pass, &cmd.viewport);
-        c.SDL_SetGPUScissor(pass, &cmd.scissor);
+        const v = &views.items[cmd.view];
+        if (view != cmd.view) {
+            c.SDL_SetGPUViewport(pass, &v.viewport);
+            c.SDL_SetGPUScissor(pass, &v.scissor);
+            view = cmd.view;
+        }
         if (cmd.clear) {
             c.SDL_PushGPUFragmentUniformData(cb, 0, &cmd.clear_color, @sizeOf([4]f32));
+            fs = null; // the same slot
         } else {
+            if (vs_view != cmd.view) {
+                c.SDL_PushGPUVertexUniformData(cb, 0, &v.vs, @sizeOf(VsUniforms));
+                vs_view = cmd.view;
+            }
+            if (fs == null or !std.mem.eql(i32, &fs.?, &cmd.fs)) {
+                c.SDL_PushGPUFragmentUniformData(cb, 0, &cmd.fs, @sizeOf([4]i32));
+                fs = cmd.fs;
+            }
+        }
+        if (!cmd.clear and (tex == null or !std.mem.eql(i32, &tex.?, &cmd.tex))) {
+            tex = cmd.tex;
             var binds: [2]c.SDL_GPUTextureSamplerBinding = undefined;
             for (0..2) |u| {
                 if (textures.getPtr(cmd.tex[u])) |t| {
@@ -757,13 +799,10 @@ fn replay(probe: ?*c.SDL_GPUTexture) void {
                 }
             }
             c.SDL_BindGPUFragmentSamplers(pass, 0, &binds, 2);
-            c.SDL_PushGPUVertexUniformData(cb, 0, &cmd.vs, @sizeOf(VsUniforms));
-            c.SDL_PushGPUFragmentUniformData(cb, 0, &cmd.fs, @sizeOf([4]i32));
         }
         c.SDL_DrawGPUIndexedPrimitives(pass, cmd.num_indices, 1, cmd.first_index, cmd.vertex_offset, 0);
     }
     c.SDL_EndGPURenderPass(pass);
-    _ = c.SDL_SubmitGPUCommandBuffer(cb);
 }
 
 // ---- exported to tr_rhi_gpu.c -----------------------------------------------------
@@ -786,24 +825,29 @@ export fn UrtGpu_MaxTextureSize() c_int {
 
 export fn UrtGpu_SetViewport(x: c_int, y: c_int, w: c_int, h: c_int) void {
     vp = .{ x, y, w, h };
+    cur_view = null;
 }
 
 export fn UrtGpu_SetProjection(m: [*]const f32) void {
     @memcpy(&proj, m[0..16]);
+    cur_view = null;
 }
 
 export fn UrtGpu_SetModelView(m: [*]const f32) void {
     @memcpy(&modelview, m[0..16]);
+    cur_view = null;
 }
 
 export fn UrtGpu_SetDepthRange(near: f32, far: f32) void {
     depth_range = .{ near, far };
+    cur_view = null;
 }
 
 /// GL semantics: the plane is given in the space of the current modelview
 /// (tr_rhi_gpu.c passes it after the Q3->GL axis flip) and stored in eye
 /// space as plane * inverse(modelview).
 export fn UrtGpu_SetClipPlane(plane: ?[*]const f64) void {
+    cur_view = null;
     const p = plane orelse {
         clip_on = false;
         return;
@@ -839,11 +883,12 @@ export fn UrtGpu_Clear(bits: c_int, color: ?[*]const f32) void {
     var view = currentViewport();
     view.v.min_depth = 0; // clears ignore glDepthRange
     view.v.max_depth = 1;
+    const view_index: u32 = @intCast(views.items.len);
+    views.append(gpa, .{ .viewport = view.v, .scissor = view.s, .vs = undefined }) catch return;
     var cmd: Cmd = undefined;
     cmd.clear = true;
     cmd.pipe_key = @bitCast(key);
-    cmd.viewport = view.v;
-    cmd.scissor = view.s;
+    cmd.view = view_index;
     cmd.first_index = first;
     cmd.num_indices = 3;
     cmd.vertex_offset = @intCast(base);
@@ -887,17 +932,25 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
         .cull = @intCast(d.cull),
         .polygon_offset = d.polygonOffset != 0,
     };
-    const view = currentViewport();
+    const view_index = cur_view orelse new: {
+        const view = currentViewport();
+        const index: u32 = @intCast(views.items.len);
+        views.append(gpa, .{
+            .viewport = view.v,
+            .scissor = view.s,
+            .vs = .{ .proj = proj, .modelview = modelview, .clip_plane = clip_plane, .flags = .{ if (clip_on) 1 else 0, 0, 0, 0 } },
+        }) catch return;
+        cur_view = index;
+        break :new index;
+    };
     var cmd: Cmd = undefined;
     cmd.clear = false;
     cmd.pipe_key = @bitCast(key);
-    cmd.viewport = view.v;
-    cmd.scissor = view.s;
+    cmd.view = view_index;
     cmd.first_index = first;
     cmd.num_indices = @intCast(d.numIndexes);
     cmd.vertex_offset = @intCast(base);
     cmd.tex = .{ d.tex[0], d.tex[1] };
-    cmd.vs = .{ .proj = proj, .modelview = modelview, .clip_plane = clip_plane, .flags = .{ if (clip_on) 1 else 0, 0, 0, 0 } };
     cmd.fs = .{ d.texEnv, d.alphaTest, 0, 0 };
     cmds.append(gpa, cmd) catch return;
 }
@@ -929,16 +982,20 @@ export fn UrtGpu_TestDepth(count: c_int, points: [*]const c.gpuDepthTest_t, visi
         for ([_][2]f32{ .{ -1, -1 }, .{ 3, -1 }, .{ -1, 3 } }) |p|
             vertices.append(gpa, .{ .pos = .{ p[0], p[1], z }, .color = .{ 255, 255, 255, 255 }, .st0 = .{ 0, 0 }, .st1 = .{ 0, 0 } }) catch return;
         indices.appendSlice(gpa, &.{ 0, 1, 2 }) catch return;
+        const view: u32 = @intCast(views.items.len);
+        views.append(gpa, .{
+            .viewport = .{ .x = 0, .y = 0, .w = @floatFromInt(scene_w), .h = @floatFromInt(scene_h), .min_depth = 0, .max_depth = 1 },
+            .scissor = s,
+            .vs = .{ .proj = identity, .modelview = identity, .clip_plane = .{ 0, 0, 0, 0 }, .flags = .{ 0, 0, 0, 0 } },
+        }) catch return;
         cmds.append(gpa, .{
             .clear = false,
             .pipe_key = @bitCast(key),
-            .viewport = .{ .x = 0, .y = 0, .w = @floatFromInt(scene_w), .h = @floatFromInt(scene_h), .min_depth = 0, .max_depth = 1 },
-            .scissor = s,
+            .view = view,
             .first_index = first,
             .num_indices = 3,
             .vertex_offset = @intCast(base),
             .tex = .{ -1, -1 },
-            .vs = .{ .proj = identity, .modelview = identity, .clip_plane = .{ 0, 0, 0, 0 }, .flags = .{ 0, 0, 0, 0 } },
             .fs = .{ 0, 0, 0, 0 },
             .clear_color = .{ 0, 0, 0, 0 },
         }) catch return;
