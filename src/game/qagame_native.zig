@@ -933,6 +933,11 @@ const Client = struct {
     /// mandolin 402) rather than the player's own slot, so it has to be
     /// remembered across the two calls.
     spawn_body: c_int = -1,
+    /// `'1'` red / `'2'` blue, as the `ccprint "4"` round-start
+    /// announcement wants it.  Stored on the client because in CTF that
+    /// announcement fires from the spawn-completion tail, far from the
+    /// `team` string the join command carried.
+    team_digit: u8 = '1',
     state: pmove.State = .{},
     cmd: pmove.Cmd = .{},
     /// View angles decoded from the usercmd, in degrees.  pmove derives the
@@ -1085,6 +1090,13 @@ fn gametypeIsJump() bool {
 /// Bomb Mode (8).
 fn gametypeAllowsStratTime() bool {
     return gametype_num == 4 or gametype_num == 8;
+}
+
+/// CTF (gametype 7) reorders the spawn lifecycle: the round-start block
+/// that bomb mode emits inside the join instead fires after the
+/// spawn-completion pmove.  See `spawnLivePlayer` / `ctfRoundStart`.
+fn isCtf() bool {
+    return gametype_num == 7;
 }
 
 /// Per-gametype values the QVM derives at G_InitGame.
@@ -1490,15 +1502,24 @@ fn runFrame() void {
 /// first pmove (with its collision traces), and the post-spawn score /
 /// locate bookkeeping.  Emitted once, the frame after the spawn freeze.
 fn spawnCompletion(cn: usize) void {
+    spawnCompletionFrom(cn, false);
+}
+
+/// `already_swept` suppresses the spawn-point box sweep.  The CTF join
+/// runs that sweep itself immediately before calling in, so repeating it
+/// here would double 31 queries on abbey.
+fn spawnCompletionFrom(cn: usize, already_swept: bool) void {
     var inbox: [16]c_int = undefined;
     // One spawn-point box query per candidate, same registry as the
     // team-join path: 16 on firingrange, 32 on mandolin.
-    var k: usize = 0;
-    while (k < spawn_point_count) : (k += 1) {
-        const o = spawn_points[k];
-        const mins = [3]f32{ o[0] - 128, o[1] - 128, o[2] - 128 };
-        const maxs = [3]f32{ o[0] + 128, o[1] + 128, o[2] + 128 };
-        _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
+    if (!already_swept) {
+        var k: usize = 0;
+        while (k < spawn_point_count) : (k += 1) {
+            const o = spawn_points[k];
+            const mins = [3]f32{ o[0] - 128, o[1] - 128, o[2] - 128 };
+            const maxs = [3]f32{ o[0] + 128, o[1] + 128, o[2] + 128 };
+            _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
+        }
     }
     var uibuf: [1024]u8 align(4) = std.mem.zeroes([1024]u8);
     trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf), 1024);
@@ -1530,7 +1551,19 @@ fn spawnCompletion(cn: usize) void {
     const saved_pm = clients[cn].state.pm_type;
     const saved_pm_time = clients[cn].state.pm_time;
     clients[cn].state.pm_type = 0; // PM_NORMAL
-    pmoveCycleShape(cn, true);
+    // CTF settles the spawn over two pmove passes before it links: the
+    // abbey oracle runs the full 9-trace spawn shape twice, back to back
+    // with nothing but structural traps between the two SNAPVECTORs, then
+    // links once and starts the round-start block.  Bomb mode links after
+    // a single pass.
+    if (isCtf()) {
+        pmovePass(cn, true);
+        pmovePass(cn, true);
+        syncPlayerState(cn);
+        linkPlayer(cn);
+    } else {
+        pmoveCycleShape(cn, true);
+    }
     clients[cn].state.pm_type = saved_pm;
     // Restore pm_time as well as pm_type.  `dropTimers` inside the
     // completion's pmove would otherwise consume 50ms of the 1100ms
@@ -1548,6 +1581,33 @@ fn spawnCompletion(cn: usize) void {
     // high-water index, not the player: the oracle's G_LOCATE_GAME_DATA
     // reports 119 entities and the following G_LINKENTITY names ent 118.
     _ = addTempBody();
+    // In CTF the round-start announcement hangs off the end of this pmove
+    // instead of riding inside the join, and needs one more temp body than
+    // bomb mode's single one.
+    if (isCtf()) ctfRoundStart(cn);
+}
+
+/// The CTF round-start block: a second temp body, the `ccprint "4"`
+/// spawn announcement, the welcome print, the CLIENT_BEGIN body re-linked
+/// at its new origin, full scores, and cs[21].  Same shape as the block
+/// `spawnLivePlayer` emits in bomb mode -- only the timing differs.
+fn ctfRoundStart(cn: usize) void {
+    _ = addTempBody();
+    var cc: [128:0]u8 = undefined;
+    const cc_s = std.fmt.bufPrint(&cc, "ccprint \"4\" \"{c}\" \"{s}\"", .{ clients[cn].team_digit, std.mem.sliceTo(&clients[cn].name, 0) }) catch return;
+    cc[cc_s.len] = 0;
+    trapSendServerCommand(-1, @ptrCast(&cc));
+    trapSendServerCommand(@intCast(cn), "cp \"Welcome To Urban Terror 4.3\"");
+    if (clients[cn].spawn_body >= 0) {
+        const b: usize = @intCast(clients[cn].spawn_body);
+        g_entities[b].r.current_origin = clients[cn].state.origin;
+        trapLinkEntity(&g_entities[b]);
+    }
+    trapSendServerCommand(@intCast(cn), "scores 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ---");
+    trapSetConfigstring(21, "0");
+    trapSetConfigstring(24, "180000");
+    trapSetConfigstring(1004, "0 0 0");
+    trapSendServerCommand(@intCast(cn), "scoress 0 0 0 0 0 0 0 0 0 0 0 0 ---");
 }
 
 /// True when `name` is one of the gameplay cvars G_LogServerSettings
@@ -1959,6 +2019,28 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
         const mins = [3]f32{ o[0] - 128, o[1] - 128, o[2] - 128 };
         const maxs = [3]f32{ o[0] + 128, o[1] + 128, o[2] + 128 };
         _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
+    }
+    // CTF takes a different route from here.  The bomb-mode join emits the
+    // whole round-start block inline (unlink the spawn entity, scoress,
+    // two temp bodies, `ccprint 4`, welcome, relink the body, scores,
+    // three configstrings).  The CTF oracle emits none of that at join
+    // time: it unlinks the player's *own* slot, does one clear-check box
+    // query, relinks it, and goes straight into the spawn-completion
+    // pmove, with the round-start block trailing that pmove instead.
+    //
+    // So the join tail and the spawn-completion prefix are the same trap
+    // sequence, and the completion runs here rather than at frame 1.
+    // `already_swept` suppresses the box sweep because the loop just
+    // above already did it.
+    if (isCtf()) {
+        clients[cn].team_digit = team_digit;
+        clients[cn].spawned = true;
+        spawnCompletionFrom(cn, true);
+        clients[cn].spawn_done = true;
+        clients[cn].spawn_freeze = 1;
+        clients[cn].state.pm_type = 4; // PM_FREEZE
+        clients[cn].state.pm_time = 1100;
+        return;
     }
     // 23: read userinfo again.
     trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf), 1024);
@@ -2777,6 +2859,15 @@ fn pmoveCycle(cn: usize) void {
 /// ground-probe/slide pair for the single 64-unit drop the oracle runs
 /// while settling the body onto the map.
 fn pmoveCycleShape(cn: usize, spawn_shape: bool) void {
+    pmovePass(cn, spawn_shape);
+    syncPlayerState(cn);
+    linkPlayer(cn);
+}
+
+/// One pmove pass without the trailing sync + link.  CTF's spawn
+/// completion runs the spawn shape twice and links only once, so the
+/// link has to be separable from the pass.
+fn pmovePass(cn: usize, spawn_shape: bool) void {
     const c = &clients[cn];
     var params = pmove.Params{};
     params.spawn_shape = spawn_shape;
@@ -2796,8 +2887,6 @@ fn pmoveCycleShape(cn: usize, spawn_shape: bool) void {
         .pointcontents = if (engine_mode) enginePointContentsFn else worldtrace.pointContentsFn,
     });
     trapSnapVector(&c.state.velocity);
-    syncPlayerState(cn);
-    linkPlayer(cn);
 }
 
 fn runPmove(cn: usize) void {
