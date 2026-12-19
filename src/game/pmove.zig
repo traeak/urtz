@@ -94,6 +94,15 @@ pub const State = struct {
     invulnerability: bool = false,
     invul_expand: bool = false,
     ground_entity: i32 = 1023, // ENTITYNUM_NONE == 1023 in q_shared.h
+    /// Latched the first time the player actually touches ground.  URT picks its
+    /// step-slide probe shape off this, not off "is this the spawn frame": the
+    /// initial fall from spawn probes with a 64-unit drop (`func46527`, trace
+    /// site `0x217e8`) because the spawn height is unknown, but every airborne
+    /// think *after* the player has once stood on something probes with the
+    /// thin 8-unit hull (`func56639`) instead.  Verified on the real-collision
+    /// oracle: thinks 2/23/24/25 (never grounded) -> DOWN64, thinks 30+ (post
+    /// jump) -> THIN, even while falling at vz = -170.
+    been_grounded: bool = false,
     // collision box + trace params (pmove_t fields the slide-move reads)
     mins: Vec3 = .{ -16, -16, -24 },
     maxs: Vec3 = .{ 16, 16, 32 },
@@ -391,27 +400,27 @@ pub fn airMove(
     // PM_StepSlideMove (collision) — applied when a trace callback is wired.
     if (trace) |tf| {
         // URT's step-slide shape, per the decoded bytecode.  The oracle's
-        // trace #1 is PM_GroundTrace itself, fired by the caller before we
-        // get here, so the sequence starts at the gravity=1 probe:
+        // trace #1 is PM_GroundTrace itself, fired by pmoveSingle before we
+        // get here, so this block starts at the gravity=1 probe:
         //
-        //   1 ground(own)  2 slide(g=1)  3 ground  4 slide(g=1)
-        //   5-6 slide(g=0)  7 thin  8 velocity sweep
+        //   2 slide(g=1)  3 [never-grounded] DOWN64  4-5 slide(g=0)  6 thin  7 sweep
         //
-        // The spawn think swaps the 3+4 pair for one 64-unit drop.
+        // The matching `GND slide [DOWN64]` tail is emitted by pmoveSingle
+        // after the move, for spawn and steady state alike.
+        //
+        // DOWN64 and THIN are mutually exclusive and the choice is the
+        // been_grounded latch, NOT the spawn-completion flag: the oracle keeps
+        // the long-drop shape for every airborne think until the player has
+        // touched ground at least once.
+        const down64 = p.spawn_shape or !state.been_grounded;
         stepSlideMoveURT(state, tf, view_dir, 1);
-        if (p.spawn_shape) {
-            longDownTraceURT(state, tf);
-        } else {
-            groundTraceURT(state, tf);
-            stepSlideMoveURT(state, tf, view_dir, 1);
-        }
+        if (down64) longDownTraceURT(state, tf);
         stepSlideMoveURT(state, tf, view_dir, 0);
-        // The spawn-completion pass has no thin probe.  The oracle's spawn
-        // shape is `GND FEET DOWN64 TRIG HORIZ VEL` -- the long 64-unit
-        // drop replaces both the second ground/slide pair *and* the thin
-        // step probe, so emitting it here puts the native one trace ahead
-        // of the oracle for the rest of the run.
-        if (!p.spawn_shape) thinProbeURT(state, tf, view_dir);
+        // The never-grounded pass has no thin probe: the oracle's shape is
+        // `GND slide DOWN64 TRIG SOLID VEL ...` with no THIN, so emitting it
+        // here puts the native a trace ahead of the oracle for the rest of
+        // the run.
+        if (!down64) thinProbeURT(state, tf, view_dir);
         var impact: f32 = 0;
         _ = slideMove(state, tf, frametime, true, ground_plane, ground_normal, &impact);
     }
@@ -1234,6 +1243,7 @@ pub fn groundTrace(state: *State, pml: *Pml, cmd: Cmd, tf: TraceFn) void {
     }
 
     state.ground_entity = tr.entity;
+    state.been_grounded = true;
 }
 
 /// `PM_SetWaterLevel` (bg_pmove.c:1204).
@@ -1483,17 +1493,20 @@ pub fn pmoveSingle(ctx: Context) void {
 
     // post-move: refresh ground + water, drop timers
     groundTrace(st, &pml, ctx.cmd.*, ctx.trace);
-    // The spawn-completion re-settles after the move.  The oracle's frame-1
-    // block is `GND FEET DOWN64 TRIG HORIZ VEL GND FEET DOWN64` -- the
-    // trailing feet-probe + 64-unit drop mirror the pre-move pair, so the
+    // The oracle re-settles after the move in *both* shapes: the steady
+    // think is `GND slide TRIG SOLID THIN VEL GND slide` and the spawn
+    // completion is `GND slide DOWN64 TRIG SOLID VEL GND slide DOWN64`.
+    // The trailing feet-probe + step-slide mirror the pre-move pair so the
     // body is pressed against the map both before and after it moves.
-    // Without this the native stops at the post-move ground trace and runs
-    // two traces short of the oracle on every spawn completion.
-    if (ctx.params.spawn_shape) {
+    {
         var settle_dir: Vec3 = .{ forward[0], forward[1], 0 };
         _ = normalize(&settle_dir);
         stepSlideMoveURT(st, ctx.trace, settle_dir, 1);
-        longDownTraceURT(st, ctx.trace);
+        // Re-read the latch rather than reusing airMove's copy: the post-move
+        // groundTrace above may have just landed the player, and the oracle's
+        // landing think (t25) drops the trailing DOWN64 for exactly that
+        // reason, while t23/t24 (still falling) keep it.
+        if (ctx.params.spawn_shape or !st.been_grounded) longDownTraceURT(st, ctx.trace);
     }
     setWaterLevel(st, ctx.pointcontents);
     dropTimers(st, pml.msec);

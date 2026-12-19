@@ -134,6 +134,10 @@ const Cvar = struct {
     integer: i32 = 0,
     flags: i32 = 0,
     modcount: i32 = 0,
+    /// Set by `Engine.preSeed`.  Mirrors the real engine, where a value
+    /// already present from the config file wins over the module's
+    /// registration default.
+    preseeded: bool = false,
 };
 
 pub const Engine = struct {
@@ -144,6 +148,9 @@ pub const Engine = struct {
     /// instead of guessed.  Set with QVMREC_DUMP=1.
     dump_pmove: bool = false,
     dump_trace_n: usize = 0,
+    /// Inclusive trace window for `dumpPmoveStruct` (see `hTrace`).
+    dump_from: usize = 1,
+    dump_to: usize = 25,
     clock_ms: i64 = 0,
     error_flag: bool = false,
     error_text: [256]u8 = undefined,
@@ -245,6 +252,39 @@ pub const Engine = struct {
 
     pub fn tick(self: *Engine, ms: i64) void {
         self.clock_ms += ms;
+    }
+
+    /// Seed a cvar before the game module registers it, the way a value in
+    /// the engine's config file behaves: `G_CVAR_REGISTER` will keep this
+    /// value instead of applying the module's default.  Needed to reach
+    /// game states that the default configuration never enters — e.g.
+    /// `g_gametype` must be Jump before `g_stamina` may be turned on.
+    pub fn preSeed(self: *Engine, name: []const u8, value: []const u8) void {
+        const idx = self.findCvar(name) orelse blk: {
+            if (self.ncvars >= MAX_CVARS) return;
+            const i = self.ncvars;
+            self.ncvars += 1;
+            const cv = &self.cvars[i];
+            cv.* = .{ .name = undefined, .nlen = 0, .vstr = undefined, .slen = 0, .value = 0, .integer = 0, .flags = 0, .modcount = 0, .preseeded = true };
+            cv.nlen = @min(name.len, 63);
+            @memcpy(cv.name[0..cv.nlen], name[0..cv.nlen]);
+            cv.name[cv.nlen] = 0;
+            break :blk i;
+        };
+        self.cvars[idx].preseeded = true;
+        setCvarValue(&self.cvars[idx], value);
+    }
+
+    /// Force a cvar's value from the scenario driver so mechanics that are
+    /// dormant at their default become observable (e.g. `g_stamina 1`).
+    /// Must be called after GAME_INIT has registered the cvar; returns
+    /// false when the name is unknown.  Bumps `modcount` so the game's
+    /// G_CVAR_UPDATE loop sees it as changed.
+    pub fn setCvar(self: *Engine, name: []const u8, value: []const u8) bool {
+        const idx = self.findCvar(name) orelse return false;
+        setCvarValue(&self.cvars[idx], value);
+        self.cvars[idx].modcount += 1;
+        return true;
     }
 
     // -- VM memory helpers --------------------------------------------------
@@ -349,8 +389,14 @@ pub const Engine = struct {
             break :blk i;
         };
         self.cvars[idx].flags = flags;
-        setCvarValue(&self.cvars[idx], default);
-        self.writeVmCvar(trapNum("G_CVAR_REGISTER"), args[1], idx);
+        // A value pre-seeded by the scenario (standing in for the engine's
+        // config file) outranks the module's registration default.
+        if (self.cvars[idx].preseeded) {
+            self.writeVmCvar(trapNum("G_CVAR_REGISTER"), args[1], idx);
+        } else {
+            setCvarValue(&self.cvars[idx], default);
+            self.writeVmCvar(trapNum("G_CVAR_REGISTER"), args[1], idx);
+        }
         return 0;
     }
 
@@ -396,10 +442,15 @@ pub const Engine = struct {
         const call = trapNum("G_TRACE");
         if (self.dump_pmove) {
             self.dump_trace_n += 1;
-            // Skip the spawn-completion's 8 traces; dump two steady-state
-            // thinks so the guard fields are seen in their moving values.
-            if (self.dump_trace_n >= 10 and self.dump_trace_n <= 25) self.dumpPmoveStruct();
-            if (self.dump_trace_n > 25) self.dump_pmove = false;
+            // Reverse-engineering aid: dump the live pmove_t/playerState_t
+            // around a chosen trace window so struct offsets can be pinned
+            // by value.  QVMREC_DUMP=1 turns it on; the window defaults to
+            // the first 25 traces and is overridable with
+            // QVMREC_DUMP_FROM / QVMREC_DUMP_TO.
+            if (self.dump_trace_n >= self.dump_from and self.dump_trace_n <= self.dump_to) {
+                self.dumpPmoveStruct();
+            }
+            if (self.dump_trace_n > self.dump_to) self.dump_pmove = false;
         }
         const start = self.peekVec3(call, args[2]);
         const mins = self.peekVec3(call, args[3]);

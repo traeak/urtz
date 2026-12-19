@@ -561,11 +561,12 @@ fn spawnEntities() void {
     // Entity free-list pool (g_spawn.c G_Spawn / G_FreeEntity).  The
     // oracle only bumps num_entities (and re-locates) when it allocates a
     // brand-new high-water slot; entities that are spawned-then-freed
-    // (info_null, cubemap_probe) return their slot to the pool, and later
-    // entities reuse it without a locate.  This is why mandolin shows 340
-    // locates for 483 entity strings.
-    var free_list: [MAX_GENTITIES]usize = undefined;
-    var free_count: usize = 0;
+    // (info_null, cubemap_probe, CTF bombsites) return their slot to the
+    // pool, and later entities reuse it without a locate.  This is why
+    // mandolin shows 340 locates for 483 entity strings.  Hoisted to
+    // module scope so G_ClientBegin's spawn body can pop a freed slot too
+    // (in CTF the freed bombsite slot 154 is reused for the body with no
+    // G_LOCATE_GAME_DATA).
     while (trapGetEntityToken(&buf, buf.len)) {
         // each entity opens with '{'
         if (!std.mem.eql(u8, std.mem.sliceTo(&buf, 0), "{")) continue;
@@ -653,6 +654,25 @@ fn spawnEntities() void {
             locateGameData();
         }
         if (idx >= MAX_GENTITIES) break;
+        // CTF flag entities consult their `disable_<classname>` cvar at
+        // spawn, so a server can take one flag out of play.  The read
+        // lands immediately after the allocation's G_LOCATE_GAME_DATA,
+        // matching the oracle's `} LOCATE ... readint: disable_team_CTF_*`
+        // ordering.  Gated on gametype 7: the very same flag entities in
+        // modes 4, 6 and 8 produce no read at all.
+        if (gametype_num == 7 and
+            (std.mem.eql(u8, classname, "team_CTF_blueflag") or
+                std.mem.eql(u8, classname, "team_CTF_redflag")))
+        {
+            var dname: [64]u8 = undefined;
+            const d = std.fmt.bufPrint(&dname, "disable_{s}", .{classname}) catch "";
+            dname[d.len] = 0;
+            _ = trapCvarIntegerValue(@ptrCast(&dname));
+            if (ctf_flag_count < MAX_GENTITIES) {
+                ctf_flags[ctf_flag_count] = @intCast(idx);
+                ctf_flag_count += 1;
+            }
+        }
         const ent = &g_entities[idx];
         // The entity number is the identity the client sees in every
         // snapshot, and trap_LinkEntity reports it to the engine.  It
@@ -812,23 +832,37 @@ fn spawnEntities() void {
 /// exist only as parse-time targets), emitting an unlink and returning
 /// their slot to the pool.
 fn isFreeClass(classname: []const u8) bool {
-    return std.mem.eql(u8, classname, "info_null") or
+    if (std.mem.eql(u8, classname, "info_null") or
         std.mem.eql(u8, classname, "cubemap_probe") or
-        std.mem.eql(u8, classname, "team_CAH_capturepoint") or
-        std.mem.eql(u8, classname, "team_CTF_blueflag") or
+        std.mem.eql(u8, classname, "team_CAH_capturepoint")) return true;
+    // CTF flags are inert decoration outside CTF, where the map still ships
+    // them and the game frees the slot (plus a second unlink of the
+    // flag-holder reference).  In gametype 7 they are live objectives: the
+    // oracle consults `disable_team_CTF_*flag` and then simply moves on to
+    // the next entity -- no unlink at all.
+    if (gametype_num == 7) {
+        // In CTF the map's bombsites are inert decoration: the oracle
+        // spawns each one then immediately unlinks it, returning the slot
+        // to the pool so the next bombsite reuses the same index (both
+        // abbey bombsites land on ent 154).  Single unlink -- unlike the
+        // CTF flags there is no second flag-holder unlink.
+        if (std.mem.eql(u8, classname, "info_ut_bombsite")) return true;
+        return false;
+    }
+    return std.mem.eql(u8, classname, "team_CTF_blueflag") or
         std.mem.eql(u8, classname, "team_CTF_redflag");
 }
 
-/// The running game type digit (g_gametype).  The boot scenario runs
-/// gametype 8; an entity's `gametype` spawnarg is a string of the digits
-/// it is active in.
-const CURRENT_GAMETYPE: u8 = '8';
-
+/// The running game type digit (g_gametype).  Historically a compile-time
+/// const pinned at '8'; now sourced from the cvar at init (see `syncGametype`)
+/// so other modes can be exercised.  An entity's `gametype` spawnarg is a
+/// string of the digits it is active in.
 /// True when `mask` (an entity's `gametype` spawnarg) admits the running
 /// gametype.  An empty mask means the entity is active in every gametype.
 fn gametypeActive(mask: []const u8) bool {
     if (mask.len == 0) return true;
-    return std.mem.indexOfScalar(u8, mask, CURRENT_GAMETYPE) != null;
+    if (current_gametype == 0) return false; // multi-char mode: no digit match possible
+    return std.mem.indexOfScalar(u8, mask, current_gametype) != null;
 }
 
 /// `G_SoundIndex` (g_spawn.c) — register a sound sample into the
@@ -889,6 +923,11 @@ const Client = struct {
     /// View angles decoded from the usercmd, in degrees.  pmove derives the
     /// movement basis from these, so a turning player steers.
     viewangles: [3]f32 = .{ 0, 0, 0 },
+    /// The angles from the *previous* usercmd read.  `readUsercmd` publishes
+    /// these into `viewangles` rather than the ones it just decoded, because
+    /// the oracle's ps->viewangles trails the cmd by exactly one frame --
+    /// see the comment on `readUsercmd` for the delta_angles proof.
+    prev_cmd_angles: [3]f32 = .{ 0, 0, 0 },
     /// The client's display name, captured at connect from userinfo.  The
     /// team-join announcement fires before that path re-reads userinfo,
     /// so the name has to be carried on the client.
@@ -905,8 +944,32 @@ var world_loaded: bool = false;
 
 /// The cvars the native pmove reads directly each frame.  These are looked up
 /// by name from the registry after the full extracted table is registered.
+/// URT's default player run speed.
+///
+/// This is **not** the `g_speed` cvar.  The oracle broadcasts
+/// `Server: g_speed changed to 240` while `ps->speed` (offset 52 in
+/// `playerState_t`, confirmed against `q_shared.h:998`) stays **220** for
+/// the entire `move` scenario on firingrange, mandolin and abbey.  The
+/// QVM writes it as a bare literal in the spawn/reset path:
+///
+/// ```
+/// 154501  OP_LOCAL 52 ; OP_LOAD4      ; ps
+/// 154503  OP_CONST 52 ; OP_ADD        ; &ps->speed
+/// 154505  OP_CONST 220 ; OP_STORE4    ; ps->speed = 220
+/// ```
+///
+/// URT's `pmove_t` (`bg_public.h:167`) has no `speed` field at all, so
+/// `PM_CmdScale` reads `ps->speed` directly.  The value is load-bearing:
+/// `accel * frametime * wishspeed = 1.0 * 0.05 * 220 = 11.0`, which is
+/// the oracle's spawn-completion horizontal speed to six decimals
+/// (11.000002).  Deriving it from `g_speed` gives 12.0 and breaks parity.
+const PLAYER_RUN_SPEED: f32 = 220.0;
+
 var g_speed: ?*VmCvar = null;
 var g_gravity: ?*VmCvar = null;
+/// The running gametype, read from the registered `g_gametype` cvar rather
+/// than baked in.  See `syncGametype`.
+var g_gametype: ?*VmCvar = null;
 
 /// A registered cvar plus its null-terminated name/default buffers (the
 /// engine trap reads C strings, the extracted table holds `[]const u8`).
@@ -944,6 +1007,170 @@ fn registerCvars() void {
     // Cache the movement-relevant cvars for the per-frame pmove read.
     g_speed = findCvar("g_speed");
     g_gravity = findCvar("g_gravity");
+    g_gametype = findCvar("g_gametype");
+    syncGametype();
+}
+
+/// Read the gametype out of the already-registered `g_gametype` cvar.
+///
+/// Deliberately trap-free: the oracle's GAME_INIT trap sequence is fixed, so
+/// calling `trapCvarIntegerValue("g_gametype")` here would inject a call the
+/// oracle never makes and break boot parity.  The value is already in the
+/// VmCvar the engine filled in at G_CVAR_REGISTER (honouring any config-file
+/// preseed), so we read it locally.
+fn syncGametype() void {
+    const cv = g_gametype orelse return;
+    const n: i32 = @intFromFloat(@floor(cv.value + 0.5));
+    gametype_num = if (n < 0) 0 else n;
+    current_gametype = if (gametype_num <= 9) @intCast('0' + gametype_num) else 0;
+}
+
+/// Numeric gametype (0..11) and its mask-digit form.
+///
+/// Entity `gametype` spawnargs are strings of single digits, so the digit
+/// form covers 0-9.  URT's two highest modes (10 Freeze Tag, 11 Gun Game)
+/// cannot be expressed in that mask encoding; `current_gametype` is left 0
+/// there, which makes `gametypeActive` match only unrestricted entities.
+/// Verified against the maps in this repo: no spawnarg mask uses a multi-char
+/// game number.
+pub var gametype_num: i32 = 8;
+var current_gametype: u8 = '8';
+
+/// Override the running gametype directly (scenario setup).  Keeps the digit
+/// form and the numeric form in step.
+pub fn setGametype(n: i32) void {
+    gametype_num = n;
+    current_gametype = if (n >= 0 and n <= 9) @intCast('0' + n) else 0;
+}
+
+// --- mode-gated cvars -----------------------------------------------------
+//
+// Several tunables are only honoured in particular gametypes.  Outside
+// those modes the per-frame cvar pass re-asserts 0 and warns, once per
+// frame.  Derived by running the ctf scenario at all twelve gametypes and
+// counting warnings -- no bytecode reading involved:
+//
+//   gametype:        0  1  2  3  4  5  6  7  8  9 10 11
+//   g_noDamage warn:40 40 40 40 40 40 40 40 40  0 40 40
+//   g_noVest   warn:40 40 40 40 40 40 40 40 40  0 40 40
+//   g_stratTime warn:40 40 40 40  0 40 40 40  0 40 40 40
+//
+// Gametype 9 is the only mode that silences the "only in Jump mode"
+// warnings, which independently identifies it as "Jump Training" per the
+// QVM name table, and gametypes 4 and 8 are "Team Survivor" and "Bomb
+// Mode" -- exactly the two the g_stratTime warning names by hand.
+
+/// True in Jump mode (gametype 9), the only mode that honours g_noDamage
+/// and g_noVest.
+fn gametypeIsJump() bool {
+    return gametype_num == 9;
+}
+
+/// True in the two modes that honour g_stratTime: Team Survivor (4) and
+/// Bomb Mode (8).
+fn gametypeAllowsStratTime() bool {
+    return gametype_num == 4 or gametype_num == 8;
+}
+
+/// Per-gametype values the QVM derives at G_InitGame.
+///
+/// `gameid` is computed at runtime rather than stored: none of the twelve
+/// values appear in the QVM data segment as an i32 or as a decimal string,
+/// and no standard hash (Com_HashKey, FNV-1/1a, djb2, sdbm, at 15/16-bit
+/// masks) reproduces them.  They are stable per gametype and independent of
+/// the map, so the observed values are carried as a table rather than a
+/// guessed formula.
+///
+/// Names are the QVM's own gametype table at data offsets 29424..29468.
+/// Slot 2 points at an empty string -- a real but unnamed/hidden mode.
+const GametypeDefaults = struct {
+    gameid: [*:0]const u8,
+    survivor: bool,
+};
+
+const GAMETYPE_DEFAULTS: [12]GametypeDefaults = .{
+    .{ .gameid = "22434", .survivor = false }, // 0  Free For All
+    .{ .gameid = "23764", .survivor = true }, //  1  Last Man Standing
+    .{ .gameid = "25179", .survivor = true }, // 2  (unnamed / hidden)
+    .{ .gameid = "6236", .survivor = false }, //  3  Team Deathmatch
+    .{ .gameid = "4835", .survivor = true }, //  4  Team Survivor
+    .{ .gameid = "3493", .survivor = true }, //  5  Follow the Leader
+    .{ .gameid = "2175", .survivor = false }, //  6  Capture and Hold
+    .{ .gameid = "29315", .survivor = false }, // 7  Capture the Flag
+    .{ .gameid = "32000", .survivor = true }, //  8  Bomb Mode
+    .{ .gameid = "30877", .survivor = false }, // 9  Jump Training
+    .{ .gameid = "29218", .survivor = true }, //  10 Freeze Tag
+    .{ .gameid = "19938", .survivor = false }, // 11 Gun Game
+};
+
+/// The `gameid` string for the running gametype.
+fn gametypeGameid() [*:0]const u8 {
+    const i: usize = if (gametype_num >= 0 and gametype_num < GAMETYPE_DEFAULTS.len)
+        @intCast(gametype_num)
+    else
+        8;
+    return GAMETYPE_DEFAULTS[i].gameid;
+}
+
+/// The `g_survivor` value for the running gametype, as a trap string.
+fn gametypeSurvivor() [*:0]const u8 {
+    const i: usize = if (gametype_num >= 0 and gametype_num < GAMETYPE_DEFAULTS.len)
+        @intCast(gametype_num)
+    else
+        8;
+    return if (GAMETYPE_DEFAULTS[i].survivor) "1" else "0";
+}
+
+test "gametype defaults match the oracle for CTF" {
+    setGametype(7);
+    defer setGametype(8);
+    try testing.expectEqualStrings("29315", std.mem.span(gametypeGameid()));
+    try testing.expectEqualStrings("0", std.mem.span(gametypeSurvivor()));
+    try testing.expectEqual(@as(i32, 7), gametype_num);
+    try testing.expectEqual(@as(u8, '7'), current_gametype);
+}
+
+test "gametype defaults match the oracle for the old hardcoded mode 8" {
+    setGametype(8);
+    try testing.expectEqualStrings("32000", std.mem.span(gametypeGameid()));
+    try testing.expectEqualStrings("1", std.mem.span(gametypeSurvivor()));
+}
+
+test "survivor flag tracks the survival-style modes" {
+    // Last Man Standing, Team Survivor and Bomb Mode are the survivor modes
+    // that were already observable at gametype 8; the rest must stay clear.
+    for ([_]i32{ 1, 2, 4, 5, 8, 10 }) |gt| {
+        setGametype(gt);
+        try testing.expectEqualStrings("1", std.mem.span(gametypeSurvivor()));
+    }
+    for ([_]i32{ 0, 3, 6, 7, 9, 11 }) |gt| {
+        setGametype(gt);
+        try testing.expectEqualStrings("0", std.mem.span(gametypeSurvivor()));
+    }
+    setGametype(8);
+}
+
+test "gametypeActive follows the configured gametype, not a constant" {
+    setGametype(7);
+    try testing.expect(gametypeActive("789"));
+    try testing.expect(gametypeActive("7"));
+    try testing.expect(!gametypeActive("8"));
+    try testing.expect(!gametypeActive("012345689"));
+    // empty mask is unrestricted in every mode
+    try testing.expect(gametypeActive(""));
+    setGametype(8);
+    try testing.expect(gametypeActive("8"));
+    try testing.expect(!gametypeActive("7"));
+}
+
+test "gametypes above 9 have no single-digit mask form" {
+    setGametype(10);
+    defer setGametype(8);
+    try testing.expectEqual(@as(u8, 0), current_gametype);
+    // only unrestricted entities can spawn in a multi-char mode
+    try testing.expect(gametypeActive(""));
+    try testing.expect(!gametypeActive("10"));
+    try testing.expect(!gametypeActive("1"));
 }
 
 /// Find a registered cvar by name.
@@ -962,9 +1189,9 @@ fn updateCvars(state: *pmove.State) void {
     // Sync the pmove-relevant cvar values into the state.  The G_CVAR_UPDATE
     // traps are fired by the runFrame G_UpdateCvars loop, not here: the
     // oracle's CLIENT_THINK is a single G_GET_USERCMD with no cvar traffic.
-    if (g_speed) |cv| {
-        if (cv.value > 0) state.speed = cv.value;
-    }
+    //
+    // Speed deliberately does NOT come from g_speed — see PLAYER_RUN_SPEED.
+    state.speed = PLAYER_RUN_SPEED;
     if (g_gravity) |cv| {
         if (cv.value > 0) state.gravity = cv.value;
     }
@@ -1036,6 +1263,31 @@ fn moverCycle(slot: c_int) void {
     trapLinkEntity(ent);
 }
 
+/// CTF flags are spawned inert alongside the rest of the map and only
+/// become live objectives at round start.  Each is traced straight down
+/// 4096 units from its map origin to settle onto the floor, then linked.
+/// The trace uses the flag's own tight +/-15 box rather than the player
+/// hull, names the flag as its own pass_entity, and clips against content
+/// mask 1 (CONTENTS_SOLID).
+///
+/// Oracle (abbey CTF, immediately after the last CS_LOCATION write):
+///   trace (112,-177,152)->(112,-177,-3944) mins=(-15,-15,-15)
+///         maxs=(15,15,15) mask=147 clip=1 | f=0.0002 end=(112,-177,151.13)
+///   link ent 147
+fn placeCtfFlags() void {
+    var fi: usize = 0;
+    while (fi < ctf_flag_count) : (fi += 1) {
+        const ent = &g_entities[@intCast(ctf_flags[fi])];
+        const o = ent.r.current_origin;
+        const mins = [3]f32{ -15, -15, -15 };
+        const maxs = [3]f32{ 15, 15, 15 };
+        const end = [3]f32{ o[0], o[1], o[2] - 4096 };
+        var tr: TraceT = undefined;
+        trapTrace(&tr, o, mins, maxs, end, ent.s.number, 1);
+        trapLinkEntity(ent);
+    }
+}
+
 fn runFrame() void {
     // G_RunFrame, in the oracle's logic-trap order: one millisecond read,
     // then a single pass over the cvar registry.  Each cvar gets a
@@ -1070,12 +1322,23 @@ fn runFrame() void {
         if (std.mem.eql(u8, name, "g_bombPlantTime")) {
             trapSetConfigstring(1007, "5");
         } else if (std.mem.eql(u8, name, "g_noDamage")) {
-            trapPrint("^3WARNING: g_noDamage can be used only in Jump mode\n");
-            trapCvarSet("g_noDamage", "0");
+            if (!gametypeIsJump()) {
+                trapPrint("^3WARNING: g_noDamage can be used only in Jump mode\n");
+                trapCvarSet("g_noDamage", "0");
+            }
+            // The configstring is written regardless of the gate: it is
+            // present 42x at gametype 9 where the warning never fires.
             trapSetConfigstring(1009, "0");
         } else if (std.mem.eql(u8, name, "g_noVest")) {
-            trapPrint("^3WARNING: g_noVest can be used only in Jump mode\n");
-            trapCvarSet("g_noVest", "0");
+            if (!gametypeIsJump()) {
+                trapPrint("^3WARNING: g_noVest can be used only in Jump mode\n");
+                trapCvarSet("g_noVest", "0");
+            }
+        } else if (std.mem.eql(u8, name, "g_stratTime")) {
+            if (!gametypeAllowsStratTime()) {
+                trapPrint("^3WARNING: g_stratTime can be used only in Bomb and Team Survivor modes\n");
+                trapCvarSet("g_stratTime", "0");
+            }
         } else if (std.mem.eql(u8, name, "g_funstuff")) {
             trapSetConfigstring(1010, "1");
         }
@@ -1092,6 +1355,10 @@ fn runFrame() void {
     if (!target_loc_pass and level_time >= 200) {
         target_loc_pass = true;
         emitLocationBatch(location_names[0..location_count]);
+        // The CTF flag drop-and-link rides the same one-shot pass: the
+        // oracle emits it immediately after the final location string
+        // and before the clock reads that close the block.
+        placeCtfFlags();
     }
     // The trigger_location half of the CS_LOCATION table is NOT emitted
     // here; it joins the ascending-entity-index pass below.
@@ -1246,9 +1513,15 @@ fn spawnCompletion(cn: usize) void {
     // here at frame 1 while thinks in frames 0..21 stay frozen, so only
     // the steady-state per-frame think is gated by PM_FREEZE.
     const saved_pm = clients[cn].state.pm_type;
+    const saved_pm_time = clients[cn].state.pm_time;
     clients[cn].state.pm_type = 0; // PM_NORMAL
     pmoveCycleShape(cn, true);
     clients[cn].state.pm_type = saved_pm;
+    // Restore pm_time as well as pm_type.  `dropTimers` inside the
+    // completion's pmove would otherwise consume 50ms of the 1100ms
+    // spawn freeze, releasing the player one think early (native think 22
+    // against the oracle's think 23).
+    clients[cn].state.pm_time = saved_pm_time;
     _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
     _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
     _ = trapCvarIntegerValue("bot_enable");
@@ -1394,12 +1667,11 @@ pub fn modifiersFor(cls: WeaponClass) WeaponModifiers {
 }
 
 /// Apply the held weapon's speed modifier on top of the cvar base speed.
-/// Called after `updateCvars` each frame; only acts when g_speed is live.
+/// Apply the held weapon's speed modifier on top of the base run speed.
+/// Called after `updateCvars` each frame.
 fn applyWeapon(state: *pmove.State) void {
     const m = modifiersFor(classifyWeapon(state.weapon));
-    if (g_speed) |cv| {
-        if (cv.value > 0) state.speed = cv.value * m.speed_scale;
-    }
+    state.speed = PLAYER_RUN_SPEED * m.speed_scale;
 }
 
 // ---------------------------------------------------------------------------
@@ -1642,6 +1914,10 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
         clients[cn].state.origin = .{ sp[0], sp[1], sp[2] + 9 };
         // The spawn yaw carries into the frame-1 step-slide probe direction.
         clients[cn].viewangles[1] = spawn_angles[spawn_point_count - 1];
+        // Seed the one-frame angle pipeline with the spawn yaw too, so the
+        // first lagged read still points where the player was aimed at spawn
+        // rather than at a default 0 deg.
+        clients[cn].prev_cmd_angles = clients[cn].viewangles;
     }
     // The URT player hull, as the oracle reports it on every trace:
     // 30 x 30 x 69.  The port's default was QUAKE 3's 32x32x56, which
@@ -1823,6 +2099,17 @@ var spawn_points: [MAX_SPAWN_POINTS][3]f32 = undefined;
 /// already rotated a degree, because the viewangles are not taken from the
 /// cmd until the spawn freeze releases.
 var spawn_angles: [MAX_SPAWN_POINTS]f32 = undefined;
+
+/// CTF flag entity slots, in spawn (entity-index) order.  Populated by the
+/// spawn loop only in gametype 7; consumed by `placeCtfFlags` at round
+/// start.
+var ctf_flags: [MAX_GENTITIES]c_int = undefined;
+var ctf_flag_count: usize = 0;
+// Entity free-list pool (g_spawn.c G_Spawn / G_FreeEntity).  Module-level
+// so both the spawn loop and G_ClientBegin's spawn body reuse freed slots
+// without bumping num_entities or emitting a G_LOCATE_GAME_DATA.
+var free_list: [MAX_GENTITIES]usize = undefined;
+var free_count: usize = 0;
 var spawn_point_count: usize = 0;
 
 /// Map region names collected from `trigger_location` entities during the
@@ -2114,8 +2401,8 @@ pub export fn vmMain(
             // G_InitGame head, in the oracle's exact logic-trap order
             // (GAME_INIT indices 135..182).
             var sbuf: [128]u8 = undefined;
-            // 135: g_survivor
-            trapCvarSet("g_survivor", "1");
+            // 135: g_survivor (derived from the running gametype)
+            trapCvarSet("g_survivor", gametypeSurvivor());
             // 136..138: banlist read
             bootReadFile("banlist.txt");
             // 139..140: botlib precompiler loads (orion then athena)
@@ -2132,7 +2419,7 @@ pub export fn vmMain(
             bootReadFile("models/players/orion/helmet_3.md3");
             // 165..166: gameid read + set
             trapCvarStringBuffer("gameid", @ptrCast(&sbuf), 128);
-            trapCvarSet("gameid", "32000");
+            trapCvarSet("gameid", gametypeGameid());
             // 167..169: cs[1003], read cs[289], set cs[289]
             trapSetConfigstring(1003, "0");
             trapGetConfigstring(289, @ptrCast(&sbuf), 128);
@@ -2156,6 +2443,7 @@ pub export fn vmMain(
             team_entity_count = 0;
             teams_seen = 0;
             spawn_point_count = 0;
+            ctf_flag_count = 0;
             door_count = 0;
             doors_linked = false;
             locateGameData();
@@ -2187,9 +2475,19 @@ pub export fn vmMain(
             const teams_s = std.fmt.bufPrint(&teams_buf, "{d} teams with {d} entities\n", .{ @popCount(teams_seen), team_entity_count }) catch unreachable;
             teams_buf[teams_s.len] = 0;
             trapPrint(&teams_buf);
-            trapCvarSet("g_survivor", "1");
+            trapCvarSet("g_survivor", gametypeSurvivor());
+            // CTF only: CS_FLAGSTATUS is initialised with two writes
+            // between the survivor set and the closing banner.  Constant
+            // "020" then "000" across every CTF map (flag count does not
+            // change it).  Absent entirely in gt 8.
+            if (gametype_num == 7) {
+                trapSetConfigstring(23, "020");
+                trapSetConfigstring(23, "000");
+            }
             trapPrint("-----------------------------------\n");
-            trapSetConfigstring(1001, "");
+            // cs[1001] is written in gt 8 but absent from every CTF
+            // trace (0 occurrences across all four maps).  Skip it in CTF.
+            if (gametype_num != 7) trapSetConfigstring(1001, "");
             _ = trapCvarIntegerValue("bot_enable");
             trapSetConfigstring(1000, "0");
             trapSetConfigstring(1007, "5");
@@ -2302,13 +2600,22 @@ pub export fn vmMain(
             // 22..23: the scores + welcome commands.
             trapSendServerCommand(@intCast(cn), "scoress 0 0 0 0 0 0 0 0 0 0 0 0 ---");
             trapSendServerCommand(@intCast(cn), "cp \"Welcome To Urban Terror 4.3\"");
-            // 24: re-locate game data with the new entity counted in.
-            const body: usize = @intCast(num_entities);
-            num_entities += 1;
-            locateGameData();
-            // 25: link the new body.  The oracle names ent 118 here -- the
-            // high-water entity, not the spectator's own slot -- and never
-            // unlinks it, so this is not an expiring temp body.
+            // 24: allocate the spawn body.  Reuse a freed slot (no
+            // G_LOCATE_GAME_DATA) when the pool has one -- in CTF the
+            // freed bombsite slot 154 is recycled here -- otherwise
+            // extend the high-water mark and re-locate.
+            var body: usize = undefined;
+            if (free_count > 0) {
+                free_count -= 1;
+                body = free_list[free_count];
+            } else {
+                body = @intCast(num_entities);
+                num_entities += 1;
+                locateGameData();
+            }
+            // 25: link the new body.  The oracle names the high-water (or
+            // recycled) entity here -- not the spectator's own slot -- and
+            // never unlinks it, so this is not an expiring temp body.
             g_entities[body].s.number = @intCast(body);
             trapLinkEntity(&g_entities[body]);
             if (cn < MAX_CLIENTS) clients[cn].spawn_body = @intCast(body);
@@ -2355,8 +2662,15 @@ pub export fn vmMain(
                     clients[cn].state.pm_time = 0;
                     clients[cn].state.pm_type = 0; // PM_NORMAL
                 }
-                var ubuf: [24]u8 align(4) = std.mem.zeroes(UcmdBuf);
-                trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
+                // Go through readUsercmd rather than a bare trapGetUsercmd.
+                // The trap is identical (one G_GET_USERCMD), but the frozen
+                // frames still have to feed the one-frame angle pipeline:
+                // the oracle's ps->viewangles tracks the cmd throughout the
+                // freeze, so at the release think it already sits at
+                // cmd[N-2].  Skipping the decode here left the first real
+                // move pointing at cmd[1] (~1 deg) instead of cmd[21]
+                // (~21 deg).
+                readUsercmd(cn);
                 return 0;
             }
             runLiveThink(cn);
@@ -2395,11 +2709,27 @@ fn readUsercmd(cn: usize) void {
     c.cmd.upmove = @bitCast(ubuf[23]);
     const ang: *align(4) const [3]i32 = @ptrCast(ubuf[4..16]);
     const to_deg: f32 = 360.0 / 65536.0;
-    c.viewangles = .{
+    const cmd_angles = [3]f32{
         @as(f32, @floatFromInt(ang.*[0])) * to_deg,
         @as(f32, @floatFromInt(ang.*[1])) * to_deg,
         @as(f32, @floatFromInt(ang.*[2])) * to_deg,
     };
+
+    // The cmd's angles drive the *next* think's view, not this one.
+    //
+    // The oracle holds `delta_angles[1] = -182` constant across every think
+    // of the 1 deg/frame test sweep.  ioq3 defines
+    //
+    //     delta_angles[i] = ANGLE2SHORT(ps.viewangles[i]) - cmd.angles[i]
+    //
+    // and that difference is only constant when ps.viewangles was sourced
+    // from the previous cmd: cmd[N-1] - cmd[N] = -182 every frame.  Feeding
+    // the freshly-read angles straight into the move points the step-slide
+    // probe one frame ahead (native 22.00 deg where the oracle probes at
+    // 20.99 deg), which is the residual ordering divergence on every move
+    // scenario.
+    c.viewangles = c.prev_cmd_angles;
+    c.prev_cmd_angles = cmd_angles;
 }
 
 /// One live player's per-frame think: the pmove cycle plus the game-side
@@ -2953,18 +3283,46 @@ test "applyWeapon scales g_speed by the held weapon's modifier" {
     dllEntry(fakeSyscall);
     cvar_count = 0;
     registerCvars();
-    // Simulate the engine having settled g_speed at its table default.
+    // The run speed is NOT derived from g_speed: the oracle broadcasts
+    // `g_speed 240` while ps->speed stays 220 (see PLAYER_RUN_SPEED).
+    // Set g_speed to a deliberately different value to prove the port
+    // does not read it back.
     g_speed.?.value = 240;
     var st = pmove.State{};
     st.weapon = 1; // knife
     applyWeapon(&st);
-    try testing.expectEqual(@as(f32, 240), st.speed);
+    try testing.expectEqual(PLAYER_RUN_SPEED, st.speed);
     st.weapon = 10; // psg1 sniper
     applyWeapon(&st);
-    try testing.expectApproxEqAbs(@as(f32, 240 * 0.93), st.speed, 0.001);
+    try testing.expectApproxEqAbs(PLAYER_RUN_SPEED * 0.93, st.speed, 0.001);
     st.weapon = 5; // mp5k
     applyWeapon(&st);
-    try testing.expectApproxEqAbs(@as(f32, 240 * 0.98), st.speed, 0.001);
+    try testing.expectApproxEqAbs(PLAYER_RUN_SPEED * 0.98, st.speed, 0.001);
+}
+
+test "run speed ignores g_speed" {
+    // Changing g_speed must not move the pmove run speed.  The QVM writes
+    // a bare literal 220 into ps->speed in the spawn/reset path
+    // (func154089 @456438) and URT's pmove_t has no speed field of its
+    // own, so PM_CmdScale reads ps->speed directly.
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    cvar_count = 0;
+    registerCvars();
+    for (&clients) |*c| c.* = Client{};
+    clients[0].active = true;
+    clients[0].state.weapon = 1;
+
+    g_speed.?.value = 240;
+    updateCvars(&clients[0].state);
+    applyWeapon(&clients[0].state);
+    const at_240 = clients[0].state.speed;
+
+    g_speed.?.value = 999;
+    updateCvars(&clients[0].state);
+    applyWeapon(&clients[0].state);
+    try testing.expectEqual(at_240, clients[0].state.speed);
+    try testing.expectEqual(PLAYER_RUN_SPEED, clients[0].state.speed);
 }
 
 test "pmoveCycle applies the weapon modifier end to end" {
@@ -2977,7 +3335,7 @@ test "pmoveCycle applies the weapon modifier end to end" {
     clients[0].active = true;
     clients[0].state.weapon = 8; // rifle → 0.95
     pmoveCycle(0);
-    try testing.expectApproxEqAbs(@as(f32, 240 * 0.95), clients[0].state.speed, 0.001);
+    try testing.expectApproxEqAbs(PLAYER_RUN_SPEED * 0.95, clients[0].state.speed, 0.001);
 }
 
 // ---------------------------------------------------------------------------

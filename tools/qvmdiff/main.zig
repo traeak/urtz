@@ -296,6 +296,34 @@ pub fn main(init: std.process.Init) !void {
             _ = callNative(&rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }
         _ = callNative(&rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    } else if (std.mem.eql(u8, scenario, "ctf")) {
+        // Mirror qvmrec's 'ctf': gametype 7 (Capture the Flag in this QVM's
+        // numbering) pre-seeded before GAME_INIT so the native's
+        // syncGametype() picks it up off the registered cvar instead of the
+        // default 8, then drive the same movement profile as 'move'.
+        const ui = "\\name\\Flagman\\team\\red\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
+        @memcpy(eng.userinfo[0][0..ui.len], ui);
+        eng.ui_len[0] = ui.len;
+        const gt = if (init.environ_map.get("QVMREC_GAMETYPE")) |v| v else "7";
+        eng.preSeed("g_gametype", gt);
+        _ = callNative(&rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
+        _ = callNative(&rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
+        _ = callNative(&rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        eng.setArgv(&.{ "team", "red" });
+        _ = callNative(&rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        var f: c_int = 0;
+        while (f < 40) : (f += 1) {
+            eng.tick(50);
+            var cmd = qvm_engine.UserCmd{};
+            cmd.forwardmove = 127;
+            cmd.rightmove = 40;
+            cmd.angles = .{ 0, @intCast(f * 182), 0 }; // ~1 deg per frame
+            if (@rem(f, 8) == 4) cmd.upmove = 127;
+            eng.setUsercmd(0, cmd);
+            _ = callNative(&rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            _ = callNative(&rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        }
+        _ = callNative(&rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
     } else {
         _ = callNative(&rec, GAME_INIT, .{ 0, 12345, 0, 0, 0, 0, 0, 0, 0, 0 });
         _ = callNative(&rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });

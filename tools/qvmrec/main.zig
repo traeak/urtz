@@ -220,6 +220,13 @@ pub fn main(init: std.process.Init) !void {
         harness.interp.trace_syscalls = true;
     }
     if (init.environ_map.get("QVMREC_DUMP") != null) eng.dump_pmove = true;
+    // Optional trace window for the struct dump; defaults to 1..25.
+    if (init.environ_map.get("QVMREC_DUMP_FROM")) |v| {
+        eng.dump_from = std.fmt.parseInt(usize, v, 10) catch eng.dump_from;
+    }
+    if (init.environ_map.get("QVMREC_DUMP_TO")) |v| {
+        eng.dump_to = std.fmt.parseInt(usize, v, 10) catch eng.dump_to;
+    }
 
     // Provide the map's entity strings so G_GET_ENTITY_TOKEN feeds the
     // game real spawn points / entities (otherwise it boots with none and
@@ -321,6 +328,78 @@ pub fn main(init: std.process.Init) !void {
             cmd.forwardmove = 127;
             cmd.rightmove = 40;
             cmd.angles = .{ 0, @intCast(f * 182), 0 }; // ~1 deg per frame
+            if (@rem(f, 8) == 4) cmd.upmove = 127;
+            eng.setUsercmd(0, cmd);
+            ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        }
+        _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    } else if (std.mem.eql(u8, scenario, "stamina")) {
+        // Same drive profile as `move`, but with g_stamina forced on.
+        // g_stamina is "0" in every oracle recorded so far, which makes
+        // the whole stamina/sweat mechanic unobservable -- no amount of
+        // reading the QVM shows what it does.  This scenario exists to
+        // turn the light on: if the trace does not change, the cvar is
+        // not the gate we think it is.
+        const ui = "\\name\\Runner\\team\\red\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
+        @memcpy(eng.userinfo[0][0..ui.len], ui);
+        eng.ui_len[0] = ui.len;
+        // g_stamina is refused outside Jump mode — the QVM prints
+        // "^3WARNING: g_stamina can be changed only in Jump mode" and
+        // resets it to 0.  The gate (func2950 @0x297d..0x29b2) allows the
+        // change when a gametype global equals 9 or 10, so pre-seed one
+        // before GAME_INIT registers it.  QVMREC_GAMETYPE overrides for
+        // probing which value is actually Jump.
+        const gt = if (init.environ_map.get("QVMREC_GAMETYPE")) |v| v else "9";
+        eng.preSeed("g_gametype", gt);
+        std.debug.print("qvmrec: pre-seeded g_gametype={s}\n", .{gt});
+        ok = ok and call(vm, &rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
+        if (!eng.setCvar("g_stamina", "1")) {
+            std.debug.print("qvmrec: g_stamina not registered -- cannot run stamina scenario\n", .{});
+            return error.CvarMissing;
+        }
+        std.debug.print("qvmrec: forced g_stamina=1\n", .{});
+        ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
+        ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        eng.setArgv(&.{ "team", "red" });
+        ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        var f: c_int = 0;
+        while (ok and f < 60) : (f += 1) {
+            eng.tick(50);
+            var cmd = qvm_engine.UserCmd{};
+            cmd.forwardmove = 127; // sustained sprint, no strafe
+            cmd.angles = .{ 0, @intCast(f * 182), 0 };
+            eng.setUsercmd(0, cmd);
+            ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        }
+        _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    } else if (std.mem.eql(u8, scenario, "ctf")) {
+        // Capture the Flag.  In this QVM's numbering CTF is gametype 7, read
+        // off the name table at data offset 29452 (slot 7 of the table that
+        // runs 29424='Free For All' .. 29468='Gun Game').  Cross-checked:
+        // slot 9 is 'Jump Training', which is exactly the mode the stamina
+        // gate admits, and slot 0 is 'Free For All', which is gametype 0 in
+        // every URT release.  Pre-seed it so G_CVAR_REGISTER keeps 7 over
+        // the module's default of 8, then play a live round.
+        const ui = "\\name\\Flagman\\team\\red\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
+        @memcpy(eng.userinfo[0][0..ui.len], ui);
+        eng.ui_len[0] = ui.len;
+        const gt = if (init.environ_map.get("QVMREC_GAMETYPE")) |v| v else "7";
+        eng.preSeed("g_gametype", gt);
+        std.debug.print("qvmrec: pre-seeded g_gametype={s} (CTF)\n", .{gt});
+        ok = ok and call(vm, &rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
+        ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
+        ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        eng.setArgv(&.{ "team", "red" });
+        ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        var f: c_int = 0;
+        while (ok and f < 40) : (f += 1) {
+            eng.tick(50);
+            var cmd = qvm_engine.UserCmd{};
+            cmd.forwardmove = 127;
+            cmd.rightmove = 40;
+            cmd.angles = .{ 0, @intCast(f * 182), 0 };
             if (@rem(f, 8) == 4) cmd.upmove = 127;
             eng.setUsercmd(0, cmd);
             ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
