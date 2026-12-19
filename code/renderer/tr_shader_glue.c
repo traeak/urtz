@@ -35,7 +35,7 @@ typedef struct {
 	int		printShaders;		// r_printShaders
 	int		voodoo;				// glConfig.driverType == GLDRV_VOODOO
 	int		textureEnvAdd;		// glConfig.textureEnvAddAvailable
-	int		multitexture;		// qglActiveTextureARB
+	int		multitexture;		// glConfig.maxActiveTextures > 1
 	int		numLightmaps;		// tr.numLightmaps
 } shaderSettings_t;
 
@@ -47,7 +47,7 @@ void R_ShaderSettings( shaderSettings_t *s ) {
 	s->printShaders = r_printShaders->integer;
 	s->voodoo = glConfig.driverType == GLDRV_VOODOO;
 	s->textureEnvAdd = glConfig.textureEnvAddAvailable;
-	s->multitexture = qglActiveTextureARB != NULL;
+	s->multitexture = glConfig.maxActiveTextures > 1;
 	s->numLightmaps = tr.numLightmaps;
 }
 

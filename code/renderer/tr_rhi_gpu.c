@@ -3,12 +3,15 @@
 tr_rhi_gpu.c -- SDL3 GPU implementation of the render hardware interface
 
 Translates rhiDraw_t / image_t into the plain structs of tr_gpu.h and
-forwards to the Zig backend (src/render/gpu.zig).  Selected with
-r_renderer gpu (latched; vid_restart).
+forwards to the Zig backend (src/render/gpu.zig).
 ===========================================================================
 */
 #include "tr_local.h"
 #include "tr_gpu.h"
+
+rhiApi_t		rhi;
+unsigned long	rhiCallCount[RHI_CALL_COUNT];
+unsigned long	rhiDrawCount[RHI_SRC_COUNT];
 
 #define COUNT(c)	(rhiCallCount[RHI_CALL_##c]++)
 
@@ -32,7 +35,7 @@ static int GPUR_BlendFactor( unsigned long bits ) {
 }
 
 static int GPUR_Cull( int cullType ) {
-	// same resolution as GL_Cull (tr_backend.c)
+	// mirrors have the culling order reversed
 	if ( cullType == CT_TWO_SIDED ) {
 		return GPU_CULL_NONE;
 	}
@@ -112,10 +115,6 @@ static void GPUR_Clear( int bits, const float color[4] ) {
 	if ( gbits ) {
 		UrtGpu_Clear( gbits, color );
 	}
-}
-
-static void GPUR_Finish( void ) {
-	COUNT(FINISH);
 }
 
 static void GPUR_ReadPixels( int x, int y, int w, int h, int components, byte *out ) {
@@ -210,10 +209,6 @@ static void GPUR_TestDepth( int count, const rhiDepthTest_t *points, qboolean *v
 images
 ==================
 */
-static void GPUR_ImageBegin( image_t *image ) {
-	COUNT(IMAGEBEGIN);
-}
-
 static void GPUR_ImageLevel( image_t *image, int level, int internalFormat, int w, int h, const byte *rgba ) {
 	COUNT(IMAGELEVEL);
 	UrtGpu_ImageLevel( image->texnum, image->mipmap, level, GPUR_IsRGBFormat( internalFormat ), w, h, rgba );
@@ -235,15 +230,6 @@ static void GPUR_ImageWrap( image_t *image, int wrapClampMode ) {
 	UrtGpu_ImageWrap( image->texnum, wrapClampMode != GL_REPEAT );
 }
 
-static void GPUR_ImageBorderColor( image_t *image, const float color[4] ) {
-	COUNT(IMAGEBORDERCOLOR);
-	// no border colours in SDL GPU; the GL path never applied it either
-}
-
-static void GPUR_ImageEnd( image_t *image ) {
-	COUNT(IMAGEEND);
-}
-
 static void GPUR_ImageSetFilter( image_t *image, int minFilter, int magFilter ) {
 	COUNT(IMAGESETFILTER);
 	UrtGpu_ImageFilter( image->texnum, minFilter, magFilter, 0 );
@@ -252,7 +238,6 @@ static void GPUR_ImageSetFilter( image_t *image, int minFilter, int magFilter ) 
 static void GPUR_DeleteAllImages( void ) {
 	COUNT(DELETEALLIMAGES);
 	UrtGpu_DeleteAllImages();
-	Com_Memset( glState.currenttextures, 0, sizeof( glState.currenttextures ) );
 }
 
 /*
@@ -264,28 +249,55 @@ void RHI_InitGPU( void ) {
 	gpuConfig_t cfg;
 
 	rhi.name = "sdl_gpu";
-	rhi.isGL = qfalse;
 	rhi.SetViewport = GPUR_SetViewport;
 	rhi.SetProjection = GPUR_SetProjection;
 	rhi.SetModelView = GPUR_SetModelView;
 	rhi.SetDepthRange = GPUR_SetDepthRange;
 	rhi.SetClipPlane = GPUR_SetClipPlane;
 	rhi.Clear = GPUR_Clear;
-	rhi.Finish = GPUR_Finish;
 	rhi.ReadPixels = GPUR_ReadPixels;
 	rhi.Draw = GPUR_Draw;
 	rhi.TestDepth = GPUR_TestDepth;
-	rhi.ImageBegin = GPUR_ImageBegin;
 	rhi.ImageLevel = GPUR_ImageLevel;
 	rhi.ImageSubLevel = GPUR_ImageSubLevel;
 	rhi.ImageFilter = GPUR_ImageFilter;
 	rhi.ImageWrap = GPUR_ImageWrap;
-	rhi.ImageBorderColor = GPUR_ImageBorderColor;
-	rhi.ImageEnd = GPUR_ImageEnd;
 	rhi.ImageSetFilter = GPUR_ImageSetFilter;
 	rhi.DeleteAllImages = GPUR_DeleteAllImages;
 
 	cfg.offsetFactor = r_offsetFactor->value;
 	cfg.offsetUnits = r_offsetUnits->value;
 	UrtGpu_Configure( &cfg );
+}
+
+/*
+==================
+RHI_PrintStats
+
+r_rhiStats 1: per-entry-point and per-source call counts, printed at
+renderer shutdown, to prove which paths a test actually exercised.
+==================
+*/
+void RHI_PrintStats( void ) {
+	static const char *calls[RHI_CALL_COUNT] = {
+		"SetViewport", "SetProjection", "SetModelView", "SetDepthRange",
+		"SetClipPlane", "Clear", "ReadPixels", "Draw", "TestDepth",
+		"ImageLevel", "ImageSubLevel", "ImageFilter", "ImageWrap", "ImageSetFilter",
+		"DeleteAllImages"
+	};
+	static const char *sources[RHI_SRC_COUNT] = {
+		"stage", "multitex", "vertexlit", "lightmapped", "fog", "dlight", "tris", "sky", "misc",
+		"shadow", "debug"
+	};
+	int i;
+
+	ri.Printf( PRINT_ALL, "rhi %s calls:", rhi.name );
+	for ( i = 0; i < RHI_CALL_COUNT; i++ ) {
+		ri.Printf( PRINT_ALL, " %s=%lu", calls[i], rhiCallCount[i] );
+	}
+	ri.Printf( PRINT_ALL, "\nrhi %s draws:", rhi.name );
+	for ( i = 0; i < RHI_SRC_COUNT; i++ ) {
+		ri.Printf( PRINT_ALL, " %s=%lu", sources[i], rhiDrawCount[i] );
+	}
+	ri.Printf( PRINT_ALL, "\n" );
 }

@@ -27,7 +27,7 @@ typedef intptr_t (*entry_t)(int, ...); typedef intptr_t (*calls_t)(intptr_t, ...
 #define DECL(ret, name, par) ret ref_##name par; ret name par
 DECL(void, Sys_Init, (void)); DECL(void, Sys_Quit, (void)); DECL(void, Sys_Exit, (int)); DECL(void, Sys_Print, (const char *)); DECL(void, Sys_SetEnv, (const char *, const char *)); DECL(char *, Sys_GetClipboardData, (void));
 DECL(void *, Sys_LoadDll, (const char *, char *, entry_t *, calls_t)); DECL(void, Sys_UnloadDll, (void *)); DECL(void, Sys_QueEvent, (int, sysEventType_t, int, int, int, void *)); DECL(sysEvent_t, Sys_GetEvent, (void));
-DECL(qboolean, Sys_LowPhysicalMemory, (void)); DECL(qboolean, Sys_DetectAltivec, (void)); DECL(int, Sys_StreamedRead, (void *, int, int, fileHandle_t)); DECL(void, Sys_BeginStreamedFile, (fileHandle_t, int)); DECL(void, Sys_EndStreamedFile, (fileHandle_t)); DECL(void, Sys_BeginProfiling, (void)); DECL(char *, do_dlerror, (void));
+DECL(qboolean, Sys_LowPhysicalMemory, (void)); DECL(qboolean, Sys_DetectAltivec, (void)); DECL(int, Sys_StreamedRead, (void *, int, int, fileHandle_t)); DECL(void, Sys_BeginStreamedFile, (fileHandle_t, int)); DECL(void, Sys_EndStreamedFile, (fileHandle_t)); DECL(void, Sys_BeginProfiling, (void));
 void ref_Sys_Error(const char *, ...), Sys_ErrorMessage(const char *), ref_Sys_ConsoleInputInit(void), um_init(void); int ref_main(int, char **), Sys_Main(int, char **); char *ref_Sys_StripAppBundle(char *); void um_strip(const char *, char *);
 extern int ref_eventHead, ref_eventTail;
 #define CALL(f) (side ? f : ref_##f)

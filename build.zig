@@ -4,7 +4,7 @@
 //! linux-x86_64 so behaviour stays identical while we modernize.
 //!
 //!   zig build                 -> client + dedicated server
-//!   zig build ded             -> dedicated server only (no SDL/GL needed)
+//!   zig build ded             -> dedicated server only (no SDL needed)
 //!   zig build -Doptimize=fast
 //!
 //! Targets: Linux, macOS and Windows, x86_64 and arm64 (aarch64).  QVMs
@@ -26,11 +26,9 @@ const common_defines = [_][2][]const u8{
 
 /// What the client's C is compiled with on top of common_defines, and what
 /// src/c/client.h is translated with (an empty name is no define).
-fn clientDefines(os: std.Target.Os.Tag, use_vorbis: bool) [2][2][]const u8 {
+fn clientDefines(use_vorbis: bool) [1][2][]const u8 {
     return .{
         if (use_vorbis) .{ "USE_CODEC_VORBIS", "1" } else .{ "", "" },
-        // XF86VidMode hardware gamma for the OpenGL renderer on X11.
-        if (os == .linux) .{ "USE_ALTGAMMA", "1" } else .{ "", "" },
     };
 }
 
@@ -101,19 +99,18 @@ const snd_ref_src = [_][]const u8{
 const codec_ref_src = [_][]const u8{ "snd_codec.c", "snd_codec_wav.c", "snd_codec_ogg.c" };
 
 const renderer_src = [_][]const u8{
-    "code/renderer/tr_backend.c",    "code/renderer/tr_bsp_glue.c",
-    "code/renderer/tr_cmds.c",       "code/renderer/tr_curve_glue.c",
-    "code/renderer/tr_flares.c",     "code/renderer/tr_font.c",
-    "code/renderer/tr_image.c",      "code/renderer/tr_init.c",
-    "code/renderer/tr_light.c",      "code/renderer/tr_main.c",
-    "code/renderer/tr_marks.c",      "code/renderer/tr_mesh_glue.c",
-    "code/renderer/tr_model_glue.c", "code/renderer/tr_noise.c",
-    "code/renderer/tr_scene.c",      "code/renderer/tr_shade.c",
-    "code/renderer/tr_rhi_gl.c",     "code/renderer/tr_rhi_gpu.c",
-    "code/renderer/tr_shade_calc.c", "code/renderer/tr_shader_glue.c",
-    "code/renderer/tr_shadows.c",    "code/renderer/tr_skin.c",
-    "code/renderer/tr_sky.c",        "code/renderer/tr_surface.c",
-    "code/renderer/tr_world.c",
+    "code/renderer/tr_backend.c",     "code/renderer/tr_bsp_glue.c",
+    "code/renderer/tr_cmds.c",        "code/renderer/tr_curve_glue.c",
+    "code/renderer/tr_flares.c",      "code/renderer/tr_font.c",
+    "code/renderer/tr_image.c",       "code/renderer/tr_init.c",
+    "code/renderer/tr_light.c",       "code/renderer/tr_main.c",
+    "code/renderer/tr_marks.c",       "code/renderer/tr_mesh_glue.c",
+    "code/renderer/tr_model_glue.c",  "code/renderer/tr_noise.c",
+    "code/renderer/tr_scene.c",       "code/renderer/tr_shade.c",
+    "code/renderer/tr_rhi_gpu.c",     "code/renderer/tr_shade_calc.c",
+    "code/renderer/tr_shader_glue.c", "code/renderer/tr_shadows.c",
+    "code/renderer/tr_skin.c",        "code/renderer/tr_sky.c",
+    "code/renderer/tr_surface.c",     "code/renderer/tr_world.c",
 };
 
 // The IJG JPEG library 6, replaced by src/image/jpeg.zig and kept as the
@@ -135,7 +132,7 @@ const jpeg_ref_src = [_][]const u8{
 // The SDL 1.2 glue (sdl_glimp.c, sdl_snd.c) and the dead X11/OSS paths are
 // replaced by the Zig SDL3 layer in src/platform/; plat_glue.c is its C side.
 const unix_client_src = [_][]const u8{
-    "code/unix/linux_qgl.c", "code/unix/plat_glue.c",
+    "code/unix/plat_glue.c",
 };
 
 pub fn build(b: *std.Build) void {
@@ -605,7 +602,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) client_c.defineCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) client_c.defineCMacro(d[0], d[1]);
     if (os == .windows) client_c.defineCMacro("__USE_MINGW_SETJMP_NON_SEH", "1");
     if (optimize != .debug) client_c.defineCMacro("NDEBUG", "1");
 
@@ -628,7 +625,7 @@ pub fn build(b: *std.Build) void {
         });
     }
     snd_test_mod.addCSourceFiles(.{ .files = &.{ "test/snd_ref_stubs.c", "code/qcommon/q_math.c" }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
-    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) snd_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) snd_test_mod.addCMacro(d[0], d[1]);
     snd_test_mod.linkSystemLibrary("m", .{});
     const snd_test_run = b.addRunArtifact(b.addTest(.{ .root_module = snd_test_mod }));
     test_step.dependOn(&snd_test_run.step);
@@ -654,7 +651,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "client_c", .module = client_c.createModule() }},
     });
     cin_test_mod.addCSourceFiles(.{ .files = &.{ "test/cin_ref.c", "test/cin_ref_stubs.c", "code/qcommon/q_shared.c" }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
-    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) cin_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) cin_test_mod.addCMacro(d[0], d[1]);
     const cin_test_run = b.addRunArtifact(b.addTest(.{ .root_module = cin_test_mod }));
     test_step.dependOn(&cin_test_run.step);
 
@@ -775,7 +772,7 @@ pub fn build(b: *std.Build) void {
     // stitch.zig with tr_bsp_glue.c and tr_curve_glue.c) vs. tr_bsp.c and
     // tr_curve.c, which stay in the tree
     // as the reference (test/r_bsp_ref.c, over stubs of the rest of the
-    // renderer; GL from test/glstub).  BSP_CORPUS=dir also loads every map
+    // renderer).  BSP_CORPUS=dir also loads every map
     // in dir/*.pk3 both ways; R_FUZZ=n runs n damaged maps (2,000).
     const r_bsp_test_mod = b.createModule(.{
         .root_source_file = b.path("src/render/bsp_test.zig"),
@@ -787,7 +784,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "pk3", .module = pk3_mod },
         },
     });
-    r_bsp_test_mod.addIncludePath(b.path("test/glstub"));
     // Without contraction, so the C's float sums round as the Zig's do.
     r_bsp_test_mod.addCSourceFiles(.{ .files = &.{
         "test/r_bsp_ref.c",        "code/renderer/tr_bsp_glue.c", "code/renderer/tr_curve_glue.c",
@@ -819,7 +815,6 @@ pub fn build(b: *std.Build) void {
             .{ .name = "pk3", .module = pk3_mod },
         },
     });
-    r_shader_test_mod.addIncludePath(b.path("test/glstub"));
     r_shader_test_mod.addCSourceFiles(.{ .files = &.{
         "test/r_shader_ref.c", "code/renderer/tr_shader_glue.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
     }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-Wno-self-assign" }) });
@@ -843,7 +838,6 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{.{ .name = "pk3", .module = pk3_mod }},
     });
-    r_model_test_mod.addIncludePath(b.path("test/glstub"));
     r_model_test_mod.addCSourceFiles(.{ .files = &.{
         "test/r_model_ref.c", "code/renderer/tr_model_glue.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
     }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-Wno-self-assign" }) });
@@ -866,7 +860,6 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{.{ .name = "bsp", .module = bsp_mod }},
     });
-    r_curve_test_mod.addIncludePath(b.path("test/glstub"));
     r_curve_test_mod.addCSourceFiles(.{ .files = &.{
         "test/r_curve_ref.c", "code/renderer/tr_curve_glue.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
     }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
@@ -890,7 +883,6 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{.{ .name = "pk3", .module = pk3_mod }},
     });
-    r_skin_test_mod.addIncludePath(b.path("test/glstub"));
     r_skin_test_mod.addCSourceFiles(.{ .files = &.{
         "test/r_skin_ref.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
     }, .flags = &c_flags });
@@ -912,7 +904,6 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
-    r_mesh_test_mod.addIncludePath(b.path("test/glstub"));
     r_mesh_test_mod.addCSourceFiles(.{ .files = &.{
         "test/r_mesh_ref.c", "code/renderer/tr_mesh_glue.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
     }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
@@ -1470,7 +1461,7 @@ pub fn build(b: *std.Build) void {
         });
     }
     parse_test_mod.addCSourceFiles(.{ .files = &.{ "test/parse_ref_stubs.c", "code/qcommon/q_shared.c" }, .flags = &c_flags });
-    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) parse_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) parse_test_mod.addCMacro(d[0], d[1]);
     const parse_test_run = b.addRunArtifact(b.addTest(.{ .root_module = parse_test_mod }));
     for ([_][]const u8{ "PARSE_FUZZ", "PARSE_OPS", "PARSE_FIRST", "PARSE_VERBOSE" }) |name| {
         if (b.graph.environ_map.get(name)) |v| {
@@ -1498,7 +1489,7 @@ pub fn build(b: *std.Build) void {
     // (the stubs optimized: comparing the VM's memory a side after every
     // operation was most of the time)
     cgame_test_mod.addCSourceFiles(.{ .files = &.{"test/cgame_ref_stubs.c"}, .flags = &(c_flags ++ [_][]const u8{"-O2"}) });
-    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) cgame_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) cgame_test_mod.addCMacro(d[0], d[1]);
     cgame_test_mod.linkSystemLibrary("m", .{});
     const cgame_test_run = b.addRunArtifact(b.addTest(.{ .root_module = cgame_test_mod }));
     test_step.dependOn(&cgame_test_run.step);
@@ -1516,7 +1507,7 @@ pub fn build(b: *std.Build) void {
     });
     ui_test_mod.addCSourceFiles(.{ .files = &.{ "test/ui_ref.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c" }, .flags = &c_flags });
     ui_test_mod.addCSourceFiles(.{ .files = &.{"test/ui_ref_stubs.c"}, .flags = &(c_flags ++ [_][]const u8{"-O2"}) });
-    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) ui_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) ui_test_mod.addCMacro(d[0], d[1]);
     ui_test_mod.linkSystemLibrary("m", .{});
     const ui_test_run = b.addRunArtifact(b.addTest(.{ .root_module = ui_test_mod }));
     test_step.dependOn(&ui_test_run.step);
@@ -1542,7 +1533,7 @@ pub fn build(b: *std.Build) void {
     // (the stubs optimized: comparing the client state a side after every
     // operation was most of the time)
     input_test_mod.addCSourceFiles(.{ .files = &.{"test/input_ref_stubs.c"}, .flags = &(c_flags ++ [_][]const u8{"-O2"}) });
-    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) input_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) input_test_mod.addCMacro(d[0], d[1]);
     input_test_mod.linkSystemLibrary("m", .{});
     const input_test_run = b.addRunArtifact(b.addTest(.{ .root_module = input_test_mod }));
     test_step.dependOn(&input_test_run.step);
@@ -1563,7 +1554,7 @@ pub fn build(b: *std.Build) void {
     keys_test_mod.addCSourceFiles(.{ .files = &.{ "test/keys_ref.c", "test/console_ref.c" }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
     keys_test_mod.addCSourceFiles(.{ .files = &.{ "code/qcommon/q_shared.c", "code/qcommon/q_math.c" }, .flags = &c_flags });
     keys_test_mod.addCSourceFiles(.{ .files = &.{"test/keys_ref_stubs.c"}, .flags = &(c_flags ++ [_][]const u8{"-O2"}) });
-    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) keys_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) keys_test_mod.addCMacro(d[0], d[1]);
     keys_test_mod.linkSystemLibrary("m", .{});
     const keys_test_run = b.addRunArtifact(b.addTest(.{ .root_module = keys_test_mod }));
     test_step.dependOn(&keys_test_run.step);
@@ -1582,7 +1573,7 @@ pub fn build(b: *std.Build) void {
     scrn_test_mod.addCSourceFiles(.{ .files = &.{"test/scrn_ref.c"}, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
     scrn_test_mod.addCSourceFiles(.{ .files = &.{ "code/qcommon/q_shared.c", "code/qcommon/q_math.c" }, .flags = &c_flags });
     scrn_test_mod.addCSourceFiles(.{ .files = &.{"test/scrn_ref_stubs.c"}, .flags = &(c_flags ++ [_][]const u8{"-O2"}) });
-    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) scrn_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) scrn_test_mod.addCMacro(d[0], d[1]);
     scrn_test_mod.linkSystemLibrary("m", .{});
     const scrn_test_run = b.addRunArtifact(b.addTest(.{ .root_module = scrn_test_mod }));
     test_step.dependOn(&scrn_test_run.step);
@@ -1601,7 +1592,7 @@ pub fn build(b: *std.Build) void {
     avi_test_mod.addCSourceFiles(.{ .files = &.{"test/avi_ref.c"}, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
     avi_test_mod.addCSourceFiles(.{ .files = &.{ "code/qcommon/q_shared.c", "code/qcommon/q_math.c" }, .flags = &c_flags });
     avi_test_mod.addCSourceFiles(.{ .files = &.{"test/avi_ref_stubs.c"}, .flags = &(c_flags ++ [_][]const u8{"-O2"}) });
-    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) avi_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) avi_test_mod.addCMacro(d[0], d[1]);
     avi_test_mod.linkSystemLibrary("m", .{});
     const avi_test_run = b.addRunArtifact(b.addTest(.{ .root_module = avi_test_mod }));
     test_step.dependOn(&avi_test_run.step);
@@ -1619,7 +1610,7 @@ pub fn build(b: *std.Build) void {
     });
     servers_test_mod.addCSourceFiles(.{ .files = &.{ "test/servers_ref.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c" }, .flags = &c_flags });
     servers_test_mod.addCSourceFiles(.{ .files = &.{"test/servers_ref_stubs.c"}, .flags = &(c_flags ++ [_][]const u8{"-O2"}) });
-    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) servers_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) servers_test_mod.addCMacro(d[0], d[1]);
     servers_test_mod.linkSystemLibrary("m", .{});
     const servers_test_run = b.addRunArtifact(b.addTest(.{ .root_module = servers_test_mod }));
     test_step.dependOn(&servers_test_run.step);
@@ -1635,7 +1626,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "client_c", .module = client_c.createModule() }},
     });
     demo_test_mod.addCSourceFiles(.{ .files = &.{ "test/demo_ref.c", "test/demo_ref_stubs.c", "code/qcommon/q_shared.c" }, .flags = &c_flags });
-    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) demo_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) demo_test_mod.addCMacro(d[0], d[1]);
     const demo_test_run = b.addRunArtifact(b.addTest(.{ .root_module = demo_test_mod }));
     test_step.dependOn(&demo_test_run.step);
 
@@ -1651,7 +1642,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "client_c", .module = client_c.createModule() }},
     });
     connect_test_mod.addCSourceFiles(.{ .files = &.{ "test/connect_ref.c", "test/connect_ref_stubs.c", "code/qcommon/q_shared.c" }, .flags = &c_flags });
-    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) connect_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) connect_test_mod.addCMacro(d[0], d[1]);
     const connect_test_run = b.addRunArtifact(b.addTest(.{ .root_module = connect_test_mod }));
     test_step.dependOn(&connect_test_run.step);
 
@@ -1667,7 +1658,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "client_c", .module = client_c.createModule() }},
     });
     main_test_mod.addCSourceFiles(.{ .files = &.{ "test/main_ref.c", "test/main_ref_stubs.c", "code/client/cl_refprintf.c", "code/qcommon/q_shared.c" }, .flags = &c_flags });
-    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) main_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) main_test_mod.addCMacro(d[0], d[1]);
     const main_test_run = b.addRunArtifact(b.addTest(.{ .root_module = main_test_mod }));
     test_step.dependOn(&main_test_run.step);
 
@@ -1681,7 +1672,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "client_c", .module = client_c.createModule() }},
     });
     download_test_mod.addCSourceFiles(.{ .files = &.{ "test/download_stubs.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c" }, .flags = &c_flags });
-    for (common_defines ++ clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) download_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) download_test_mod.addCMacro(d[0], d[1]);
     download_test_mod.linkSystemLibrary("m", .{});
     const download_test_run = b.addRunArtifact(b.addTest(.{ .root_module = download_test_mod }));
     test_step.dependOn(&download_test_run.step);
@@ -1715,19 +1706,13 @@ pub fn build(b: *std.Build) void {
     const cl_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
     addCommon(b, cl_mod, default_basedir, optimize, platform);
     platform.addDeps(b, cl_mod);
-    for (clientDefines(os, use_vorbis)) |d| if (d[0].len != 0) cl_mod.addCMacro(d[0], d[1]);
+    for (clientDefines(use_vorbis)) |d| if (d[0].len != 0) cl_mod.addCMacro(d[0], d[1]);
     cl_mod.addCSourceFiles(.{ .files = &client_src, .flags = &c_flags });
     cl_mod.addCSourceFiles(.{ .files = &renderer_src, .flags = &c_flags });
     cl_mod.addCSourceFiles(.{ .files = &unix_client_src, .flags = &c_flags });
     cl_mod.linkSystemLibrary("SDL3", .{ .use_pkg_config = .no });
     if (use_vorbis) for ([_][]const u8{ "vorbisfile", "vorbis", "ogg" }) |lib|
         cl_mod.linkSystemLibrary(lib, .{ .use_pkg_config = .no });
-    if (os == .linux) {
-        // XF86VidMode hardware gamma for the OpenGL renderer on X11; other
-        // platforms use the SDL GPU renderer's shader gamma or none.
-        for ([_][]const u8{ "X11", "Xxf86vm" }) |lib|
-            cl_mod.linkSystemLibrary(lib, .{ .use_pkg_config = .no });
-    }
     cl_mod.linkLibrary(zig_lib);
     cl_mod.linkLibrary(platform_lib);
     platform.linkLibc(cl_mod);

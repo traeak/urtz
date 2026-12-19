@@ -22,7 +22,7 @@ typedef intptr_t (*entry_t)(int, ...); typedef intptr_t (*calls_t)(intptr_t, ...
 #define DECL(ret, name, par) ret ref_##name par; ret name par
 DECL(void, Sys_Init, (void)); DECL(void, Sys_Quit, (void)); DECL(void, Sys_Exit, (int)); DECL(void, Sys_Print, (const char *)); DECL(void, Sys_SetEnv, (const char *, const char *)); DECL(char *, Sys_GetClipboardData, (void));
 DECL(void *, Sys_LoadDll, (const char *, char *, entry_t *, calls_t)); DECL(void, Sys_UnloadDll, (void *)); DECL(void, Sys_QueEvent, (int, sysEventType_t, int, int, int, void *)); DECL(sysEvent_t, Sys_GetEvent, (void));
-DECL(qboolean, Sys_LowPhysicalMemory, (void)); DECL(qboolean, Sys_DetectAltivec, (void)); DECL(int, Sys_StreamedRead, (void *, int, int, fileHandle_t)); DECL(void, Sys_BeginStreamedFile, (fileHandle_t, int)); DECL(void, Sys_EndStreamedFile, (fileHandle_t)); DECL(void, Sys_BeginProfiling, (void)); DECL(char *, do_dlerror, (void)); DECL(void, InitSig, (void));
+DECL(qboolean, Sys_LowPhysicalMemory, (void)); DECL(qboolean, Sys_DetectAltivec, (void)); DECL(int, Sys_StreamedRead, (void *, int, int, fileHandle_t)); DECL(void, Sys_BeginStreamedFile, (fileHandle_t, int)); DECL(void, Sys_EndStreamedFile, (fileHandle_t)); DECL(void, Sys_BeginProfiling, (void)); DECL(void, InitSig, (void));
 DECL(void, Sys_SnapVector, (float *)); DECL(void, Sys_Mkdir, (const char *)); DECL(qboolean, Sys_RandomBytes, (byte *, int)); DECL(char **, Sys_ListFiles, (const char *, const char *, char *, int *, qboolean)); DECL(void, Sys_FreeFileList, (char **)); DECL(char *, Sys_Cwd, (void));
 DECL(void, Sys_SetDefaultCDPath, (const char *)); DECL(char *, Sys_DefaultCDPath, (void)); DECL(void, Sys_SetDefaultInstallPath, (const char *)); DECL(char *, Sys_DefaultInstallPath, (void));
 DECL(void, Sys_SetDefaultHomePath, (const char *)); DECL(char *, Sys_DefaultHomePath, (void)); DECL(char *, Sys_GetCurrentUser, (void)); DECL(void, Sys_ShowConsole, (int, qboolean));
@@ -169,7 +169,7 @@ static void op(int first, int many) {
 	else if (k < 42) { opname = "mkdir"; HIT(MKDIR); snprintf(p, sizeof(p), "%s\\made", root); CALL(Sys_Mkdir)(p); if (_stat(p, &st)) bad("not made"); _rmdir(p); }
 	else if (k < 44) { byte r[300]; opname = "random"; HIT(RANDOM); i = 8 + rn(250); memset(r, 0, sizeof(r)); tf("%d", CALL(Sys_RandomBytes)(r, i)); for (k = i; k < 300; k++) if (r[k]) bad("too many bytes"); for (k = 0; k < 8 && !r[k]; k++) { } if (k == 8) bad("no random bytes"); for (k = i - 8; k < i && !r[k]; k++) { } if (k == i) bad("not enough bytes"); }
 	else if (k < 48) { float v[4]; opname = "snap"; HIT(SNAP); for (i = 0; i < 4; i++) v[i] = (rn(200001) - 100000) / (rn(2) ? 2.0f : 64.0f); CALL(Sys_SnapVector)(v); for (i = 0; i < 4; i++) tf("%g", v[i]); }
-	else if (k < 50) { opname = "user"; HIT(USER); tf("%s", CALL(Sys_GetCurrentUser)()); tf("%d", CALL(Sys_LowPhysicalMemory)()); CALL(Sys_ShowConsole)(0, 0); CALL(InitSig)(); tf("%s", CALL(do_dlerror)()); }
+	else if (k < 50) { opname = "user"; HIT(USER); tf("%s", CALL(Sys_GetCurrentUser)()); tf("%d", CALL(Sys_LowPhysicalMemory)()); CALL(Sys_ShowConsole)(0, 0); CALL(InitSig)(); }
 	else if (k < 56) { lines(0); }
 	else if (k < 68) { int n = 1 + rn(12); opname = "event"; while (n--) event(); }
 	else if (k < 73) { int n = rn(8) ? 1 + rn(5) : 260 + rn(40); opname = "queue"; while (n--) { void *q = rn(3) ? 0 : Z_Malloc(9); if (q) memset(q, 'q', 8); CALL(Sys_QueEvent)(1 + rn(9999), q ? SE_CONSOLE : 1 + rn(4), rnd(), rnd(), q ? 9 : 0, q); } }

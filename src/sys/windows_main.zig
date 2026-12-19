@@ -120,11 +120,6 @@ export fn Sys_UnloadDll(handle: ?*anyopaque) void {
     if (win32.FreeLibrary(handle) == 0) Com_Printf("Sys_UnloadDll FreeLibrary failed\n");
 }
 
-/// do_dlerror: for code/unix/linux_qgl.c
-export fn do_dlerror() [*:0]const u8 {
-    return "";
-}
-
 // ---- odds and ends --------------------------------------------------------------------
 
 /// Sys_GetClipboardData: its first line, the zone's, or null

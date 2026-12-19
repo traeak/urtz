@@ -88,10 +88,10 @@ static long generateHashValue( const char *fname ) {
 
 /*
 ===============
-GL_TextureMode
+R_TextureMode
 ===============
 */
-void GL_TextureMode( const char *string ) {
+void R_TextureMode( const char *string ) {
 	int		i;
 	image_t	*glt;
 
@@ -502,7 +502,7 @@ static void Upload32( image_t *image, unsigned *data,
 	int			scaled_width, scaled_height;
 	int			i, c;
 	byte		*scan;
-	GLenum		internalFormat = GL_RGB;
+	int			internalFormat = GL_RGB;
 	float		rMax = 0, gMax = 0, bMax = 0;
 
 	//
@@ -544,7 +544,7 @@ static void Upload32( image_t *image, unsigned *data,
 	}
 
 	//
-	// clamp to the current upper OpenGL limit
+	// clamp to the device's limit
 	// scale both axis down equally so we don't have to
 	// deal with a half mip resampling
 	//
@@ -696,8 +696,6 @@ done:
 		rhi.ImageFilter( image, GL_LINEAR, GL_LINEAR, textureFilterAnisotropic ? 1 : 0 );
 	}
 
-	GL_CheckErrors();
-
 	if ( scaledBuffer != 0 )
 		ri.Hunk_FreeTempMemory( scaledBuffer );
 	if ( resampledBuffer != 0 )
@@ -743,13 +741,11 @@ image_t *R_CreateImage( const char *name, const byte *pic, int width, int height
 	image->wrapClampMode = glWrapClampMode;
 
 	// lightmaps are always allocated on TMU 1
-	if ( qglActiveTextureARB && isLightmap ) {
+	if ( isLightmap ) {
 		image->TMU = 1;
 	} else {
 		image->TMU = 0;
 	}
-
-	rhi.ImageBegin( image );
 
 	Upload32( image, (unsigned *)pic, image->width, image->height, 
 								image->mipmap,
@@ -760,7 +756,6 @@ image_t *R_CreateImage( const char *name, const byte *pic, int width, int height
 								&image->uploadHeight );
 
 	rhi.ImageWrap( image, glWrapClampMode );
-	rhi.ImageEnd( image );
 
 	hash = generateHashValue(name);
 	image->next = hashTable[hash];
@@ -1199,7 +1194,6 @@ static void R_CreateFogImage( void ) {
 	byte	*data;
 	float	g;
 	float	d;
-	float	borderColor[4];
 
 	data = ri.Hunk_AllocateTempMemory( FOG_S * FOG_T * 4 );
 
@@ -1216,18 +1210,8 @@ static void R_CreateFogImage( void ) {
 			data[(y*FOG_S+x)*4+3] = 255*d;
 		}
 	}
-	// standard openGL clamping doesn't really do what we want -- it includes
-	// the border color at the edges.  OpenGL 1.2 has clamp-to-edge, which does
-	// what we want.
 	tr.fogImage = R_CreateImage("*fog", (byte *)data, FOG_S, FOG_T, qfalse, qfalse, GL_CLAMP );
 	ri.Hunk_FreeTempMemory( data );
-
-	borderColor[0] = 1.0;
-	borderColor[1] = 1.0;
-	borderColor[2] = 1.0;
-	borderColor[3] = 1;
-
-	rhi.ImageBorderColor( tr.fogImage, borderColor );
 }
 
 /*
@@ -1385,15 +1369,7 @@ void R_SetColorMappings( void ) {
 	// setup the overbright lighting
 	tr.overbrightBits = r_overBrightBits->integer;
 	if ( !glConfig.deviceSupportsGamma ) {
-		tr.overbrightBits = 0;		// need hardware gamma for overbright
-	}
-
-	// never overbright in windowed mode: hardware gamma would brighten the
-	// whole desktop.  The SDL GPU path applies the ramp to its own window
-	// only, so it keeps overbright lighting windowed too.
-	if ( !glConfig.isFullscreen && rhi.isGL ) 
-	{
-		tr.overbrightBits = 0;
+		tr.overbrightBits = 0;		// the gamma ramps make up for it
 	}
 
 	// allow 2 overbright bits in 24 bit, but only 1 in 16 bit

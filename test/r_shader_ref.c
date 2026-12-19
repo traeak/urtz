@@ -30,6 +30,8 @@
 #define R_GetShaderByHandle ref_R_GetShaderByHandle
 #define R_ShaderList_f ref_R_ShaderList_f
 #define R_InitShaders ref_R_InitShaders
+#include "../code/renderer/tr_local.h"
+static void *qglActiveTextureARB;	/* tr_shader.c: is there multitexture? */
 #include "../code/renderer/tr_shader.c"
 #undef R_RemapShader
 #undef ParseSort
@@ -91,11 +93,6 @@ trGlobals_t tr;
 glconfig_t glConfig;
 refimport_t ri;
 backEndData_t *backEndData[SMP_FRAMES];
-void ( APIENTRY * qglActiveTextureARB )( GLenum texture );
-
-static void APIENTRY stub_ActiveTexture( GLenum texture ) {
-	(void)texture;
-}
 
 static cvar_t cv_ignoreFastPath, cv_detailTextures, cv_vertexLight, cv_uiFullScreen, cv_smp, cv_printShaders;
 cvar_t *r_ignoreFastPath = &cv_ignoreFastPath;
@@ -343,7 +340,8 @@ void s_settings( int ignoreFastPath, int detailTextures, int vertexLight, int ui
 	glConfig.driverType = voodoo ? GLDRV_VOODOO : GLDRV_ICD;
 	glConfig.hardwareType = permedia2 ? GLHW_PERMEDIA2 : GLHW_GENERIC;
 	glConfig.textureEnvAddAvailable = textureEnvAdd;
-	qglActiveTextureARB = multitexture ? stub_ActiveTexture : NULL;
+	qglActiveTextureARB = multitexture ? &glConfig : NULL;
+	glConfig.maxActiveTextures = multitexture ? 2 : 1;
 	num_lightmaps = lightmaps;
 	stub_argc = argc;
 }

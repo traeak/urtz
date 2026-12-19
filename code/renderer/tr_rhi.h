@@ -5,10 +5,9 @@ tr_rhi.h -- render hardware interface
 The seam between the Quake 3 renderer front/back end and a graphics API.
 Everything above this line computes geometry, colours, texture coordinates
 and texels on the CPU exactly as before; everything below it only moves
-that data to the GPU.  Two implementations:
-
-  tr_rhi_gl.c     the original OpenGL 1.x path (reference)
-  (src/render)    SDL3 GPU (Vulkan / Metal / D3D12), selected by r_renderer
+that data to the GPU.  The implementation is tr_rhi_gpu.c over
+src/render/gpu.zig: SDL3 GPU (Vulkan / Metal / D3D12).  The original OpenGL
+one, which it was checked against, is in git history.
 
 Rules for implementations
   * No retained pointers: every pointer passed in is only valid for the
@@ -16,13 +15,9 @@ Rules for implementations
   * Matrices are column-major, OpenGL conventions (clip z in -w..w,
     y up).  Any depth-range or y-flip fix belongs in the implementation.
   * Enum values for blend/depth state are the GLS_* bits; texture filter,
-    wrap and texenv values use the GL enum numbers as plain identifiers.
-
-GL-only, not behind the seam: r_measureOverdraw, stereo, r_drawBuffer.
-The stencil shadows, flares and debug views keep their original immediate
-mode code under rhi.isGL, so the GL path stays a reference for the other;
-the line primitive, the stencil modes and TestDepth are never used on GL.
-===========================================================================
+    wrap and texenv values use the GL enum numbers as plain identifiers
+    (tr_glconst.h).
+=====================================================================
 */
 #ifndef TR_RHI_H
 #define TR_RHI_H
@@ -93,7 +88,6 @@ typedef struct {
 
 typedef struct {
 	const char *name;
-	qboolean	isGL;		/* qgl* calls outside the seam are live */
 
 	/* ---- frame / view state (persists until changed) ---- */
 	void	(*SetViewport)( int x, int y, int w, int h );	/* also the scissor */
@@ -106,7 +100,6 @@ typedef struct {
 	/* GL_COLOR_BUFFER_BIT / GL_DEPTH_BUFFER_BIT / GL_STENCIL_BUFFER_BIT,
 	   limited to the current viewport */
 	void	(*Clear)( int bits, const float color[4] );
-	void	(*Finish)( void );
 	/* components 3 = RGB, 4 = RGBA; bottom-up rows, GL default packing
 	   (rows padded to 4 bytes) */
 	void	(*ReadPixels)( int x, int y, int w, int h, int components, byte *out );
@@ -119,14 +112,11 @@ typedef struct {
 	void	(*TestDepth)( int count, const rhiDepthTest_t *points, qboolean *visible );
 
 	/* ---- images ---- */
-	void	(*ImageBegin)( struct image_s *image );
 	void	(*ImageLevel)( struct image_s *image, int level, int internalFormat,
 						   int w, int h, const byte *rgba );
 	void	(*ImageSubLevel)( struct image_s *image, int w, int h, const byte *rgba );
 	void	(*ImageFilter)( struct image_s *image, int minFilter, int magFilter, int anisotropy );
 	void	(*ImageWrap)( struct image_s *image, int wrapClampMode );
-	void	(*ImageBorderColor)( struct image_s *image, const float color[4] );
-	void	(*ImageEnd)( struct image_s *image );
 	/* change filtering of an existing image (r_textureMode) */
 	void	(*ImageSetFilter)( struct image_s *image, int minFilter, int magFilter );
 	void	(*DeleteAllImages)( void );
@@ -134,7 +124,6 @@ typedef struct {
 
 extern rhiApi_t	rhi;
 
-void	RHI_InitGL( void );
 void	RHI_InitGPU( void );	/* tr_rhi_gpu.c, needs UrtGpu_Active() */
 void	RHI_PrintStats( void );
 
@@ -142,10 +131,10 @@ void	RHI_PrintStats( void );
 typedef enum {
 	RHI_CALL_SETVIEWPORT, RHI_CALL_SETPROJECTION, RHI_CALL_SETMODELVIEW,
 	RHI_CALL_SETDEPTHRANGE, RHI_CALL_SETCLIPPLANE, RHI_CALL_CLEAR,
-	RHI_CALL_FINISH, RHI_CALL_READPIXELS, RHI_CALL_DRAW, RHI_CALL_TESTDEPTH,
-	RHI_CALL_IMAGEBEGIN, RHI_CALL_IMAGELEVEL, RHI_CALL_IMAGESUBLEVEL,
-	RHI_CALL_IMAGEFILTER, RHI_CALL_IMAGEWRAP, RHI_CALL_IMAGEBORDERCOLOR,
-	RHI_CALL_IMAGEEND, RHI_CALL_IMAGESETFILTER, RHI_CALL_DELETEALLIMAGES,
+	RHI_CALL_READPIXELS, RHI_CALL_DRAW, RHI_CALL_TESTDEPTH,
+	RHI_CALL_IMAGELEVEL, RHI_CALL_IMAGESUBLEVEL,
+	RHI_CALL_IMAGEFILTER, RHI_CALL_IMAGEWRAP,
+	RHI_CALL_IMAGESETFILTER, RHI_CALL_DELETEALLIMAGES,
 	RHI_CALL_COUNT
 } rhiCall_t;
 

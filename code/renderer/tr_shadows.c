@@ -66,8 +66,7 @@ void R_AddEdgeDef( int i1, int i2, int facing ) {
 RB_ShadowSides
 
 The sides of the shadow volume, from the silhouette edges out to the
-vertexes projected away from the light: the same selection, order and
-winding as R_RenderShadowEdges.
+vertexes projected away from the light.
 =================
 */
 static int RB_ShadowSides( glIndex_t *out ) {
@@ -104,87 +103,6 @@ static int RB_ShadowSides( glIndex_t *out ) {
 		}
 	}
 	return n;
-}
-
-void R_RenderShadowEdges( void ) {
-	int		i;
-
-#if 0
-	int		numTris;
-
-	// dumb way -- render every triangle's edges
-	numTris = tess.numIndexes / 3;
-
-	for ( i = 0 ; i < numTris ; i++ ) {
-		int		i1, i2, i3;
-
-		if ( !facing[i] ) {
-			continue;
-		}
-
-		i1 = tess.indexes[ i*3 + 0 ];
-		i2 = tess.indexes[ i*3 + 1 ];
-		i3 = tess.indexes[ i*3 + 2 ];
-
-		qglBegin( GL_TRIANGLE_STRIP );
-		qglVertex3fv( tess.xyz[ i1 ] );
-		qglVertex3fv( tess.xyz[ i1 + tess.numVertexes ] );
-		qglVertex3fv( tess.xyz[ i2 ] );
-		qglVertex3fv( tess.xyz[ i2 + tess.numVertexes ] );
-		qglVertex3fv( tess.xyz[ i3 ] );
-		qglVertex3fv( tess.xyz[ i3 + tess.numVertexes ] );
-		qglVertex3fv( tess.xyz[ i1 ] );
-		qglVertex3fv( tess.xyz[ i1 + tess.numVertexes ] );
-		qglEnd();
-	}
-#else
-	int		c, c2;
-	int		j, k;
-	int		i2;
-	int		c_edges, c_rejected;
-	int		hit[2];
-
-	// an edge is NOT a silhouette edge if its face doesn't face the light,
-	// or if it has a reverse paired edge that also faces the light.
-	// A well behaved polyhedron would have exactly two faces for each edge,
-	// but lots of models have dangling edges or overfanned edges
-	c_edges = 0;
-	c_rejected = 0;
-
-	for ( i = 0 ; i < tess.numVertexes ; i++ ) {
-		c = numEdgeDefs[ i ];
-		for ( j = 0 ; j < c ; j++ ) {
-			if ( !edgeDefs[ i ][ j ].facing ) {
-				continue;
-			}
-
-			hit[0] = 0;
-			hit[1] = 0;
-
-			i2 = edgeDefs[ i ][ j ].i2;
-			c2 = numEdgeDefs[ i2 ];
-			for ( k = 0 ; k < c2 ; k++ ) {
-				if ( edgeDefs[ i2 ][ k ].i2 == i ) {
-					hit[ edgeDefs[ i2 ][ k ].facing ]++;
-				}
-			}
-
-			// if it doesn't share the edge with another front facing
-			// triangle, it is a sil edge
-			if ( hit[ 1 ] == 0 ) {
-				qglBegin( GL_TRIANGLE_STRIP );
-				qglVertex3fv( tess.xyz[ i ] );
-				qglVertex3fv( tess.xyz[ i + tess.numVertexes ] );
-				qglVertex3fv( tess.xyz[ i2 ] );
-				qglVertex3fv( tess.xyz[ i2 + tess.numVertexes ] );
-				qglEnd();
-				c_edges++;
-			} else {
-				c_rejected++;
-			}
-		}
-	}
-#endif
 }
 
 /*
@@ -257,70 +175,29 @@ void RB_ShadowTessEnd( void ) {
 
 	// draw the silhouette edges
 
-	if ( !rhi.isGL ) {
-		rhiDraw_t	d;
+	rhiDraw_t	d;
 
-		Com_Memset( &d, 0, sizeof( d ) );
-		d.source = RHI_SRC_SHADOW;
-		d.stateBits = GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO;
-		d.numVertexes = tess.numVertexes * 2;
-		d.numIndexes = RB_ShadowSides( shadowIndexes );
-		if ( !d.numIndexes ) {
-			return;
-		}
-		d.indexes = shadowIndexes;
-		d.xyz = tess.xyz[0];
-		d.xyzStride = sizeof( tess.xyz[0] );
-		d.image[0] = tr.whiteImage;
-
-		// the seam swaps the sides in a mirror
-		d.cullType = CT_BACK_SIDED;
-		d.stencil = RHI_STENCIL_INCR;
-		rhi.Draw( &d );
-
-		d.cullType = CT_FRONT_SIDED;
-		d.stencil = RHI_STENCIL_DECR;
-		rhi.Draw( &d );
+	Com_Memset( &d, 0, sizeof( d ) );
+	d.source = RHI_SRC_SHADOW;
+	d.stateBits = GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO;
+	d.numVertexes = tess.numVertexes * 2;
+	d.numIndexes = RB_ShadowSides( shadowIndexes );
+	if ( !d.numIndexes ) {
 		return;
 	}
+	d.indexes = shadowIndexes;
+	d.xyz = tess.xyz[0];
+	d.xyzStride = sizeof( tess.xyz[0] );
+	d.image[0] = tr.whiteImage;
 
-	GL_Bind( tr.whiteImage );
-	qglEnable( GL_CULL_FACE );
-	GL_State( GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO );
-	qglColor3f( 0.2f, 0.2f, 0.2f );
+	// the seam swaps the sides in a mirror
+	d.cullType = CT_BACK_SIDED;
+	d.stencil = RHI_STENCIL_INCR;
+	rhi.Draw( &d );
 
-	// don't write to the color buffer
-	qglColorMask( GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE );
-
-	qglEnable( GL_STENCIL_TEST );
-	qglStencilFunc( GL_ALWAYS, 1, 255 );
-
-	// mirrors have the culling order reversed
-	if ( backEnd.viewParms.isMirror ) {
-		qglCullFace( GL_FRONT );
-		qglStencilOp( GL_KEEP, GL_KEEP, GL_INCR );
-
-		R_RenderShadowEdges();
-
-		qglCullFace( GL_BACK );
-		qglStencilOp( GL_KEEP, GL_KEEP, GL_DECR );
-
-		R_RenderShadowEdges();
-	} else {
-		qglCullFace( GL_BACK );
-		qglStencilOp( GL_KEEP, GL_KEEP, GL_INCR );
-
-		R_RenderShadowEdges();
-
-		qglCullFace( GL_FRONT );
-		qglStencilOp( GL_KEEP, GL_KEEP, GL_DECR );
-
-		R_RenderShadowEdges();
-	}
-
-
-	// reenable writing to the color buffer
-	qglColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE );
+	d.cullType = CT_FRONT_SIDED;
+	d.stencil = RHI_STENCIL_DECR;
+	rhi.Draw( &d );
 }
 
 
@@ -342,61 +219,32 @@ void RB_ShadowFinish( void ) {
 		return;
 	}
 
-	if ( !rhi.isGL ) {
-		static const glIndex_t	indexes[6] = { 0, 1, 2, 0, 2, 3 };
-		static const vec4_t		xyz[4] = {
-			{ -100, 100, -10 }, { 100, 100, -10 }, { 100, -100, -10 }, { -100, -100, -10 } };
-		static const float		identity[16] = {
-			1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
-		rhiDraw_t	d;
+	static const glIndex_t	indexes[6] = { 0, 1, 2, 0, 2, 3 };
+	static const vec4_t		xyz[4] = {
+		{ -100, 100, -10 }, { 100, 100, -10 }, { 100, -100, -10 }, { -100, -100, -10 } };
+	static const float		identity[16] = {
+		1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
+	rhiDraw_t	d;
 
-		rhi.SetClipPlane( NULL );
-		rhi.SetModelView( identity );
+	rhi.SetClipPlane( NULL );
+	rhi.SetModelView( identity );
 
-		Com_Memset( &d, 0, sizeof( d ) );
-		d.source = RHI_SRC_SHADOW;
-		d.stencil = RHI_STENCIL_NONZERO;
-		d.stateBits = GLS_DEPTHMASK_TRUE | GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO;
-		d.cullType = CT_TWO_SIDED;
-		d.numVertexes = 4;
-		d.numIndexes = 6;
-		d.indexes = indexes;
-		d.xyz = xyz[0];
-		d.xyzStride = sizeof( xyz[0] );
-		d.color[0] = d.color[1] = d.color[2] = 0.6f;
-		d.color[3] = 1;
-		d.image[0] = tr.whiteImage;
-		rhi.Draw( &d );
+	Com_Memset( &d, 0, sizeof( d ) );
+	d.source = RHI_SRC_SHADOW;
+	d.stencil = RHI_STENCIL_NONZERO;
+	d.stateBits = GLS_DEPTHMASK_TRUE | GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO;
+	d.cullType = CT_TWO_SIDED;
+	d.numVertexes = 4;
+	d.numIndexes = 6;
+	d.indexes = indexes;
+	d.xyz = xyz[0];
+	d.xyzStride = sizeof( xyz[0] );
+	d.color[0] = d.color[1] = d.color[2] = 0.6f;
+	d.color[3] = 1;
+	d.image[0] = tr.whiteImage;
+	rhi.Draw( &d );
 
-		rhi.SetModelView( backEnd.viewParms.world.modelMatrix );
-		return;
-	}
-
-	qglEnable( GL_STENCIL_TEST );
-	qglStencilFunc( GL_NOTEQUAL, 0, 255 );
-
-	qglDisable (GL_CLIP_PLANE0);
-	qglDisable (GL_CULL_FACE);
-
-	GL_Bind( tr.whiteImage );
-
-    qglLoadIdentity ();
-
-	qglColor3f( 0.6f, 0.6f, 0.6f );
-	GL_State( GLS_DEPTHMASK_TRUE | GLS_SRCBLEND_DST_COLOR | GLS_DSTBLEND_ZERO );
-
-//	qglColor3f( 1, 0, 0 );
-//	GL_State( GLS_DEPTHMASK_TRUE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ZERO );
-
-	qglBegin( GL_QUADS );
-	qglVertex3f( -100, 100, -10 );
-	qglVertex3f( 100, 100, -10 );
-	qglVertex3f( 100, -100, -10 );
-	qglVertex3f( -100, -100, -10 );
-	qglEnd ();
-
-	qglColor4f(1,1,1,1);
-	qglDisable( GL_STENCIL_TEST );
+	rhi.SetModelView( backEnd.viewParms.world.modelMatrix );
 }
 
 

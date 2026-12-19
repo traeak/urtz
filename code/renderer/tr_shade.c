@@ -138,36 +138,16 @@ Draws vertex normals for debugging
 */
 static void DrawNormals (shaderCommands_t *input) {
 	int		i;
-	vec3_t	temp;
+	static const float	white[4] = { 1, 1, 1, 1 };
+	static vec4_t		xyz[SHADER_MAX_VERTEXES*2];
 
-	if ( !rhi.isGL ) {
-		static const float	white[4] = { 1, 1, 1, 1 };
-		static vec4_t		xyz[SHADER_MAX_VERTEXES*2];
-
-		for (i = 0 ; i < input->numVertexes ; i++) {
-			VectorCopy (input->xyz[i], xyz[i*2]);
-			VectorMA (input->xyz[i], 2, input->normal[i], xyz[i*2+1]);
-		}
-		rhi.SetDepthRange( 0, 0 );	// never occluded
-		RB_DrawDebugLines( input->numVertexes, (const vec4_t *)xyz, white, GLS_DEPTHMASK_TRUE );
-		rhi.SetDepthRange( 0, 1 );
-		return;
-	}
-
-	GL_Bind( tr.whiteImage );
-	qglColor3f (1,1,1);
-	qglDepthRange( 0, 0 );	// never occluded
-	GL_State( GLS_POLYMODE_LINE | GLS_DEPTHMASK_TRUE );
-
-	qglBegin (GL_LINES);
 	for (i = 0 ; i < input->numVertexes ; i++) {
-		qglVertex3fv (input->xyz[i]);
-		VectorMA (input->xyz[i], 2, input->normal[i], temp);
-		qglVertex3fv (temp);
+		VectorCopy (input->xyz[i], xyz[i*2]);
+		VectorMA (input->xyz[i], 2, input->normal[i], xyz[i*2+1]);
 	}
-	qglEnd ();
-
-	qglDepthRange( 0, 1 );
+	rhi.SetDepthRange( 0, 0 );	// never occluded
+	RB_DrawDebugLines( input->numVertexes, (const vec4_t *)xyz, white, GLS_DEPTHMASK_TRUE );
+	rhi.SetDepthRange( 0, 1 );
 }
 
 /*
@@ -776,16 +756,6 @@ void RB_StageIteratorGeneric( void )
 
 	RB_DeformTessGeometry();
 
-	//
-	// log this call
-	//
-	if ( r_logFile->integer ) 
-	{
-		// don't just call LogComment, or we will get
-		// a call to va() every frame!
-		GLimp_LogComment( va("--- RB_StageIteratorGeneric( %s ) ---\n", tess.shader->name) );
-	}
-
 	R_InitDraw( input->shader->polygonOffset );
 
 	//
@@ -824,16 +794,6 @@ void RB_StageIteratorVertexLitTexture( void )
 	//
 	RB_CalcDiffuseColor( ( unsigned char * ) tess.svars.colors );
 
-	//
-	// log this call
-	//
-	if ( r_logFile->integer ) 
-	{
-		// don't just call LogComment, or we will get
-		// a call to va() every frame!
-		GLimp_LogComment( va("--- RB_StageIteratorVertexLitTexturedUnfogged( %s ) ---\n", tess.shader->name) );
-	}
-
 	R_InitDraw( qfalse );
 
 	d = s_base;
@@ -865,15 +825,6 @@ void RB_StageIteratorLightmappedMultitexture( void ) {
 	rhiDraw_t	d;
 
 	input = &tess;
-
-	//
-	// log this call
-	//
-	if ( r_logFile->integer ) {
-		// don't just call LogComment, or we will get
-		// a call to va() every frame!
-		GLimp_LogComment( va("--- RB_StageIteratorLightmappedMultitexture( %s ) ---\n", tess.shader->name) );
-	}
 
 	R_InitDraw( qfalse );
 
@@ -957,7 +908,5 @@ void RB_EndSurface( void ) {
 	}
 	// clear shader so we can tell we don't have any unclosed surfaces
 	tess.numIndexes = 0;
-
-	GLimp_LogComment( "----------\n" );
 }
 

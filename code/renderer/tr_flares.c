@@ -36,7 +36,7 @@ projected area of the light source.
 A surface that has been flagged as having a light flare will calculate the depth
 buffer value that it's midpoint should have when the surface is added.
 
-After all opaque surfaces have been rendered, the depth buffer is read back for
+After all opaque surfaces have been rendered, the depth buffer is tested for
 each flare in view.  If the point has not been obscured by a closer surface, the
 flare should be drawn.
 
@@ -259,7 +259,7 @@ FLARE BACK END
 RB_TestFlares
 
 Asks for all flares of this view at once whether something is in front of
-them, as RB_TestFlare's readback does one by one on OpenGL.
+them: each answer has to wait for the GPU.
 ==================
 */
 static void RB_TestFlares( void ) {
@@ -310,28 +310,12 @@ RB_TestFlare
 ==================
 */
 void RB_TestFlare( flare_t *f ) {
-	float			depth;
 	qboolean		visible;
 	float			fade;
-	float			screenZ;
 
 	backEnd.pc.c_flareTests++;
 
-	if ( !rhi.isGL ) {
-		visible = f->clear;
-	} else {
-		// doing a readpixels is as good as doing a glFinish(), so
-		// don't bother with another sync
-		glState.finishCalled = qfalse;
-
-		// read back the z buffer contents
-		qglReadPixels( f->windowX, f->windowY, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth );
-
-		screenZ = backEnd.viewParms.projectionMatrix[14] / 
-			( ( 2*depth - 1 ) * backEnd.viewParms.projectionMatrix[11] - backEnd.viewParms.projectionMatrix[10] );
-
-		visible = ( -f->eyeZ - -screenZ ) < 24;
-	}
+	visible = f->clear;
 
 	if ( visible ) {
 		if ( !f->visible ) {
@@ -521,11 +505,9 @@ void RB_RenderFlares (void) {
 
 //	RB_AddDlightFlares();
 
-	if ( !rhi.isGL ) {
-		RB_TestFlares();
-	}
+	RB_TestFlares();
 
-	// perform z buffer readback on each flare in this view
+	// fade each flare of this view in or out
 	draw = qfalse;
 	prev = &r_activeFlares;
 	while ( ( f = *prev ) != NULL ) {
@@ -560,63 +542,35 @@ void RB_RenderFlares (void) {
 		return;		// none visible
 	}
 
-	if ( !rhi.isGL ) {
-		static const float	identity[16] = {
-			1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
-		const viewParms_t	*v = &backEnd.viewParms;
-		float				ortho[16];
+	static const float	identity[16] = {
+		1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
+	const viewParms_t	*v = &backEnd.viewParms;
+	float				ortho[16];
 
-		// glOrtho( left, right, bottom, top, -99999, 99999 ) of the viewport
-		Com_Memset( ortho, 0, sizeof( ortho ) );
-		ortho[0] = 2.0f / v->viewportWidth;
-		ortho[5] = 2.0f / v->viewportHeight;
-		ortho[10] = -1.0f / 99999;
-		ortho[12] = -( 2.0f * v->viewportX + v->viewportWidth ) / v->viewportWidth;
-		ortho[13] = -( 2.0f * v->viewportY + v->viewportHeight ) / v->viewportHeight;
-		ortho[15] = 1;
+	// glOrtho( left, right, bottom, top, -99999, 99999 ) of the viewport
+	Com_Memset( ortho, 0, sizeof( ortho ) );
+	ortho[0] = 2.0f / v->viewportWidth;
+	ortho[5] = 2.0f / v->viewportHeight;
+	ortho[10] = -1.0f / 99999;
+	ortho[12] = -( 2.0f * v->viewportX + v->viewportWidth ) / v->viewportWidth;
+	ortho[13] = -( 2.0f * v->viewportY + v->viewportHeight ) / v->viewportHeight;
+	ortho[15] = 1;
 
-		if ( v->isPortal ) {
-			rhi.SetClipPlane( NULL );
-		}
-		rhi.SetProjection( ortho );
-		rhi.SetModelView( identity );
-
-		for ( f = r_activeFlares ; f ; f = f->next ) {
-			if ( f->frameSceneNum == v->frameSceneNum
-				&& f->inPortal == v->isPortal
-				&& f->drawIntensity ) {
-				RB_RenderFlare( f );
-			}
-		}
-
-		rhi.SetProjection( v->projectionMatrix );
-		rhi.SetModelView( v->world.modelMatrix );
-		return;
+	if ( v->isPortal ) {
+		rhi.SetClipPlane( NULL );
 	}
-
-	if ( backEnd.viewParms.isPortal ) {
-		qglDisable (GL_CLIP_PLANE0);
-	}
-
-	qglPushMatrix();
-    qglLoadIdentity();
-	qglMatrixMode( GL_PROJECTION );
-	qglPushMatrix();
-    qglLoadIdentity();
-	qglOrtho( backEnd.viewParms.viewportX, backEnd.viewParms.viewportX + backEnd.viewParms.viewportWidth,
-			  backEnd.viewParms.viewportY, backEnd.viewParms.viewportY + backEnd.viewParms.viewportHeight,
-			  -99999, 99999 );
+	rhi.SetProjection( ortho );
+	rhi.SetModelView( identity );
 
 	for ( f = r_activeFlares ; f ; f = f->next ) {
-		if ( f->frameSceneNum == backEnd.viewParms.frameSceneNum
-			&& f->inPortal == backEnd.viewParms.isPortal
+		if ( f->frameSceneNum == v->frameSceneNum
+			&& f->inPortal == v->isPortal
 			&& f->drawIntensity ) {
 			RB_RenderFlare( f );
 		}
 	}
 
-	qglPopMatrix();
-	qglMatrixMode( GL_MODELVIEW );
-	qglPopMatrix();
+	rhi.SetProjection( v->projectionMatrix );
+	rhi.SetModelView( v->world.modelMatrix );
 }
 

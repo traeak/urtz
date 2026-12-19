@@ -159,11 +159,6 @@ export fn Sys_UnloadDll(handle: ?*anyopaque) void {
     if (std.c.dlerror()) |err| Com_Printf("Sys_UnloadGame failed on dlclose: \"%s\"!\n", err);
 }
 
-/// do_dlerror: for code/unix/linux_qgl.c
-export fn do_dlerror() ?[*:0]const u8 {
-    return std.c.dlerror();
-}
-
 // ---- odds and ends --------------------------------------------------------------------
 
 /// Sys_GetClipboardData: its first line, the zone's, or null

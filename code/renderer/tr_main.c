@@ -1263,82 +1263,57 @@ R_DebugPolygon
 void R_DebugPolygon( int color, int numPoints, float *points ) {
 	int		i;
 
-	if ( !rhi.isGL ) {
-		static const float	white[4] = { 1, 1, 1, 1 };
-		glIndex_t	indexes[( MAX_DEBUG_POINTS - 2 ) * 3];
-		vec4_t		lines[MAX_DEBUG_POINTS][2];
-		vec3_t		d1, d2, normal;
-		rhiDraw_t	d;
+	static const float	white[4] = { 1, 1, 1, 1 };
+	glIndex_t	indexes[( MAX_DEBUG_POINTS - 2 ) * 3];
+	vec4_t		lines[MAX_DEBUG_POINTS][2];
+	vec3_t		d1, d2, normal;
+	rhiDraw_t	d;
 
-		if ( numPoints < 3 ) {
-			return;
-		}
-		if ( numPoints > MAX_DEBUG_POINTS ) {
-			numPoints = MAX_DEBUG_POINTS;
-		}
-
-		// solid shade
-		for ( i = 0 ; i < numPoints - 2 ; i++ ) {
-			indexes[i*3+0] = 0;
-			indexes[i*3+1] = i + 1;
-			indexes[i*3+2] = i + 2;
-		}
-		Com_Memset( &d, 0, sizeof( d ) );
-		d.source = RHI_SRC_DEBUG;
-		d.stateBits = GLS_DEPTHMASK_TRUE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE;
-		d.cullType = CT_FRONT_SIDED;
-		d.numVertexes = numPoints;
-		d.numIndexes = ( numPoints - 2 ) * 3;
-		d.indexes = indexes;
-		d.xyz = points;
-		d.xyzStride = sizeof( vec3_t );
-		d.color[0] = color&1;
-		d.color[1] = (color>>1)&1;
-		d.color[2] = (color>>2)&1;
-		d.color[3] = 1;
-		d.image[0] = tr.whiteImage;
-		rhi.Draw( &d );
-
-		// wireframe outline, only of the side that isn't culled: lines have none
-		VectorSubtract( points + 3, points, d1 );
-		VectorSubtract( points + 6, points, d2 );
-		CrossProduct( d1, d2, normal );
-		VectorSubtract( backEnd.viewParms.or.origin, points, d1 );
-		if ( DotProduct( normal, d1 ) >= 0 ) {
-			return;
-		}
-		for ( i = 0 ; i < numPoints ; i++ ) {
-			VectorCopy( points + i * 3, lines[i][0] );
-			VectorCopy( points + ( i + 1 ) % numPoints * 3, lines[i][1] );
-		}
-		rhi.SetDepthRange( 0, 0 );
-		RB_DrawDebugLines( numPoints, (const vec4_t *)lines[0], white,
-			GLS_DEPTHMASK_TRUE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE );
-		rhi.SetDepthRange( 0, 1 );
+	if ( numPoints < 3 ) {
 		return;
 	}
-
-	GL_State( GLS_DEPTHMASK_TRUE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE );
-
-	// draw solid shade
-
-	qglColor3f( color&1, (color>>1)&1, (color>>2)&1 );
-	qglBegin( GL_POLYGON );
-	for ( i = 0 ; i < numPoints ; i++ ) {
-		qglVertex3fv( points + i * 3 );
+	if ( numPoints > MAX_DEBUG_POINTS ) {
+		numPoints = MAX_DEBUG_POINTS;
 	}
-	qglEnd();
 
-	// draw wireframe outline
-	GL_State( GLS_POLYMODE_LINE | GLS_DEPTHMASK_TRUE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE );
-	qglDepthRange( 0, 0 );
-	qglColor3f( 1, 1, 1 );
-	qglBegin( GL_POLYGON );
-	for ( i = 0 ; i < numPoints ; i++ ) {
-		qglVertex3fv( points + i * 3 );
+	// solid shade
+	for ( i = 0 ; i < numPoints - 2 ; i++ ) {
+		indexes[i*3+0] = 0;
+		indexes[i*3+1] = i + 1;
+		indexes[i*3+2] = i + 2;
 	}
-	qglEnd();
-	qglDepthRange( 0, 1 );
+	Com_Memset( &d, 0, sizeof( d ) );
+	d.source = RHI_SRC_DEBUG;
+	d.stateBits = GLS_DEPTHMASK_TRUE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE;
+	d.cullType = CT_FRONT_SIDED;
+	d.numVertexes = numPoints;
+	d.numIndexes = ( numPoints - 2 ) * 3;
+	d.indexes = indexes;
+	d.xyz = points;
+	d.xyzStride = sizeof( vec3_t );
+	d.color[0] = color&1;
+	d.color[1] = (color>>1)&1;
+	d.color[2] = (color>>2)&1;
+	d.color[3] = 1;
+	d.image[0] = tr.whiteImage;
+	rhi.Draw( &d );
+
+	// wireframe outline, only of the side that isn't culled: lines have none
+	VectorSubtract( points + 3, points, d1 );
+	VectorSubtract( points + 6, points, d2 );
+	CrossProduct( d1, d2, normal );
+	VectorSubtract( backEnd.viewParms.or.origin, points, d1 );
+	if ( DotProduct( normal, d1 ) >= 0 ) {
+		return;
+	}
+	for ( i = 0 ; i < numPoints ; i++ ) {
+		VectorCopy( points + i * 3, lines[i][0] );
+		VectorCopy( points + ( i + 1 ) % numPoints * 3, lines[i][1] );
+	}
+	rhi.SetDepthRange( 0, 0 );
+	RB_DrawDebugLines( numPoints, (const vec4_t *)lines[0], white,
+		GLS_DEPTHMASK_TRUE | GLS_SRCBLEND_ONE | GLS_DSTBLEND_ONE );
+	rhi.SetDepthRange( 0, 1 );
 }
 
 /*
@@ -1356,8 +1331,6 @@ void R_DebugGraphics( void ) {
 	// the render thread can't make callbacks to the main thread
 	R_SyncRenderThread();
 
-	GL_Bind( tr.whiteImage);
-	GL_Cull( CT_FRONT_SIDED );
 	ri.CM_DrawDebugSurface( R_DebugPolygon );
 }
 

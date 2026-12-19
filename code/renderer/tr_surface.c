@@ -1182,32 +1182,14 @@ Draws x/y/z lines from the origin for orientation debugging
 ===================
 */
 void RB_SurfaceAxis( void ) {
-	if ( !rhi.isGL ) {
-		static const vec4_t	xyz[3][2] = {
-			{ { 0, 0, 0 }, { 16, 0, 0 } }, { { 0, 0, 0 }, { 0, 16, 0 } }, { { 0, 0, 0 }, { 0, 0, 16 } } };
-		static const float	color[3][4] = { { 1, 0, 0, 1 }, { 0, 1, 0, 1 }, { 0, 0, 1, 1 } };
-		int					i;
+	static const vec4_t	xyz[3][2] = {
+		{ { 0, 0, 0 }, { 16, 0, 0 } }, { { 0, 0, 0 }, { 0, 16, 0 } }, { { 0, 0, 0 }, { 0, 0, 16 } } };
+	static const float	color[3][4] = { { 1, 0, 0, 1 }, { 0, 1, 0, 1 }, { 0, 0, 1, 1 } };
+	int					i;
 
-		for ( i = 0 ; i < 3 ; i++ ) {
-			RB_DrawDebugLines( 1, xyz[i], color[i], GLS_DEFAULT );
-		}
-		return;
+	for ( i = 0 ; i < 3 ; i++ ) {
+		RB_DrawDebugLines( 1, xyz[i], color[i], GLS_DEFAULT );
 	}
-
-	GL_Bind( tr.whiteImage );
-	qglLineWidth( 3 );
-	qglBegin( GL_LINES );
-	qglColor3f( 1,0,0 );
-	qglVertex3f( 0,0,0 );
-	qglVertex3f( 16,0,0 );
-	qglColor3f( 0,1,0 );
-	qglVertex3f( 0,0,0 );
-	qglVertex3f( 0,16,0 );
-	qglColor3f( 0,0,1 );
-	qglVertex3f( 0,0,0 );
-	qglVertex3f( 0,0,16 );
-	qglEnd();
-	qglLineWidth( 1 );
 }
 
 //===========================================================================
@@ -1253,12 +1235,6 @@ void RB_SurfaceFlare(srfFlare_t *surf)
 		RB_AddFlare(surf, tess.fogNum, surf->origin, surf->color, surf->normal);
 }
 
-void RB_SurfaceDisplayList( srfDisplayList_t *surf ) {
-	// all apropriate state must be set in RB_BeginSurface
-	// this isn't implemented yet...
-	qglCallList( surf->listNum );
-}
-
 void RB_SurfaceSkip( void *surf ) {
 }
 
@@ -1277,5 +1253,5 @@ void (*rb_surfaceTable[SF_NUM_SURFACE_TYPES])( void *) = {
 #endif
 	(void(*)(void*))RB_SurfaceFlare,		// SF_FLARE,
 	(void(*)(void*))RB_SurfaceEntity,		// SF_ENTITY
-	(void(*)(void*))RB_SurfaceDisplayList		// SF_DISPLAY_LIST
+	(void(*)(void*))RB_SurfaceBad			// SF_DISPLAY_LIST (never made)
 };

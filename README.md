@@ -8,13 +8,13 @@ videogame Urban Terror 4.x serie (http://www.urbanterror.info).
 
 ## Building with Zig (modernization branch)
 
-Requires Zig 0.17.x plus SDL 3.2+ and libvorbis/libogg; on Linux
-also libX11/libXxf86vm (X11 hardware gamma for the OpenGL renderer). Ogg
+Requires Zig 0.17.x plus SDL 3.2+ and libvorbis/libogg, and to play a
+graphics driver with Vulkan (Metal on macOS, Direct3D 12 on Windows). Ogg
 Vorbis can be left out with `-Dvorbis=false`. There is no OpenAL backend:
 sound is the dmaHD mixer through SDL3.
 
     zig build                    # client + dedicated server -> zig-out/bin/
-    zig build ded                # dedicated server only (no SDL/GL)
+    zig build ded                # dedicated server only (no SDL)
     zig build -Doptimize=fast    # optimized build
     zig build test               # Zig-vs-original-C differential tests
     zig build -Dbasedir=/path    # default fs_basepath
@@ -26,8 +26,7 @@ named `Quake3-UrT.<arch>` / `Quake3-UrT-Ded.<arch>` (`x86_64`, `arm64`;
 
 * **macOS:** `brew install sdl3 libvorbis`, then
   `zig build -Doptimize=fast`; Homebrew's prefix is found automatically
-  (`-Ddeps=PREFIX` to override). It renders with Metal (`+set r_renderer gl`
-  for OpenGL).
+  (`-Ddeps=PREFIX` to override). It renders with Metal.
   `fs_basepath` defaults to the directory holding the binary (or the
   `.app`), so put it next to `q3ut4/` as UrT's Mac releases do; the home
   path is `~/Library/Application Support/Quake3`. No `.app` bundle or code
@@ -51,9 +50,8 @@ named `Quake3-UrT.<arch>` / `Quake3-UrT-Ded.<arch>` (`x86_64`, `arm64`;
   Windows x86_64 builds have run under Wine (not yet on real Windows): the
   dedicated server (ut4_casa, game QVM interpreted and JIT-compiled,
   console input, default paths) with a Linux client connected and playing, and the client on
-  OpenGL and on Vulkan, whose screenshots match the Linux client's apart
-  from the HUD clock (GL compared in software-gamma mode, as Windows has no
-  hardware gamma path here). Not exercised there: sound, mouse grab,
+  Vulkan, whose screenshots match the Linux client's apart from the HUD
+  clock. Not exercised there: sound, mouse grab,
   fullscreen, downloads. Not yet run: any macOS build, any arm64 build
   other than the static Linux dedicated server under qemu (QVM layer);
   the Metal shaders have not been compiled; the Homebrew steps are
@@ -866,32 +864,35 @@ the file it replaces and checked against it by a differential test:
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |
 | `src/render/model.zig` | `code/renderer/tr_model.c` (MD3 model loading, tags, bounds; renderer glue in `tr_model_glue.c`) |
 | `src/render/mesh.zig` | `code/renderer/tr_mesh.c` (adding MD3 models to the scene: frames, level of detail, culling, fog, shaders; renderer glue in `tr_mesh_glue.c`) |
-| `src/platform/video.zig` | `code/unix/sdl_glimp.c` (window, GL context) |
+| `src/platform/video.zig` | `code/unix/sdl_glimp.c` (window; a GPU device instead of a GL context) |
 | `src/platform/input.zig` | `code/unix/sdl_glimp.c` (keyboard, mouse, joystick) |
 | `src/platform/audio.zig` | `code/unix/sdl_snd.c` |
 | `src/net/netsim.zig` | packet delay queue in `code/qcommon/net_chan.c` |
 | `src/net/timesync.zig` | decision logic of `CL_AdjustTimeDelta` (`cl_timeSync`) |
 | `src/net/netstats.zig` | new: `cl_netstats` / `sv_netstats` telemetry |
 
-### Renderer: OpenGL or SDL3 GPU
+### Renderer: SDL3 GPU
 
-`r_renderer gpu` (the default; latched, `vid_restart`) renders through SDL3's
-GPU API: Vulkan on Linux/Windows/Android, Metal on macOS (not yet
-run on a Mac), D3D12 on Windows (SDL's default there; `SDL_GPU_DRIVER=vulkan`
-selects Vulkan). `r_renderer gl` selects the original OpenGL renderer. If
-the GPU device can't be created it falls back to OpenGL; a later failure
-(a shader the driver rejects) is not caught, so on an untested platform
-(macOS so far) `+set r_renderer gl` is the way out. Switching back and
-forth with `vid_restart` works at runtime. A `q3config.cfg` written by an
-earlier build of this engine has `seta r_renderer "gl"` in it and keeps
-OpenGL until that line is changed.
+The game renders through SDL3's GPU API: Vulkan on Linux/Windows/Android,
+Metal on macOS (not yet run on a Mac), D3D12 on Windows (SDL's default
+there; `SDL_GPU_DRIVER=vulkan` selects Vulkan). The original OpenGL
+renderer is gone, after this one had been checked against it (below): there
+is no fallback, so without a usable driver the game stops with a message
+that says so. To compare with OpenGL again, build the commit before the one
+that removed it. A config with `seta r_renderer "gl"` in it still works; the
+setting is ignored with a note. So are the other settings that only meant
+something to OpenGL (`r_glDriver`, `r_allowExtensions`, the `r_ext_*` ones
+except `r_ext_texture_filter_anisotropic` and `r_ext_max_anisotropy`,
+`r_colorbits`, `r_depthbits`, `r_stencilbits`, `r_stereo`, `r_finish`,
+`r_primitives`, `r_ignorehwgamma`, `r_drawBuffer`, `r_logFile`,
+`r_measureOverdraw`, `r_nobind`).
 
 * `code/renderer/tr_rhi.h` is the seam between the Quake 3 renderer and a
   graphics API: one self-contained draw call (state bits, cull, up to two
   textures, vertex/colour/texcoord arrays, indexes), view state (viewport,
   matrices, depth range, clip plane), clears, image upload and readback.
-  `tr_rhi_gl.c` is the OpenGL implementation and the screenshot reference;
-  `tr_rhi_gpu.c` + `src/render/gpu.zig` are the SDL GPU one.
+  `tr_rhi_gpu.c` + `src/render/gpu.zig` implement it. The `GL_*` names left
+  in the renderer are plain numbers (`tr_glconst.h`).
 * The GPU backend records each frame's draws and replays them in one render
   pass into an offscreen scene texture, which is presented through the
   engine's gamma ramps (`r_gamma`, overbright) in a shader, so gamma works on
@@ -911,8 +912,8 @@ OpenGL until that line is changed.
   leaves the DXIL out (Windows then uses Vulkan).
 * `r_rhiStats 1` prints per-call and per-path counters at renderer shutdown;
   `r_gpuDebug 1` enables the Vulkan validation layers.
-* Checked against OpenGL by frame-locked screenshots with Vulkan validation
-  on: menu, ut4_casa world (with and without `vid_restart` after the map
+* Checked against OpenGL, before that was removed, by frame-locked
+  screenshots with Vulkan validation on: menu, ut4_casa world (with and without `vid_restart` after the map
   load), fog (ut4_ramelle), the vertex-lit/lightmapped fast paths
   (`r_ignoreFastPath 0`) and `r_showtris`. Differences: the HUD clock, a few
   dozen scattered pixels, and texture edges where GL's `GL_CLAMP` blends in
@@ -929,8 +930,9 @@ OpenGL until that line is changed.
   it matches Linux Vulkan to a pixel; not yet on a real Windows D3D12 driver.
   Under Wine the D3D12 swapchain cannot change present mode, so it stays
   vsync.
-* Speed: about 20% below the GL path in a short timedemo at 1024x768
-  (689 vs 869 fps); per-draw vertex copies and uniform pushes are the
+* Speed: slower than the OpenGL renderer was. About 20% in a short timedemo
+  at 1024x768 (689 vs 869 fps); about 45% in two 84-frame ones at 800x600
+  off-screen (around 505 vs 900 fps). Per-draw vertex copies and uniform pushes are the
   obvious next optimisations.
 * Flares need to know whether something is in front of them. OpenGL read
   the depth buffer back one flare at a time; the GPU path draws one test
@@ -940,7 +942,8 @@ OpenGL until that line is changed.
 * Two of these can't be seen in the game as it is: UrT 4.3 sets
   `cg_shadows` back to 0, and the call that draws the sun is compiled out
   (`RB_RenderDrawSurfList`), as in the original Quake 3 source.
-* Still OpenGL-only (no-ops on the GPU path): `r_measureOverdraw`, stereo.
+* Gone with OpenGL: `r_measureOverdraw`, stereo, drawing to the front
+  buffer, the GL call log.
 
 ### Network timing
 
@@ -989,10 +992,6 @@ Behaviour changes from the SDL 1.2 build:
   (default 44: 44100 Hz; 32, 24, 22 and below give 32000, 24000, 22050 and
   11025), as dmaHD documents; it was always 22050. `s_sdlSpeed` set to a
   rate still wins.
-* Hardware gamma (`r_gamma` live) only on X11 via XF86VidMode; on Wayland and
-  elsewhere SDL3 has no gamma ramps, so `r_gamma` is baked into textures and
-  needs a `vid_restart`.
-* A warning is printed on software OpenGL (llvmpipe/softpipe).
 * Joystick code is ported from the SDL 1.2 version but untested.
 
 ## How to compile (legacy Makefile: dedicated server only)
