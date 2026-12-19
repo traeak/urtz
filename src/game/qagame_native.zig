@@ -1067,6 +1067,10 @@ fn syncGametype() void {
 /// Verified against the maps in this repo: no spawnarg mask uses a multi-char
 /// game number.
 pub var gametype_num: i32 = 8;
+
+pub fn setPmoveDebug(on: bool) void {
+    pmove.debug_dump = on;
+}
 var current_gametype: u8 = '8';
 
 /// Override the running gametype directly (scenario setup).  Keeps the digit
@@ -2002,6 +2006,7 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
         // The spawn yaw carries into the frame-1 step-slide probe direction.
         clients[cn].viewangles[1] = chosenSpawnAngle();
         clients[cn].spawn_yaw = chosenSpawnAngle();
+        if (pmove.debug_dump) std.debug.print("SPAWN cn={d} angle={d:.2} origin=({d:.1},{d:.1},{d:.1})\n", .{ cn, chosenSpawnAngle(), sp[0], sp[1], sp[2] });
         // Seed the one-frame angle pipeline with the spawn yaw too, so the
         // first lagged read still points where the player was aimed at spawn
         // rather than at a default 0 deg.
@@ -2927,7 +2932,14 @@ fn readUsercmd(cn: usize) void {
     // probe one frame ahead (native 22.00 deg where the oracle probes at
     // 20.99 deg), which is the residual ordering divergence on every move
     // scenario.
-    c.viewangles = c.prev_cmd_angles;
+    // The cmd's angles drive the view with a one-frame lag (view = prev_cmd),
+    // and the spawn orientation is carried as a constant yaw offset on top:
+    // the oracle's ps.viewangles[1] = prev_cmd[1] + spawn_yaw every think
+    // (delta_angles[1] = ANGLE2SHORT(view) - cmd = spawn_yaw - 182, constant).
+    // On firingrange spawn_yaw = 0 so the lag alone matches; on austria
+    // spawn_yaw = 90 deg and the wishdir must be rotated by it or the player
+    // walks 90 deg off the wall-slide direction.
+    c.viewangles = .{ c.prev_cmd_angles[0], c.prev_cmd_angles[1] + c.spawn_yaw, c.prev_cmd_angles[2] };
     c.prev_cmd_angles = cmd_angles;
 }
 

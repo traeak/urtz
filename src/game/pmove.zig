@@ -802,6 +802,9 @@ pub fn stepSlideMoveFull(
 
 /// `SURF_SLICK` (surfaceflags.h:63) — effects game physics.
 pub const SURF_SLICK: i32 = 0x2;
+
+/// Set by the differential harness to dump per-think walk vectors to stderr.
+pub var debug_dump: bool = false;
 /// `PMF_TIME_KNOCKBACK` (bg_public.h) — pm_time is an air-accelerate only time.
 pub const PMF_TIME_KNOCKBACK: i32 = 64;
 /// `PMF_DUCKED` (bg_public.h:149).
@@ -930,7 +933,14 @@ pub fn walkMove(
     var wishdir = wishvel;
     var wishspeed = normalize(&wishdir) * scale_f;
 
-    // clamp speed when ducking
+    if (debug_dump) {
+        const pre = state.velocity;
+        std.debug.print("WALK yaw={d:.2} fwd=({d:.2},{d:.2}) rgt=({d:.2},{d:.2}) wd=({d:.2},{d:.2}) ws={d:.1} v_in=({d:.1},{d:.1}) v_in_ang={d:.1}\n", .{
+            std.math.atan2(forward_in[1], forward_in[0]) * 57.29578,
+            fwd[0], fwd[1], right[0], right[1], wishdir[0], wishdir[1], wishspeed,
+            pre[0], pre[1], std.math.atan2(pre[1], pre[0]) * 57.29578,
+        });
+    }
     if (state.pm_flags & PMF_DUCKED != 0) {
         const cap = state.speed * p.duck_scale;
         if (wishspeed > cap) wishspeed = cap;
@@ -1555,6 +1565,15 @@ pub fn pmoveSingle(ctx: Context) void {
     pml.frametime = @as(f32, @floatFromInt(pml.msec)) * 0.001;
     pml.previous_velocity = st.velocity;
     pml.previous_origin = st.origin;
+
+    if (debug_dump) {
+        const v = st.velocity;
+        std.debug.print("PM pm_type={d} walk={d} v=({d:.1},{d:.1},{d:.1}) ang={d:.1} yaw={d:.1}\n", .{
+            st.pm_type, @intFromBool(false), v[0], v[1], v[2],
+            std.math.atan2(v[1], v[0]) * 57.29578,
+            ctx.viewangles[1] * 57.29578,
+        });
+    }
 
     var forward: Vec3 = undefined;
     var right: Vec3 = undefined;
