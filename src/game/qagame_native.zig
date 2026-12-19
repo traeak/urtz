@@ -730,7 +730,10 @@ fn spawnEntities() void {
         // plain deathmatch spawns are not consulted at all.  The fallback
         // to info_player_deathmatch happens after the loop, only if no
         // ut_spawn candidate was found.
+        if (std.mem.eql(u8, classname, "team_CTF_redflag")) ctf_red_present = true;
+        if (std.mem.eql(u8, classname, "team_CTF_blueflag")) ctf_blue_present = true;
         if (std.mem.eql(u8, classname, "info_ut_spawn") and gametypeActive(ut_gametype)) {
+            ut_spawn_active = true;
             if (spawn_point_count < MAX_SPAWN_POINTS) {
                 spawn_points[spawn_point_count] = origin;
                 spawn_angles[spawn_point_count] = spawn_angle;
@@ -2212,6 +2215,19 @@ var spawn_angles: [MAX_SPAWN_POINTS]f32 = undefined;
 /// start.
 var ctf_flags: [MAX_GENTITIES]c_int = undefined;
 var ctf_flag_count: usize = 0;
+/// Whether the map contains each CTF flag at all.  Recorded from the
+/// entity text regardless of gametype -- the CTF init block warns about
+/// a missing flag rather than silently starting a flagless round, and the
+/// check is about map content, not about whether the mode is running.
+var ctf_red_present: bool = false;
+var ctf_blue_present: bool = false;
+/// Whether any `info_ut_spawn` was active for the running gametype.
+/// Captured before the deathmatch fallback fills the registry, so it
+/// reflects real CTF spawn groups rather than whatever stood in for them.
+/// firingrange has none, which is what trips the "not enough spawn
+/// groups" warning; abbey (31 unmasked), mandolin (32 masked '7') and
+/// austria (32 masked '7') all clear it.
+var ut_spawn_active: bool = false;
 // Entity free-list pool (g_spawn.c G_Spawn / G_FreeEntity).  Module-level
 // so both the spawn loop and G_ClientBegin's spawn body reuse freed slots
 // without bumping num_entities or emitting a G_LOCATE_GAME_DATA.
@@ -2604,6 +2620,9 @@ pub export fn vmMain(
             teams_seen = 0;
             spawn_point_count = 0;
             ctf_flag_count = 0;
+            ctf_red_present = false;
+            ctf_blue_present = false;
+            ut_spawn_active = false;
             door_count = 0;
             doors_linked = false;
             locateGameData();
@@ -2641,8 +2660,18 @@ pub export fn vmMain(
             // "020" then "000" across every CTF map (flag count does not
             // change it).  Absent entirely in gt 8.
             if (gametype_num == 7) {
+                // No CTF spawn groups in the map: the QVM says so and
+                // falls back to another gametype.  Note the "to for"
+                // typo is in the original string.
+                if (!ut_spawn_active) {
+                    trapPrint("^3Warning: Not enough spawn groups to for gametype (7) on this map, trying another gametype\n");
+                }
                 trapSetConfigstring(23, "020");
                 trapSetConfigstring(23, "000");
+                // Neither warning carries a trailing newline; the banner
+                // below it does.
+                if (!ctf_red_present) trapPrint("^3WARNING: No team_CTF_redflag in map");
+                if (!ctf_blue_present) trapPrint("^3WARNING: No team_CTF_blueflag in map");
             }
             trapPrint("-----------------------------------\n");
             // cs[1001] is written in gt 8 but absent from every CTF
