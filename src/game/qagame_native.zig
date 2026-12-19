@@ -654,6 +654,21 @@ fn spawnEntities() void {
             locateGameData();
         }
         if (idx >= MAX_GENTITIES) break;
+        // ut_mrsentry (deployable sentry gun) spawns a child gun-body
+        // entity mid-loop: a fresh high-water G_LOCATE_GAME_DATA followed
+        // by a G_LINKENTITY.  The mrsentry itself is never linked -- only
+        // the child.  Verified on mandolin CTF (the only map with
+        // mrsentries): each mrsentry emits LOCATE(mrsentry) LOCATE(child)
+        // LINK(child), except when the mrsentry recycles a freed slot for
+        // itself (no first LOCATE) but still emits the child pair.
+        if (std.mem.eql(u8, classname, "ut_mrsentry") and gametypeActive(gametype)) {
+            const child: usize = @intCast(num_entities);
+            num_entities += 1;
+            locateGameData();
+            g_entities[child].s.number = @intCast(child);
+            g_entities[child].r.current_origin = origin;
+            trapLinkEntity(&g_entities[child]);
+        }
         // CTF flag entities consult their `disable_<classname>` cvar at
         // spawn, so a server can take one flag out of play.  The read
         // lands immediately after the allocation's G_LOCATE_GAME_DATA,
