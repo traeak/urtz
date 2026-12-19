@@ -312,7 +312,7 @@ pub fn checkJump(state: *State, cmd: *Cmd) JumpResult {
         return .held;
     }
     state.pm_flags |= PMF.JUMP_HELD;
-    state.ground_entity = -1; // ENTITYNUM_NONE
+    state.ground_entity = ENTITYNUM_NONE; // leave the ground (ioq3 PM_Jump)
     state.velocity[2] = JUMP_VELOCITY;
     addEvent(state, Event.jump);
     const backwards = cmd.forwardmove < 0;
@@ -370,6 +370,13 @@ pub fn airMove(
     ground_plane: bool,
     ground_normal: Vec3,
     trace: ?TraceFn,
+    /// The oracle's jump-from-ground think emits four traces only:
+    /// `GND VEL GND slide(g=1)`.  The pre-move probes (`slide(g=1)`,
+    /// `slide(g=0)` x2, `thin`) and the never-grounded `DOWN64` all belong
+    /// to ordinary airborne thinks, not to the frame that leaves the ground.
+    /// The jump branch of `PM_WalkMove` slides directly, so callers that got
+    /// here via a jump pass `probes = false`.
+    probes: bool,
 ) void {
     // PM_Friction (air: waterlevel 0, not walking -> only the speed<1 cutoff)
     friction(state, p, frametime, false, false, false, false);
@@ -422,15 +429,15 @@ pub fn airMove(
         // been_grounded latch, NOT the spawn-completion flag: the oracle keeps
         // the long-drop shape for every airborne think until the player has
         // touched ground at least once.
-        const down64 = p.spawn_shape or !state.been_grounded;
-        stepSlideMoveURT(state, tf, view_dir, 1);
+        const down64 = probes and (p.spawn_shape or !state.been_grounded);
+        if (probes) stepSlideMoveURT(state, tf, view_dir, 1);
         if (down64) longDownTraceURT(state, tf);
-        stepSlideMoveURT(state, tf, view_dir, 0);
+        if (probes) stepSlideMoveURT(state, tf, view_dir, 0);
         // The never-grounded pass has no thin probe: the oracle's shape is
         // `GND slide DOWN64 TRIG SOLID VEL ...` with no THIN, so emitting it
         // here puts the native a trace ahead of the oracle for the rest of
         // the run.
-        if (!down64) thinProbeURT(state, tf, view_dir);
+        if (probes and !down64) thinProbeURT(state, tf, view_dir);
         var impact: f32 = 0;
         urtStepSlideMove(state, tf, frametime, true, ground_plane, ground_normal, &impact);
     }
@@ -897,7 +904,7 @@ pub fn walkMove(
     // jumped away
     if (std.meta.activeTag(checkJump(state, cmd)) == .jumped) {
         if (state.waterlevel > 1) return .water;
-        airMove(state, cmd.*, p, frametime, forward_in, right_in, false, ground.plane_normal, trace);
+        airMove(state, cmd.*, p, frametime, forward_in, right_in, false, ground.plane_normal, trace, false);
         return .jumped;
     }
 
@@ -1599,7 +1606,7 @@ pub fn pmoveSingle(ctx: Context) void {
     } else if (pml.walking) {
         _ = walkMove(st, ctx.cmd, ctx.params, pml.frametime, forward, right, .{ .plane_normal = pml.ground_trace.plane_normal, .surface_flags = pml.ground_trace.surface_flags }, ctx.trace);
     } else {
-        airMove(st, ctx.cmd.*, ctx.params, pml.frametime, forward, right, pml.ground_plane, pml.ground_trace.plane_normal, ctx.trace);
+        airMove(st, ctx.cmd.*, ctx.params, pml.frametime, forward, right, pml.ground_plane, pml.ground_trace.plane_normal, ctx.trace, true);
     }
 
     // post-move: refresh ground + water, drop timers
@@ -1773,7 +1780,7 @@ test "checkJump sets vertical velocity and flags" {
     const r = checkJump(&st, &cmd);
     try testing.expect(std.meta.activeTag(r) == .jumped);
     try testing.expectEqual(JUMP_VELOCITY, st.velocity[2]);
-    try testing.expectEqual(@as(i32, -1), st.ground_entity);
+    try testing.expectEqual(ENTITYNUM_NONE, st.ground_entity);
     try testing.expect(st.pm_flags & PMF.JUMP_HELD != 0);
     try testing.expect(st.pm_flags & PMF.BACKWARDS_JUMP == 0); // forwardmove >= 0
 }
@@ -1811,7 +1818,7 @@ test "airMove accelerates horizontally from rest" {
     const fwd: Vec3 = .{ 1, 0, 0 };
     const right: Vec3 = .{ 0, 1, 0 };
     // air_accelerate=1, wishspeed=320*... small accel; z velocity untouched
-    airMove(&st, .{ .forwardmove = 127 }, .{}, 0.05, fwd, right, false, zero3, null);
+    airMove(&st, .{ .forwardmove = 127 }, .{}, 0.05, fwd, right, false, zero3, null, true);
     try testing.expect(st.velocity[0] > 0);
     try testing.expectApproxEqAbs(@as(f32, 100.0), st.velocity[2], 1e-4); // no gravity applied here
 }
@@ -1821,7 +1828,7 @@ test "airMove clips velocity against steep ground plane" {
     const fwd: Vec3 = .{ 1, 0, 0 };
     const right: Vec3 = .{ 0, 1, 0 };
     // normal = (0,0,1): clip removes z component scaled by OVERCLIP
-    airMove(&st, .{}, .{}, 0.05, fwd, right, true, .{ 0, 0, 1 }, null);
+    airMove(&st, .{}, .{}, 0.05, fwd, right, true, .{ 0, 0, 1 }, null, true);
     // backoff = dot((100,0,-50),(0,0,1)) = -50 < 0 -> *1.001 = -50.05 -> out z = -50 - (-50.05) = 0.05
     try testing.expectApproxEqAbs(@as(f32, 0.05), st.velocity[2], 1e-4);
 }
