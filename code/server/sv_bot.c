@@ -31,6 +31,8 @@ typedef struct bot_debugpoly_s {
     vec3_t points[128];
 } bot_debugpoly_t;
 
+#define MAX_BOT_DEBUGPOLYS 4096     // 6 MB of the zone's 32
+
 int                       bot_maxdebugpolys;
 static bot_debugpoly_t    *debugpolygons;
 
@@ -48,7 +50,12 @@ int SV_BotAllocateClient(void) {
 
     // find a client slot
     // Barbatos - do not allocate a private client slot to a bot
-    for (i = sv_privateClients->integer, cl = &svs.clients[sv_privateClients->integer]; i < sv_maxclients->integer; i++, cl++) {
+    // (there may be more private slots than slots, or less than none)
+    i = sv_privateClients->integer > 0 ? sv_privateClients->integer : 0;
+    if (i >= sv_maxclients->integer) {
+        return -1;
+    }
+    for (cl = &svs.clients[i]; i < sv_maxclients->integer; i++, cl++) {
         if (cl->state == CS_FREE) {
             break;
         }
@@ -109,7 +116,8 @@ void BotDrawDebugPolygons(void (*drawPoly)(int color, int numPoints, float *poin
         bot_debug = Cvar_Get("bot_debug", "0", 0);
     }
 
-    if (bot_enable && bot_debug->integer) {
+    // (the host may not be in a slot yet, or the server may have ended)
+    if (bot_enable && bot_debug->integer && botlib_export && svs.clients && svs.clients[0].gentity) {
 
         //show reachabilities
         if (!bot_reachability) {
@@ -372,7 +380,7 @@ void BotImport_DebugPolygonShow(int id, int color, int numPoints, vec3_t *points
 
     bot_debugpoly_t *poly;
 
-    if (!debugpolygons) {
+    if (!debugpolygons || id < 0 || id >= bot_maxdebugpolys) {
         return;
     }
 
@@ -388,7 +396,8 @@ void BotImport_DebugPolygonShow(int id, int color, int numPoints, vec3_t *points
 // Name : BotImport_DebugPolygonDelete
 /////////////////////////////////////////////////////////////////////
 void BotImport_DebugPolygonDelete(int id) {
-    if (!debugpolygons) {
+    // (the library deletes all it could ever have made, the game what it likes)
+    if (!debugpolygons || id < 0 || id >= bot_maxdebugpolys) {
         return;
     }
     debugpolygons[id].inuse = qfalse;
@@ -444,6 +453,10 @@ void BotImport_DebugLineShow(int line, vec3_t start, vec3_t end, int color) {
 // Name : BotClientCommand
 /////////////////////////////////////////////////////////////////////
 void BotClientCommand(int client, char *command) {
+    // (a chat state keeps any number that the game gives it)
+    if (client < 0 || client >= sv_maxclients->integer) {
+        Com_Error(ERR_DROP, "BotClientCommand: bad client %d", client);
+    }
     SV_ExecuteClientCommand(&svs.clients[client], command, qtrue);
 }
 
@@ -543,7 +556,10 @@ void SV_BotInitBotLib(void) {
     botlib_import_t botlib_import;
 
     if (debugpolygons) Z_Free(debugpolygons);
+    debugpolygons = NULL;   // (Z_Malloc may not return)
     bot_maxdebugpolys = Cvar_VariableIntegerValue("bot_maxdebugpolys");
+    if (bot_maxdebugpolys < 0) bot_maxdebugpolys = 0;
+    if (bot_maxdebugpolys > MAX_BOT_DEBUGPOLYS) bot_maxdebugpolys = MAX_BOT_DEBUGPOLYS;
     debugpolygons = Z_Malloc(sizeof(bot_debugpoly_t) * bot_maxdebugpolys);
 
     botlib_import.Print = BotImport_Print;

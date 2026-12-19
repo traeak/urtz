@@ -1,7 +1,8 @@
 /* The server's functions that take printf arguments, which Zig can't define
- * (src/server/main.zig has the rest of sv_main.c): they make the text and hand
- * it over. */
+ * (src/server/main.zig has the rest of sv_main.c, src/server/bot.zig of
+ * sv_bot.c): they make the text and hand it over. */
 #include "server.h"
+#include "../botlib/botlib.h"
 
 void SV_SendServerCommandString(client_t *cl, const char *message);
 void SV_LogPrintString(const char *text);
@@ -56,4 +57,52 @@ void QDECL SV_LogPrintf(const char *fmt, ...) {
     va_end(argptr);
 
     SV_LogPrintString(text);
+}
+
+/////////////////////////////////////////////////////////////////////
+// Name        : BotImport_Print
+// Description : What the bot library prints
+/////////////////////////////////////////////////////////////////////
+void QDECL BotImport_Print(int type, char *fmt, ...) {
+
+    char      str[2048];
+    va_list   ap;
+
+    va_start(ap, fmt);
+    Q_vsnprintf(str, sizeof(str), fmt, ap);	// (botlib prints the game's strings)
+    va_end(ap);
+
+    switch(type) {
+
+        case PRT_MESSAGE: {
+            Com_Printf("%s", str);
+            break;
+        }
+
+        case PRT_WARNING: {
+            Com_Printf("WARNING: %s", str);
+            break;
+        }
+
+        case PRT_ERROR: {
+            Com_Printf("ERROR: %s", str);
+            break;
+        }
+
+        case PRT_FATAL: {
+            Com_Printf("FATAL: %s", str);
+            break;
+        }
+
+        case PRT_EXIT: {
+            Com_Error(ERR_DROP, "EXIT: %s", str);
+            break;
+        }
+
+        default: {
+            Com_Printf("unknown print type\n");
+            break;
+        }
+
+    }
 }

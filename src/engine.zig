@@ -19,6 +19,7 @@ comptime {
     _ = @import("qcommon/cmd.zig"); // replaces code/qcommon/cmd.c (the command buffer, the tokenizer, the commands)
     _ = @import("qcommon/cvar.zig"); // replaces code/qcommon/cvar.c (the cvars)
     _ = @import("server/init.zig"); // replaces code/server/sv_init.c (starting and stopping the server, configstrings, client slots)
+    _ = @import("server/bot.zig"); // replaces code/server/sv_bot.c (bots' slots, the engine for the bot library, debug polygons)
     _ = @import("server/game.zig"); // replaces code/server/sv_game.c (the game VM and its system calls)
     _ = @import("server/world.zig"); // replaces code/server/sv_world.c (where the entities are)
     _ = @import("server/snapshot.zig"); // replaces code/server/sv_snapshot.c (what each client is sent)
