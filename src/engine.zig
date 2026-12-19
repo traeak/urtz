@@ -30,6 +30,7 @@ comptime {
     _ = @import("server/ccmds.zig"); // replaces code/server/sv_ccmds.c (the operator's commands, server-side demos)
     _ = @import("server/net_chan.zig"); // replaces code/server/sv_net_chan.c
     if (builtin.os.tag != .windows) _ = @import("sys/unix.zig"); // replaces code/unix/unix_shared.c and linux_signals.c (time, paths, directories, signals)
+    if (builtin.os.tag != .windows) _ = @import("sys/unix_main.zig"); // replaces code/unix/unix_main.c (start, end, terminal, events)
     _ = @import("net/netsim.zig"); // replaces the packet queue in net_chan.c
     _ = @import("net/netstats.zig"); // cl_netstats / sv_netstats telemetry
     _ = @import("net/timesync.zig"); // CL_AdjustTimeDelta decision (cl_timeSync)

@@ -80,7 +80,7 @@ const botlib_src = [_][]const u8{
 };
 
 const unix_src = [_][]const u8{
-    "code/unix/unix_main.c",
+    "code/unix/sys_varargs.c",
 };
 
 /// Windows system layer for the SDL3 builds (the old win32/ files are unused).
@@ -168,7 +168,7 @@ pub fn build(b: *std.Build) void {
     const qvm_jit = b.option(bool, "qvm-jit", "Compile QVMs to native code (x86_64 and arm64; default on)") orelse jit_arch;
     if (qvm_jit and !jit_arch) std.debug.panic("-Dqvm-jit needs an x86_64 or arm64 target", .{});
     const platform: Platform = .{ .os = os, .arch = arch, .deps = deps_prefix, .qvm_jit = qvm_jit };
-    // Without DEFAULT_BASEDIR, unix_main.c / win_sys.c use the binary's
+    // Without DEFAULT_BASEDIR, sys_varargs.c / win_sys.c use the binary's
     // directory (minus any .app bundle on macOS), where UrT's Mac and
     // Windows releases keep q3ut4.
     const default_basedir: ?[]const u8 = basedir_opt orelse if (os == .linux) "/usr/share/urbanterror" else null;
@@ -1312,6 +1312,49 @@ pub fn build(b: *std.Build) void {
             }
         }
         test_step.dependOn(&run.step);
+    }
+
+    // The engine's process (src/sys/unix_main.zig, terminal.zig, events.zig) vs.
+    // unix_main.c, which stays in the tree as the reference (test/sys_main_ref.c
+    // renames it), as either binary has it, on real terminals and pipes.  UM_*
+    // (FUZZ, OPS, FIRST, VERBOSE) are read by the test.
+    if (os == .linux) {
+        const dlls = b.addOptions();
+        for ([_][2][]const u8{ .{ "whole", "-DWHOLE" }, .{ "nomain", "-DNO_MAIN" }, .{ "noentry", "-DNO_ENTRY" } }) |d| {
+            const mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
+            mod.addCSourceFiles(.{ .files = &.{"test/sys_dll.c"}, .flags = &.{d[1]} });
+            const lib = b.addLibrary(.{ .name = b.fmt("sys-{s}", .{d[0]}), .linkage = .dynamic, .root_module = mod });
+            dlls.addOptionPath(d[0], lib.getEmittedBin());
+        }
+        for ([_][]const u8{ "sys-main-client", "sys-main-ded" }) |name| {
+            const mod = b.createModule(.{
+                .root_source_file = b.path("src/sys/unix_main_test.zig"),
+                .target = target,
+                .optimize = optimize,
+                .link_libc = true,
+                .imports = &.{
+                    .{ .name = "server_c", .module = server_c.createModule() },
+                    .{ .name = "dlls", .module = dlls.createModule() },
+                },
+            });
+            // (one date, whenever each file was compiled)
+            mod.addCSourceFiles(.{ .files = &.{
+                "test/sys_main_ref.c", "test/sys_main_stubs.c", "code/qcommon/q_shared.c",
+            }, .flags = &(c_flags ++ [_][]const u8{ "-Wno-builtin-macro-redefined", "-D__DATE__=\"today\"", "-D__TIME__=\"now\"" }) });
+            for (common_defines) |d| mod.addCMacro(d[0], d[1]);
+            if (std.mem.eql(u8, name, "sys-main-ded")) mod.addCMacro("DEDICATED", "1");
+            if (optimize != .debug) mod.addCMacro("NDEBUG", "1");
+            mod.linkSystemLibrary("m", .{});
+            const t = b.addTest(.{ .name = name, .root_module = mod });
+            const run = b.addRunArtifact(t);
+            for ([_][]const u8{ "UM_FUZZ", "UM_OPS", "UM_FIRST", "UM_VERBOSE" }) |env| {
+                if (b.graph.environ_map.get(env)) |v| {
+                    run.setEnvironmentVariable(env, v);
+                    run.has_side_effects = true;
+                }
+            }
+            test_step.dependOn(&run.step);
+        }
     }
 
     // The sockets (src/qcommon/net_ip.zig) vs. net_ip.c, which stays in the tree

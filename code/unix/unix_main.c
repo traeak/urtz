@@ -189,7 +189,7 @@ void Sys_In_Restart_f( void )
 void tty_FlushIn( void )
 {
   char key;
-  while (read(0, &key, 1)!=-1);
+  while (read(0, &key, 1)>0); // (0: the terminal is gone)
 }
 
 // do a backspace
@@ -344,6 +344,8 @@ void Sys_Printf (char *fmt, ...)
 // single exit point (regular exit or in case of signal fault)
 void Sys_Exit( int ex ) {
   Sys_ConsoleInputShutdown();
+  // (the shell's too, however we end)
+  fcntl (0, F_SETFL, fcntl (0, F_GETFL, 0) & ~FNDELAY);
 
 #ifdef NDEBUG // regular behavior
 
@@ -362,7 +364,6 @@ void Sys_Exit( int ex ) {
 
 void Sys_Quit (void) {
   CL_Shutdown ();
-  fcntl (0, F_SETFL, fcntl (0, F_GETFL, 0) & ~FNDELAY);
   Sys_Exit(0);
 }
 
@@ -429,6 +430,11 @@ void  Sys_Error( const char *error, ...)
   va_list     argptr;
   char        string[1024];
 
+  // (before CL_Shutdown, which frees what the arguments may point to)
+  va_start (argptr,error);
+  Q_vsnprintf (string, sizeof(string), error, argptr);
+  va_end (argptr);
+
   // change stdin to non blocking
   // NOTE TTimo not sure how well that goes with tty console mode
   fcntl (0, F_SETFL, fcntl (0, F_GETFL, 0) & ~FNDELAY);
@@ -441,9 +447,6 @@ void  Sys_Error( const char *error, ...)
 
   CL_Shutdown ();
 
-  va_start (argptr,error);
-  Q_vsnprintf (string, sizeof(string), error, argptr);
-  va_end (argptr);
   fprintf(stderr, "Sys_Error: %s\n", string);
 
   Sys_Exit( 1 ); // bk010104 - use single exit point.
@@ -554,15 +557,17 @@ void Sys_ConsoleInputInit( void )
 char *Sys_ConsoleInput(void)
 {
   // we use this when sending back commands
-  static char text[256];
+  static char text[MAX_STRING_CHARS];
+  static char pending[MAX_STRING_CHARS - 1]; // read, but not yet a whole line
+  static int numpending;
   int avail;
   char key;
   field_t *history;
 
-  if (ttycon && ttycon->value)
+  if (ttycon_on) // (not the cvar, which can change: the terminal's mode doesn't)
   {
     avail = read(0, &key, 1);
-    if (avail != -1)
+    if (avail > 0)
     {
       // we have something
       // backspace?
@@ -598,13 +603,13 @@ char *Sys_ConsoleInput(void)
           return NULL;
         }
         avail = read(0, &key, 1);
-        if (avail != -1)
+        if (avail > 0)
         {
           // VT 100 keys
           if (key == '[' || key == 'O')
           {
             avail = read(0, &key, 1);
-            if (avail != -1)
+            if (avail > 0)
             {
               switch (key)
               {
@@ -665,28 +670,31 @@ char *Sys_ConsoleInput(void)
     if (!com_dedicated || !com_dedicated->value)
       return NULL;
 
-    if (!stdin_active)
-      return NULL;
-
     FD_ZERO(&fdset);
     FD_SET(0, &fdset); // stdin
     timeout.tv_sec = 0;
     timeout.tv_usec = 0;
-    if (select(1, &fdset, NULL, NULL, &timeout) == -1 || !FD_ISSET(0, &fdset))
+    if (stdin_active && select(1, &fdset, NULL, NULL, &timeout) > 0)
     {
-      return NULL;
+      len = read (0, pending + numpending, sizeof(pending) - numpending);
+      if (len == 0)
+        stdin_active = qfalse; // eof!
+      else if (len > 0)
+        numpending += len;
     }
 
-    len = read (0, text, sizeof(text));
-    if (len == 0)
-    { // eof!
-      stdin_active = qfalse;
+    // the whole lines there are; or the rest, if no more of it can come
+    for (len = numpending; len > 0 && pending[len-1] != '\n'; len--);
+    if (!len && (!stdin_active || numpending == sizeof(pending)))
+      len = numpending;
+    if (!len)
       return NULL;
-    }
-
-    if (len < 1)
-      return NULL;
-    text[len-1] = 0;    // rip off the /n and terminate
+    memcpy(text, pending, len);
+    text[len] = 0;
+    if (text[len-1] == '\n')
+      text[len-1] = 0;    // rip off the /n and terminate
+    numpending -= len;
+    memmove(pending, pending + len, numpending);
 
     return text;
   }
@@ -835,6 +843,8 @@ void *Sys_LoadDll( const char *name, char *fqpath ,
   if ( !*entryPoint || !dllEntry )
   {
     err = do_dlerror();
+    if ( !err ) // (the second one was found, and that cleared it)
+      err = "no dllEntry";
 #ifndef NDEBUG // bk001206 - in debug abort on failure
     Com_Error ( ERR_FATAL, "Sys_LoadDll(%s) failed dlsym(vmMain):\n\"%s\" !\n", name, err );
 #else
@@ -1135,8 +1145,8 @@ sysEvent_t Sys_GetEvent( void ) {
   msg_t   netmsg;
   netadr_t  adr;
 
-  // return if we have data
-  if ( eventHead > eventTail )
+  // return if we have data (the difference, as they wrap around in the end)
+  if ( eventHead - eventTail > 0 )
   {
     eventTail++;
     return eventQue[ ( eventTail - 1 ) & MASK_QUED_EVENTS ];
@@ -1178,7 +1188,7 @@ sysEvent_t Sys_GetEvent( void ) {
   }
 
   // return if we have data
-  if ( eventHead > eventTail )
+  if ( eventHead - eventTail > 0 )
   {
     eventTail++;
     return eventQue[ ( eventTail - 1 ) & MASK_QUED_EVENTS ];
@@ -1205,7 +1215,7 @@ void Sys_AppActivate (void)
 char *Sys_GetClipboardData(void) {
     
     char *data = NULL;
-    char *cliptext;
+    char cliptext[MAX_STRING_CHARS];
     FILE *fp;
 
     #ifdef MACOS_X
@@ -1220,7 +1230,6 @@ char *Sys_GetClipboardData(void) {
     }
     #endif
     if (fp != NULL) {
-        cliptext = Z_Malloc(MAX_STRING_CHARS);
         if (fgets(cliptext, MAX_STRING_CHARS - 1, fp) != NULL) {
             data = Z_Malloc(MAX_STRING_CHARS + 1);
             Q_strncpyz(data, cliptext, MAX_STRING_CHARS);
@@ -1270,7 +1279,7 @@ void Sys_ANSIColorify( const char *msg, char *buffer, int bufferSize )
     if( msg[ i ] == '\n' )
     {
       Com_sprintf( tempBuffer, 7, "%c[0m\n", 0x1B );
-      strncat( buffer, tempBuffer, bufferSize - 1);
+      strncat( buffer, tempBuffer, bufferSize - strlen( buffer ) - 1);
       i++;
     }
     else if( msg[ i ] == Q_COLOR_ESCAPE )
@@ -1292,7 +1301,7 @@ void Sys_ANSIColorify( const char *msg, char *buffer, int bufferSize )
         if( escapeCode )
         {
           Com_sprintf( tempBuffer, 7, "%c[%sm", 0x1B, escapeCode );
-          strncat( buffer, tempBuffer, bufferSize - 1);
+          strncat( buffer, tempBuffer, bufferSize - strlen( buffer ) - 1);
         }
 
         i++;
@@ -1301,7 +1310,7 @@ void Sys_ANSIColorify( const char *msg, char *buffer, int bufferSize )
     else
     {
       Com_sprintf( tempBuffer, 7, "%c", msg[ i++ ] );
-      strncat( buffer, tempBuffer, bufferSize - 1);
+      strncat( buffer, tempBuffer, bufferSize - strlen( buffer ) - 1);
     }
   }
 }
@@ -1315,8 +1324,8 @@ void  Sys_Print( const char *msg )
 
   if( ttycon_on && ttycon_color_on )
   {
-    char ansiColorString[ MAXPRINTMSG ];
-    Sys_ANSIColorify( msg, ansiColorString, MAXPRINTMSG );
+    char ansiColorString[ MAXPRINTMSG * 5 ]; // (a newline becomes 5 characters)
+    Sys_ANSIColorify( msg, ansiColorString, sizeof( ansiColorString ) );
     fputs( ansiColorString, stderr );
   }
   else
@@ -1367,6 +1376,7 @@ void Sys_PrintBinVersion( const char* name ) {
 #endif
   fprintf( stdout, " local install: %s\n", name );
   fprintf( stdout, "%s\n\n", sep );
+  fflush( stdout ); // (Sys_Exit may not)
 }
 
 /*
@@ -1558,7 +1568,7 @@ void Sys_SetEnv(const char *name, const char *value)
     unsetenv(name);
 }
 
-#ifdef MACOS_X
+#if defined(MACOS_X) || defined(SYS_APP_BUNDLE) // (the test, on Linux)
 /* 
 =================
 Sys_EscapeAppBundle
@@ -1572,17 +1582,18 @@ the end and the result is returned.   If not, dir is returned untouched.
 char *Sys_StripAppBundle(char *dir)
 {
 	static char cwd[MAX_OSPATH];
+	char *up;
 
 	Q_strncpyz(cwd, dir, sizeof(cwd));
 	if(strcmp(basename(cwd), "MacOS"))
 		return dir;
-	Q_strncpyz(cwd, dirname(cwd), sizeof(cwd));
+	up = dirname(cwd); memmove(cwd, up, strlen(up) + 1); // (it may point into cwd)
 	if(strcmp(basename(cwd), "Contents"))
 		return dir;
-	Q_strncpyz(cwd, dirname(cwd), sizeof(cwd));
+	up = dirname(cwd); memmove(cwd, up, strlen(up) + 1); // (it may point into cwd)
 	if(!strstr(basename(cwd), ".app"))
 		return dir;
-	Q_strncpyz(cwd, dirname(cwd), sizeof(cwd));
+	up = dirname(cwd); memmove(cwd, up, strlen(up) + 1); // (it may point into cwd)
 	return cwd;	
 }
 #endif /* MACOS_X */
