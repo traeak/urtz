@@ -56,7 +56,7 @@ static qboolean SV_ForceIp(char *userinfo, const char *ip) {
 // Description : Empty a client's slot for a new connection, giving
 //               back what the last one still held
 /////////////////////////////////////////////////////////////////////
-static void SV_ClearClient(client_t *cl) {
+void SV_ClearClient(client_t *cl) {
 
     netchan_buffer_t  *next;
 

@@ -57,8 +57,8 @@ const c_flags = [_][]const u8{
 };
 
 const server_src = [_][]const u8{
-    "code/server/sv_bot.c",  "code/server/sv_game.c",
-    "code/server/sv_init.c", "code/server/sv_varargs.c",
+    "code/server/sv_bot.c",     "code/server/sv_game.c",
+    "code/server/sv_varargs.c",
 };
 
 const qcommon_src = [_][]const u8{
@@ -1002,6 +1002,40 @@ pub fn build(b: *std.Build) void {
         }
     }
     test_step.dependOn(&server_client_run.step);
+
+    // The server's start and end (src/server/init.zig) vs. sv_init.c, which
+    // stays in the tree as the reference (test/server_init_ref.c renames it),
+    // as in the client's binary and in the dedicated server's.  It reads the
+    // same SV_* variables.
+    for ([_][]const u8{ "server-init", "server-init-ded" }) |name| {
+        const mod = b.createModule(.{
+            .root_source_file = b.path("src/server/init_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{
+                .{ .name = "server_c", .module = server_c.createModule() },
+                .{ .name = "msg", .module = msg_mod },
+            },
+        });
+        mod.addCSourceFiles(.{ .files = &.{
+            "test/server_init_ref.c",  "test/server_init_stubs.c",
+            "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+        }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
+        for (common_defines) |d| mod.addCMacro(d[0], d[1]);
+        if (std.mem.eql(u8, name, "server-init-ded")) mod.addCMacro("DEDICATED", "1");
+        if (optimize != .debug) mod.addCMacro("NDEBUG", "1");
+        mod.linkSystemLibrary("m", .{});
+        const t = b.addTest(.{ .name = name, .root_module = mod });
+        const run = b.addRunArtifact(t);
+        for ([_][]const u8{ "SV_FUZZ", "SV_OPS", "SV_FIRST", "SV_VERBOSE" }) |env| {
+            if (b.graph.environ_map.get(env)) |v| {
+                run.setEnvironmentVariable(env, v);
+                run.has_side_effects = true;
+            }
+        }
+        test_step.dependOn(&run.step);
+    }
 
     // The server's main loop and operator commands (src/server/main.zig,
     // ccmds.zig) vs. sv_main.c and sv_ccmds.c, which stay in the tree as the

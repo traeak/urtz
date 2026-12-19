@@ -74,7 +74,7 @@ static void SV_SendConfigstring(client_t *client, int index) {
 void SV_UpdateConfigstrings(client_t *client) {
     
     int index;
-    for (index = 0; index <= MAX_CONFIGSTRINGS; index++) {
+    for (index = 0; index < MAX_CONFIGSTRINGS; index++) {
         
         // if the CS hasn't changed since we went to CS_PRIMED, ignore
         if (!client->csUpdated[index]) {
@@ -125,7 +125,7 @@ void SV_SetConfigstring (int index, const char *val) {
     if (sv.state == SS_GAME || sv.restarting) {
 
         // send the data to all relevent clients
-        for (i = 0, client = svs.clients; i < sv_maxclients->integer ; i++, client++) {
+        for (i = 0, client = svs.clients; i < svs.numClients ; i++, client++) {
             
             if (client->state < CS_ACTIVE) {
                 if (client->state == CS_PRIMED) {
@@ -175,7 +175,7 @@ void SV_GetConfigstring(int index, char *buffer, int bufferSize) {
 /////////////////////////////////////////////////////////////////////
 void SV_SetUserinfo(int index, const char *val) {
     
-    if (index < 0 || index >= sv_maxclients->integer) {
+    if (index < 0 || index >= svs.numClients) {
         Com_Error(ERR_DROP, "SV_SetUserinfo: bad index %i\n", index);
     }
 
@@ -197,7 +197,7 @@ void SV_GetUserinfo(int index, char *buffer, int bufferSize) {
     if (bufferSize < 1) {
         Com_Error(ERR_DROP, "SV_GetUserinfo: bufferSize == %i", bufferSize);
     }
-    if (index < 0 || index >= sv_maxclients->integer) {
+    if (index < 0 || index >= svs.numClients) {
         Com_Error(ERR_DROP, "SV_GetUserinfo: bad index %i\n", index);
     }
     
@@ -266,6 +266,7 @@ void SV_Startup(void) {
     SV_BoundMaxClients(1);
 
     svs.clients = Z_Malloc (sizeof(client_t) * sv_maxclients->integer);
+    svs.numClients = sv_maxclients->integer;
     if (com_dedicated->integer) {
         svs.numSnapshotEntities = sv_maxclients->integer * PACKET_BACKUP * 64;
     } else {
@@ -297,7 +298,7 @@ void SV_ChangeMaxClients(void) {
 
     // get the highest client number in use
     count = 0;
-    for (i = 0 ; i < sv_maxclients->integer ; i++) {
+    for (i = 0 ; i < svs.numClients ; i++) {
         if (svs.clients[i].state >= CS_CONNECTED) {
             if (i > count)
                 count = i;
@@ -305,7 +306,7 @@ void SV_ChangeMaxClients(void) {
     }
     
     count++;
-    oldMaxClients = sv_maxclients->integer;
+    oldMaxClients = svs.numClients;
     
     // never go below the highest client number in use
     SV_BoundMaxClients(count);
@@ -325,17 +326,31 @@ void SV_ChangeMaxClients(void) {
         }
     }
 
+    // those who left may still hold files and messages
+    for (i = 0 ; i < oldMaxClients ; i++) {
+        if (svs.clients[i].state < CS_CONNECTED) {
+            SV_ClearClient(&svs.clients[i]);
+        }
+    }
+
     // free old clients arrays
     Z_Free(svs.clients);
+    svs.clients = NULL;
+    svs.numClients = 0;
 
     // allocate new clients
     svs.clients = Z_Malloc (sv_maxclients->integer * sizeof(client_t));
     Com_Memset(svs.clients, 0, sv_maxclients->integer * sizeof(client_t));
+    svs.numClients = sv_maxclients->integer;
 
     // copy the clients over
     for (i = 0 ; i < count ; i++) {
         if (oldClients[i].state >= CS_CONNECTED) {
             svs.clients[i] = oldClients[i];
+            // an empty queue ends in the client, which moved
+            if (!svs.clients[i].netchan_start_queue) {
+                svs.clients[i].netchan_end_queue = &svs.clients[i].netchan_start_queue;
+            }
         }
     }
 
@@ -404,9 +419,10 @@ int TextEncode6Bit(const char *nam, unsigned char *buf, int blen) {
     char *tp = tmp+1;
 
     tmp[0]=' '; // add space at start to compress first name using " ut4_"
-    while(*nam)  {
-        *(tp++) = (char) tolower(*(nam++));
+    while(*nam && tp < tmp + sizeof(tmp) - 1)  {
+        *(tp++) = (char) tolower((unsigned char) *(nam++));
     }
+    *tp = 0; // or what is left of a longer list would follow
 
     tp = tmp;
     ol = 0;
@@ -427,7 +443,7 @@ int TextEncode6Bit(const char *nam, unsigned char *buf, int blen) {
         if (ch=='j' && tp[1]=='u' && tp[2]=='m' && tp[3]=='p' && tp[4]=='s') { //"jumps"
             x = 63; tp+=5;
         } else {
-            x = char2val[(unsigned int)ch];
+            x = char2val[(unsigned char)ch];
             tp++;
         }
         
@@ -461,7 +477,8 @@ int SV_MakeCompressedPureList() {
     
     unsigned char buf[PURE_COMPRESS_BUFFER];
     char tmp[1025];
-    int i, l, bl, sh, shl, ol, csnr;
+    int i, l, bl, shl, ol, csnr;
+    unsigned int sh;
     msg_t msg = {0};
     const char *nam;
     const char *err_chunk = "ERROR: Too many pk3 files: "
@@ -601,7 +618,7 @@ int SV_MakeCompressedPureList() {
         SV_SetConfigstring(MAX_CONFIGSTRINGS-PURE_COMPRESS_NUMCS+csnr, tmp);
     }
      
-    Com_Printf("Using %d CS to store pure filelist: encoded using %d chars)\n", csnr + 1, ol + csnr * 1024);
+    Com_Printf("Using %d CS to store pure filelist: encoded using %d chars)\n", csnr + (ol ? 1 : 0), ol + csnr * 1024);
     return 0;
 
 }
@@ -674,7 +691,7 @@ void SV_SpawnServer(char *server, qboolean killBots) {
     Cvar_Set("nextmap", "map_restart 0");
     // Cvar_Set("nextmap", va("map %s", server));
 
-    for (i = 0 ; i < sv_maxclients->integer; i++) {
+    for (i = 0 ; i < svs.numClients; i++) {
         // save when the server started for each client already connected
         if (svs.clients[i].state >= CS_CONNECTED) {
             svs.clients[i].oldServerTime = sv.time;
@@ -692,7 +709,7 @@ void SV_SpawnServer(char *server, qboolean killBots) {
 
     // get a new checksum feed and restart the file system
     srand((unsigned int) Com_Milliseconds());
-    sv.checksumFeed = ((rand() << 16) ^ rand()) ^ Com_Milliseconds();
+    sv.checksumFeed = (int) (((unsigned int) rand() << 16) ^ rand()) ^ Com_Milliseconds();
     FS_Restart(sv.checksumFeed);
 
     CM_LoadMap(va("maps/%s.bsp", server), qfalse, &checksum);
@@ -737,7 +754,7 @@ void SV_SpawnServer(char *server, qboolean killBots) {
         Cbuf_ExecuteText(EXEC_NOW, "stopserverdemo all");
     }
     
-    for (i = 0; i < sv_maxclients->integer; i++) {
+    for (i = 0; i < svs.numClients; i++) {
         
         // send the new gamestate to all connected clients
         if (svs.clients[i].state >= CS_CONNECTED) {
@@ -1012,13 +1029,13 @@ void SV_FinalMessage(char *message) {
     // send it twice, ignoring rate
     for (j = 0 ; j < 2 ; j++) {
         
-        for (i = 0, cl = svs.clients; i < sv_maxclients->integer; i++, cl++) {
+        for (i = 0, cl = svs.clients; i < svs.numClients; i++, cl++) {
             
             if (cl->state >= CS_CONNECTED) {
                 
                 // don't send a disconnect to a local client
                 if (cl->netchan.remoteAddress.type != NA_LOOPBACK) {
-                    SV_BroadcastMessageToClient(cl, message);
+                    SV_BroadcastMessageToClient(cl, "%s", message);
                     SV_SendServerCommand(cl, "disconnect");
                 }
                 
@@ -1037,6 +1054,8 @@ void SV_FinalMessage(char *message) {
 //               before Sys_Quit or Sys_Error
 /////////////////////////////////////////////////////////////////////
 void SV_Shutdown(char *finalmsg) {
+
+    int i;
     
     if (!com_sv_running || !com_sv_running->integer) {
         return;
@@ -1062,6 +1081,10 @@ void SV_Shutdown(char *finalmsg) {
 
     // free server static data
     if (svs.clients) {
+        // with the downloads and messages they still had
+        for (i = 0; i < svs.numClients; i++) {
+            SV_ClearClient(&svs.clients[i]);
+        }
         Z_Free(svs.clients);
     }
 

@@ -196,8 +196,8 @@ void SV_Netchan_Transmit(client_t *client, msg_t *msg) {    //int length, const 
         // store the msg, we can't store it encoded, as the encoding depends on stuff we still have to finish sending
         MSG_Copy(&netbuf->msg, netbuf->msgBuffer, sizeof(netbuf->msgBuffer), msg);
         netbuf->next = NULL;
-        // (when empty, the end may still point into the client as it was
-        // before SV_ChangeMaxClients moved it)
+        // (when empty, the queue ends in the client itself, wherever that is
+        // now)
         if (!client->netchan_start_queue) {
             client->netchan_end_queue = &client->netchan_start_queue;
         }

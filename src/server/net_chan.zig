@@ -90,8 +90,7 @@ pub export fn SV_Netchan_Transmit(client: *c.client_t, msg: *c.msg_t) void {
     // not encoded: that depends on what we still have to finish sending
     c.MSG_Copy(&waiting.msg, &waiting.msgBuffer, waiting.msgBuffer.len, msg);
     waiting.next = null;
-    // when empty, the end may still point into the client as it was before
-    // SV_ChangeMaxClients moved it
+    // when empty, the queue ends in the client itself, wherever that is now
     if (client.netchan_start_queue == null) client.netchan_end_queue = &client.netchan_start_queue;
     client.netchan_end_queue.* = waiting;
     client.netchan_end_queue = &waiting.next;

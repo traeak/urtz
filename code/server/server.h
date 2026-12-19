@@ -227,7 +227,8 @@ typedef struct {
     qboolean        initialized;             // sv_init has completed
     int             time;                    // will be strictly increasing across level changes
     int             snapFlagServerBit;       // ^= SNAPFLAG_SERVERCOUNT every SV_SpawnServer()
-    client_t        *clients;                // [sv_maxclients->integer];
+    client_t        *clients;                // [numClients]
+    int             numClients;              // sv_maxclients when they were allocated: the menu can change it any time
     int             numSnapshotEntities;     // sv_maxclients->integer * PACKET_BACKUP * MAX_PACKET_ENTITIES
     int             nextSnapshotEntities;    // next snapshotEntities to use
     entityState_t   *snapshotEntities;       // [numSnapshotEntities]
@@ -367,6 +368,7 @@ int  SV_MakeCompressedPureList(void);
 //
 // sv_client.c
 //
+void SV_ClearClient(client_t *cl);
 void SV_GetChallenge(netadr_t from);
 void SV_DirectConnect(netadr_t from);
 void SV_AuthorizeIpPacket(netadr_t from);

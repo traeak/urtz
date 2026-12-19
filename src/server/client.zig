@@ -227,9 +227,9 @@ fn freeSlot(from: c.netadr_t, userinfo: [*:0]const u8) ?*c.client_t {
     return last;
 }
 
-/// Empties a slot for a new connection, giving back what the last one still
-/// held.
-fn clearClient(client: *c.client_t) void {
+/// SV_ClearClient: empties a slot for a new connection, or as the server
+/// ends, giving back what the last one still held.
+pub export fn SV_ClearClient(client: *c.client_t) void {
     stopDemo(client);
     closeDownload(client);
     while (client.netchan_start_queue != null) {
@@ -311,7 +311,7 @@ export fn SV_DirectConnect(from: c.netadr_t) void {
     } else freeSlot(from, userinfo) orelse return;
 
     // the only place a client is set up, but for bots
-    clearClient(client);
+    SV_ClearClient(client);
     const slot = slotOf(client);
     client.gentity = c.SV_GentityNum(slot);
     client.challenge = number;

@@ -4,6 +4,7 @@
  * on its own state. */
 #define sv ref_sv
 #define svs ref_svs
+#define SV_ClearClient ref_SV_ClearClient
 #define SV_GetChallenge ref_SV_GetChallenge
 #define SV_AuthorizeIpPacket ref_SV_AuthorizeIpPacket
 #define SV_ApproveGuid ref_SV_ApproveGuid
