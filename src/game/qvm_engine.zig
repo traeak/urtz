@@ -28,6 +28,13 @@ const worldtrace = @import("worldtrace");
 
 const zero_mat = [9]f32{ 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 
+/// Set by the recorder (tools/qvmrec) to read the bytecode pc that issued
+/// the current trap, so struct dumps can be tied to a disassembly line.
+/// Left null when there is no interpreter in the process -- notably the
+/// native side of qvmdiff, which links this shim without `interp` and has
+/// no provider for the interpreter's externs.
+pub var read_pc_hook: ?*const fn () callconv(.c) u32 = null;
+
 /// Pack an f32 into the isize arg slot the QVM uses for float bits.
 fn fbits(f: f32) isize {
     const bits: i32 = @bitCast(f);
@@ -448,6 +455,16 @@ pub const Engine = struct {
             // the first 25 traces and is overridable with
             // QVMREC_DUMP_FROM / QVMREC_DUMP_TO.
             if (self.dump_trace_n >= self.dump_from and self.dump_trace_n <= self.dump_to) {
+                // Which bytecode site issued this trace.  The pc alone was
+                // ambiguous across two nearby call sites in PM_StepUp; with
+                // it printed next to the args there is no guessing which
+                // trace in the log a given dump belongs to.  Read through a
+                // hook rather than importing interp: qvmdiff links this shim
+                // without the interpreter, and interp's externs (vm_debugLevel
+                // et al) have no provider on that side.
+                if (read_pc_hook) |pc| {
+                    self.rec.line("    issuing pc = {x}", .{pc()});
+                }
                 self.dumpPmoveStruct();
             }
             if (self.dump_trace_n > self.dump_to) self.dump_pmove = false;

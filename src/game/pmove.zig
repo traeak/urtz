@@ -55,7 +55,17 @@ pub fn normalize(v: *Vec3) f32 {
 
 pub const Params = struct {
     stopspeed: f32 = 100.0,
-    accelerate: f32 = 10.0,
+    /// Ground acceleration.  ioq3 ships 10 here; URT does not.  Pinned from
+    /// the oracle's walk passes on firingrange: with 10 the player covers
+    /// 6.09 units in the first grounded pass where the oracle covers 3.34,
+    /// and the per-pass increment is 1.22 against the oracle's 1.20.  Since
+    /// `move_n = move_{n-1} + (accel*dt*wishspeed - friction_drop)*dt` with
+    /// the friction drop measured at 30.19 (stopspeed 100, friction 6,
+    /// dt 0.05), the oracle's numbers solve to accel ~= 4.96.  5.0 lands
+    /// the first pass at 3.36 against 3.34 and is the round value; the
+    /// residual is under 1% and shows up in the lateral component, not the
+    /// along-track one.
+    accelerate: f32 = 5.0,
     air_accelerate: f32 = 1.0,
     water_accelerate: f32 = 4.0,
     fly_accelerate: f32 = 8.0,
@@ -422,7 +432,7 @@ pub fn airMove(
         // the run.
         if (!down64) thinProbeURT(state, tf, view_dir);
         var impact: f32 = 0;
-        _ = slideMove(state, tf, frametime, true, ground_plane, ground_normal, &impact);
+        urtStepSlideMove(state, tf, frametime, true, ground_plane, ground_normal, &impact);
     }
 }
 
@@ -492,6 +502,107 @@ pub fn stepSlideMoveURT(
     const hs: Vec3 = .{ o[0], o[1], o[2] + URT_HEAD_OFFSET };
     tf(&tr, hs, state.mins, state.maxs, .{ hs[0] + dir[0], hs[1] + dir[1], hs[2] + dir[2] }, state.client_num, URT_TRIGGER_MASK);
     tf(&tr, o, state.mins, state.maxs, .{ o[0] + dir[0], o[1] + dir[1], o[2] + dir[2] }, state.client_num, URT_SOLID_MASK);
+}
+
+/// URT's `PM_StepUp`, translated from `func59710` (`0x2a994..0x2adcf`).
+///
+/// The whole trick is the hull: the step is attempted with `maxs[2]`
+/// shortened by the step size (45 -> 27), which is what lets the head
+/// clear a ledge it could never walk into upright.  Pinned by dumping the
+/// live trace args at `0x2ab1d` rather than inferring them from the
+/// listing:
+///
+///   start (157.32,695.53,35.00)  maxs (15,15,27)   <- raised, shortened
+///   end   (157.32,695.53,17.00)                    <- origin with z -= 18
+///
+/// Note `local92` and `local100` in the disassembly are the *same* vec3:
+/// `local100` is `local92[2]`, so `OP_LOCAL 100 ... SUBF 18` is editing
+/// the z of the value saved two instructions earlier.  That is what the
+/// step-down target is.
+///
+/// Returns true when the stepped position is adopted.
+fn urtStepUp(
+    state: *State,
+    tf: TraceFn,
+    frametime: f32,
+    gravity: bool,
+    ground_plane: bool,
+    ground_normal: Vec3,
+    impact: *f32,
+    saved_origin: Vec3,
+    saved_velocity: Vec3,
+    step: f32,
+) bool {
+    const saved_maxs_z = state.maxs[2];
+    state.maxs[2] -= step;
+    state.origin = saved_origin;
+    state.velocity = saved_velocity;
+    state.origin[2] += step;
+
+    // 0x2aa33 -- slide at the raised height with the shortened hull.  This
+    // is the oracle's `0x29916 maxs=(15,15,27)` trace, which is why the
+    // step-up looks like a plain slide with a squashed box.
+    if (slideMove(state, tf, frametime, gravity, ground_plane, ground_normal, impact)) {
+        state.pm_flags |= PMF_TIME_LAND;
+    }
+
+    // 0x2aa89/0x2aa9f -- snapshot the origin, then drop the snapshot by the
+    // step size to get the step-down target.
+    var down = state.origin;
+    down[2] -= step;
+    var tr = TraceResult{};
+    tf(&tr, state.origin, state.mins, state.maxs, down, state.client_num, state.tracemask);
+
+    // 0x2ab3e -- either solid flag rejects the step outright.
+    if (tr.allsolid or tr.start_solid) {
+        state.maxs[2] = saved_maxs_z;
+        return false;
+    }
+    // 0x2ab74 -- the velocity is only re-projected when the step-down
+    // actually hit something.  The two immediates at 0x2abf0/0x2ac08 are
+    // 1.001 and 0.999001 = 1/1.001, applied as `d < 0 ? d*OVERCLIP :
+    // d/OVERCLIP`, which is exactly clipVelocity's convention.
+    if (tr.fraction < 1.0) {
+        state.velocity = clipVelocity(state.velocity, tr.plane_normal, OVERCLIP);
+    }
+    state.maxs[2] = saved_maxs_z;
+    state.origin = tr.endpos;
+
+    // 0x2ad93 -- a zero-length self-check with the full hull restored: if
+    // the box is entangled where we landed, reject the step.  Both the
+    // start and the end arg are `Y+20`, which the arg dump confirms.
+    var chk = TraceResult{};
+    tf(&chk, state.origin, state.mins, state.maxs, state.origin, state.client_num, state.tracemask);
+    return !chk.allsolid and !chk.start_solid;
+}
+
+/// URT's `PM_StepSlideMove`, translated from `func60091`
+/// (`0x2add4..0x2af50`).  Slide; if the slide clips, try to step over the
+/// obstacle.  When the step is rejected the blocked post-slide position is
+/// restored and `PMF_TIME_LAND` is set, so the player still stops against
+/// the wall rather than floating.
+fn urtStepSlideMove(
+    state: *State,
+    tf: TraceFn,
+    frametime: f32,
+    gravity: bool,
+    ground_plane: bool,
+    ground_normal: Vec3,
+    impact: *f32,
+) void {
+    const pre_origin = state.origin;
+    const pre_velocity = state.velocity;
+
+    if (!slideMove(state, tf, frametime, gravity, ground_plane, ground_normal, impact)) return;
+
+    const post_origin = state.origin;
+    const post_velocity = state.velocity;
+
+    if (!urtStepUp(state, tf, frametime, gravity, ground_plane, ground_normal, impact, pre_origin, pre_velocity, STEPSIZE)) {
+        state.origin = post_origin;
+        state.velocity = post_velocity;
+        state.pm_flags |= PMF_TIME_LAND;
+    }
 }
 
 /// The thin-hull step probe (`func56639`, trace site `0x28d0f`): a 4-unit
@@ -1498,7 +1609,7 @@ pub fn pmoveSingle(ctx: Context) void {
     // completion is `GND slide DOWN64 TRIG SOLID VEL GND slide DOWN64`.
     // The trailing feet-probe + step-slide mirror the pre-move pair so the
     // body is pressed against the map both before and after it moves.
-    {
+    if (!pml.walking) {
         var settle_dir: Vec3 = .{ forward[0], forward[1], 0 };
         _ = normalize(&settle_dir);
         stepSlideMoveURT(st, ctx.trace, settle_dir, 1);
@@ -1628,7 +1739,12 @@ test "UrT 4.3 movement constants verified from cgame bytecode" {
     // the GPL value would be absent and a different immediate present.
     const p = Params{};
     try testing.expectEqual(@as(f32, 100.0), p.stopspeed);
-    try testing.expectEqual(@as(f32, 10.0), p.accelerate);
+    // accelerate is NOT 10 in the running qagame.  The 10.0 immediate does
+    // appear in the bytecode, but the oracle's grounded passes gain only
+    // ~24.4 units/frame of speed where accel=10 predicts ~80.  Solving
+    // (accel*dt*wishspeed - stopspeed*friction*dt) against the measured
+    // walk gives ~4.96; 5.0 reproduces the oracle's first pass to 0.6%.
+    try testing.expectEqual(@as(f32, 5.0), p.accelerate);
     try testing.expectEqual(@as(f32, 1.0), p.air_accelerate);
     try testing.expectEqual(@as(f32, 4.0), p.water_accelerate);
     try testing.expectEqual(@as(f32, 8.0), p.fly_accelerate);

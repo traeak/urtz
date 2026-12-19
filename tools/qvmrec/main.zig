@@ -219,6 +219,15 @@ pub fn main(init: std.process.Init) !void {
     if (init.environ_map.get("QVMREC_PC") != null) {
         harness.interp.trace_syscalls = true;
     }
+    // Hand the shim a way to name the issuing bytecode pc in its dumps.
+    qvm_engine.read_pc_hook = &harness.interp.lastSyscallPc;
+    // QVMREC_ARGPC=0x<hex> dumps the raw arg words and the vec3 each one
+    // points at, for the system call issued from that pc.  Settles which
+    // struct field a given ARG slot actually carries, instead of inferring
+    // it from the disassembly listing.
+    if (init.environ_map.get("QVMREC_ARGPC")) |v| {
+        harness.interp.dump_args_pc = std.fmt.parseInt(u32, v, 0) catch 0xFFFF_FFFF;
+    }
     if (init.environ_map.get("QVMREC_DUMP") != null) eng.dump_pmove = true;
     // Optional trace window for the struct dump; defaults to 1..25.
     if (init.environ_map.get("QVMREC_DUMP_FROM")) |v| {

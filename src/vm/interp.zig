@@ -30,10 +30,51 @@ extern var vm_debugLevel: c_int;
 /// while the interpreter is inside a trap.
 pub var last_syscall_pc: u32 = 0;
 
+/// C-callable reader for `last_syscall_pc`, handed to the shim through
+/// `qvm_engine.read_pc_hook` so the shim does not have to import this
+/// module (and thereby drag the interpreter's externs into tools that
+/// only run the native side).
+pub fn lastSyscallPc() callconv(.c) u32 {
+    return last_syscall_pc;
+}
+
 /// When set, every system call prints `TRAP <num> pc=<hex>` to stderr.
 /// Lets a trap seen in the oracle trace be tied back to a specific line of
 /// the QVM disassembly without polluting the compared trace itself.
 pub var trace_syscalls: bool = false;
+
+/// Debug aid: when this matches the pc of a system call, dump the raw arg
+/// words and the vec3 each arg points at.  Trace operand identity should
+/// be read off the machine, not inferred from disassembly text -- this is
+/// what settles which struct field a given ARG slot actually carries.
+/// Set with QVMREC_ARGPC=0x<hex>.
+pub var dump_args_pc: u32 = 0xFFFF_FFFF;
+
+fn dumpSyscallArgs(image: [*]u8, mask: u32, pc: u32, args: *const [16]isize) void {
+    std.debug.print("  [syscall pc={x} args", .{pc});
+    for (0..8) |j| {
+        const w: u32 = @bitCast(@as(i32, @truncate(args[j])));
+        std.debug.print(" {x}", .{w});
+    }
+    std.debug.print("]\n", .{});
+    for (0..8) |j| {
+        const a: i32 = @truncate(args[j]);
+        if (a <= 0) continue;
+        const v0: f32 = @bitCast(ld32(image, mask, a));
+        const v1: f32 = @bitCast(ld32(image, mask, a +% 4));
+        const v2: f32 = @bitCast(ld32(image, mask, a +% 8));
+        std.debug.print("    arg[{d}] = {x} -> ({d:.4},{d:.4},{d:.4})  ints=({d},{d},{d})\n", .{
+            j,
+            @as(u32, @bitCast(a)),
+            v0,
+            v1,
+            v2,
+            @as(i32, @bitCast(ld32(image, mask, a))),
+            @as(i32, @bitCast(ld32(image, mask, a +% 4))),
+            @as(i32, @bitCast(ld32(image, mask, a +% 8))),
+        });
+    }
+}
 
 /// Translate the bytecode into one i32 per code byte: the opcode at each
 /// instruction start, its operand in the next slot, branch operands turned
@@ -221,6 +262,7 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                         // the VM's stack holds 32-bit ints; system calls take intptr_t
                         var argarr: [16]isize = undefined;
                         for (&argarr, 0..) |*a, j| a.* = ld32(image, mask, ps +% 4 +% @as(i32, @intCast(j)) * 4);
+                        if (dump_args_pc == pc) dumpSyscallArgs(image, mask, pc, &argarr);
                         const r: i32 = @truncate(vm.systemCall.?(&argarr));
                         sp +%= 1;
                         stack[sp] = r;
