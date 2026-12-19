@@ -1,5 +1,7 @@
 //! Root of the Zig half of the engine. Each imported file exports C-ABI
 //! symbols that replace a legacy C translation unit.
+const builtin = @import("builtin");
+
 comptime {
     _ = @import("md4.zig"); // replaces code/qcommon/md4.c
     _ = @import("md5.zig"); // replaces code/qcommon/md5.c
@@ -27,6 +29,7 @@ comptime {
     _ = @import("server/main.zig"); // replaces code/server/sv_main.c (packets, rcon, masters, the frame)
     _ = @import("server/ccmds.zig"); // replaces code/server/sv_ccmds.c (the operator's commands, server-side demos)
     _ = @import("server/net_chan.zig"); // replaces code/server/sv_net_chan.c
+    if (builtin.os.tag != .windows) _ = @import("sys/unix.zig"); // replaces code/unix/unix_shared.c and linux_signals.c (time, paths, directories, signals)
     _ = @import("net/netsim.zig"); // replaces the packet queue in net_chan.c
     _ = @import("net/netstats.zig"); // cl_netstats / sv_netstats telemetry
     _ = @import("net/timesync.zig"); // CL_AdjustTimeDelta decision (cl_timeSync)

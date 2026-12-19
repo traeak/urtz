@@ -20,6 +20,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 #include <signal.h>
+#include <stdio.h>
+#include <unistd.h>
 
 #include "../qcommon/q_shared.h"
 #include "../qcommon/qcommon.h"
@@ -31,16 +33,24 @@ static qboolean signalcaught = qfalse;
 
 void Sys_Exit(int); // bk010104 - abstraction
 
+// not printf: Sys_Exit may leave without writing out what it keeps
+static void say(const char *what, int sig)
+{
+  char line[100];
+  int len = snprintf(line, sizeof(line), "%s %d, exiting...\n", what, sig);
+  if (write(STDOUT_FILENO, line, len) < 0) return;
+}
+
 static void signal_handler(int sig) // bk010104 - replace this... (NOTE TTimo huh?)
 {
   if (signalcaught)
   {
-    printf("DOUBLE SIGNAL FAULT: Received signal %d, exiting...\n", sig);
+    say("DOUBLE SIGNAL FAULT: Received signal", sig);
     Sys_Exit(1); // bk010104 - abstraction
   }
 
   signalcaught = qtrue;
-  printf("Received signal %d, exiting...\n", sig);
+  say("Received signal", sig);
 #ifndef DEDICATED
   //GLimp_Shutdown(); // bk010104 - shouldn't this be CL_Shutdown
   // rcg08312005 Agreed: changed to CL_Shutdown...  --ryan.

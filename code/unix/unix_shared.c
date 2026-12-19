@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <unistd.h>
 #include <sys/mman.h>
 #include <sys/time.h>
+#include <time.h>
 #include <pwd.h>
 
 #include "../qcommon/q_shared.h"
@@ -52,6 +53,7 @@ Sys_Milliseconds
    timeval:tv_sec is an int: 
    assuming this wraps every 0x7fffffff - ~68 years since the Epoch (1970) - we're safe till 2038
    using unsigned long data type to work right with Sys_XTimeToSysTime */
+static qboolean sys_timeBaseSet = qfalse;
 unsigned long sys_timeBase = 0;
 /* current time in ms, using sys_timeBase as origin
    NOTE: sys_timeBase*1000 + curtime -> ms since the Epoch
@@ -62,17 +64,19 @@ int curtime;
 
 int Sys_Milliseconds(void)
 {
-	struct timeval tp;
+	struct timespec tp;
 
-	gettimeofday(&tp, NULL);
+	// (not the time of day, which can be set back)
+	clock_gettime(CLOCK_MONOTONIC, &tp);
 	
-	if (!sys_timeBase)
+	if (!sys_timeBaseSet)
 	{
+		sys_timeBaseSet = qtrue;
 		sys_timeBase = tp.tv_sec;
-		return tp.tv_usec/1000;
+		return tp.tv_nsec/1000000;
 	}
 
-	curtime = (tp.tv_sec - sys_timeBase)*1000 + tp.tv_usec/1000;
+	curtime = (int)((tp.tv_sec - sys_timeBase)*1000 + tp.tv_nsec/1000000);
 	
 	return curtime;
 }
@@ -183,7 +187,7 @@ qboolean Sys_RandomBytes( byte *string, int len )
   if( !fp )
     return qfalse;
 
-  if( !fread( string, sizeof( byte ), len, fp ) ) {
+  if( fread( string, sizeof( byte ), len, fp ) != (size_t)len ) {
 	fclose( fp );
 	return qfalse;
   }
@@ -219,11 +223,14 @@ void Sys_ListFilteredFiles( const char *basedir, char *subdirs, char *filter, ch
 	}
 
 	while ((d = readdir(fdir)) != NULL) {
+		// (cut short, it could be this directory again, and again)
+		if (strlen(search) + 1 + strlen(d->d_name) >= sizeof(filename))
+			continue;
 		Com_sprintf(filename, sizeof(filename), "%s/%s", search, d->d_name);
 		if (stat(filename, &st) == -1)
 			continue;
 
-		if (st.st_mode & S_IFDIR) {
+		if (S_ISDIR(st.st_mode)) { // (& S_IFDIR is also true of sockets and block devices)
 			if (Q_stricmp(d->d_name, ".") && Q_stricmp(d->d_name, "..")) {
 				if (strlen(subdirs)) {
 					Com_sprintf( newsubdirs, sizeof(newsubdirs), "%s/%s", subdirs, d->d_name);
@@ -304,8 +311,8 @@ char **Sys_ListFiles( const char *directory, const char *extension, char *filter
 		Com_sprintf(search, sizeof(search), "%s/%s", directory, d->d_name);
 		if (stat(search, &st) == -1)
 			continue;
-		if ((dironly && !(st.st_mode & S_IFDIR)) ||
-			(!dironly && (st.st_mode & S_IFDIR)))
+		if ((dironly && !S_ISDIR(st.st_mode)) ||
+			(!dironly && S_ISDIR(st.st_mode)))
 			continue;
 
 		if (*extension) {
@@ -361,7 +368,8 @@ char *Sys_Cwd( void )
 {
 	static char cwd[MAX_OSPATH];
 
-	getcwd( cwd, sizeof( cwd ) - 1 );
+	if ( !getcwd( cwd, sizeof( cwd ) - 1 ) )
+		cwd[0] = 0; // (deleted, or too long)
 	cwd[MAX_OSPATH-1] = 0;
 
 	return cwd;

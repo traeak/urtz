@@ -1,0 +1,52 @@
+//! src/sys/unix.zig against code/unix/unix_shared.c and linux_signals.c
+//! (renamed ref_* by test/sys_unix_ref.c, their bugs fixed as unix.zig's header
+//! says), on directories that test/sys_unix_stubs.c makes.  What both call,
+//! return and print must be the same.
+//!
+//! SU_FUZZ (scenarios, 60), SU_OPS (operations in each, 300), SU_FIRST (the
+//! first scenario) and SU_VERBOSE (1: the stats, 2: each operation, 3: each
+//! call) are read from the environment.
+const std = @import("std");
+
+comptime {
+    _ = @import("unix.zig");
+}
+
+extern fn su_run(seed: u32, nops: c_int, verbose: c_int, why: [*]u8, whylen: c_int) c_int;
+extern fn su_stat_name(i: c_int) ?[*:0]const u8;
+extern var su_stats: [160]c_int;
+
+fn envInt(name: [*:0]const u8, default: usize) usize {
+    const s = std.c.getenv(name) orelse return default;
+    return std.fmt.parseInt(usize, std.mem.span(s), 10) catch default;
+}
+
+test "sys/unix: Zig and C do the same" {
+    const runs = envInt("SU_FUZZ", 60);
+    const nops = envInt("SU_OPS", 300);
+    const first = envInt("SU_FIRST", 0);
+    const verbose = envInt("SU_VERBOSE", 0);
+    var why: [512]u8 = @splat(0);
+    for (first..runs) |run| {
+        const seed: u32 = @intCast(run * 7919 + 1);
+        if (0 < verbose) std.debug.print("scenario {d}\n", .{run});
+        // the trace of the last scenario only (2 and up)
+        const v = if (run + 1 == runs or verbose < 2) verbose else 0;
+        const r = su_run(seed, @intCast(nops), @intCast(v), &why, why.len);
+        if (r != 0) {
+            std.debug.print("scenario {d}, operation {d}: {s}\n", .{ run, r - 1, std.mem.sliceTo(&why, 0) });
+            return error.Differs;
+        }
+    }
+    const full = 60 <= runs - first and 300 <= nops;
+    var missing = false;
+    for (su_stats, 0..) |n, i| {
+        const name = su_stat_name(@intCast(i)) orelse continue;
+        if (full and n == 0) {
+            std.debug.print("never tested: {s}\n", .{name});
+            missing = true;
+        }
+        if (0 < verbose) std.debug.print("{s}: {d}\n", .{ name, n });
+    }
+    if (missing) return error.NotCovered;
+}

@@ -80,7 +80,7 @@ const botlib_src = [_][]const u8{
 };
 
 const unix_src = [_][]const u8{
-    "code/unix/unix_main.c", "code/unix/unix_shared.c", "code/unix/linux_signals.c",
+    "code/unix/unix_main.c",
 };
 
 /// Windows system layer for the SDL3 builds (the old win32/ files are unused).
@@ -1277,6 +1277,35 @@ pub fn build(b: *std.Build) void {
         const t = b.addTest(.{ .name = "files-test", .root_module = mod });
         const run = b.addRunArtifact(t);
         for ([_][]const u8{ "FQ_FUZZ", "FQ_OPS", "FQ_FIRST", "FQ_VERBOSE" }) |env| {
+            if (b.graph.environ_map.get(env)) |v| {
+                run.setEnvironmentVariable(env, v);
+                run.has_side_effects = true;
+            }
+        }
+        test_step.dependOn(&run.step);
+    }
+
+    // What the engine asks of Linux and macOS (src/sys/unix.zig) vs.
+    // unix_shared.c and linux_signals.c, which stay in the tree as the reference
+    // (test/sys_unix_ref.c renames them), on real directories.  SU_* (FUZZ, OPS,
+    // FIRST, VERBOSE) are read by the test.
+    if (os == .linux) {
+        const mod = b.createModule(.{
+            .root_source_file = b.path("src/sys/unix_test.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+            .imports = &.{.{ .name = "server_c", .module = server_c.createModule() }},
+        });
+        mod.addCSourceFiles(.{ .files = &.{
+            "test/sys_unix_ref.c", "test/sys_unix_stubs.c", "code/qcommon/q_shared.c",
+        }, .flags = &c_flags });
+        for (common_defines) |d| mod.addCMacro(d[0], d[1]);
+        if (optimize != .debug) mod.addCMacro("NDEBUG", "1");
+        mod.linkSystemLibrary("m", .{});
+        const t = b.addTest(.{ .name = "sys-unix", .root_module = mod });
+        const run = b.addRunArtifact(t);
+        for ([_][]const u8{ "SU_FUZZ", "SU_OPS", "SU_FIRST", "SU_VERBOSE" }) |env| {
             if (b.graph.environ_map.get(env)) |v| {
                 run.setEnvironmentVariable(env, v);
                 run.has_side_effects = true;
