@@ -262,6 +262,13 @@ pub const Engine = struct {
         self.clock_ms += ms;
     }
 
+    /// Read a raw int from the VM data segment (debug: session accumulators).
+    pub fn readGlobalInt(self: *Engine, addr: usize) i32 {
+        const mask: usize = @intCast(self.vm.dataMask);
+        const im: [*]align(1) i32 = @ptrCast(self.vm.dataBase.?);
+        return im[(addr & mask) / 4];
+    }
+
     /// Seed a cvar before the game module registers it, the way a value in
     /// the engine's config file behaves: `G_CVAR_REGISTER` will keep this
     /// value instead of applying the module's default.  Needed to reach

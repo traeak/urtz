@@ -332,7 +332,8 @@ pub fn main(init: std.process.Init) !void {
         eng.setArgv(&.{ "team", "red" });
         ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         var f: c_int = 0;
-        while (ok and f < 40) : (f += 1) {
+        const nframes: c_int = if (init.environ_map.get("QVMREC_FRAMES")) |v| @intCast(std.fmt.parseInt(i64, v, 10) catch 40) else 40;
+        while (ok and f < nframes) : (f += 1) {
             eng.tick(50);
             var cmd = qvm_engine.UserCmd{};
             cmd.forwardmove = 127;
@@ -342,6 +343,9 @@ pub fn main(init: std.process.Init) !void {
             eng.setUsercmd(0, cmd);
             ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            if (init.environ_map.get("QVMREC_PROBE") != null) {
+                std.debug.print("probe f={d} lt={d} acc215f194={d} sec2081a54={d} g2161088={d} g2161084={d}\n", .{ f, f * 50, eng.readGlobalInt(0x215f194), eng.readGlobalInt(0x2081a54), eng.readGlobalInt(0x2161088), eng.readGlobalInt(0x2161084) });
+            }
         }
         _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
     } else if (std.mem.eql(u8, scenario, "stamina")) {

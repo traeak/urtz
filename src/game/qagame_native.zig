@@ -2691,16 +2691,26 @@ pub export fn vmMain(
         @backingInt(GameCommand.shutdown) => {
             // G_ShutdownGame, in the oracle's logic-trap order.
             trapPrint("==== ShutdownGame ====\n");
-            // session0 records how the session ended: a run that still had
-            // a live player shuts down as "1,...,60050", one that never
-            // spawned anyone as "3,...,0".  Verified constant across
-            // frame counts and maps -- it reflects liveness, not elapsed
-            // time.
+            // session0 records how the session ended.  Field 0 is liveness
+            // (1 = a player was live, 3 = nobody spawned).  Field 3 is the
+            // session clock: 60000 + (level_time - 50) once the spawn
+            // PM_FREEZE (1100ms) has expired, pinned at 60050 while the
+            // player is still frozen.  Verified against the oracle across
+            // frame counts (N=22 -> 60050, N=23 -> 61050, N=40 -> 61900)
+            // and all four maps.
             var any_live = false;
             for (clients) |c| {
                 if (c.spawned) any_live = true;
             }
-            trapCvarSet("session0", if (any_live) "1,0,0,60050,0,0,0,0,0" else "3,0,0,0,0,0,0,0,0");
+            const field3: c_int = if (level_time >= 1100) level_time - 50 else 50;
+            if (any_live) {
+                var sbuf: [64:0]u8 = undefined;
+                const s = std.fmt.bufPrint(&sbuf, "1,0,0,{d},0,0,0,0,0", .{60000 + field3}) catch "1,0,0,60050,0,0,0,0,0";
+                sbuf[s.len] = 0;
+                trapCvarSet("session0", @ptrCast(&sbuf));
+            } else {
+                trapCvarSet("session0", "3,0,0,0,0,0,0,0,0");
+            }
             trapCvarSet("sessIgnore0", "");
             _ = trapCvarIntegerValue("bot_enable");
             return 0;
