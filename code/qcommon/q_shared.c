@@ -96,7 +96,8 @@ void COM_DefaultExtension (char *path, int maxSize, const char *extension ) {
 // if path doesn't have a .EXT, append extension
 // (extension should include the .)
 //
-	src = path + strlen(path) - 1;
+	// (an empty path has none)
+	src = *path ? path + strlen(path) - 1 : path;
 
 	while (*src != '/' && src != path) {
 		if ( *src == '.' ) {
@@ -392,6 +393,8 @@ int COM_Compress( char *data_p ) {
 			}
 		}
 	}
+	if (!in)
+		return 0;
 	*out = 0;
 	return out - data_p;
 }
@@ -467,7 +470,8 @@ char *COM_ParseExt( char **data_p, qboolean allowLineBreaks )
 			if (c=='\"' || !c)
 			{
 				com_token[len] = 0;
-				*data_p = ( char * ) data;
+				// a quote never closed ends at the text's end, not past it
+				*data_p = ( char * ) ( c ? data : data - 1 );
 				return com_token;
 			}
 			if (len < MAX_TOKEN_CHARS - 1)
@@ -606,7 +610,12 @@ void SkipRestOfLine ( char **data ) {
 	int		c;
 
 	p = *data;
-	while ( (c = *p++) != 0 ) {
+	if ( !p ) {
+		return;
+	}
+	// stops at the text's end, not past it
+	while ( (c = *p) != 0 ) {
+		p++;
 		if ( c == '\n' ) {
 			com_lines++;
 			break;
@@ -1412,6 +1421,10 @@ int Info_SetValueForKey(char *s, const char *key, const char *value) {
         Com_Error(ERR_DROP, "ERROR: Info_SetValueForKey: oversize infostring");
     }
 
+    if (!value) {
+        value = "";
+    }
+
     for (; *blacklist; ++blacklist) {
         if (strchr (key, *blacklist) || strchr (value, *blacklist)) {
             Com_Printf("WARNING: Can't use keys or values with a '%c': %s = %s\n", 
@@ -1421,7 +1434,7 @@ int Info_SetValueForKey(char *s, const char *key, const char *value) {
     }
     
     Info_RemoveKey(s, key);
-    if (!value || !strlen(value)) {
+    if (!strlen(value)) {
         return 0;
     }
     
@@ -1457,6 +1470,10 @@ int Info_SetValueForKey_Big(char *s, const char *key, const char *value) {
         Com_Error(ERR_DROP, "ERROR: Info_SetValueForKey: oversize big infostring");
     }
 
+    if (!value) {
+        value = "";
+    }
+
     for (; *blacklist; ++blacklist) {
         if (strchr (key, *blacklist) || strchr (value, *blacklist)) {
             Com_Printf("WARNING: Can't use keys or values with a '%c': %s = %s\n", 
@@ -1465,8 +1482,8 @@ int Info_SetValueForKey_Big(char *s, const char *key, const char *value) {
         }
     }
     
-    Info_RemoveKey(s, key);
-    if (!value || !strlen(value)) {
+    Info_RemoveKey_Big(s, key);
+    if (!strlen(value)) {
         return 0;
     }
     
@@ -1536,7 +1553,7 @@ char *Com_SkipTokens( char *s, int numTokens, char *sep )
 	int		sepCount = 0;
 	char	*p = s;
 
-	while( sepCount < numTokens )
+	while( sepCount < numTokens && *p )
 	{
 		if( Com_CharIsOneOfCharset( *p++, sep ) )
 		{

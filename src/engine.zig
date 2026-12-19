@@ -10,6 +10,8 @@ comptime {
     _ = @import("cm/boxtrace.zig"); // replaces code/qcommon/cm_trace.c (box, point and capsule traces)
     _ = @import("cm/patchcollide.zig"); // replaces code/qcommon/cm_patch.c and cm_polylib.c (curved surfaces)
     _ = @import("vm"); // replaces code/qcommon/vm.c and vm_interpreted.c
+    _ = @import("qcommon/q_math.zig"); // replaces code/qcommon/q_math.c (vectors, angles, planes, bounds)
+    _ = @import("qcommon/q_shared.zig"); // replaces code/qcommon/q_shared.c (tokens, strings, info strings)
     _ = @import("qcommon/net_chan.zig"); // replaces code/qcommon/net_chan.c (the channel, the loopback, sending)
     _ = @import("qcommon/cmd.zig"); // replaces code/qcommon/cmd.c (the command buffer, the tokenizer, the commands)
     _ = @import("qcommon/cvar.zig"); // replaces code/qcommon/cvar.c (the cvars)

@@ -6,7 +6,7 @@
 //! and keep it on the hunk in tr.shaders, sorted in tr.sortedShaders.
 //!
 //! The text is read with the engine's tokenizer (COM_ParseExt and its
-//! helpers, in q_shared.c), so it splits the same way on every platform;
+//! helpers, in q_shared.zig), so it splits the same way on every platform;
 //! what touches the rest of the renderer (tr, cvars, glConfig, images,
 //! cinematics, the sky, the render command list, ri) is C, in
 //! code/renderer/tr_shader_glue.c.

@@ -64,8 +64,7 @@ const server_src = [_][]const u8{
 const qcommon_src = [_][]const u8{
     "code/qcommon/common.c",      "code/qcommon/files.c",
     "code/qcommon/net_varargs.c", "code/qcommon/net_ip.c",
-    "code/qcommon/q_math.c",      "code/qcommon/q_shared.c",
-    "code/qcommon/vm_call.c",
+    "code/qcommon/q_varargs.c",   "code/qcommon/vm_call.c",
 };
 
 const botlib_src = [_][]const u8{
@@ -1094,6 +1093,37 @@ pub fn build(b: *std.Build) void {
         }
     }
     test_step.dependOn(&qcommon_nc_run.step);
+
+    // The math and text everything shares (src/qcommon/q_math.zig,
+    // q_shared.zig) vs. q_math.c and q_shared.c, which stay in the tree as
+    // the reference, and for the tests of the rest.  QM_* and QT_* (FUZZ, OPS,
+    // FIRST, VERBOSE) are read by the tests.
+    for ([_][]const u8{ "q_math", "q_shared" }, [_][]const u8{ "QM", "QT" }) |name, prefix| {
+        const mod = b.createModule(.{
+            .root_source_file = b.path(b.fmt("src/qcommon/{s}_test.zig", .{name})),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        });
+        // bit for bit, so neither side may fuse a multiply and an add
+        mod.addCSourceFiles(.{ .files = &.{
+            b.fmt("test/qcommon_{s}_ref.c", .{name}), b.fmt("test/qcommon_{s}_stubs.c", .{name}),
+        }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
+        if (std.mem.eql(u8, name, "q_shared")) mod.addCSourceFiles(.{ .files = &.{"code/qcommon/q_varargs.c"}, .flags = &c_flags });
+        for (common_defines) |d| mod.addCMacro(d[0], d[1]);
+        mod.addCMacro("NDEBUG", "1");
+        mod.linkSystemLibrary("m", .{});
+        const t = b.addTest(.{ .name = name, .root_module = mod });
+        const run = b.addRunArtifact(t);
+        for ([_][]const u8{ "FUZZ", "OPS", "FIRST", "VERBOSE" }) |what| {
+            const env = b.fmt("{s}_{s}", .{ prefix, what });
+            if (b.graph.environ_map.get(env)) |v| {
+                run.setEnvironmentVariable(env, v);
+                run.has_side_effects = true;
+            }
+        }
+        test_step.dependOn(&run.step);
+    }
 
     // ---- dedicated server -------------------------------------------------
     const ded_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });

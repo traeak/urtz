@@ -633,7 +633,7 @@ the `RE_RegisterShader*` calls parse a shader from that text, or make one
 from an image, optimize it (the multitexture and vertex-light collapses,
 the fast stage iterators) and keep it in `tr.shaders` and
 `tr.sortedShaders`. The text is read with the engine's own tokenizer
-(`COM_ParseExt` in `q_shared.c`). What touches the rest of the renderer
+(`COM_ParseExt` in `q_shared.zig`). What touches the rest of the renderer
 (`tr`, cvars, `glConfig`, images, cinematics, the sky, the render command
 list, `ri`) is C in `code/renderer/tr_shader_glue.c`.
 * The same text gives the same shaders, asking for the same images, with
@@ -837,6 +837,8 @@ the file it replaces and checked against it by a differential test:
 | `src/qcommon/cmd.zig` | `code/qcommon/cmd.c` (the command buffer, cut into lines at a newline or a `;` outside quotes; the tokenizer every command, rcon and server command goes through; the commands and what runs them) |
 | `src/qcommon/cvar.zig` | `code/qcommon/cvar.c` (the cvars: found by name in any case, what each may be set to, what goes into userinfo, serverinfo and the config, and their console commands) |
 | `src/qcommon/net_chan.zig` | `code/qcommon/net_chan.c` (a connection's sequenced packets, long messages sent in fragments and put back together, the local player's loopback, addresses, and the way every packet goes out; the variadic `NET_OutOfBandPrint` stays in C, `code/qcommon/net_varargs.c`) |
+| `src/qcommon/q_shared.zig` | `code/qcommon/q_shared.c` (file names, the tokenizer scripts are read with, strings with limits, colour codes, info strings, byte order; the printf-like `va`, `Com_sprintf`, `COM_ParseError` and `COM_ParseWarning` stay in C, `code/qcommon/q_varargs.c`) |
+| `src/qcommon/q_math.zig` | `code/qcommon/q_math.c` (vectors, angles, planes, bounds, the 162 byte directions, colours; the collision package for the native qagame and the QVM tools still builds the C) |
 | `src/server/ccmds.zig` | `code/server/sv_ccmds.c` (the operator's commands: kick, map, map_restart, status, say, tell, forcecvar and the rest; finding a player by slot or name; server-side demos) |
 | `src/vm/vm.zig` | `code/qcommon/vm.c` (QVM loading, VM table; the variadic `VM_Call` / `VM_DllSyscall` stay in C, `code/qcommon/vm_call.c`) |
 | `src/vm/interp.zig` | `code/qcommon/vm_interpreted.c` (bytecode interpreter) |

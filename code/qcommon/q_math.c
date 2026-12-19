@@ -149,6 +149,20 @@ vec3_t	bytedirs[NUMVERTEXNORMALS] =
 
 //==============================================================
 
+/*
+=================
+FloatToInt
+
+Truncates.  What no int holds (and NaN) gives INT_MIN everywhere, as x86 does.
+=================
+*/
+static int FloatToInt( double f ) {
+	if ( !( f > -2147483649.0 && f < 2147483648.0 ) ) {
+		return (int)0x80000000;
+	}
+	return (int)f;
+}
+
 int		Q_rand( int *seed ) {
 	*seed = (69069 * *seed + 1);
 	return *seed;
@@ -219,11 +233,11 @@ void ByteToDir( int b, vec3_t dir ) {
 
 
 unsigned ColorBytes3 (float r, float g, float b) {
-	unsigned	i;
+	unsigned	i = 0;
 
-	( (byte *)&i )[0] = r * 255;
-	( (byte *)&i )[1] = g * 255;
-	( (byte *)&i )[2] = b * 255;
+	( (byte *)&i )[0] = FloatToInt( r * 255 );
+	( (byte *)&i )[1] = FloatToInt( g * 255 );
+	( (byte *)&i )[2] = FloatToInt( b * 255 );
 
 	return i;
 }
@@ -231,10 +245,10 @@ unsigned ColorBytes3 (float r, float g, float b) {
 unsigned ColorBytes4 (float r, float g, float b, float a) {
 	unsigned	i;
 
-	( (byte *)&i )[0] = r * 255;
-	( (byte *)&i )[1] = g * 255;
-	( (byte *)&i )[2] = b * 255;
-	( (byte *)&i )[3] = a * 255;
+	( (byte *)&i )[0] = FloatToInt( r * 255 );
+	( (byte *)&i )[1] = FloatToInt( g * 255 );
+	( (byte *)&i )[2] = FloatToInt( b * 255 );
+	( (byte *)&i )[3] = FloatToInt( a * 255 );
 
 	return i;
 }
@@ -561,6 +575,10 @@ float	AngleSubtract( float a1, float a2 ) {
 	float	a;
 
 	a = a1 - a2;
+	// far out, taking 360 off again and again takes long or changes nothing
+	if ( !( a >= -360*1024 && a <= 360*1024 ) ) {
+		return AngleNormalize180( a );
+	}
 	while ( a > 180 ) {
 		a -= 360;
 	}
@@ -579,7 +597,7 @@ void AnglesSubtract( vec3_t v1, vec3_t v2, vec3_t v3 ) {
 
 
 float	AngleMod(float a) {
-	a = (360.0/65536) * ((int)(a*(65536/360.0)) & 65535);
+	a = (360.0/65536) * (FloatToInt(a*(65536/360.0)) & 65535);
 	return a;
 }
 
@@ -592,7 +610,7 @@ returns angle normalized to the range [0 <= angle < 360]
 =================
 */
 float AngleNormalize360 ( float angle ) {
-	return (360.0 / 65536) * ((int)(angle * (65536 / 360.0)) & 65535);
+	return (360.0 / 65536) * (FloatToInt(angle * (65536 / 360.0)) & 65535);
 }
 
 
@@ -1170,7 +1188,7 @@ int Q_log2( int val ) {
 	int answer;
 
 	answer = 0;
-	while ( ( val>>=1 ) != 0 ) {
+	while ( ( val>>=1 ) > 0 ) {
 		answer++;
 	}
 	return answer;
