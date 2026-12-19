@@ -69,6 +69,7 @@ void QDECL Com_Error(int code, const char *fmt, ...) {
 
 /* ---- cvars ------------------------------------------------------------ */
 static cvar_t cv[16], cvsave[16];
+static int nslots, nslots_save; /* svs.numClients */
 cvar_t *com_timescale = &cv[0], *sv_fps = &cv[1], *sv_maxclients = &cv[2], *sv_padPackets = &cv[3], *sv_minRate = &cv[4], *sv_maxRate = &cv[5],
 	*sv_lanForceRate = &cv[6], *sv_floodProtect = &cv[7], *cl_shownet = &cv[8];
 void Cvar_Set(const char *n, const char *v) {
@@ -233,7 +234,7 @@ static void change_entity(int n) {
 	for (i = 0; i < 3; i++) { e->r.currentOrigin[i] = coord(); e->r.currentAngles[i] = rn(3) ? 0 : (float)rn(360); e->s.origin[i] = coord(); e->s.origin2[i] = coord(); }
 }
 
-static client_t *client(void) { return &SS_->clients[rn(sv_maxclients->integer)]; }
+static client_t *client(void) { return &SS_->clients[rn(nslots)]; }
 static void text(char *out, int len) { int i; for (i = 0; i < len; i++) { int c = rn(20) ? 'a' + rn(26) : 1 + rn(255); out[i] = (char)c; } out[len] = 0; }
 
 static void change_client(int i) {
@@ -378,7 +379,7 @@ static void op(void) {
 		OUT(&m.cursize, 4); OUT(&m.overflowed, 4); th(buf, m.cursize);
 	} else if (k < 97) {
 		opname = "client";
-		change_client(rn(sv_maxclients->integer));
+		change_client(rn(nslots));
 		if (rn(4) == 0) change_cvars();
 		if (rn(20) == 0) S->state = rn(3);
 	} else if (k < 98) {
@@ -448,7 +449,7 @@ static void setup(void) {
 	S->state = rn(4) ? SS_GAME : SS_LOADING;
 	S->time = rn(100000); SS->time = rn(1000000);
 	S->snapshotCounter = 1;
-	clbuf[side][0] = calloc(MAXC, sizeof(client_t)); clbuf[side][1] = calloc(MAXC, sizeof(client_t));
+	clbuf[side][0] = calloc(MAXC + 60, sizeof(client_t)); clbuf[side][1] = calloc(MAXC + 60, sizeof(client_t));
 	ring[side] = calloc(RINGMAX, sizeof(entityState_t));
 	SS->clients = clbuf[side][0]; SS->snapshotEntities = ring[side];
 	SS->numSnapshotEntities = rn(2) ? RINGMAX : 100 + rn(400);
@@ -459,7 +460,7 @@ static void setup(void) {
 	for (i = 0; i < 3; i++) { wmins[i] = -(float)(1 + rn(4000)); wmaxs[i] = (float)(1 + rn(4000)); }
 	if (rn(4) == 0) for (i = 0; i < 3; i++) { wmins[i] = -2048; wmaxs[i] = 2048; }
 	change_cvars();
-	sv_maxclients->integer = 1 + rn(MAXC);
+	SS_->numClients = nslots = 1 + rn(MAXC);
 	CALL(SV_ClearWorld)();
 	for (i = 0; i < MAX_GENTITIES; i++) {
 		S->svEntities[i].baseline.number = i;
@@ -487,6 +488,9 @@ static void teardown(void) {
 	}
 }
 
+/* sv_maxclients is only for the next map: before every operation each side finds
+ * another wrong number in it, so whatever goes by it does different things */
+static int decoy(int i, int n) { unsigned h = (i + 1) * 2654435761u; int d[7] = { n, n - 1, 0, -1, n + 1, 64, 1 << 20 }; return d[((h >> 16) % 7 + (side ? 1 + (h >> 8) % 6 : 0)) % 7]; }
 int server_run(unsigned s, int nops, int verb, int often, char *why, int whylen) {
 	int i, bad = 0;
 	unsigned long long keep;
@@ -500,12 +504,13 @@ int server_run(unsigned s, int nops, int verb, int often, char *why, int whylen)
 		unsigned os = rnd();
 		int inject = rn(25) == 0 ? 1 + rn(30) : 0, fatal = 0;
 		keep = rs;
-		memcpy(cvsave, cv, sizeof(cv));
+		memcpy(cvsave, cv, sizeof(cv)); nslots_save = nslots;
 		for (side = 0; side < 2; side++) {
-			memcpy(cv, cvsave, sizeof(cv));
+			memcpy(cv, cvsave, sizeof(cv)); SS_->numClients = nslots = nslots_save; sv_maxclients->integer = decoy(i, nslots);
 			calls = 0; fail_at = inject; hash[side] = 1; errtext[side][0] = 0;
 			seed(os);
 			if (setjmp(jb) == 0) op(); else fatal = 1;
+			sv_maxclients->integer = 0;
 		}
 		server_stats[0]++;
 		fail_at = 0;

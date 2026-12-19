@@ -71,7 +71,7 @@ client_t *SV_GetPlayerByParam(const char *s) {
 
         // numeric player handle given as input
         idnum = atoi(s);
-        if ((idnum < 0) || (idnum >= sv_maxclients->integer)) {
+        if ((idnum < 0) || (idnum >= svs.numClients)) {
             Com_Printf("Bad client slot: %i\n", idnum);
             return NULL;
         }
@@ -88,7 +88,7 @@ client_t *SV_GetPlayerByParam(const char *s) {
     } else {
 
         // match given input with player names
-        for (i = 0; i < sv_maxclients->integer ; i++) {
+        for (i = 0; i < svs.numClients ; i++) {
 
             cl = &svs.clients[i];
 
@@ -199,7 +199,7 @@ static client_t *SV_GetPlayerByHandle(void) {
 
         // numeric player handle given as input
         idnum = atoi(s);
-        if ((idnum < 0) || (idnum >= sv_maxclients->integer)) {
+        if ((idnum < 0) || (idnum >= svs.numClients)) {
             Com_Printf("Bad client slot: %i\n", idnum);
             return NULL;
         }
@@ -216,7 +216,7 @@ static client_t *SV_GetPlayerByHandle(void) {
     } else {
 
         // match given input with player names
-        for (i = 0; i < sv_maxclients->integer ; i++) {
+        for (i = 0; i < svs.numClients ; i++) {
 
             cl = &svs.clients[i];
 
@@ -506,7 +506,7 @@ static void SV_MapRestart_f(void) {
     // if a map_restart occurs while a client is changing maps, we need
     // to give them the correct time so that when they finish loading
     // they don't violate the backwards time check in cl_cgame.c
-    for (i = 0; i < sv_maxclients->integer; i++) {
+    for (i = 0; i < svs.numClients; i++) {
         if (svs.clients[i].state == CS_PRIMED) {
             svs.clients[i].oldServerTime = sv.restartTime;
         }
@@ -531,7 +531,7 @@ static void SV_MapRestart_f(void) {
     sv.restarting = qfalse;
 
     // connect and begin all the clients
-    for (i = 0 ; i < sv_maxclients->integer; i++) {
+    for (i = 0 ; i < svs.numClients; i++) {
 
         client = &svs.clients[i];
 
@@ -609,7 +609,7 @@ static void SV_Kick_f(void) {
 
     if (!Q_stricmp(Cmd_Argv(1), "all")) {
 
-        for (i = 0, cl = svs.clients; i < sv_maxclients->integer; i++, cl++) {
+        for (i = 0, cl = svs.clients; i < svs.numClients; i++, cl++) {
 
             if (!cl->state) {
                 continue;
@@ -625,7 +625,7 @@ static void SV_Kick_f(void) {
 
     } else if (!Q_stricmp(Cmd_Argv(1), "allbots")) {
 
-        for (i = 0, cl = svs.clients; i < sv_maxclients->integer; i++, cl++) {
+        for (i = 0, cl = svs.clients; i < svs.numClients; i++, cl++) {
 
             if (!cl->state) {
                 continue;
@@ -770,7 +770,7 @@ static void SV_Position_f(void) {
     
     if (!Q_stricmp(Cmd_Argv(1), "all")) {
         
-        for (i = 0, cl = svs.clients; i < sv_maxclients->integer; i++, cl++) {
+        for (i = 0, cl = svs.clients; i < svs.numClients; i++, cl++) {
             
             // if not connected
             if (!cl->state) {
@@ -944,7 +944,7 @@ static void SV_ForceCvar_f(void) {
     
     if (!Q_stricmp(Cmd_Argv(1), "all")) {
         
-        for (i = 0, cl = svs.clients; i < sv_maxclients->integer; i++, cl++) {
+        for (i = 0, cl = svs.clients; i < svs.numClients; i++, cl++) {
             
             // if not connected
             if (!cl->state) {
@@ -958,7 +958,7 @@ static void SV_ForceCvar_f(void) {
         
     } else if (!Q_stricmp(Cmd_Argv(1), "allbots")) {
         
-        for (i = 0, cl = svs.clients; i < sv_maxclients->integer; i++, cl++) {
+        for (i = 0, cl = svs.clients; i < svs.numClients; i++, cl++) {
             
             // if not connected
             if (!cl->state) {
@@ -1015,7 +1015,7 @@ static void SV_Status_f(void) {
     Com_Printf("num score ping name            lastmsg address               qport rate\n");
     Com_Printf("--- ----- ---- --------------- ------- --------------------- ----- -----\n");
 
-    for (i = 0, cl = svs.clients; i < sv_maxclients->integer; i++, cl++) {
+    for (i = 0, cl = svs.clients; i < svs.numClients; i++, cl++) {
 
         if (!cl->state) {
             continue;
@@ -1520,7 +1520,7 @@ static void SV_StartRecordAll(void) {
 
     Com_DPrintf("SV_StartRecordAll\n");
 
-    for (slot = 0, client = svs.clients; slot < sv_maxclients->integer; slot++, client++) {
+    for (slot = 0, client = svs.clients; slot < svs.numClients; slot++, client++) {
         // filter here to avoid lots of bogus messages from SV_StartRecordOne()
         if (client->netchan.remoteAddress.type == NA_BOT || 
             client->state != CS_ACTIVE || 
@@ -1572,7 +1572,7 @@ static void SV_StopRecordAll(void) {
 
     Com_DPrintf("SV_StopRecordAll\n");
 
-    for (slot=0, client=svs.clients; slot < sv_maxclients->integer; slot++, client++) {
+    for (slot=0, client=svs.clients; slot < svs.numClients; slot++, client++) {
         // filter here to avoid lots of bogus messages from SV_StopRecordOne()
         if (client->netchan.remoteAddress.type == NA_BOT || 
             client->state != CS_ACTIVE || // disconnects are handled elsewhere
@@ -1703,7 +1703,7 @@ static void SV_Auth_Whois_f(void) {
 
     if (!Q_stricmp(Cmd_Argv(1), "all")) {
 
-        for (i = 0; i < sv_maxclients->integer; i++) {
+        for (i = 0; i < svs.numClients; i++) {
 
             cl = &svs.clients[i];
 

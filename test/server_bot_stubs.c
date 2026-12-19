@@ -195,9 +195,12 @@ static int compare(char *why, int len) {
 	return 0;
 }
 
+/* sv_maxclients is only for the next map: before every operation each side finds
+ * another wrong number in it, so whatever goes by it does different things */
+static int decoy(int i, int n) { unsigned h = (i + 1) * 2654435761u; int d[7] = { n, n - 1, 0, -1, n + 1, 64, 1 << 20 }; return d[((h >> 16) % 7 + (side ? 1 + (h >> 8) % 6 : 0)) % 7]; }
 int bot_run(unsigned s, int nops, int verb, char *why, int whylen) {
 	int i, failed = 0, n; unsigned long long keep; static entityState_t ring[2][97];
-	verbose = verb; wrong[0] = 0; seed(s); n = 1 + rn(8); maxclients.integer = n;
+	verbose = verb; wrong[0] = 0; seed(s); n = 1 + rn(8);
 	for (side = 0; side < 2; side++) {
 		seed(s); memset(SS_, 0, sizeof(*SS_)); if (!slots[side]) slots[side] = malloc(sizeof(client_t) * 10); memset(slots[side], 0, sizeof(client_t) * 10); memset(ents[side], 0, sizeof(ents[side]));
 		SS_->numClients = n; SS_->snapshotEntities = ring[side]; SS_->numSnapshotEntities = 97; fail_at = 0; world();
@@ -206,7 +209,7 @@ int bot_run(unsigned s, int nops, int verb, char *why, int whylen) {
 	for (i = 0; i < nops && !failed; i++) {
 		unsigned os = rnd(); int inject = rn(10) == 0 ? 1 + rn(4) : 0, mp = maxpolys, nm = nomem, pv = privates.integer, mk = marked; keep = rs;
 		for (side = 0; side < 2; side++) {
-			maxpolys = mp; nomem = nm; privates.integer = pv; marked = mk; calls = 0; fail_at = inject; hash[side] = 1; errtext[side][0] = 0; seed(os);
+			maxpolys = mp; nomem = nm; privates.integer = pv; marked = mk; calls = 0; fail_at = inject; hash[side] = 1; errtext[side][0] = 0; seed(os); maxclients.integer = decoy(i, svs.numClients);
 			if (setjmp(jb) == 0) op();
 			guarded(); if (verbose > 1 && !side) fprintf(stderr, "op %d: %s%s%s\n", i, opname, errtext[0][0] ? ", error: " : "", errtext[0]);
 		}

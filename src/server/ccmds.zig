@@ -27,6 +27,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("server_c");
+const slots = @import("slots.zig");
 const m = @import("main.zig");
 
 extern fn Com_Printf(fmt: [*:0]const u8, ...) void;
@@ -43,10 +44,6 @@ fn running() bool {
     if (c.com_sv_running.*.integer != 0) return true;
     Com_Printf("Server is not running\n");
     return false;
-}
-
-fn clients() []c.client_t {
-    return m.svs.clients[0..@intCast(@max(m.sv_maxclients.*.integer, 0))];
 }
 
 fn slotOf(client: *const c.client_t) c_int {
@@ -84,11 +81,10 @@ fn findPlayer(s: [*:0]const u8) ?*c.client_t {
             return null;
         }
         const idnum = c.atoi(s);
-        if (idnum < 0 or m.sv_maxclients.*.integer <= idnum) {
+        const client = slots.get(idnum) orelse {
             Com_Printf("Bad client slot: %i\n", idnum);
             return null;
-        }
-        const client = &m.svs.clients[@intCast(idnum)];
+        };
         if (client.state == c.CS_FREE) {
             Com_Printf("Client in slot %i is not connected\n", idnum);
             return null;
@@ -99,7 +95,7 @@ fn findPlayer(s: [*:0]const u8) ?*c.client_t {
     var matches: [c.MAX_CLIENTS]*c.client_t = undefined;
     var count: usize = 0;
     var name: [c.MAX_NAME_LENGTH]u8 = undefined;
-    for (clients()) |*client| {
+    for (slots.all()) |*client| {
         if (client.state == c.CS_FREE) continue;
         c.Q_strncpyz(&name, &client.name, name.len);
         _ = c.Q_CleanStr(&name);
@@ -271,7 +267,7 @@ fn SV_MapRestart_f() callconv(.c) void {
     c.Cvar_Set("sv_serverid", va("%i", m.sv.serverId));
 
     // clients still loading the map get the time to start from
-    for (clients()) |*client| {
+    for (slots.all()) |*client| {
         if (client.state == c.CS_PRIMED) client.oldServerTime = m.sv.restartTime;
     }
 
@@ -291,7 +287,7 @@ fn SV_MapRestart_f() callconv(.c) void {
     m.sv.restarting = c.qfalse;
 
     // everyone connects and begins again
-    for (clients(), 0..) |*client, i| {
+    for (slots.all(), 0..) |*client, i| {
         if (client.state < c.CS_CONNECTED) continue;
         const bot: c_int = @intFromBool(isBot(client));
         c.SV_AddServerCommand(client, "map_restart\n");
@@ -333,14 +329,14 @@ fn SV_Kick_f() callconv(.c) void {
     }
 
     if (is(argv(1), "all")) {
-        for (clients()) |*client| {
+        for (slots.all()) |*client| {
             if (client.state == c.CS_FREE) continue;
             if (client.netchan.remoteAddress.type == c.NA_LOOPBACK) continue;
             c.SV_DropClient(client, &reason);
             client.lastPacketTime = m.svs.time;
         }
     } else if (is(argv(1), "allbots")) {
-        for (clients()) |*client| {
+        for (slots.all()) |*client| {
             if (client.state == c.CS_FREE) continue;
             if (!isBot(client)) continue;
             c.SV_DropClient(client, &reason);
@@ -407,7 +403,7 @@ fn SV_Position_f() callconv(.c) void {
         return;
     }
     if (is(argv(1), "all")) {
-        for (clients(), 0..) |*client, i| {
+        for (slots.all(), 0..) |*client, i| {
             if (client.state == c.CS_FREE) continue;
             printPosition(@intCast(i));
         }
@@ -476,11 +472,11 @@ fn SV_ForceCvar_f() callconv(.c) void {
         return;
     }
     if (is(argv(1), "all")) {
-        for (clients()) |*client| {
+        for (slots.all()) |*client| {
             if (client.state != c.CS_FREE) forceCvar(client);
         }
     } else if (is(argv(1), "allbots")) {
-        for (clients()) |*client| {
+        for (slots.all()) |*client| {
             if (client.state != c.CS_FREE and isBot(client)) forceCvar(client);
         }
     } else {
@@ -502,7 +498,7 @@ fn SV_Status_f() callconv(.c) void {
     Com_Printf("--- ----- ---- --------------- ------- --------------------- ----- -----\n");
 
     var name: [c.MAX_NAME_LENGTH]u8 = undefined;
-    for (clients(), 0..) |*client, i| {
+    for (slots.all(), 0..) |*client, i| {
         if (client.state == c.CS_FREE) continue;
         const slot: c_int = @intCast(i);
         Com_Printf("%3i ", slot);
@@ -799,7 +795,7 @@ fn startRecordOne(client: *c.client_t, filename: ?[*:0]const u8) void {
 /// SV_StartRecordAll: everyone not recorded yet
 fn startRecordAll() void {
     Com_DPrintf("SV_StartRecordAll\n");
-    for (clients()) |*client| {
+    for (slots.all()) |*client| {
         // not here, or startRecordOne would say why for each
         if (isBot(client) or client.state != c.CS_ACTIVE or client.demo_recording != 0) continue;
         startRecordOne(client, null);
@@ -829,7 +825,7 @@ fn stopRecordOne(client: *c.client_t) void {
 /// SV_StopRecordAll
 fn stopRecordAll() void {
     Com_DPrintf("SV_StopRecordAll\n");
-    for (clients()) |*client| {
+    for (slots.all()) |*client| {
         if (isBot(client) or client.state != c.CS_ACTIVE or client.demo_recording == 0) continue;
         stopRecordOne(client);
     }
@@ -888,7 +884,7 @@ fn SV_Auth_Whois_f() callconv(.c) void {
         return;
     }
     if (is(argv(1), "all")) {
-        for (clients()) |*client| {
+        for (slots.all()) |*client| {
             if (client.state != c.CS_ACTIVE) continue;
             _ = c.VM_Call(m.gvm, c.GAME_AUTH_WHOIS, slotOf(client));
         }

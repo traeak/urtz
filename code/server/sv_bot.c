@@ -52,16 +52,16 @@ int SV_BotAllocateClient(void) {
     // Barbatos - do not allocate a private client slot to a bot
     // (there may be more private slots than slots, or less than none)
     i = sv_privateClients->integer > 0 ? sv_privateClients->integer : 0;
-    if (i >= sv_maxclients->integer) {
+    if (i >= svs.numClients) {
         return -1;
     }
-    for (cl = &svs.clients[i]; i < sv_maxclients->integer; i++, cl++) {
+    for (cl = &svs.clients[i]; i < svs.numClients; i++, cl++) {
         if (cl->state == CS_FREE) {
             break;
         }
     }
 
-    if (i == sv_maxclients->integer) {
+    if (i == svs.numClients) {
         return -1;
     }
 
@@ -84,7 +84,7 @@ void SV_BotFreeClient(int clientNum) {
 
     client_t *cl;
 
-    if (clientNum < 0 || clientNum >= sv_maxclients->integer) {
+    if (clientNum < 0 || clientNum >= svs.numClients) {
         Com_Error(ERR_DROP, "SV_BotFreeClient: bad clientNum: %i", clientNum);
     }
 
@@ -454,7 +454,7 @@ void BotImport_DebugLineShow(int line, vec3_t start, vec3_t end, int color) {
 /////////////////////////////////////////////////////////////////////
 void BotClientCommand(int client, char *command) {
     // (a chat state keeps any number that the game gives it)
-    if (client < 0 || client >= sv_maxclients->integer) {
+    if (client < 0 || client >= svs.numClients) {
         Com_Error(ERR_DROP, "BotClientCommand: bad client %d", client);
     }
     SV_ExecuteClientCommand(&svs.clients[client], command, qtrue);

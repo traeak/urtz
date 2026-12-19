@@ -31,6 +31,7 @@
 //! snapshot the first are overwritten; a client takes no more than 256.
 const std = @import("std");
 const c = @import("server_c");
+const slots = @import("slots.zig");
 const toInt = @import("num.zig").toInt;
 const chan = @import("net_chan.zig");
 
@@ -40,10 +41,6 @@ extern fn Com_DPrintf(fmt: [*:0]const u8, ...) void;
 
 /// what a message's end, and the codec's last bytes, may need
 const room_for_end = 16;
-
-fn clients() []c.client_t {
-    return c.svs.clients[0..@intCast(@max(c.sv_maxclients.*.integer, 0))];
-}
 
 /// a snapshot's i'th entity, in the ring of them all
 fn snapshotEntity(i: c_int) *c.entityState_t {
@@ -388,7 +385,7 @@ export fn SV_SendClientSnapshot(client: *c.client_t) void {
 
 /// SV_SendClientMessages: to each client whose time has come
 export fn SV_SendClientMessages() void {
-    for (clients()) |*client| {
+    for (slots.all()) |*client| {
         if (client.state == c.CS_FREE) continue;
         if (client.downloadName[0] != 0) continue; // downloading: no snapshots
         if (c.svs.time < client.nextSnapshotTime) continue;
@@ -407,7 +404,7 @@ export fn SV_SendClientMessages() void {
 /// SV_CheckClientUserinfoTimer: takes a userinfo that came too soon after
 /// the last
 export fn SV_CheckClientUserinfoTimer() void {
-    for (clients()) |*client| {
+    for (slots.all()) |*client| {
         if (client.state < c.CS_CONNECTED or c.sv_floodProtect.*.integer == 0) continue;
         if (c.svs.time < client.nextReliableUserTime or client.userinfobuffer[0] == 0) continue;
         var line: [2 * c.MAX_INFO_STRING]u8 = undefined;

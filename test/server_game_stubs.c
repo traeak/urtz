@@ -197,7 +197,7 @@ intptr_t QDECL VM_Call(vm_t *vm, int call, ...) {
 	if (vm != *GVM || !vm) bad("not this game");
 	va_start(ap, call); for (i = 0; i < n; i++) a[i] = va_arg(ap, int); va_end(ap);
 	TF("VM_Call %d %d %d %d", call, a[0], a[1], a[2]);
-	if (call == GAME_INIT) { if (a[2]) HIT(RESTART); else HIT(INIT); if (S_->entityParsePoint != entities[side]) bad("the entities aren't at their start"); for (i = 0; i < sv_maxclients->integer; i++) if (SS_->clients[i].gentity) bad("a client has an entity"); }
+	if (call == GAME_INIT) { if (a[2]) HIT(RESTART); else HIT(INIT); if (S_->entityParsePoint != entities[side]) bad("the entities aren't at their start"); for (i = 0; i < SS_->numClients; i++) if (SS_->clients[i].gentity) bad("a client has an entity"); }
 	return rn(2) ? rv() : (intptr_t)rnd() << 32 | rn(2);
 }
 vm_t *VM_Create(const char *name, intptr_t (*f)(intptr_t *), vmInterpret_t how) { TF("VM_Create %s %u", name, (unsigned)how); if (f != (side ? SV_GameSystemCalls : ref_SV_GameSystemCalls)) bad("the other's system calls"); if (rn(8) == 0) { HIT(NOINIT); return NULL; } created++; return (vm_t *)(size_t)(0x1000 * created + side); }
@@ -800,13 +800,16 @@ static int compare(char *why, int len) {
 	return 0;
 }
 
+/* sv_maxclients is only for the next map: before every operation each side finds
+ * another wrong number in it, so whatever goes by it does different things */
+static int decoy(int i, int n) { unsigned h = (i + 1) * 2654435761u; int d[7] = { n, n - 1, 0, -1, n + 1, 64, 1 << 20 }; return d[((h >> 16) % 7 + (side ? 1 + (h >> 8) % 6 : 0)) % 7]; }
 int game_run(unsigned s, int nops, int verb, char *why, int whylen) {
 	static client_t *slots[2]; int i, failed = 0; unsigned long long keep; int n;
 	verbose = verb; wrong[0] = 0; created = 0; seed(s); n = 1 + rn(8); captain = -1; no_enable = 0; vm_game = 2;
 	for (side = 0; side < 2; side++) {
 		cvar_t **m = side ? sv_master : ref_sv_master;
 		seed(s); memset(S_, 0, sizeof(*S_)); memset(SS_, 0, sizeof(*SS_)); if (!slots[side]) slots[side] = malloc(sizeof(client_t) * 9); memset(slots[side], 0, sizeof(client_t) * 9); /* (one more than there can be: nobody may touch it) */
-		SS_->clients = slots[side]; SS_->numClients = n; maxclients[side].integer = n; if (side) sv_maxclients = &maxclients[1]; else ref_sv_maxclients = &maxclients[0];
+		SS_->clients = slots[side]; SS_->numClients = n; if (side) sv_maxclients = &maxclients[1]; else ref_sv_maxclients = &maxclients[0];
 		for (i = 0; i < MAX_MASTER_SERVERS; i++) { m[i] = &masters[side][i]; m[i]->string = ""; m[i]->modified = qfalse; }
 		for (i = 0; i < VMS_; i++) vmem[side][i] = i & 3 ? 0 : rnd();
 		*GVM = NULL; fail_at = 0; calls = 0; world();
@@ -815,7 +818,7 @@ int game_run(unsigned s, int nops, int verb, char *why, int whylen) {
 	for (i = 0; i < nops && !failed; i++) {
 		unsigned os = rnd(); int inject = rn(10) == 0 ? 1 + rn(rn(2) ? 12 : 3) : 0, cr = created, cap = captain; int tm[64]; memcpy(tm, teams, sizeof(tm)); keep = rs;
 		for (side = 0; side < 2; side++) {
-			calls = 0; fail_at = inject; created = cr; captain = cap; memcpy(teams, tm, sizeof(tm)); hash[side] = 1; errtext[side][0] = 0; seed(os);
+			calls = 0; fail_at = inject; created = cr; captain = cap; memcpy(teams, tm, sizeof(tm)); hash[side] = 1; errtext[side][0] = 0; seed(os); maxclients[side].integer = decoy(i, n);
 			if (setjmp(jb) == 0) op(); else if (opname[0] == 'i' || opname[0] == 'r') { I(*GVM != NULL); *GVM = NULL; } /* (the server ends) */
 			if (verbose > 1 && !side) fprintf(stderr, "op %d: %s%s%s\n", i, opname, errtext[0][0] ? ", error: " : "", errtext[0]);
 		}

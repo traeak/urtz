@@ -23,6 +23,7 @@
 //! Q_strncpyz copies is its ERR_FATAL.
 const std = @import("std");
 const c = @import("server_c");
+const slots = @import("slots.zig");
 
 extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
 extern fn Com_Printf(fmt: [*:0]const u8, ...) void;
@@ -141,8 +142,7 @@ export fn SV_GEntityForSvEntity(sv_ent: *c.svEntity_t) [*c]c.sharedEntity_t {
 
 /// A client by the number the game gave, or null
 fn clientNum(num: c_int) ?*c.client_t {
-    if (num < 0 or c.sv_maxclients.*.integer <= num) return null;
-    return &c.svs.clients[@intCast(num)];
+    return slots.get(num);
 }
 
 fn slotOf(client: *const c.client_t) c_int {
@@ -162,11 +162,9 @@ fn noteCaptain(text: [*c]const u8) void {
     if (c.Q_stricmp("ccprint", &cmd) != 0 or (what != c.MATCH_CAP and what != c.MATCH_UNCAP)) return;
     const captain: *c.client_t = c.SV_GetPlayerByParam(&name) orelse return;
     // nobody else in the team is it
-    var i: c_int = 0;
-    while (i < c.sv_maxclients.*.integer) : (i += 1) {
-        const cl = &c.svs.clients[@intCast(i)];
+    for (slots.all(), 0..) |*cl, i| {
         if (cl.state != c.CS_ACTIVE) continue;
-        if (c.SV_GetClientTeam(slotOf(captain)) != c.SV_GetClientTeam(i)) continue;
+        if (c.SV_GetClientTeam(slotOf(captain)) != c.SV_GetClientTeam(@intCast(i))) continue;
         cl.captain = c.qfalse;
     }
     if (what == c.MATCH_CAP) captain.captain = c.qtrue;
@@ -598,8 +596,7 @@ fn initGameVM(restart: bool) void {
     // the entities are read from their beginning
     c.sv.entityParsePoint = c.CM_EntityString();
     // and nobody has one of the level before
-    var i: c_int = 0;
-    while (i < c.sv_maxclients.*.integer) : (i += 1) c.svs.clients[@intCast(i)].gentity = null;
+    for (slots.all()) |*cl| cl.gentity = null;
     // (the time is the game's random seed)
     _ = c.VM_Call(c.gvm, c.GAME_INIT, c.sv.time, c.Com_Milliseconds(), @as(c_int, @intFromBool(restart)));
 }

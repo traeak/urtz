@@ -280,7 +280,7 @@ void SV_DirectConnect(netadr_t from) {
     qport = atoi(Info_ValueForKey(userinfo, "qport"));
 
     // quick reject
-    for (i = 0,cl=svs.clients ; i < sv_maxclients->integer ; i++,cl++) {
+    for (i = 0,cl=svs.clients ; i < svs.numClients ; i++,cl++) {
 
         if (cl->state == CS_FREE) {
             continue;
@@ -336,7 +336,7 @@ void SV_DirectConnect(netadr_t from) {
         // never reject a LAN client based on ping
         if (!Sys_IsLANAddress(from)) {
             
-            for (j = 0, cl = svs.clients ; j < sv_maxclients->integer ; j++, cl++) {
+            for (j = 0, cl = svs.clients ; j < svs.numClients ; j++, cl++) {
                 if (cl->state == CS_FREE) {
                     continue;
                 }   
@@ -386,7 +386,7 @@ void SV_DirectConnect(netadr_t from) {
     }
 
     // if there is already a slot for this ip, reuse it
-    for (i = 0,cl=svs.clients ; i < sv_maxclients->integer ; i++,cl++) {
+    for (i = 0,cl=svs.clients ; i < svs.numClients ; i++,cl++) {
 
         if (cl->state == CS_FREE) {
             continue;
@@ -420,7 +420,7 @@ void SV_DirectConnect(netadr_t from) {
     }
 
     newcl = NULL;
-    for (i = startIndex; i < sv_maxclients->integer ; i++) {
+    for (i = startIndex; i < svs.numClients ; i++) {
         cl = &svs.clients[i];
         if (cl->state == CS_FREE) {
             newcl = cl;
@@ -433,7 +433,7 @@ void SV_DirectConnect(netadr_t from) {
         if (NET_IsLocalAddress(from)) {
 
             count = 0;
-            for (i = startIndex; i < sv_maxclients->integer ; i++) {
+            for (i = startIndex; i < svs.numClients ; i++) {
                 cl = &svs.clients[i];
                 if (cl->netchan.remoteAddress.type == NA_BOT) {
                     count++;
@@ -441,9 +441,9 @@ void SV_DirectConnect(netadr_t from) {
             }
 
             // if they're all bots
-            if (count >= sv_maxclients->integer - startIndex) {
-                SV_DropClient(&svs.clients[sv_maxclients->integer - 1], "only bots on server");
-                newcl = &svs.clients[sv_maxclients->integer - 1];
+            if (count >= svs.numClients - startIndex) {
+                SV_DropClient(&svs.clients[svs.numClients - 1], "only bots on server");
+                newcl = &svs.clients[svs.numClients - 1];
             }
             else {
                 Com_Error(ERR_FATAL, "server is full on local connect\n");
@@ -521,13 +521,13 @@ gotnewcl:
     // if this was the first client on the server, or the last client
     // the server can hold, send a heartbeat to the master.
     count = 0;
-    for (i = 0, cl = svs.clients; i < sv_maxclients->integer; i++, cl++) {
+    for (i = 0, cl = svs.clients; i < svs.numClients; i++, cl++) {
         if (svs.clients[i].state >= CS_CONNECTED) {
             count++;
         }
     }
 
-    if (count == 1 || count == sv_maxclients->integer) {
+    if (count == 1 || count == svs.numClients) {
         SV_Heartbeat_f();
     }
 
@@ -607,13 +607,13 @@ void SV_DropClient(client_t *drop, const char *reason) {
     // to the master so it is known the server is empty
     // send a heartbeat now so the master will get up to date info
     // if there is already a slot for this ip, reuse it
-    for (i = 0; i < sv_maxclients->integer; i++) {
+    for (i = 0; i < svs.numClients; i++) {
         if (svs.clients[i].state >= CS_CONNECTED) {
             break;
         }
     }
 
-    if (i == sv_maxclients->integer) {
+    if (i == svs.numClients) {
         SV_Heartbeat_f();
     }
     
@@ -688,13 +688,13 @@ void SV_Auth_DropClient(client_t *drop, const char *reason, const char *message)
     // to the master so it is known the server is empty
     // send a heartbeat now so the master will get up to date info
     // if there is already a slot for this ip, reuse it
-    for (i = 0 ; i < sv_maxclients->integer ; i++) {
+    for (i = 0 ; i < svs.numClients ; i++) {
         if (svs.clients[i].state >= CS_CONNECTED) {
             break;
         }
     }
 
-    if (i == sv_maxclients->integer) {
+    if (i == svs.numClients) {
         SV_Heartbeat_f();
     }
     
@@ -1847,7 +1847,7 @@ void SV_ExecuteClientCommand(client_t *cl, const char *s, qboolean clientOK) {
                         // loop throught all the clients searching
                         // for active ones: we won't block if just 
                         // one player is currently playing the map
-                        for (i = 0; i < sv_maxclients->integer; i++) {
+                        for (i = 0; i < svs.numClients; i++) {
                     
                             // if not connected
                             if (!svs.clients[i].state) {
@@ -2067,7 +2067,7 @@ void SV_GhostThink(client_t *cl) {
     for (i = 0; i < num; i++) {
         
         // if the entity we are touching is not a client 
-        if (touch[i] < 0 || touch[i] >= sv_maxclients->integer) {
+        if (touch[i] < 0 || touch[i] >= svs.numClients) {
             continue;
         }
         

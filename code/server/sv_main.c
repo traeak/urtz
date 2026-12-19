@@ -521,7 +521,7 @@ void QDECL SV_SendServerCommand(client_t *cl, const char *fmt, ...) {
     }
 
     // send the data to all relevent clients
-    for (j = 0, client = svs.clients; j < sv_maxclients->integer ; j++, client++) {
+    for (j = 0, client = svs.clients; j < svs.numClients ; j++, client++) {
         SV_AddServerCommand(client, (char *)message);
     }
 
@@ -666,7 +666,7 @@ void SVC_Status(netadr_t from) {
     status[0] = 0;
     statusLength = 0;
 
-    for (i = 0 ; i < sv_maxclients->integer; i++) {
+    for (i = 0 ; i < svs.numClients; i++) {
         
         cl = &svs.clients[i];
         if (cl->state >= CS_CONNECTED) {
@@ -718,7 +718,7 @@ void SVC_Info(netadr_t from) {
     // don't count privateclients
     count = 0;
     bots = 0;
-    for (i = sv_privateClients->integer < 0 ? 0 : sv_privateClients->integer ; i < sv_maxclients->integer ; i++) {
+    for (i = sv_privateClients->integer < 0 ? 0 : sv_privateClients->integer ; i < svs.numClients ; i++) {
         if (svs.clients[i].state >= CS_CONNECTED) {
             count++;
             if (svs.clients[i].netchan.remoteAddress.type == NA_BOT) {
@@ -737,7 +737,7 @@ void SVC_Info(netadr_t from) {
     Info_SetValueForKey(infostring, "mapname", sv_mapname->string);
     Info_SetValueForKey(infostring, "clients", va("%i", count));
     Info_SetValueForKey( infostring, "bots", va("%i", bots));
-    Info_SetValueForKey(infostring, "sv_maxclients", va("%i", sv_maxclients->integer - sv_privateClients->integer));
+    Info_SetValueForKey(infostring, "sv_maxclients", va("%i", svs.numClients - sv_privateClients->integer));
     Info_SetValueForKey(infostring, "gametype", va("%i", sv_gametype->integer));
     Info_SetValueForKey(infostring, "pure", va("%i", sv_pure->integer));
     
@@ -1164,7 +1164,7 @@ void SV_PacketEvent(netadr_t from, msg_t *msg) {
     qport = MSG_ReadShort(msg) & 0xffff;
 
     // find which client the message is from
-    for (i = 0, cl = svs.clients; i < sv_maxclients->integer; i++,cl++) {
+    for (i = 0, cl = svs.clients; i < svs.numClients; i++,cl++) {
         
         if (cl->state == CS_FREE) {
             continue;
@@ -1220,7 +1220,7 @@ void SV_CalcPings(void) {
     int            delta;
     playerState_t  *ps;
 
-    for (i = 0 ; i < sv_maxclients->integer ; i++) {
+    for (i = 0 ; i < svs.numClients ; i++) {
         
         cl = &svs.clients[i];
         if (cl->state != CS_ACTIVE) {
@@ -1291,7 +1291,7 @@ void SV_CheckTimeouts(void) {
     droppoint = svs.time - 1000 * sv_timeout->integer;
     zombiepoint = svs.time - 1000 * sv_zombietime->integer;
 
-    for (i = 0, cl=svs.clients; i < sv_maxclients->integer; i++,cl++) {
+    for (i = 0, cl=svs.clients; i < svs.numClients; i++,cl++) {
         
         // message times may be wrong across a changelevel
         if (cl->lastPacketTime > svs.time) {
@@ -1335,7 +1335,7 @@ qboolean SV_CheckPaused(void) {
 
     // only pause if there is just a single client connected
     count = 0;
-    for (i = 0, cl=svs.clients; i < sv_maxclients->integer; i++,cl++) {
+    for (i = 0, cl=svs.clients; i < svs.numClients; i++,cl++) {
         if (cl->state >= CS_CONNECTED && cl->netchan.remoteAddress.type != NA_BOT) {
             count++;
         }
@@ -1388,7 +1388,7 @@ void SV_CheckDemoRecording(void) {
         return;
     }
     
-    for (i = 0, cl = svs.clients; i < sv_maxclients->integer; i++, cl++) {
+    for (i = 0, cl = svs.clients; i < svs.numClients; i++, cl++) {
         
         // see if we have to skip 
         if ((cl->state != CS_ACTIVE) ||                         // client not active  

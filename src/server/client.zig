@@ -49,6 +49,7 @@
 //! rand(), which can be guessed with enough effort.
 const std = @import("std");
 const c = @import("server_c");
+const slots = @import("slots.zig");
 const toInt = @import("num.zig").toInt;
 
 extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
@@ -60,10 +61,6 @@ extern fn SV_SendServerCommand(client: ?*c.client_t, fmt: [*:0]const u8, ...) vo
 extern fn SV_LogPrintf(fmt: [*:0]const u8, ...) void;
 
 const max_queued_gamestates = 4;
-
-fn clients() []c.client_t {
-    return c.svs.clients[0..@intCast(@max(c.sv_maxclients.*.integer, 0))];
-}
 
 fn slotOf(client: *const c.client_t) c_int {
     return @intCast(client - @as([*]const c.client_t, c.svs.clients));
@@ -171,7 +168,7 @@ fn refuse(from: c.netadr_t, reason: [*:0]const u8) void {
 /// The limits on a client from the internet.
 fn welcome(from: c.netadr_t, userinfo: [*:0]const u8, qport: c_int, ping: c_int, i: c_int) bool {
     var same_ip: c_int = 0;
-    for (clients()) |*client| {
+    for (slots.all()) |*client| {
         if (client.state == c.CS_FREE) continue;
         if (c.NET_CompareBaseAdr(from, client.netchan.remoteAddress) != 0 and !isFrom(client, from, qport)) same_ip += 1;
     }
@@ -209,7 +206,7 @@ fn freeSlot(from: c.netadr_t, userinfo: [*:0]const u8) ?*c.client_t {
     else
         @intCast(@max(c.sv_privateClients.*.integer, 0));
 
-    const all = clients();
+    const all = slots.all();
     const open = all[@min(start, all.len)..];
     for (open) |*client| if (client.state == c.CS_FREE) return client;
 
@@ -242,7 +239,7 @@ pub export fn SV_ClearClient(client: *c.client_t) void {
 
 fn connectedClients() c_int {
     var count: c_int = 0;
-    for (clients()) |*client| count += @intFromBool(c.CS_CONNECTED <= client.state);
+    for (slots.all()) |*client| count += @intFromBool(c.CS_CONNECTED <= client.state);
     return count;
 }
 
@@ -262,7 +259,7 @@ export fn SV_DirectConnect(from: c.netadr_t) void {
     const number = c.atoi(c.Info_ValueForKey(userinfo, "challenge"));
     const qport = c.atoi(c.Info_ValueForKey(userinfo, "qport"));
 
-    for (clients()) |*client| {
+    for (slots.all()) |*client| {
         if (client.state == c.CS_FREE or !isFrom(client, from, qport)) continue;
         if (c.svs.time -% client.lastConnectTime < c.sv_reconnectlimit.*.integer *% 1000) {
             Com_DPrintf("%s:reconnect rejected : too soon\n", c.NET_AdrToString(from));
@@ -304,7 +301,7 @@ export fn SV_DirectConnect(from: c.netadr_t) void {
     }
 
     // a client that connects again keeps its slot
-    const client = for (clients()) |*client| {
+    const client = for (slots.all()) |*client| {
         if (client.state == c.CS_FREE or !isFrom(client, from, qport)) continue;
         Com_Printf("%s:reconnect\n", c.NET_AdrToString(from));
         break client;
@@ -347,7 +344,7 @@ export fn SV_DirectConnect(from: c.netadr_t) void {
 
     // the first client, or the last there's room for: tell the master
     const count = connectedClients();
-    if (count == 1 or count == c.sv_maxclients.*.integer) c.SV_Heartbeat_f();
+    if (count == 1 or count == c.svs.numClients) c.SV_Heartbeat_f();
 }
 
 // ---------------------------------------------------------------------------
@@ -984,7 +981,7 @@ fn voteTooSoon(client: *c.client_t) bool {
     if (c.Cmd_Argc() < 2 or c.SV_CallvoteEnabled(argv(1)) == 0) return false;
     if (c.SV_CheckCallvoteArgs() == 0) return false; // the game won't take it
     var players: c_int = 0;
-    for (clients(), 0..) |*other, i| {
+    for (slots.all(), 0..) |*other, i| {
         if (other.state != c.CS_FREE and c.SV_GetClientTeam(@intCast(i)) != c.TEAM_SPECTATOR) players += 1;
     }
     if (players <= 1) return false;
@@ -1098,7 +1095,7 @@ export fn SV_GhostThink(client: *c.client_t) void {
     var touched: [c.MAX_GENTITIES]c_int = undefined;
     const count: usize = @intCast(c.SV_AreaEntities(&mins, &maxs, &touched, touched.len));
     for (touched[0..count]) |num| {
-        if (num < 0 or c.sv_maxclients.*.integer <= num) continue;
+        if (slots.get(num) == null) continue;
         const other: *c.sharedEntity_t = c.SV_GentityNum(num);
         if (ent.s.number == other.s.number) continue;
         Com_DPrintf("SV_GhostThink: client %d is touching client %d\n", ent.s.number, other.s.number);

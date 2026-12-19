@@ -19,15 +19,12 @@
 //!  - The number of slots was taken from sv_maxclients, which the menu can
 //!    set while a server runs: the next map, or an error in a change of it,
 //!    then went past the end of the clients there were.  It is kept with them
-//!    now (svs.numClients).
+//!    now (svs.numClients), and the whole server goes by that (slots.zig).
 //!  - What clients had missed of the configstrings was looked up for one
 //!    configstring too many, and the last message was taken for a format.
-//!
-//! Known and not fixed: the rest of the server (main.zig, client.zig,
-//! ccmds.zig, snapshot.zig, sv_game.c, sv_bot.c) still goes by sv_maxclients,
-//! so it can pass the end of the clients from such a change to the next map.
 const std = @import("std");
 const c = @import("server_c");
+const slots = @import("slots.zig");
 
 extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
 extern fn Com_Printf(fmt: [*:0]const u8, ...) void;
@@ -38,13 +35,6 @@ extern fn SV_SendServerCommand(client: ?*c.client_t, fmt: [*:0]const u8, ...) vo
 extern fn SV_BotInitBotLib() void;
 /// Of the dedicated server's binary, or the client's (com_varargs.c)
 extern const com_dedicatedBuild: c_int;
-
-/// Those there are, whatever sv_maxclients is by now.  There are none before
-/// the first map.
-fn clients() []c.client_t {
-    if (c.svs.clients == null) return &.{};
-    return c.svs.clients[0..@intCast(c.svs.numClients)];
-}
 
 // ---------------------------------------------------------------------------
 // Configstrings
@@ -97,7 +87,7 @@ export fn SV_SetConfigstring(index: c_int, val: ?[*:0]const u8) void {
 
     // not while a new server starts
     if (c.sv.state != c.SS_GAME and c.sv.restarting == 0) return;
-    for (clients()) |*client| {
+    for (slots.all()) |*client| {
         if (client.state < c.CS_ACTIVE) {
             if (client.state == c.CS_PRIMED) client.csUpdated[@intCast(index)] = c.qtrue;
             continue;
@@ -191,7 +181,7 @@ export fn SV_Startup() void {
 
 /// SV_ChangeMaxClients: never fewer slots than the last client in use needs
 export fn SV_ChangeMaxClients() void {
-    const before = clients();
+    const before = slots.all();
     var count: usize = 1;
     for (before, 1..) |*client, n| {
         if (c.CS_CONNECTED <= client.state) count = n;
@@ -212,7 +202,7 @@ export fn SV_ChangeMaxClients() void {
     c.svs.clients = null; // if there is no memory for the new ones, the server ends
     c.svs.numClients = 0;
     newClients();
-    for (saved[0..count], clients()[0..count]) |*from, *to| {
+    for (saved[0..count], slots.all()[0..count]) |*from, *to| {
         if (from.state < c.CS_CONNECTED) continue;
         to.* = from.*;
         // an empty queue ends in the client, which moved
@@ -477,7 +467,7 @@ export fn SV_SpawnServer(server: [*:0]u8, kill_bots: c.qboolean) void {
     c.Cvar_Set("nextmap", "map_restart 0");
 
     // since when each has been connected
-    for (clients()) |*client| {
+    for (slots.all()) |*client| {
         if (c.CS_CONNECTED <= client.state) client.oldServerTime = c.sv.time;
     }
 
@@ -514,7 +504,7 @@ export fn SV_SpawnServer(server: [*:0]u8, kill_bots: c.qboolean) void {
     SV_CreateBaseline();
     if (c.com_dedicated.*.integer != 0) c.Cbuf_ExecuteText(c.EXEC_NOW, "stopserverdemo all");
 
-    for (clients()) |*client| {
+    for (slots.all()) |*client| {
         if (c.CS_CONNECTED <= client.state) bringClient(client, kill_bots != 0, @ptrCast(&last_map));
     }
     runFrame(); // for things to see the players
@@ -646,7 +636,7 @@ export fn SV_Init() void {
 export fn SV_FinalMessage(message: [*:0]u8) void {
     // twice, in case one is lost
     for (0..2) |_| {
-        for (clients()) |*client| {
+        for (slots.all()) |*client| {
             if (client.state < c.CS_CONNECTED) continue;
             // our own client needn't disconnect
             if (client.netchan.remoteAddress.type != c.NA_LOOPBACK) {
@@ -673,7 +663,7 @@ export fn SV_Shutdown(finalmsg: [*:0]u8) void {
     SV_ClearServer();
     if (c.svs.clients != null) {
         // with the downloads and messages they still had
-        for (clients()) |*client| c.SV_ClearClient(client);
+        for (slots.all()) |*client| c.SV_ClearClient(client);
         c.Z_Free(c.svs.clients);
     }
     @memset(std.mem.asBytes(&c.svs), 0);

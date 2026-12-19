@@ -107,7 +107,7 @@ void SV_GameSendServerCommand(int clientNum, const char *text) {
                     // if someone just becausme the captain or left the captain spot, reset the flags 
                     // for everyone in his team including him: if the guy because the captain then set
                     // again the captain flag to qtrue just for him: keep consistency with qvm module
-                    for (i = 0, cl2 = svs.clients; i < sv_maxclients->integer; i++, cl2++) {
+                    for (i = 0, cl2 = svs.clients; i < svs.numClients; i++, cl2++) {
 
                         // if the client is not active
                         if (cl2->state != CS_ACTIVE) {
@@ -135,7 +135,7 @@ void SV_GameSendServerCommand(int clientNum, const char *text) {
     
     } else {
         
-        if (clientNum < 0 || clientNum >= sv_maxclients->integer) {
+        if (clientNum < 0 || clientNum >= svs.numClients) {
             return;
         }
         
@@ -144,7 +144,7 @@ void SV_GameSendServerCommand(int clientNum, const char *text) {
                    cmd, &val[0], &val[1], &val[2], &val[3], &val[4],  
                         &val[5], &val[6], &val[7], &val[8], &val[9], auth) == 12) {
 
-            if (!Q_stricmp("scoress", cmd) && val[0] >= 0 && val[0] < sv_maxclients->integer) {
+            if (!Q_stricmp("scoress", cmd) && val[0] >= 0 && val[0] < svs.numClients) {
                 
                 // set the readi flag: will cast int to qboolean
                 svs.clients[val[0]].ready = (qboolean) val[6];
@@ -173,7 +173,7 @@ Disconnects the client with a message
 ===============
 */
 void SV_GameDropClient(int clientNum, const char *reason) {
-    if (clientNum < 0 || clientNum >= sv_maxclients->integer) {
+    if (clientNum < 0 || clientNum >= svs.numClients) {
         return;
     }
     SV_DropClient(svs.clients + clientNum, reason);    
@@ -188,7 +188,7 @@ Disconnects the client with a public reason and private message
 ===============
 */
 void SV_Auth_GameDropClient(int clientNum, const char *reason, const char *message) {
-    if (clientNum < 0 || clientNum >= sv_maxclients->integer) {
+    if (clientNum < 0 || clientNum >= svs.numClients) {
         return;
     }
     SV_Auth_DropClient(svs.clients + clientNum, reason, message);    
@@ -369,7 +369,7 @@ SV_GetUsercmd
 ===============
 */
 void SV_GetUsercmd(int clientNum, usercmd_t *cmd) {
-    if (clientNum < 0 || clientNum >= sv_maxclients->integer) {
+    if (clientNum < 0 || clientNum >= svs.numClients) {
         Com_Error(ERR_DROP, "SV_GetUsercmd: bad clientNum:%i", clientNum);
     }
     *cmd = svs.clients[clientNum].lastUsercmd;
@@ -423,7 +423,7 @@ static void SV_CheckBotClient(intptr_t *args) {
         (args[0] < BOTLIB_EA_SAY || args[0] > BOTLIB_EA_RESET_INPUT)) {
         return;
     }
-    if (client < 0 || client >= sv_maxclients->integer) {
+    if (client < 0 || client >= svs.numClients) {
         Com_Error(ERR_DROP, "Game system call %d: bad clientNum %d", (int) args[0], client);
     }
 }
@@ -1075,7 +1075,7 @@ static void SV_InitGameVM(qboolean restart) {
     // a previous level
     // https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=522
     //   now done before GAME_INIT call
-    for (i = 0 ; i < sv_maxclients->integer ; i++) {
+    for (i = 0 ; i < svs.numClients ; i++) {
         svs.clients[i].gentity = NULL;
     }
     

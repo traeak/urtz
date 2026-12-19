@@ -78,6 +78,7 @@ void QDECL SV_LogPrintf(const char *fmt, ...) {
 /* ---- cvars ------------------------------------------------------------ */
 #define NCV 40
 static cvar_t cv[NCV], cvsave[NCV];
+static int nslots, nslots_save; /* svs.numClients */
 cvar_t *com_dedicated = &cv[0], *com_cl_running = &cv[1], *com_sv_running = &cv[2], *sv_fps = &cv[3], *sv_maxclients = &cv[4], *sv_minRate = &cv[5], *sv_maxRate = &cv[6],
 	*sv_lanForceRate = &cv[7], *sv_floodProtect = &cv[8], *sv_checkClientGuid = &cv[9], *sv_reconnectlimit = &cv[10], *sv_clientsPerIp = &cv[11], *sv_minPing = &cv[12],
 	*sv_maxPing = &cv[13], *sv_privatePassword = &cv[14], *sv_privateClients = &cv[15], *sv_mapname = &cv[16], *sv_dropSuffix = &cv[17], *sv_dropSignature = &cv[18],
@@ -212,7 +213,7 @@ static void send_command(client_t *c, const char *b) {
 	int i;
 	if (strlen(b) > 1022) return;
 	if (c) { add(c, b); return; }
-	for (i = 0; i < sv_maxclients->integer; i++) add(&SS_->clients[i], b);
+	for (i = 0; i < nslots; i++) add(&SS_->clients[i], b);
 }
 void QDECL SV_SendServerCommand(client_t *c, const char *fmt, ...) { FMT(b); tf("command %d %s", c ? num(c) : -1, b); send_command(c, b); }
 void QDECL SV_BroadcastMessageToClient(client_t *c, const char *fmt, ...) {
@@ -235,7 +236,7 @@ qboolean SV_IsClientGhost(client_t *c) { return atoi(Info_ValueForKey(c->userinf
 qboolean SV_CallvoteEnabled(char *t) { tf("SV_CallvoteEnabled %s", t); return rn(5) != 0; }
 qboolean SV_CheckCallvoteArgs(void) { tf("SV_CheckCallvoteArgs"); return rn(5) != 0; }
 void SV_Heartbeat_f(void) { tf("SV_Heartbeat_f"); }
-client_t *SV_GetPlayerByParam(const char *s) { int i = atoi(s); tf("SV_GetPlayerByParam %s", s); return i < 0 || i >= sv_maxclients->integer || !SS_->clients[i].state ? NULL : &SS_->clients[i]; }
+client_t *SV_GetPlayerByParam(const char *s) { int i = atoi(s); tf("SV_GetPlayerByParam %s", s); return i < 0 || i >= nslots || !SS_->clients[i].state ? NULL : &SS_->clients[i]; }
 static int squeezed; /* a gamestate out by the commands before it */
 void SV_UpdateServerCommandsToClient(client_t *c, msg_t *m) {
 	int n = (int)((unsigned)c->reliableSequence - (unsigned)c->reliableAcknowledge);
@@ -269,7 +270,7 @@ static void mischief(int n) {
 	depth = 1;
 	switch (rn(60)) {
 	case 0: case 1: HIT(59); CALL(SV_DropClient)(&SS_->clients[n], "kicked"); break;
-	case 2: CALL(SV_DropClient)(&SS_->clients[rn(sv_maxclients->integer)], "kicked"); break;
+	case 2: CALL(SV_DropClient)(&SS_->clients[rn(nslots)], "kicked"); break;
 	case 3: { int i, k = rn(140); for (i = 0; i < k; i++) SV_SendServerCommand(rn(3) ? NULL : &SS_->clients[n], "cs %d x", i); break; }
 	}
 	depth = 0;
@@ -293,7 +294,7 @@ intptr_t QDECL VM_Call(vm_t *vm, int call, ...) {
 char *VM_ExplicitArgString(vm_t *vm, intptr_t p) { tf("VM_ExplicitArgString %d", (int)p); return "banned"; }
 
 /* ---- what the two sides are asked ------------------------------------- */
-static client_t *client(void) { return &SS_->clients[rn(sv_maxclients->integer)]; }
+static client_t *client(void) { return &SS_->clients[rn(nslots)]; }
 static void text(char *out, int len) { int i; for (i = 0; i < len; i++) out[i] = rn(6) ? 'a' + rn(26) : " $!\\/;:\n\t,.0"[rn(12)]; out[len] = 0; }
 static char *userinfo(client_t *c, int from_connect, netadr_t from) {
 	static char u[4000];
@@ -377,8 +378,8 @@ static void change_client(int i) {
 }
 static void change_cvars(void) {
 	com_dedicated->integer = rn(4) ? 1 : rn(3); com_cl_running->integer = rn(4) == 0; com_sv_running->integer = 1;
-	sv_fps->integer = rn(6) ? 20 : rn(3) * 1000 - 1; sv_maxclients->integer = 1 + rn(MAXC);
-	if (rn(2)) sv_maxclients->integer = MAXC;
+	sv_fps->integer = rn(6) ? 20 : rn(3) * 1000 - 1; SS_->numClients = nslots = 1 + rn(MAXC);
+	if (rn(2)) SS_->numClients = nslots = MAXC;
 	sv_minRate->integer = rn(3) ? 0 : rn(2) ? rn(3000) : 95000; sv_maxRate->integer = rn(3) ? 0 : rn(2) ? rn(3000) - 500 : rn(95000);
 	sv_lanForceRate->integer = rn(3); sv_floodProtect->integer = rn(4) != 0; sv_checkClientGuid->integer = rn(2); sv_reconnectlimit->integer = rn(4);
 	sv_clientsPerIp->integer = rn(3) ? 0 : 1 + rn(2); sv_minPing->value = rn(6) ? 0 : rn(60); sv_maxPing->value = rn(6) ? 0 : rn(60);
@@ -440,7 +441,7 @@ static void op(void) {
 	else if (k < 60) { opname = "packet"; if (c->state <= CS_ZOMBIE) c->state = rn(4) ? CS_ACTIVE : CS_PRIMED; i = c->pureAuthentic; packet(c); if (!i && c->pureAuthentic) HIT(32); }
 	else if (k < 70) {
 		static byte buf[MAX_MSGLEN]; msg_t m;
-		opname = "download"; for (n = 0; n < MAXC; n++) if (SS->clients[n].download && n < sv_maxclients->integer && rn(3)) c = &SS->clients[n];
+		opname = "download"; for (n = 0; n < MAXC; n++) if (SS->clients[n].download && n < nslots && rn(3)) c = &SS->clients[n];
 		MSG_Init(&m, buf, sizeof(buf)); m.allowoverflow = qtrue; for (n = rn(3) ? 0 : rn(16000); n > 0; n--) MSG_WriteByte(&m, 0);
 		n = c->downloadXmitBlock;
 		if (rn(3) == 0 && c->download) { SS->time = c->downloadSendTime + 1000 + rn(2); if (c->downloadXmitBlock == c->downloadCurrentBlock && c->downloadClientBlock != c->downloadCurrentBlock && SS->time - c->downloadSendTime > 1000) HIT(31); }
@@ -462,7 +463,7 @@ static void op(void) {
 		for (n = rn(100); n > 0 && c->reliableSequence - c->reliableAcknowledge < 100; n--) { c->reliableSequence++; text(c->reliableCommands[c->reliableSequence & 127], 300 + rn(700)); }
 		CALL(SV_ExecuteClientCommand)(c, "donedl", qtrue);
 	} else if (k < 97) { opname = "client"; change_client(num(c)); }
-	else if (k < 98) { opname = "cvars"; for (n = sv_maxclients->integer, change_cvars(); n > sv_maxclients->integer; n--) sv_maxclients->integer = n; }
+	else if (k < 98) { opname = "cvars"; for (n = nslots, change_cvars(); n > nslots; n--) SS_->numClients = nslots = n; }
 	else { opname = "level"; S->serverId += 1 + rn(3); S->restartedServerId = S->serverId - rn(3); if (rn(2)) S->checksumFeedServerId = S->serverId; S->checksumFeed = rnd(); S->state = rn(12) ? SS_GAME : SS_LOADING; S->lastVoteTime = rn(2) ? 0 : SS->time - rn(1000); }
 }
 
@@ -522,14 +523,14 @@ static void setup(void) {
 	memset(S, 0, sizeof(*S)); memset(SS, 0, sizeof(*SS)); memset(files[side], 0, sizeof(files[0]));
 	live[side] = opened[side] = adrift[side] = 0;
 	S->gentitySize = sizeof(sharedEntity_t) + 64; S->gameClientSize = sizeof(playerState_t) + 64;
-	gents[side] = calloc(64, S->gentitySize); gclients[side] = calloc(MAXC, S->gameClientSize); clbuf[side] = calloc(MAXC, sizeof(client_t));
+	gents[side] = calloc(64, S->gentitySize); gclients[side] = calloc(MAXC, S->gameClientSize); clbuf[side] = calloc(MAXC + 60, sizeof(client_t));
 	SS->clients = clbuf[side]; SS->time = 100000 + rn(100000); S->time = 5000 + rn(10000); S->serverId = 100 + rn(50); S->restartedServerId = S->serverId - rn(3); S->checksumFeedServerId = S->serverId - rn(2); S->checksumFeed = rnd(); S->state = SS_GAME;
 	if (rn(2)) SS->authorizeAddress = address();
 	n = rn(3) ? 2000 : rn(3) ? 12000 : 30000;
 	for (i = 0; i < 4; i++) { if (!side) { strings[i] = malloc(n / 4 + 1); memset(strings[i], 'a' + i, n / 4); strings[i][n / 4] = 0; } }
 	for (i = 0; i < MAX_CONFIGSTRINGS; i++) S->configstrings[i] = i % 256 == 3 ? strings[i / 256] : "";
 	for (i = 0; i < 64; i++) { if (rn(3) == 0) { S->svEntities[i].baseline.number = i; S->svEntities[i].baseline.eType = rn(9); S->svEntities[i].baseline.pos.trBase[0] = (float)rn(999); } SV_GentityNum(i)->s.number = i; }
-	sv_maxclients->integer = MAXC; change_cvars(); sv_maxclients->integer = MAXC;
+	SS_->numClients = nslots = MAXC; change_cvars(); SS_->numClients = nslots = MAXC;
 	for (i = 0; i < MAXC; i++) { SS->clients[i].netchan_end_queue = &SS->clients[i].netchan_start_queue; SS->clients[i].netchan.outgoingSequence = 1; change_client(i); }
 }
 static void teardown(void) {
@@ -541,6 +542,9 @@ static void teardown(void) {
 	for (i = 0; i < 4; i++) free(strings[i]);
 }
 
+/* sv_maxclients is only for the next map: before every operation each side finds
+ * another wrong number in it, so whatever goes by it does different things */
+static int decoy(int i, int n) { unsigned h = (i + 1) * 2654435761u; int d[7] = { n, n - 1, 0, -1, n + 1, 64, 1 << 20 }; return d[((h >> 16) % 7 + (side ? 1 + (h >> 8) % 6 : 0)) % 7]; }
 int client_run(unsigned s, int nops, int verb, int often, char *why, int whylen) {
 	int i, bad = 0; unsigned long long keep;
 	verbose = verb; fail_at = 0;
@@ -548,11 +552,12 @@ int client_run(unsigned s, int nops, int verb, int often, char *why, int whylen)
 	seed(s ^ 0x5555);
 	for (i = 0; i < nops && !bad; i++) {
 		unsigned os = rnd(); int inject = rn(25) == 0 ? 1 + rn(30) : 0;
-		keep = rs; memcpy(cvsave, cv, sizeof(cv));
+		keep = rs; memcpy(cvsave, cv, sizeof(cv)); nslots_save = nslots;
 		for (side = 0; side < 2; side++) {
-			memcpy(cv, cvsave, sizeof(cv)); calls = 0; fail_at = inject; hash[side] = 1; errtext[side][0] = 0;
+			memcpy(cv, cvsave, sizeof(cv)); SS_->numClients = nslots = nslots_save; sv_maxclients->integer = decoy(i, nslots); calls = 0; fail_at = inject; hash[side] = 1; errtext[side][0] = 0;
 			seed(os); srand(os);
 			if (setjmp(jb) == 0) op();
+			sv_maxclients->integer = 0;
 		}
 		client_stats[0]++; fail_at = 0;
 		if (verbose > 1) fprintf(stderr, "op %d: %s%s\n", i, opname, errtext[0][0] ? va(" (error: %s)", errtext[0]) : "");

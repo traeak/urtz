@@ -157,6 +157,7 @@ void NetStats_ServerTick(int enabled) { tf("NetStats_ServerTick %d", enabled); }
 /* ---- cvars ------------------------------------------------------------ */
 #define NCV 72
 static cvar_t cv[NCV], cvsave[NCV], cvafter[2][NCV];
+static int nslots, nslots_save; /* svs.numClients */
 cvar_t *com_dedicated, *com_cl_running, *com_sv_running, *com_timescale, *com_speeds, *cl_paused, *sv_paused, *cl_shownet, *com_developer;
 int cvar_modifiedFlags, time_game;
 static int env_save[2], env_after[2][2];
@@ -560,7 +561,7 @@ static void change_cvars(void) {
 	static const char *const masters[] = { "", "", "1.2.3.4", "master.example:27950", "bad.example", "5.6.7.8:27900" };
 	static const char *const hosts[] = { "My Server", "", "^1Colors\\x", "Quote\"d" };
 	int i, gts[] = { GT_JUMP, GT_CTF, GT_FFA, GT_SINGLE_PLAYER, GT_FREEZE, GT_TEAM, GT_TEAM, GT_CTF };
-	sv_maxclients->integer = 1 + rn(MAXC); if (rn(2)) sv_maxclients->integer = MAXC;
+	SS_->numClients = nslots = 1 + rn(MAXC); if (rn(2)) SS_->numClients = nslots = MAXC;
 	sv_privateClients->integer = rn(4) ? 0 : rn(3) ? rn(8) : -1 - rn(3); if (sv_privateClients->integer < 0) HIT(62);
 	sv_hostname->string = (char *)hosts[rn(4)]; sv_mapname->string = "ut4_casa"; sv_gametype->integer = gts[rn(8)];
 	sv_pure->integer = rn(2); sv_minPing->integer = rn(4) ? 0 : rn(100); sv_maxPing->integer = rn(4) ? 0 : rn(400);
@@ -718,7 +719,7 @@ static void command(server_t *S, serverStatic_t *SS) {
 	if (!Q_stricmp(cmd, "forcecvar") && argc == 4 && !Cmd_Argv(3)[0]) HIT(133);
 	if (argc > 1 && com_sv_running->integer) {
 		int auth = 0, named_so = 0; char nm[MAX_NAME_LENGTH];
-		for (i = 0; i < sv_maxclients->integer; i++) {
+		for (i = 0; i < nslots; i++) {
 			if (!SS->clients[i].state) continue;
 			if (!Q_stricmp(SS->clients[i].auth, a1)) auth = 1;
 			Q_strncpyz(nm, SS->clients[i].name, sizeof(nm)); Q_CleanStr(nm); if (!Q_stricmp(nm, a1)) named_so = 1;
@@ -753,7 +754,7 @@ static void op(void) {
 	SS->time += rn(6) ? rn(400) : rn(4000); S->time += rn(60);
 	msclock[side] += rn(5) ? rn(250) : rn(3) ? rn(900) : rn(2) ? 180 : 600; /* the limits exactly too */
 	fsfail = rn(15) == 0; poskind = rn(6); netchan_ok = rn(4) != 0;
-	c = &SS->clients[rn(sv_maxclients->integer)];
+	c = &SS->clients[rn(nslots)];
 	Cmd_TokenizeString("stale tokens here");
 	if (k < 30) {
 		int recovery, len; static byte again[MAX_MSGLEN];
@@ -841,7 +842,7 @@ static void op(void) {
 		if (rn(4)) CALL(SV_MasterHeartbeat)(); else CALL(SV_MasterShutdown)();
 	} else if (k < 70) {
 		opname = "pings"; CALL(SV_CalcPings)();
-		for (i = 0; i < sv_maxclients->integer; i++) { if (SS->clients[i].ping == 0 && SS->clients[i].state == CS_ACTIVE) HIT(41); if (SS->clients[i].ping == 999 && SS->clients[i].state == CS_ACTIVE) HIT(61); }
+		for (i = 0; i < nslots; i++) { if (SS->clients[i].ping == 0 && SS->clients[i].state == CS_ACTIVE) HIT(41); if (SS->clients[i].ping == 999 && SS->clients[i].state == CS_ACTIVE) HIT(61); }
 		HIT(40);
 	} else if (k < 73) {
 		opname = "timeouts"; CALL(SV_CheckTimeouts)();
@@ -866,7 +867,7 @@ static void op(void) {
 		if (cvar_modifiedFlags & CVAR_SERVERINFO) HIT(53);
 		if (cvar_modifiedFlags & CVAR_SYSTEMINFO) HIT(54);
 		if (S->restartTime && S->time >= S->restartTime) HIT(52);
-		if (cl_paused->integer && com_sv_running->integer && !sv_killserver->integer) { for (n = 0, i = 0; i < sv_maxclients->integer; i++) n += SS->clients[i].state >= CS_CONNECTED && SS->clients[i].netchan.remoteAddress.type != NA_BOT; if (n <= 1) HIT(58); }
+		if (cl_paused->integer && com_sv_running->integer && !sv_killserver->integer) { for (n = 0, i = 0; i < nslots; i++) n += SS->clients[i].state >= CS_CONNECTED && SS->clients[i].netchan.remoteAddress.type != NA_BOT; if (n <= 1) HIT(58); }
 		CALL(SV_Frame)(rn(5) ? rn(120) : rn(2) ? 0 : 600 + rn(400));
 		Com_sprintf(result[side], 256, "%d %d %d", S->time, S->timeResidual, cvar_modifiedFlags);
 		/* the map starts again in the game, with new times */
@@ -895,7 +896,7 @@ static void op(void) {
 			}
 		}
 	} else if (k < 96) { opname = "client"; change_client(num(c)); }
-	else if (k < 98) { opname = "cvars"; for (n = sv_maxclients->integer, change_cvars(); n > sv_maxclients->integer; n--) sv_maxclients->integer = n; }
+	else if (k < 98) { opname = "cvars"; for (n = nslots, change_cvars(); n > nslots; n--) SS_->numClients = nslots = n; }
 	else if (k < 99) { opname = "vars"; change_vars(); }
 	else if (k < 100) { opname = "level"; S->lastVoteTime = SS->time - rn(1000); S->restartTime = rn(2) ? 0 : S->time + rn(400); SS->nextHeartbeatTime = SS->time + rn(600000) - 300000; }
 	else if (k < 130) command(S, SS);
@@ -969,7 +970,7 @@ static int sound(char *why, int len, int injected) {
 	for (side = 0; side < 2; side++) {
 		if (!injected && errtext[side][0]) { Com_sprintf(why, len, "%s: side %d: error '%s'", opname, side, errtext[side]); return 1; }
 		/* no client holds more than it can */
-		for (i = 0; i < sv_maxclients->integer; i++) {
+		for (i = 0; i < nslots; i++) {
 			client_t *c = &SS_->clients[i];
 			if (c->state >= CS_PRIMED && (c->reliableSequence - c->reliableAcknowledge < 0 || c->reliableSequence - c->reliableAcknowledge > MAX_RELIABLE_COMMANDS)) {
 				Com_sprintf(why, len, "%s: side %d: client %d holds %d commands", opname, side, i, c->reliableSequence - c->reliableAcknowledge); return 1; }
@@ -1005,7 +1006,7 @@ static void setup(void) {
 	opened[side] = 0; nreplies[side] = 0; msclock[side] = 1000 + rn(5000); sysclock[side] = 0; ran[side] = 0;
 	if (side) sv_main_reset(); else ref_sv_main_reset();
 	S->gentitySize = sizeof(sharedEntity_t) + 64; S->gameClientSize = sizeof(playerState_t) + 64;
-	gents[side] = calloc(64, S->gentitySize); gclients[side] = calloc(MAXC, S->gameClientSize); clbuf[side] = calloc(MAXC, sizeof(client_t));
+	gents[side] = calloc(64, S->gentitySize); gclients[side] = calloc(MAXC, S->gameClientSize); clbuf[side] = calloc(MAXC + 60, sizeof(client_t));
 	SS->clients = clbuf[side]; SS->time = rn(4) ? 100000 + rn(100000) : rn(1500); S->time = 5000 + rn(10000); S->state = SS_GAME;
 	*(side ? &gvm : &ref_gvm) = (vm_t *)(size_t)(0x1000 + side);
 	for (i = 0; i < MAX_CONFIGSTRINGS; i++) S->configstrings[i] = "";
@@ -1019,12 +1020,15 @@ static void setup(void) {
 		b->pos.trBase[0] = (float)(rn(2000) - 1000); b->pos.trBase[1] = (float)rn(300) / 7; b->apos.trBase[1] = (float)rn(360);
 		if (rn(4) == 0) { memset(b, 0, sizeof(*b)); b->number = e; } /* the same as nothing, but its number */
 	}
-	sv_maxclients->integer = MAXC;
+	SS_->numClients = nslots = MAXC;
 	for (i = 0; i < MAXC; i++) { SS->clients[i].netchan.remoteAddress = address(); SS->clients[i].netchan.qport = 1 + rn(3); name(SS->clients[i].name); change_client(i); }
 	ncmds[side] = 0; CALL(sv_ccmds_reset)(); CALL(SV_AddOperatorCommands)();
 }
 static void teardown(void) { for (side = 0; side < 2; side++) { free(gents[side]); free(gclients[side]); free(clbuf[side]); } }
 
+/* sv_maxclients is only for the next map: before every operation each side finds
+ * another wrong number in it, so whatever goes by it does different things */
+static int decoy(int i, int n) { unsigned h = (i + 1) * 2654435761u; int d[7] = { n, n - 1, 0, -1, n + 1, 64, 1 << 20 }; return d[((h >> 16) % 7 + (side ? 1 + (h >> 8) % 6 : 0)) % 7]; }
 int main_run(unsigned s, int nops, int verb, int often, char *why, int whylen) {
 	int i, bad = 0; unsigned long long keep;
 	static int inited; if (!inited) { inited = 1; cvars_init(); }
@@ -1035,12 +1039,13 @@ int main_run(unsigned s, int nops, int verb, int often, char *why, int whylen) {
 	seed(s ^ 0x5555);
 	for (i = 0; i < nops && !bad; i++) {
 		unsigned os = rnd(); int inject = rn(25) == 0 ? 1 + rn(30) : 0;
-		keep = rs; memcpy(cvsave, cv, sizeof(cv)); env_save[0] = cvar_modifiedFlags; env_save[1] = time_game;
+		keep = rs; memcpy(cvsave, cv, sizeof(cv)); nslots_save = nslots; env_save[0] = cvar_modifiedFlags; env_save[1] = time_game;
 		for (side = 0; side < 2; side++) {
-			memcpy(cv, cvsave, sizeof(cv)); cvar_modifiedFlags = env_save[0]; time_game = env_save[1];
+			memcpy(cv, cvsave, sizeof(cv)); SS_->numClients = nslots = nslots_save; sv_maxclients->integer = decoy(i, nslots); cvar_modifiedFlags = env_save[0]; time_game = env_save[1];
 			calls = 0; fail_at = inject; hash[side] = 1; errtext[side][0] = 0;
 			seed(os); srand(os);
 			if (setjmp(jb) == 0) op();
+			sv_maxclients->integer = 0;
 			memcpy(cvafter[side], cv, sizeof(cv)); env_after[side][0] = cvar_modifiedFlags; env_after[side][1] = time_game;
 			/* files an error left open are closed by the engine */
 			if (errtext[side][0]) {

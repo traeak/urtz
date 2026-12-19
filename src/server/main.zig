@@ -27,6 +27,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const c = @import("server_c");
+const slots = @import("slots.zig");
 const toInt = @import("num.zig").toInt;
 
 extern fn Com_Printf(fmt: [*:0]const u8, ...) void;
@@ -111,10 +112,6 @@ comptime {
 const outputbuf_length = 1024 - 16;
 const heartbeat_msec = 300 * 1000;
 const heartbeat_game = "QuakeArena-1";
-
-fn clients() []c.client_t {
-    return svs.clients[0..@intCast(@max(sv_maxclients.*.integer, 0))];
-}
 
 fn slotOf(client: *const c.client_t) c_int {
     return @intCast(client - svs.clients);
@@ -322,7 +319,7 @@ export fn SV_SendServerCommandString(cl: ?*c.client_t, message: [*c]const u8) vo
     if (c.com_dedicated.*.integer != 0 and c.strncmp(message, "print", 5) == 0) {
         Com_Printf("broadcast: %s\n", SV_ExpandNewlines(@constCast(message)));
     }
-    for (clients()) |*client| SV_AddServerCommand(client, message);
+    for (slots.all()) |*client| SV_AddServerCommand(client, message);
 }
 
 // ---- master servers ------------------------------------------------------
@@ -385,7 +382,7 @@ export fn SVC_Status(from: c.netadr_t) void {
     var status: [c.MAX_MSGLEN]u8 = undefined;
     status[0] = 0;
     var length: usize = 0;
-    for (clients(), 0..) |*cl, i| {
+    for (slots.all(), 0..) |*cl, i| {
         if (cl.state < c.CS_CONNECTED) continue;
         const ps = c.SV_GameClientNum(@intCast(i));
         var player: [1024]u8 = undefined;
@@ -407,7 +404,7 @@ export fn SVC_Info(from: c.netadr_t) void {
     // the reserved slots don't count
     var count: c_int = 0;
     var bots: c_int = 0;
-    const all = clients();
+    const all = slots.all();
     const first: usize = @intCast(std.math.clamp(sv_privateClients.*.integer, 0, @as(c_int, @intCast(all.len))));
     for (all[first..]) |*cl| {
         if (cl.state < c.CS_CONNECTED) continue;
@@ -424,7 +421,7 @@ export fn SVC_Info(from: c.netadr_t) void {
     _ = c.Info_SetValueForKey(s, "mapname", sv_mapname.*.string);
     _ = c.Info_SetValueForKey(s, "clients", va("%i", count));
     _ = c.Info_SetValueForKey(s, "bots", va("%i", bots));
-    _ = c.Info_SetValueForKey(s, "sv_maxclients", va("%i", sv_maxclients.*.integer -% sv_privateClients.*.integer));
+    _ = c.Info_SetValueForKey(s, "sv_maxclients", va("%i", svs.numClients -% sv_privateClients.*.integer));
     _ = c.Info_SetValueForKey(s, "gametype", va("%i", sv_gametype.*.integer));
     _ = c.Info_SetValueForKey(s, "pure", va("%i", sv_pure.*.integer));
     if (use_auth) _ = c.Info_SetValueForKey(s, "auth", c.Cvar_VariableString("auth"));
@@ -635,7 +632,7 @@ export fn SV_PacketEvent(from: c.netadr_t, msg: *c.msg_t) void {
     _ = c.MSG_ReadLong(msg);
     const qport = c.MSG_ReadShort(msg) & 0xffff;
 
-    for (clients()) |*cl| {
+    for (slots.all()) |*cl| {
         if (cl.state == c.CS_FREE) continue;
         if (c.NET_CompareBaseAdr(from, cl.netchan.remoteAddress) == 0) continue;
         // more than one client from one address: the qport tells them apart
@@ -660,7 +657,7 @@ export fn SV_PacketEvent(from: c.netadr_t, msg: *c.msg_t) void {
 
 /// Each client's ping: the average time to acknowledge its snapshots
 export fn SV_CalcPings() void {
-    for (clients(), 0..) |*cl, i| {
+    for (slots.all(), 0..) |*cl, i| {
         if (cl.state != c.CS_ACTIVE or cl.gentity == null) {
             cl.ping = 999;
             continue;
@@ -694,7 +691,7 @@ export fn SV_CheckTimeouts() void {
     const droppoint = svs.time -% 1000 *% sv_timeout.*.integer;
     const zombiepoint = svs.time -% 1000 *% sv_zombietime.*.integer;
 
-    for (clients(), 0..) |*cl, i| {
+    for (slots.all(), 0..) |*cl, i| {
         // times can be off after a map change
         if (svs.time < cl.lastPacketTime) cl.lastPacketTime = svs.time;
 
@@ -721,7 +718,7 @@ export fn SV_CheckPaused() c.qboolean {
     if (c.cl_paused.*.integer == 0) return c.qfalse;
 
     var count: c_int = 0;
-    for (clients()) |*cl| {
+    for (slots.all()) |*cl| {
         if (c.CS_CONNECTED <= cl.state and cl.netchan.remoteAddress.type != c.NA_BOT) count += 1;
     }
     if (1 < count) {
@@ -743,7 +740,7 @@ export fn SV_CheckDemoRecording() void {
     const state = SV_GetMatchState();
     if (state & c.MATCH_ON == 0 or state & c.MATCH_RR == 0 or state & c.MATCH_BR == 0) return;
 
-    for (clients()) |*cl| {
+    for (slots.all()) |*cl| {
         if (cl.state != c.CS_ACTIVE or cl.netchan.remoteAddress.type == c.NA_BOT or cl.demo_recording != 0) continue;
         c.Cbuf_ExecuteText(c.EXEC_NOW, va("startserverdemo %d", slotOf(cl)));
     }

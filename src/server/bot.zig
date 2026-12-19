@@ -24,6 +24,7 @@
 //!    can give a chat (BOTLIB_AI_SET_CHAT_NAME).  It has to be a client's now.
 const std = @import("std");
 const c = @import("server_c");
+const slots = @import("slots.zig");
 
 extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
 extern fn Com_Printf(fmt: [*:0]const u8, ...) void;
@@ -38,13 +39,11 @@ export var bot_enable: c_int = 0;
 /// SV_BotAllocateClient: a free slot for a bot, or -1.  The private ones are
 /// for people.
 export fn SV_BotAllocateClient() c_int {
-    const slots = c.sv_maxclients.*.integer;
     var i = @max(c.sv_privateClients.*.integer, 0);
-    while (i < slots) : (i += 1) {
-        if (c.svs.clients[@intCast(i)].state == c.CS_FREE) break;
+    const cl = while (slots.get(i)) |cl| : (i += 1) {
+        if (cl.state == c.CS_FREE) break cl;
     } else return -1;
 
-    const cl = &c.svs.clients[@intCast(i)];
     cl.gentity = c.SV_GentityNum(i);
     cl.gentity.*.s.number = i;
     cl.state = c.CS_ACTIVE;
@@ -56,8 +55,7 @@ export fn SV_BotAllocateClient() c_int {
 
 /// SV_BotFreeClient
 export fn SV_BotFreeClient(num: c_int) void {
-    if (num < 0 or c.sv_maxclients.*.integer <= num) Com_Error(c.ERR_DROP, "SV_BotFreeClient: bad clientNum: %i", num);
-    const cl = &c.svs.clients[@intCast(num)];
+    const cl = slots.get(num) orelse Com_Error(c.ERR_DROP, "SV_BotFreeClient: bad clientNum: %i", num);
     cl.state = c.CS_FREE;
     cl.name[0] = 0;
     if (cl.gentity != null) cl.gentity.*.r.svFlags &= ~@as(c_int, c.SVF_BOT);
@@ -277,8 +275,8 @@ fn modelMinsMaxsOrigin(model: c_int, angles: [*c]f32, out_mins: [*c]f32, out_max
 /// BotClientCommand: a command as if the bot had typed it
 fn clientCommand(client: c_int, command: [*c]u8) callconv(.c) void {
     // (a chat state keeps any number that the game gives it)
-    if (client < 0 or c.sv_maxclients.*.integer <= client) Com_Error(c.ERR_DROP, "BotClientCommand: bad client %d", client);
-    c.SV_ExecuteClientCommand(&c.svs.clients[@intCast(client)], command, c.qtrue);
+    const cl = slots.get(client) orelse Com_Error(c.ERR_DROP, "BotClientCommand: bad client %d", client);
+    c.SV_ExecuteClientCommand(cl, command, c.qtrue);
 }
 
 fn getMemory(size: c_int) callconv(.c) ?*anyopaque {

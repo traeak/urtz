@@ -753,7 +753,7 @@ void SV_SendClientMessages(void) {
     client_t   *c;
 
     // send a message to each connected client
-    for (i = 0, c = svs.clients; i < sv_maxclients->integer; i++, c++) {
+    for (i = 0, c = svs.clients; i < svs.numClients; i++, c++) {
         
         if (!c->state) {
             continue; // not connected
@@ -796,7 +796,7 @@ void SV_CheckClientUserinfoTimer(void) {
     client_t    *cl;
     char        bigbuffer[ MAX_INFO_STRING * 2];
 
-    for (i = 0, cl = svs.clients; i < sv_maxclients->integer; i++, cl++) {
+    for (i = 0, cl = svs.clients; i < svs.numClients; i++, cl++) {
         
         if (!cl->state) {
             continue; // not connected
