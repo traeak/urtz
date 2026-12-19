@@ -229,6 +229,7 @@ pub fn main(init: std.process.Init) !void {
         harness.interp.dump_args_pc = std.fmt.parseInt(u32, v, 0) catch 0xFFFF_FFFF;
     }
     if (init.environ_map.get("QVMREC_DUMP") != null) eng.dump_pmove = true;
+    if (init.environ_map.get("QVMREC_VSQRT") != null) eng.dump_vsqrt = true;
     // Optional trace window for the struct dump; defaults to 1..25.
     if (init.environ_map.get("QVMREC_DUMP_FROM")) |v| {
         eng.dump_from = std.fmt.parseInt(usize, v, 10) catch eng.dump_from;

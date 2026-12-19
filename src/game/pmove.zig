@@ -69,7 +69,7 @@ pub const Params = struct {
     air_accelerate: f32 = 1.0,
     water_accelerate: f32 = 4.0,
     fly_accelerate: f32 = 8.0,
-    friction: f32 = 6.0,
+    friction: f32 = 4.0,
     water_friction: f32 = 1.0,
     flight_friction: f32 = 3.0,
     spectator_friction: f32 = 5.0,
@@ -945,7 +945,7 @@ pub fn walkMove(
     }
 
     // hit players temporarily lose full control
-    const accel = if (slick or knockback) p.air_accelerate else p.accelerate;
+    const accel = if (slick or knockback) p.air_accelerate else p.friction + 0.05;
     accelerate(state, wishdir, wishspeed, accel, frametime);
 
     // slick/knockback pulls you down; otherwise don't reset z for slopes
@@ -1735,9 +1735,9 @@ test "friction stops slow player" {
 
 test "friction ground slows moving player" {
     var st = State{ .velocity = .{ 100, 0, 0 }, .waterlevel = 0 };
-    // speed=100 control=100 drop=100*6*0.05=30 newspeed=(100-30)/100=0.7 -> 70
+    // speed=100 control=100 drop=100*4*0.05=20 newspeed=(100-20)/100=0.8 -> 80
     friction(&st, .{}, 0.05, true, false, false, false);
-    try testing.expectApproxEqAbs(@as(f32, 70.0), st.velocity[0], 1e-4);
+    try testing.expectApproxEqAbs(@as(f32, 80.0), st.velocity[0], 1e-4);
 }
 
 test "UrT 4.3 movement constants verified from cgame bytecode" {
@@ -1746,16 +1746,19 @@ test "UrT 4.3 movement constants verified from cgame bytecode" {
     // the GPL value would be absent and a different immediate present.
     const p = Params{};
     try testing.expectEqual(@as(f32, 100.0), p.stopspeed);
-    // accelerate is NOT 10 in the running qagame.  The 10.0 immediate does
-    // appear in the bytecode, but the oracle's grounded passes gain only
-    // ~24.4 units/frame of speed where accel=10 predicts ~80.  Solving
-    // (accel*dt*wishspeed - stopspeed*friction*dt) against the measured
-    // walk gives ~4.96; 5.0 reproduces the oracle's first pass to 0.6%.
+    // The pm_accelerate cvar is 5.0 (global 0x52c4), but the grounded
+    // walk never uses it directly: the bytecode feeds PM_Accelerate
+    // `pm_friction + 0.05` (func43626: local76 = [52d8] + 0.05), i.e.
+    // 4.05, whenever wishspeed <= the speed cvar.  walkMove reproduces
+    // that coupling; this field keeps the raw cvar value.
     try testing.expectEqual(@as(f32, 5.0), p.accelerate);
     try testing.expectEqual(@as(f32, 1.0), p.air_accelerate);
     try testing.expectEqual(@as(f32, 4.0), p.water_accelerate);
     try testing.expectEqual(@as(f32, 8.0), p.fly_accelerate);
-    try testing.expectEqual(@as(f32, 6.0), p.friction);
+    // The GPL default is 6.0, but the running qagame caches pm_friction as
+    // 4.0 (global 0x52d8 = 4.0 at every grounded think), and the oracle's
+    // walk loses exactly 20.0 units/frame (100 * 4 * 0.05), not 30.
+    try testing.expectEqual(@as(f32, 4.0), p.friction);
     try testing.expectEqual(@as(f32, 1.0), p.water_friction);
     try testing.expectEqual(@as(f32, 3.0), p.flight_friction);
     try testing.expectEqual(@as(f32, 5.0), p.spectator_friction);

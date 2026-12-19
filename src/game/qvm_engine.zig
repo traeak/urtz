@@ -154,6 +154,7 @@ pub const Engine = struct {
     /// trace is issued, so the QVM's field offsets can be mapped by value
     /// instead of guessed.  Set with QVMREC_DUMP=1.
     dump_pmove: bool = false,
+    dump_vsqrt: bool = false,
     dump_trace_n: usize = 0,
     /// Inclusive trace window for `dumpPmoveStruct` (see `hTrace`).
     dump_from: usize = 1,
@@ -849,7 +850,24 @@ pub const Engine = struct {
     fn hAtan2(_: *Engine, args: [*]const isize) isize {
         return fret(std.math.atan2(farg(args[1]), farg(args[2])));
     }
-    fn hSqrt(_: *Engine, args: [*]const isize) isize {
+    fn hSqrt(self: *Engine, args: [*]const isize) isize {
+        if (self.dump_vsqrt) {
+            const mask: usize = @intCast(self.vm.dataMask);
+            const img: [*]align(1) i32 = @ptrCast(self.vm.dataBase.?);
+            const X = img[(0x2166ca0 & mask) / 4];
+            const Y = img[(@as(usize, @as(u32, @bitCast(X))) & mask) / 4];
+            const vx: f32 = @bitCast(img[(@as(usize, @as(u32, @bitCast(Y + 32))) & mask) / 4]);
+            const vy: f32 = @bitCast(img[(@as(usize, @as(u32, @bitCast(Y + 36))) & mask) / 4]);
+            const vz: f32 = @bitCast(img[(@as(usize, @as(u32, @bitCast(Y + 40))) & mask) / 4]);
+            const gg: fn (*Engine, usize) f32 = struct {
+                fn f(e: *Engine, a: usize) f32 {
+                    const m: usize = @intCast(e.vm.dataMask);
+                    const im: [*]align(1) i32 = @ptrCast(e.vm.dataBase.?);
+                    return @bitCast(im[(a & m) / 4]);
+                }
+            }.f;
+            self.rec.line("    vsqrt arg={d:.6} vel=({d:.6},{d:.6},{d:.6}) g52ac={d:.4} g52b0={d:.4} g52c0={d:.4} g52c4={d:.4} g52d8={d:.4}", .{ farg(args[1]), vx, vy, vz, gg(self, 0x52ac), gg(self, 0x52b0), gg(self, 0x52c0), gg(self, 0x52c4), gg(self, 0x52d8) });
+        }
         return fret(@sqrt(@max(farg(args[1]), 0)));
     }
     fn hFloor(_: *Engine, args: [*]const isize) isize {
