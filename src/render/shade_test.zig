@@ -1,0 +1,597 @@
+//! Drawing with shaders (shade.zig, shade_calc.zig) vs. the C it replaced
+//! (code/renderer/tr_shade.c and tr_shade_calc.c, through
+//! test/r_shade_ref.c): the same batch gives the same draws with the same
+//! vertexes to the last bit, the same messages and counters, and leaves the
+//! same batch behind.
+//!
+//! R_SHADE_FUZZ=n draws n random batches (20000).  R_SHADE_BENCH=1 times both.
+const std = @import("std");
+const c = @import("renderer_c");
+const shade = @import("shade.zig");
+
+const testing = std.testing;
+const tess = &shade.tess;
+const V = c.SHADER_MAX_VERTEXES;
+
+extern fn s_init() void;
+extern fn s_cvar(i: c_int, value: c_int) void;
+extern fn s_run(ref: c_int, shader: *c.shader_t, fog: c_int, iterator: c_int, verts: c_int, indexes: c_int, dlights: c_int) void;
+extern fn s_bench(ref: c_int, shader: *c.shader_t, fog: c_int, iterator: c_int, verts: c_int, indexes: c_int, dlights: c_int, times: c_int) void;
+extern fn s_log(len: *usize) [*]const u8;
+extern fn s_flare(ref: c_int, fog: c_int, color: c_uint) c_uint;
+extern fn s_sizes(out: *[6]usize) void;
+
+const Cvar = enum(c_int) { lightmap, vertex_light, ui_full_screen, dlight_backs, show_tris, show_normals, debug_sort };
+
+var images: [40]c.image_t = undefined;
+var fogs: [4]c.fog_t = undefined;
+var world: c.world_t = undefined;
+var dlights: [32]c.dlight_t = undefined;
+var entity: c.trRefEntity_t = undefined;
+var stages: [c.MAX_SHADER_STAGES]c.shaderStage_t = undefined;
+var mods: [c.MAX_SHADER_STAGES][2][c.TR_MAX_TEXMODS]c.texModInfo_t = undefined;
+var shader: c.shader_t = undefined;
+
+const Batch = struct { fog: c_int = 0, iterator: c_int = 0, verts: c_int, indexes: c_int, dlights: c_int = 0 };
+
+fn one(ref: c_int, b: Batch) []const u8 {
+    s_run(ref, &shader, b.fog, b.iterator, b.verts, b.indexes, b.dlights);
+    var len: usize = 0;
+    const p = s_log(&len);
+    return p[0..len];
+}
+
+var tess_before: c.shaderCommands_t = undefined;
+var tess_ref: c.shaderCommands_t = undefined;
+var last: std.ArrayList(u8) = .empty;
+
+/// Draws with both sides from the same state, and compares
+fn both(b: Batch) ![]const u8 {
+    const backend_before = c.backEnd;
+    tess_before = tess.*;
+    last.clearRetainingCapacity();
+    try last.appendSlice(std.heap.c_allocator, one(1, b));
+    tess_ref = tess.*;
+    tess.* = tess_before;
+    c.backEnd = backend_before;
+    const got = one(0, b);
+    if (!std.mem.eql(u8, last.items, got)) {
+        const at = std.mem.findDiff(u8, last.items, got).?;
+        const from = at -| 500;
+        std.debug.print("{any}\n--- C:\n{s}\n--- Zig:\n{s}\n", .{ b, last.items[from..@min(last.items.len, at + 200)], got[from..@min(got.len, at + 200)] });
+        differ("xyz", @ptrCast(&tess_ref.xyz), @ptrCast(&tess.xyz));
+        differ("normal", @ptrCast(&tess_ref.normal), @ptrCast(&tess.normal));
+        differ("st", @ptrCast(&tess_ref.svars.texcoords), @ptrCast(&tess.svars.texcoords));
+        for (tess_ref.svars.colors, tess.svars.colors, 0..) |x, y, i| if (!std.meta.eql(x, y)) {
+            std.debug.print("colors[{d}]: C {any}, Zig {any}\n", .{ i, x, y });
+            break;
+        };
+        for (stages[0..1]) |s| std.debug.print("rgbGen {d} alphaGen {d} tcGen {d} {d}\n", .{ s.rgbGen, s.alphaGen, s.bundle[0].tcGen, s.bundle[1].tcGen });
+        return error.Different;
+    }
+    return got;
+}
+
+fn differ(name: []const u8, a: *const [V * 4]f32, b: *const [V * 4]f32) void {
+    for (a, b, 0..) |x, y, i| {
+        if (@as(u32, @bitCast(x)) != @as(u32, @bitCast(y)) and !(x != x and y != y)) {
+            std.debug.print("{s}[{d}]: C {d}, Zig {d}\n", .{ name, i, x, y });
+            return;
+        }
+    }
+}
+
+fn has(log: []const u8, what: []const u8) !void {
+    if (std.mem.find(u8, log, what) == null) {
+        std.debug.print("no \"{s}\" in:\n{s}\n", .{ what, log[0..@min(log.len, 2000)] });
+        return error.Missing;
+    }
+}
+
+// ---- random state ----------------------------------------------------------
+
+/// Numbers as they come up: small, large, whole, and 0
+fn num(r: std.Random, size: f32) f32 {
+    return switch (r.uintLessThan(u32, 12)) {
+        0 => 0,
+        1 => 1,
+        2 => @round((r.float(f32) * 2 - 1) * size),
+        else => (r.float(f32) * 2 - 1) * size,
+    };
+}
+
+fn vec(r: std.Random, size: f32) [3]f32 {
+    return .{ num(r, size), num(r, size), num(r, size) };
+}
+
+fn direction(r: std.Random) [3]f32 {
+    const v: [3]f32 = .{ r.floatNorm(f32), r.floatNorm(f32), r.floatNorm(f32) };
+    const l = @sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) + 1e-9;
+    return .{ v[0] / l, v[1] / l, v[2] / l };
+}
+
+fn pick(r: std.Random, n: u32) c_uint {
+    return r.uintLessThan(u32, n);
+}
+
+fn chance(r: std.Random, n: u32) c_uint {
+    return @intFromBool(r.uintLessThan(u32, n) == 0);
+}
+
+fn wave(r: std.Random) c.waveForm_t {
+    return .{
+        // GF_NONE and GF_NOISE are errors nearly everywhere
+        .func = @intCast(if (r.uintLessThan(u32, 60) == 0) pick(r, 9) else 1 + pick(r, 5)),
+        .base = num(r, 2),
+        .amplitude = num(r, 3),
+        .phase = num(r, 1),
+        .frequency = num(r, 5),
+    };
+}
+
+fn orientation(r: std.Random) c.orientationr_t {
+    var o: c.orientationr_t = .{ .origin = vec(r, 3000), .axis = .{ direction(r), direction(r), direction(r) }, .viewOrigin = vec(r, 3000) };
+    for (&o.modelMatrix) |*m| m.* = num(r, 1);
+    return o;
+}
+
+fn setup(r: std.Random) void {
+    const static = struct {
+        var ready = false;
+    };
+    if (!static.ready) {
+        s_init();
+        static.ready = true;
+    }
+    for (&images, 0..) |*im, i| {
+        im.* = .{ .texnum = @intCast(i) };
+    }
+    for (&c.tr.scratchImage, 0..) |*im, i| im.* = &images[i];
+    c.tr.whiteImage = &images[37];
+    c.tr.dlightImage = &images[38];
+    c.tr.fogImage = &images[39];
+    c.tr.identityLight = ([_]f32{ 1, 1, 0.5, 0.25 })[pick(r, 4)];
+    c.tr.identityLightByte = @intFromFloat(255 * c.tr.identityLight);
+    world = std.mem.zeroes(c.world_t);
+    world.fogs = &fogs;
+    world.numfogs = fogs.len;
+    c.tr.world = &world;
+    c.tr.shadowShader = null;
+    c.glConfig.hardwareType = @intCast(if (chance(r, 20) != 0) c.GLHW_PERMEDIA2 else c.GLHW_GENERIC);
+    for (0..7) |i| s_cvar(@intCast(i), @intCast(chance(r, 8)));
+    s_cvar(@backingInt(Cvar.debug_sort), if (chance(r, 20) != 0) @intCast(pick(r, 17)) else 0);
+
+    for (&fogs) |*f| f.* = .{
+        .colorInt = r.int(c_uint),
+        .tcScale = num(r, 0.01),
+        .hasSurface = @intCast(chance(r, 2)),
+        .surface = direction(r) ++ [1]f32{num(r, 2000)},
+    };
+    for (&dlights) |*d| d.* = .{
+        .color = .{ r.float(f32) * 1.5, r.float(f32), r.float(f32) },
+        .radius = 10 + r.float(f32) * 800,
+        .transformed = vec(r, 600),
+        .additive = @intCast(chance(r, 3)),
+    };
+
+    const b = &c.backEnd;
+    b.* = std.mem.zeroes(c.backEndState_t);
+    b.refdef.floatTime = ([_]f32{ 0, 1, 60, 5000 })[pick(r, 4)] * r.float(f32);
+    b.refdef.time = toTime(b.refdef.floatTime);
+    b.refdef.num_dlights = @intCast(pick(r, 33));
+    b.refdef.dlights = &dlights;
+    for (&b.refdef.text) |*t| {
+        const n = r.uintLessThan(usize, t.len);
+        for (t[0..n]) |*ch| ch.* = if (chance(r, 4) != 0) ' ' else r.intRangeAtMost(u8, 1, 255);
+    }
+    b.viewParms.@"or" = orientation(r);
+    b.viewParms.isMirror = @intCast(chance(r, 4));
+    b.@"or" = orientation(r);
+    b.projection2D = @intCast(chance(r, 10));
+
+    entity = std.mem.zeroes(c.trRefEntity_t);
+    r.bytes(&entity.e.shaderRGBA);
+    entity.e.renderfx = @bitCast(r.int(c_uint));
+    entity.e.nonNormalizedAxes = @intCast(chance(r, 2));
+    entity.e.axis = .{ if (chance(r, 10) != 0) @splat(0) else vec(r, 3), direction(r), direction(r) };
+    entity.e.shaderTexCoord = .{ num(r, 5), num(r, 5) };
+    entity.lightDir = direction(r);
+    entity.ambientLight = .{ r.float(f32) * 255, r.float(f32) * 255, r.float(f32) * 255 };
+    entity.directedLight = .{ r.float(f32) * 300, r.float(f32) * 300, r.float(f32) * 300 };
+    entity.ambientLightInt = r.int(c_int);
+    c.tr.worldEntity = entity;
+    b.currentEntity = if (chance(r, 2) != 0) &c.tr.worldEntity else &entity;
+}
+
+fn toTime(t: f32) c_int {
+    return @intFromFloat(t * 1000);
+}
+
+fn bundleOf(r: std.Random, at: usize, unit: usize, tc_gen: ?c_uint) c.textureBundle_t {
+    var b = std.mem.zeroes(c.textureBundle_t);
+    for (&b.image) |*im| im.* = &images[pick(r, images.len)];
+    if (unit == 1 and chance(r, 2) != 0) b.image[0] = null;
+    b.numImageAnimations = @intCast(if (chance(r, 3) != 0) pick(r, 9) else 1);
+    b.imageAnimationSpeed = num(r, 10);
+    b.tcGen = @intCast(tc_gen orelse if (unit == 1 and chance(r, 3) != 0) 0 else 1 + pick(r, 6));
+    b.tcGenVectors = .{ vec(r, 0.1), vec(r, 0.1) };
+    b.isVideoMap = @intCast(chance(r, 30));
+    b.videoMapHandle = @intCast(pick(r, 32));
+    b.isLightmap = @intCast(chance(r, 4));
+    b.vertexLightmap = @intCast(chance(r, 4));
+    b.numTexMods = if (chance(r, 2) != 0) 0 else @intCast(pick(r, c.TR_MAX_TEXMODS + 1));
+    b.texMods = &mods[at][unit];
+    for (&mods[at][unit]) |*m| m.* = .{
+        .type = @intCast(if (chance(r, 40) != 0) pick(r, 10) else 1 + pick(r, 7)),
+        .wave = wave(r),
+        .matrix = .{ .{ num(r, 2), num(r, 2) }, .{ num(r, 2), num(r, 2) } },
+        .translate = .{ num(r, 2), num(r, 2) },
+        .scale = .{ num(r, 4), num(r, 4) },
+        .scroll = .{ num(r, 4), num(r, 4) },
+        .rotateSpeed = num(r, 360),
+    };
+    return b;
+}
+
+fn stageOf(r: std.Random, at: usize) c.shaderStage_t {
+    var s = std.mem.zeroes(c.shaderStage_t);
+    s.active = 1;
+    s.bundle = .{ bundleOf(r, at, 0, null), bundleOf(r, at, 1, null) };
+    s.rgbGen = @intCast(pick(r, 13)); // one past the last
+    s.alphaGen = @intCast(pick(r, 11));
+    s.rgbWave = wave(r);
+    if (chance(r, 5) != 0) s.rgbWave.func = c.GF_NOISE;
+    s.alphaWave = wave(r);
+    r.bytes(&s.constantColor);
+    s.stateBits = r.int(c_uint);
+    s.adjustColorsForFog = @intCast(pick(r, 5));
+    return s;
+}
+
+fn newShader(r: std.Random, num_stages: usize, num_deforms: usize) void {
+    shader = std.mem.zeroes(c.shader_t);
+    @memcpy(shader.name[0..9], "test/one\x00");
+    shader.sort = @floatFromInt(1 + pick(r, 6));
+    shader.surfaceFlags = ([_]c_int{ 0, 0, 0, c.SURF_NODLIGHT, c.SURF_SKY, 0x10 })[pick(r, 6)];
+    shader.portalRange = if (chance(r, 20) != 0) 0 else 1 + r.float(f32) * 2000;
+    shader.multitextureEnv = if (r.boolean()) c.GL_MODULATE else c.GL_ADD;
+    shader.cullType = @intCast(pick(r, 3));
+    shader.polygonOffset = @intCast(chance(r, 2));
+    shader.fogPass = @intCast(pick(r, 3));
+    shader.numUnfoggedPasses = @intCast(num_stages);
+    shader.timeOffset = if (chance(r, 4) != 0) num(r, 100) else 0;
+    shader.clampTime = if (chance(r, 4) != 0) num(r, 10) else 0;
+    for (0..num_stages) |i| {
+        stages[i] = stageOf(r, i);
+        shader.stages[i] = &stages[i];
+    }
+    shader.numDeforms = @intCast(num_deforms);
+    for (&shader.deforms) |*d| d.* = .{
+        .deformation = @intCast(pick(r, 17)),
+        .moveVector = vec(r, 10),
+        .deformationWave = wave(r),
+        .deformationSpread = num(r, 0.1),
+        .bulgeWidth = num(r, 10),
+        .bulgeHeight = num(r, 10),
+        .bulgeSpeed = num(r, 10),
+    };
+}
+
+/// Fills the whole batch, also what is past the vertexes; returns its size
+fn fill(r: std.Random, quads: bool) Batch {
+    const size = ([_]f32{ 10, 500, 4000 })[pick(r, 3)];
+    const at = vec(r, size);
+    for (&tess.xyz, &tess.normal, &tess.texCoords, &tess.vertexColors) |*v, *n, *st, *color| {
+        const d = vec(r, size / 4);
+        v.* = .{ at[0] + d[0], at[1] + d[1], at[2] + d[2], num(r, 1) };
+        n.* = direction(r) ++ [1]f32{num(r, 1)};
+        st.* = .{ .{ num(r, 4), num(r, 4) }, .{ r.float(f32), r.float(f32) } };
+        r.bytes(color);
+    }
+    r.bytes(@ptrCast(&tess.svars.colors));
+    for (&tess.svars.texcoords) |*unit| for (unit) |*st| {
+        st.* = .{ num(r, 1), num(r, 1) };
+    };
+    tess.constantColor255 = @splat(@splat(255));
+    tess.xyz[V - 1][0] = 0;
+
+    const verts: u32 = switch (pick(r, 4)) {
+        0 => 1 + pick(r, 8),
+        1 => 1 + pick(r, V - 1),
+        else => 1 + pick(r, 100),
+    };
+    if (!quads) {
+        const indexes = 3 * (1 + pick(r, if (chance(r, 10) != 0) 1999 else 150));
+        for (tess.indexes[0..indexes]) |*i| i.* = pick(r, verts);
+        @memset(tess.indexes[indexes..], 0);
+        return .{ .verts = @intCast(verts), .indexes = @intCast(@min(indexes, c.SHADER_MAX_INDEXES - 3)) };
+    }
+    // quads, whose corners may go round either way
+    const n: u32 = @min(verts / 4 + 1, 249);
+    @memset(&tess.indexes, 0);
+    for (0..n) |q| {
+        const round = if (r.boolean()) [6]u8{ 0, 1, 3, 3, 1, 2 } else [6]u8{ 2, 1, 0, 0, 3, 2 };
+        for (round, 0..) |k, i| tess.indexes[q * 6 + i] = @intCast(q * 4 + k);
+        const a = vec(r, size);
+        const u = vec(r, 60);
+        const w = vec(r, 20);
+        for (0..3) |k| {
+            tess.xyz[q * 4][k] = a[k];
+            tess.xyz[q * 4 + 1][k] = a[k] + u[k];
+            tess.xyz[q * 4 + 2][k] = a[k] + u[k] + w[k];
+            tess.xyz[q * 4 + 3][k] = a[k] + w[k];
+        }
+    }
+    const odd = chance(r, 8) != 0;
+    return .{
+        .verts = @intCast(n * 4 + if (odd) pick(r, 4) else 0),
+        .indexes = @intCast(n * 6 + if (odd) 3 * pick(r, 2) else 0),
+    };
+}
+
+// ---- tests -----------------------------------------------------------------
+
+test "sizes" {
+    var got: [6]usize = undefined;
+    s_sizes(&got);
+    try testing.expectEqual([6]usize{
+        @sizeOf(c.shaderCommands_t), @sizeOf(c.backEndState_t), @sizeOf(c.shader_t), @sizeOf(c.rhiDraw_t), @offsetOf(c.shaderCommands_t, "xstages"), @sizeOf(c.trGlobals_t),
+    }, got);
+    try testing.expectEqual(0, @intFromPtr(tess) % 16);
+}
+
+test "every way to make colours" {
+    var prng: std.Random.DefaultPrng = .init(1);
+    const r = prng.random();
+    for (0..13) |rgb| for (0..11) |alpha| for (0..5) |fog| for (0..6) |_| {
+        setup(r);
+        newShader(r, 2, 0);
+        var b = fill(r, false);
+        stages[1].rgbGen = @intCast(rgb);
+        stages[1].alphaGen = @intCast(alpha);
+        stages[1].adjustColorsForFog = @intCast(fog);
+        s_cvar(@backingInt(Cvar.lightmap), 0);
+        b.fog = @intCast(fog % 4);
+        _ = try both(b);
+    };
+}
+
+test "every way to make texture coordinates" {
+    var prng: std.Random.DefaultPrng = .init(2);
+    const r = prng.random();
+    for (0..8) |gen| for (0..10) |mod| for (0..2) |unit| for (0..20) |_| {
+        setup(r);
+        newShader(r, 1, 0);
+        var b = fill(r, false);
+        stages[0].bundle[unit].tcGen = @intCast(gen);
+        stages[0].bundle[unit].numTexMods = 1;
+        mods[0][unit][0].type = @intCast(mod);
+        b.fog = @intCast(pick(r, 4));
+        _ = try both(b);
+    };
+}
+
+test "every deformation" {
+    var prng: std.Random.DefaultPrng = .init(3);
+    const r = prng.random();
+    for (0..17) |deformation| for ([_]bool{ true, false }) |quads| for (0..200) |_| {
+        setup(r);
+        newShader(r, 1, 1);
+        shader.deforms[0].deformation = @intCast(deformation);
+        _ = try both(fill(r, quads));
+    };
+    // a batch of 250 sprites is drawn in two parts
+    for ([_]c_int{ 996, 997, 999 }) |verts| {
+        setup(r);
+        newShader(r, 2, 1);
+        s_cvar(@backingInt(Cvar.debug_sort), 0);
+        shader.deforms[0].deformation = c.DEFORM_AUTOSPRITE;
+        _ = fill(r, true);
+        const log = try both(.{ .verts = verts, .indexes = 1494 });
+        if (996 < verts) try has(log, "overflow");
+    }
+}
+
+test "lights" {
+    var prng: std.Random.DefaultPrng = .init(4);
+    const r = prng.random();
+    var drawn: usize = 0;
+    for (0..3) |iterator| for (0..1500) |i| {
+        setup(r);
+        newShader(r, 1, 0);
+        var b = fill(r, false);
+        shader.sort = if (i % 10 == 0) 4 else 3;
+        s_cvar(@backingInt(Cvar.dlight_backs), @intCast(i & 1));
+        const center = tess.xyz[0];
+        for (&dlights) |*d| {
+            const off = vec(r, 300);
+            for (0..3) |k| d.transformed[k] = center[k] + off[k];
+        }
+        // some with their plane through a vertex, and as high as their radius
+        dlights[1].transformed = .{ center[0], center[1], center[2] + dlights[1].radius };
+        b.iterator = @intCast(iterator);
+        b.dlights = @bitCast(r.int(c_uint) & r.int(c_uint));
+        b.fog = @intCast(pick(r, 4));
+        if (std.mem.find(u8, try both(b), "draw 5 ") != null) drawn += 1;
+    };
+    try testing.expect(1000 < drawn);
+}
+
+test "a flare's colour in fog" {
+    var prng: std.Random.DefaultPrng = .init(8);
+    const r = prng.random();
+    var changed: usize = 0;
+    for (0..5000) |_| {
+        setup(r);
+        _ = fill(r, false);
+        const color = r.int(c_uint);
+        const fog: c_int = @intCast(pick(r, 4));
+        const want = s_flare(1, fog, color);
+        try testing.expectEqual(want, s_flare(0, fog, color));
+        if (want != color) changed += 1;
+    }
+    try testing.expect(500 < changed);
+}
+
+test "what ends a batch early" {
+    var prng: std.Random.DefaultPrng = .init(5);
+    const r = prng.random();
+    setup(r);
+    newShader(r, 1, 0);
+    for (0..7) |i| s_cvar(@intCast(i), 0);
+    const b = fill(r, false);
+    try has(try both(.{ .verts = 4, .indexes = 0 }), "counters 0 ");
+    tess.indexes[c.SHADER_MAX_INDEXES - 1] = 1;
+    try has(try both(b), "SHADER_MAX_INDEXES hit");
+    tess.indexes[c.SHADER_MAX_INDEXES - 1] = 0;
+    tess.xyz[V - 1][0] = 1;
+    try has(try both(b), "SHADER_MAX_VERTEXES hit");
+    tess.xyz[V - 1][0] = 0;
+    c.tr.shadowShader = &shader;
+    try has(try both(b), "shadow");
+    c.tr.shadowShader = null;
+    shader.sort = 3;
+    s_cvar(@backingInt(Cvar.debug_sort), 2);
+    try has(try both(b), "counters 0 ");
+    s_cvar(@backingInt(Cvar.debug_sort), 3);
+    try has(try both(b), "counters 1 ");
+
+    // another shader's stages, with r_remapShader
+    var other = shader;
+    var other_stage = stages[0];
+    other.stages[0] = &other_stage;
+    shader.remappedShader = &other;
+    _ = try both(b);
+}
+
+test "numbers that don't fit" {
+    var prng: std.Random.DefaultPrng = .init(6);
+    const r = prng.random();
+    const inf = std.math.inf(f32);
+    const extremes = [_]f32{ std.math.nan(f32), inf, -inf, 1e30, -1e30, 3e9, -3e9, 2147483648, 1e-40 };
+    // the port alone: what C does with them is up to the compiler
+    for (0..20000) |i| {
+        setup(r);
+        newShader(r, 3, 3);
+        var b = fill(r, i & 1 == 0);
+        const x = extremes[pick(r, extremes.len)];
+        switch (pick(r, 9)) {
+            0 => c.backEnd.refdef.floatTime = x,
+            1 => for (&stages) |*s| {
+                s.rgbWave.amplitude = x;
+                s.alphaWave.base = x;
+            },
+            2 => for (tess.xyz[0..8]) |*v| {
+                v[pick(r, 3)] = x;
+            },
+            3 => for (&fogs) |*f| {
+                f.tcScale = x;
+            },
+            4 => for (&dlights) |*d| {
+                d.radius = x;
+            },
+            5 => entity.directedLight = @splat(x),
+            6 => for (&mods) |*s| for (s) |*u| for (u) |*m| {
+                m.rotateSpeed = x;
+                m.wave.frequency = x;
+            },
+            7 => tess.normal[pick(r, 8)] = @splat(x),
+            else => for (&shader.deforms) |*d| {
+                d.bulgeSpeed = x;
+                d.deformationSpread = x;
+            },
+        }
+        b.fog = @intCast(pick(r, 4));
+        b.iterator = @intCast(pick(r, 2));
+        b.dlights = @bitCast(r.int(c_uint));
+        _ = one(0, b);
+    }
+
+    // a text as long as there is room for, without an end
+    setup(r);
+    newShader(r, 1, 1);
+    for (0..7) |i| s_cvar(@intCast(i), 0);
+    shader.deforms[0].deformation = c.DEFORM_TEXT0;
+    c.backEnd.refdef.text = @splat(@splat('x'));
+    _ = fill(r, true);
+    try has(one(0, .{ .verts = 4, .indexes = 6 }), "verts 128 ");
+}
+
+test "random batches" {
+    const runs = if (std.c.getenv("R_SHADE_FUZZ")) |s| try std.fmt.parseInt(u64, std.mem.span(s), 10) else 20000;
+    for (0..runs) |seed| {
+        errdefer std.debug.print("seed {d}\n", .{seed});
+        var prng: std.Random.DefaultPrng = .init(seed +% 1000);
+        const r = prng.random();
+        setup(r);
+        newShader(r, 1 + pick(r, c.MAX_SHADER_STAGES), if (chance(r, 2) != 0) pick(r, 4) else 0);
+        var b = fill(r, chance(r, 3) != 0);
+        b.fog = if (chance(r, 2) != 0) @intCast(pick(r, 4)) else 0;
+        b.iterator = @intCast(if (chance(r, 3) != 0) pick(r, 3) else 0);
+        b.dlights = if (chance(r, 2) != 0) r.int(c_int) else 0;
+        _ = try both(b);
+    }
+}
+
+test "speed (R_SHADE_BENCH=1)" {
+    if (std.c.getenv("R_SHADE_BENCH") == null) return error.SkipZigTest;
+    var prng: std.Random.DefaultPrng = .init(7);
+    const r = prng.random();
+    const Case = struct { []const u8, c_int, c_int, c_int, c_int, c_int, c_int, c_int };
+    // name, rgbGen, alphaGen, tcGen, texmod, deformation, dynamic lights, fog
+    const cases = [_]Case{
+        .{ "world: lightmapped", c.CGEN_IDENTITY, c.AGEN_SKIP, c.TCGEN_TEXTURE, 0, 0, 0, 0 },
+        .{ "vertex colours", c.CGEN_VERTEX, c.AGEN_VERTEX, c.TCGEN_TEXTURE, 0, 0, 0, 0 },
+        .{ "model: diffuse light", c.CGEN_LIGHTING_DIFFUSE, c.AGEN_SKIP, c.TCGEN_TEXTURE, 0, 0, 0, 0 },
+        .{ "specular", c.CGEN_LIGHTING_DIFFUSE, c.AGEN_LIGHTING_SPECULAR, c.TCGEN_TEXTURE, 0, 0, 0, 0 },
+        .{ "environment map", c.CGEN_IDENTITY, c.AGEN_SKIP, c.TCGEN_ENVIRONMENT_MAPPED, 0, 0, 0, 0 },
+        .{ "scroll", c.CGEN_IDENTITY, c.AGEN_SKIP, c.TCGEN_TEXTURE, c.TMOD_SCROLL, 0, 0, 0 },
+        .{ "rotate", c.CGEN_IDENTITY, c.AGEN_SKIP, c.TCGEN_TEXTURE, c.TMOD_ROTATE, 0, 0, 0 },
+        .{ "turbulent", c.CGEN_IDENTITY, c.AGEN_SKIP, c.TCGEN_TEXTURE, c.TMOD_TURBULENT, 0, 0, 0 },
+        .{ "wave deformation", c.CGEN_IDENTITY, c.AGEN_SKIP, c.TCGEN_TEXTURE, 0, c.DEFORM_WAVE, 0, 0 },
+        .{ "one light", c.CGEN_IDENTITY, c.AGEN_SKIP, c.TCGEN_TEXTURE, 0, 0, 1, 0 },
+        .{ "fog", c.CGEN_IDENTITY, c.AGEN_SKIP, c.TCGEN_TEXTURE, 0, 0, 0, 1 },
+        .{ "portal alpha", c.CGEN_IDENTITY, c.AGEN_PORTAL, c.TCGEN_TEXTURE, 0, 0, 0, 0 },
+    };
+    for (cases) |x| {
+        setup(r);
+        for (0..7) |i| s_cvar(@intCast(i), 0);
+        c.tr.identityLight = 0.5;
+        newShader(r, 1, if (x[5] != 0) 1 else 0);
+        _ = fill(r, false);
+        stages[0].rgbGen = @intCast(x[1]);
+        stages[0].alphaGen = @intCast(x[2]);
+        stages[0].adjustColorsForFog = 0;
+        stages[0].bundle[0].tcGen = @intCast(x[3]);
+        stages[0].bundle[0].isVideoMap = 0;
+        stages[0].bundle[0].numTexMods = @intFromBool(x[4] != 0);
+        stages[0].bundle[1] = std.mem.zeroes(c.textureBundle_t);
+        mods[0][0][0].type = @intCast(x[4]);
+        mods[0][0][0].wave.func = c.GF_SIN;
+        shader.deforms[0].deformation = @intCast(x[5]);
+        shader.deforms[0].deformationWave = .{ .func = c.GF_SIN, .amplitude = 1e-6, .frequency = 1 };
+        shader.sort = 3;
+        shader.surfaceFlags = 0;
+        shader.fogPass = c.FP_EQUAL;
+        shader.timeOffset = 0;
+        c.backEnd.refdef.num_dlights = 1;
+        dlights[0].transformed = .{ tess.xyz[0][0], tess.xyz[0][1], tess.xyz[0][2] };
+        var best: [2]u64 = .{ std.math.maxInt(u64), std.math.maxInt(u64) };
+        const times = 20000;
+        for (0..14) |round| for (0..2) |k| {
+            const ref = (round + k) & 1;
+            const from = now();
+            s_bench(@intCast(ref), &shader, x[7], 0, 200, 600, x[6], times);
+            best[ref] = @min(best[ref], now() - from);
+        };
+        std.debug.print("{s:<22} C {d:>6} ns   Zig {d:>6} ns   {d:.2}\n", .{
+            x[0], best[1] / times, best[0] / times, @as(f64, @floatFromInt(best[0])) / @as(f64, @floatFromInt(best[1])),
+        });
+    }
+}
+
+fn now() u64 {
+    var t: std.c.timespec = undefined;
+    _ = std.c.clock_gettime(.MONOTONIC, &t);
+    return @as(u64, @intCast(t.sec)) * 1_000_000_000 + @as(u64, @intCast(t.nsec));
+}

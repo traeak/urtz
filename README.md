@@ -808,6 +808,33 @@ uses the renderer's state through its translated header (`src/c/renderer.h`).
   filtered mipmaps, 16 bit textures and other brightness are identical to
   the C build's, on Vulkan.
 
+Drawing with shaders (`src/render/shade.zig`, `shade_calc.zig`): replaces
+`code/renderer/tr_shade.c` and `tr_shade_calc.c`, which stay in the tree as
+the test's reference. It takes the batch of triangles the surfaces put into
+`tess`, works out its colours, texture coordinates and deformations for each
+stage of the shader, and sends it below the seam, then the dynamic lights and
+the fog.
+* The same arithmetic, in single or double precision as in the C. The C was
+  built with fused multiply-add where the CPU has one (a native build), the Zig
+  is not, so the last bits can differ from such a build.
+* Where the C had no defined result: a number too large for an int, or a NaN,
+  becomes the lowest int on every CPU, as it did on x86; deformed text ends
+  after the 32 characters there is room for, also without a 0 at the end.
+* The AltiVec (PowerPC) version of the diffuse light is gone.
+* `zig build render-shade-test` (part of `zig build test`) draws the same
+  batches with both, the C without fused multiply-add, and compares every draw
+  with its vertexes, colours and texture coordinates to the last bit, the
+  messages, the counters and the batch left behind: every colour, alpha,
+  texture coordinate, modifier and deformation, then random shaders (250,000
+  in a long run). Ten deliberately broken builds fail it. In the game, 25
+  scenes are identical on Vulkan to a C build without fused multiply-add. They
+  have no fog, waving colours, specular or portal alpha, turbulence,
+  stretching or deformed text, and don't use the two fast iterators, among
+  others: those rest on the test.
+* For a batch of 200 vertexes most stages take less time than in the C (a
+  lightmapped one 56 ns, not 116); specular light takes a fifth more,
+  turbulence a tenth. Drawing a demo takes the same time.
+
 Skins (`code/renderer/tr_skin.c`, moved out of `tr_image.c` so a test can
 build it alone) stay C, with these fixes:
 * a skin file with more than 32 surfaces wrote past `skin_t` into the
@@ -888,6 +915,7 @@ the file it replaces and checked against it by a differential test:
 | `src/render/bsp.zig` | `code/renderer/tr_bsp.c` (world map loading for the renderer) |
 | `src/render/curve.zig`, `stitch.zig` | `code/renderer/tr_curve.c`, `tr_stitch.c` (patch subdivision, LoD crack stitching; renderer glue in `tr_curve_glue.c`) |
 | `src/render/image.zig` | `code/renderer/tr_image.c` (finding, loading and resizing images, mip levels, brightness, the renderer's own images; the decoders are in `src/image`) |
+| `src/render/shade.zig`, `shade_calc.zig` | `code/renderer/tr_shade.c`, `tr_shade_calc.c` (drawing a batch with a shader: colours, waves, texture coordinates, deformations, dynamic lights, fog) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |
 | `src/render/model.zig` | `code/renderer/tr_model.c` (MD3 model loading, tags, bounds; renderer glue in `tr_model_glue.c`) |
 | `src/render/mesh.zig` | `code/renderer/tr_mesh.c` (adding MD3 models to the scene: frames, level of detail, culling, fog, shaders; renderer glue in `tr_mesh_glue.c`) |

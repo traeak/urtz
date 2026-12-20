@@ -1,0 +1,427 @@
+//! Drawing a batch of triangles with a shader: its stages, then dynamic
+//! lights, then fog, sent below the seam (tr_rhi.h) as rhiDraw_ts.  The
+//! surfaces (tr_surface.c and others) put the batch into `tess` between
+//! RB_BeginSurface and RB_EndSurface.  Replaces code/renderer/tr_shade.c,
+//! which stays in the tree as the reference of shade_test.zig
+//! (test/r_shade_ref.c); what is done to the vertexes is in shade_calc.zig.
+const std = @import("std");
+const c = @import("renderer_c");
+const calc = @import("shade_calc.zig");
+
+/// The batch, the C's too
+pub export var tess: c.shaderCommands_t = std.mem.zeroes(c.shaderCommands_t);
+
+/// What every draw of the batch shares
+var base: c.rhiDraw_t = std.mem.zeroes(c.rhiDraw_t);
+
+fn initDraw(polygon_offset: c.qboolean) void {
+    var cull: c_int = @intCast(tess.shader.*.cullType);
+    if (c.backEnd.currentEntity.*.e.renderfx & c.RF_SWAPCULL != 0 and cull < c.CT_TWO_SIDED) {
+        cull = if (cull == c.CT_FRONT_SIDED) c.CT_BACK_SIDED else c.CT_FRONT_SIDED;
+    }
+    // 2D is never culled
+    if (c.backEnd.projection2D != 0) cull = c.CT_TWO_SIDED;
+
+    base = std.mem.zeroes(c.rhiDraw_t);
+    base.cullType = cull;
+    base.polygonOffset = polygon_offset;
+    base.numVertexes = tess.numVertexes;
+    base.numIndexes = tess.numIndexes;
+    base.indexes = &tess.indexes;
+    base.xyz = &tess.xyz[0];
+    base.xyzStride = @sizeOf([4]f32);
+    base.color = @splat(1);
+}
+
+fn setTexture(d: *c.rhiDraw_t, unit: usize, image: [*c]c.image_t, st: *const [2]f32, stride: c_int) void {
+    d.image[unit] = image;
+    d.st[unit] = st;
+    d.stStride[unit] = stride;
+}
+
+fn draw(d: *const c.rhiDraw_t) void {
+    c.rhi.Draw.?(d);
+}
+
+/// The image of a stage now: a video's, or the one of an animation
+fn animatedImage(bundle: *const c.textureBundle_t) [*c]c.image_t {
+    if (bundle.isVideoMap != 0) {
+        _ = c.ri.CIN_RunCinematic.?(bundle.videoMapHandle);
+        c.ri.CIN_UploadCinematic.?(bundle.videoMapHandle);
+        return c.tr.scratchImage[@intCast(bundle.videoMapHandle)];
+    }
+    if (bundle.numImageAnimations <= 1) return bundle.image[0];
+
+    // through the size of the wave tables, so animations line up exactly with
+    // waves of the same frequency
+    const index = calc.toInt(tess.shaderTime * bundle.imageAnimationSpeed * c.FUNCTABLE_SIZE) >> c.FUNCTABLE_SIZE2;
+    // below 0 with a shader's time offset
+    return bundle.image[@intCast(@rem(@max(index, 0), bundle.numImageAnimations))];
+}
+
+export fn RB_BeginSurface(shader: *c.shader_t, fogNum: c_int) void {
+    const state: *c.shader_t = if (shader.remappedShader != null) shader.remappedShader else shader;
+    tess.numIndexes = 0;
+    tess.numVertexes = 0;
+    tess.shader = state;
+    tess.fogNum = fogNum;
+    tess.dlightBits = 0; // the surfaces add theirs
+    tess.xstages = &state.stages;
+    tess.numPasses = state.numUnfoggedPasses;
+    tess.currentStageIteratorFunc = state.optimalStageIteratorFunc;
+
+    tess.shaderTime = c.backEnd.refdef.floatTime - state.timeOffset;
+    if (state.clampTime != 0 and state.clampTime <= tess.shaderTime) tess.shaderTime = state.clampTime;
+}
+
+// ---- the stages ------------------------------------------------------------
+
+fn fogColor() calc.Color {
+    return @bitCast(c.tr.world.*.fogs[@intCast(tess.fogNum)].colorInt);
+}
+
+fn computeColors(stage: *const c.shaderStage_t) void {
+    const colors = calc.colors();
+    const vertex_colors = tess.vertexColors[0..colors.len];
+    const light = c.tr.identityLight;
+
+    switch (stage.rgbGen) {
+        c.CGEN_IDENTITY => @memset(colors, @splat(255)),
+        c.CGEN_LIGHTING_DIFFUSE => calc.diffuseColor(),
+        c.CGEN_EXACT_VERTEX => @memcpy(colors, vertex_colors),
+        c.CGEN_CONST => @memset(colors, stage.constantColor),
+        c.CGEN_VERTEX => if (light == 1) @memcpy(colors, vertex_colors) else for (colors, vertex_colors) |*to, v| {
+            to.* = calc.dimmed(v, light);
+        },
+        // the alpha stays what the stage before left
+        c.CGEN_ONE_MINUS_VERTEX => for (colors, vertex_colors) |*to, v| {
+            const inverted: calc.Color = .{ 255 - v[0], 255 - v[1], 255 - v[2], to[3] };
+            to.* = if (light == 1) inverted else calc.dimmed(inverted, light);
+        },
+        c.CGEN_FOG => @memset(colors, fogColor()),
+        c.CGEN_WAVEFORM => calc.waveColor(&stage.rgbWave),
+        c.CGEN_ENTITY => calc.colorFromEntity(false),
+        c.CGEN_ONE_MINUS_ENTITY => calc.colorFromEntity(true),
+        // CGEN_IDENTITY_LIGHTING
+        else => @memset(colors, @splat(@truncate(@as(c_uint, @bitCast(c.tr.identityLightByte))))),
+    }
+
+    switch (stage.alphaGen) {
+        // where the colour has not set it already
+        c.AGEN_IDENTITY => if (stage.rgbGen != c.CGEN_IDENTITY and (stage.rgbGen != c.CGEN_VERTEX or light != 1)) calc.setAlpha(255),
+        c.AGEN_CONST => if (stage.rgbGen != c.CGEN_CONST) calc.setAlpha(stage.constantColor[3]),
+        c.AGEN_WAVEFORM => calc.waveAlpha(&stage.alphaWave),
+        c.AGEN_LIGHTING_SPECULAR => calc.specularAlpha(),
+        c.AGEN_ENTITY => calc.alphaFromEntity(false),
+        c.AGEN_ONE_MINUS_ENTITY => calc.alphaFromEntity(true),
+        c.AGEN_VERTEX => if (stage.rgbGen != c.CGEN_VERTEX) for (colors, vertex_colors) |*to, v| {
+            to[3] = v[3];
+        },
+        c.AGEN_ONE_MINUS_VERTEX => for (colors, vertex_colors) |*to, v| {
+            to[3] = 255 - v[3];
+        },
+        c.AGEN_PORTAL => {
+            const eye = c.backEnd.viewParms.@"or".origin;
+            const range = tess.shader.*.portalRange;
+            for (colors, tess.xyz[0..colors.len]) |*to, p| {
+                const v: [3]f32 = .{ p[0] - eye[0], p[1] - eye[1], p[2] - eye[2] };
+                const len = @sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) / range;
+                to[3] = if (len < 0) 0 else if (1 < len) 255 else calc.toByte(len * 255);
+            }
+        },
+        else => {}, // AGEN_SKIP
+    }
+
+    if (tess.fogNum != 0) switch (stage.adjustColorsForFog) {
+        c.ACFF_MODULATE_RGB => calc.modulateByFog(colors, true, false),
+        c.ACFF_MODULATE_ALPHA => calc.modulateByFog(colors, false, true),
+        c.ACFF_MODULATE_RGBA => calc.modulateByFog(colors, true, true),
+        else => {},
+    };
+}
+
+fn computeTexCoords(stage: *const c.shaderStage_t) void {
+    const n = calc.count();
+    for (&stage.bundle, &tess.svars.texcoords) |*bundle, *texcoords| {
+        const st = texcoords[0..n];
+        switch (bundle.tcGen) {
+            c.TCGEN_IDENTITY => @memset(st, @splat(0)),
+            c.TCGEN_TEXTURE => for (st, tess.texCoords[0..n]) |*to, from| {
+                to.* = from[0];
+            },
+            c.TCGEN_LIGHTMAP => for (st, tess.texCoords[0..n]) |*to, from| {
+                to.* = from[1];
+            },
+            c.TCGEN_VECTOR => {
+                const s = bundle.tcGenVectors[0];
+                const t = bundle.tcGenVectors[1];
+                for (st, tess.xyz[0..n]) |*to, v| to.* = .{
+                    v[0] * s[0] + v[1] * s[1] + v[2] * s[2],
+                    v[0] * t[0] + v[1] * t[1] + v[2] * t[2],
+                };
+            },
+            c.TCGEN_FOG => calc.fogTexCoords(st),
+            c.TCGEN_ENVIRONMENT_MAPPED => calc.environmentTexCoords(st),
+            c.TCGEN_BAD => return, // a bundle that isn't used, and so is the next
+            else => {},
+        }
+
+        if (bundle.numTexMods <= 0) continue;
+        for (bundle.texMods[0..@intCast(bundle.numTexMods)]) |*mod| {
+            switch (mod.type) {
+                c.TMOD_NONE => break,
+                c.TMOD_TURBULENT => calc.turbulent(&mod.wave, st),
+                c.TMOD_ENTITY_TRANSLATE => calc.scroll(c.backEnd.currentEntity.*.e.shaderTexCoord, st),
+                c.TMOD_SCROLL => calc.scroll(mod.scroll, st),
+                c.TMOD_SCALE => calc.scale(mod.scale, st),
+                c.TMOD_STRETCH => calc.stretch(&mod.wave, st),
+                c.TMOD_TRANSFORM => calc.transform(mod.matrix, mod.translate, st),
+                c.TMOD_ROTATE => calc.rotate(mod.rotateSpeed, st),
+                else => {
+                    c.ri.Error.?(c.ERR_DROP, "ERROR: unknown texmod '%d' in shader '%s'\n", mod.type, &tess.shader.*.name);
+                    unreachable; // Error doesn't return
+                },
+            }
+        }
+    }
+}
+
+fn drawStages() void {
+    const st_stride = @sizeOf([2]f32);
+    for (tess.xstages[0..c.MAX_SHADER_STAGES]) |p| {
+        if (p == null) break;
+        const stage: *const c.shaderStage_t = p;
+        computeColors(stage);
+        computeTexCoords(stage);
+
+        const first = &stage.bundle[0];
+        const second = &stage.bundle[1];
+        var d = base;
+        d.stateBits = stage.stateBits;
+        d.colors = &tess.svars.colors[0];
+        if (second.image[0] != null) {
+            // two textures at once: multiplied, or added
+            d.source = c.RHI_SRC_MULTITEX;
+            setTexture(&d, 0, animatedImage(first), &tess.svars.texcoords[0][0], st_stride);
+            setTexture(&d, 1, animatedImage(second), &tess.svars.texcoords[1][0], st_stride);
+            d.texEnv1 = if (c.r_lightmap.*.integer != 0) c.GL_REPLACE else tess.shader.*.multitextureEnv;
+        } else {
+            d.source = c.RHI_SRC_STAGE;
+            // r_lightmap with the light in the vertexes: without the texture
+            const vertex_light = (c.r_vertexLight.*.integer != 0 and c.r_uiFullScreen.*.integer == 0) or
+                c.glConfig.hardwareType == c.GLHW_PERMEDIA2;
+            const bare = first.vertexLightmap != 0 and vertex_light and c.r_lightmap.*.integer != 0;
+            setTexture(&d, 0, if (bare) c.tr.whiteImage else animatedImage(first), &tess.svars.texcoords[0][0], st_stride);
+        }
+        draw(&d);
+
+        // allow skipping out to show just lightmaps during development
+        if (c.r_lightmap.*.integer != 0 and (first.isLightmap != 0 or second.isLightmap != 0 or first.vertexLightmap != 0)) break;
+    }
+}
+
+// ---- lights and fog --------------------------------------------------------
+
+/// Adds the light of each dynamic light that touches the batch
+fn drawDlights() void {
+    const n = calc.count();
+    var clip_bits: [c.SHADER_MAX_VERTEXES]u8 = undefined;
+    var st: [c.SHADER_MAX_VERTEXES][2]f32 = undefined;
+    var colors: [c.SHADER_MAX_VERTEXES]calc.Color = undefined;
+    var hit: [c.SHADER_MAX_INDEXES]c.glIndex_t = undefined;
+
+    // A vertex that faces away has the strength of the vertex before it, even
+    // of the light before: it shows where its triangle has one that doesn't
+    var modulate: f32 = 0;
+    const backs = c.r_dlightBacks.*.integer != 0;
+
+    const num_lights: usize = @intCast(@max(c.backEnd.refdef.num_dlights, 0));
+    for (0..num_lights) |l| {
+        if (tess.dlightBits & @as(c_int, 1) << @truncate(l) == 0) continue;
+        const dl = &c.backEnd.refdef.dlights[l];
+        const origin = dl.transformed;
+        const radius = dl.radius;
+        const scale = 1 / radius;
+        const light: [3]f32 = .{ dl.color[0] * 255, dl.color[1] * 255, dl.color[2] * 255 };
+
+        for (tess.xyz[0..n], tess.normal[0..n], clip_bits[0..n], st[0..n], colors[0..n]) |v, normal, *clip_bit, *to, *color| {
+            const dist: [3]f32 = .{ origin[0] - v[0], origin[1] - v[1], origin[2] - v[2] };
+            const s = 0.5 + dist[0] * scale;
+            const t = 0.5 + dist[1] * scale;
+            var clip: u8 = 0;
+            if (!backs and dist[0] * normal[0] + dist[1] * normal[1] + dist[2] * normal[2] < 0) {
+                clip = 63;
+            } else {
+                if (s < 0) clip |= 1 else if (1 < s) clip |= 2;
+                if (t < 0) clip |= 4 else if (1 < t) clip |= 8;
+                // weaker with height
+                if (radius < dist[2]) {
+                    clip |= 16;
+                    modulate = 0;
+                } else if (dist[2] < -radius) {
+                    clip |= 32;
+                    modulate = 0;
+                } else {
+                    const up = @abs(dist[2]);
+                    modulate = if (up < radius * 0.5) 1 else 2 * (radius - up) * scale;
+                }
+            }
+            to.* = .{ s, t };
+            clip_bit.* = clip;
+            color.* = calc.toColor(light, modulate, 255);
+        }
+        c.backEnd.pc.c_dlightVertexes +%= tess.numVertexes;
+
+        // the triangles that are not all on one side of the light
+        var num: usize = 0;
+        var i: usize = 0;
+        while (i < tess.numIndexes) : (i += 3) {
+            const tri = tess.indexes[i..][0..3];
+            if (clip_bits[tri[0]] & clip_bits[tri[1]] & clip_bits[tri[2]] != 0) continue;
+            hit[num..][0..3].* = tri.*;
+            num += 3;
+        }
+        if (num == 0) continue;
+
+        var d = base;
+        d.source = c.RHI_SRC_DLIGHT;
+        d.numIndexes = @intCast(num);
+        d.indexes = &hit;
+        d.colors = &colors[0];
+        setTexture(&d, 0, c.tr.dlightImage, &st[0], @sizeOf([2]f32));
+        // only where the surface itself was drawn: alpha tested ones have holes
+        const source: c_ulong = if (dl.additive != 0) c.GLS_SRCBLEND_ONE else c.GLS_SRCBLEND_DST_COLOR;
+        d.stateBits = source | c.GLS_DSTBLEND_ONE | c.GLS_DEPTHFUNC_EQUAL;
+        draw(&d);
+        c.backEnd.pc.c_totalIndexes +%= d.numIndexes;
+        c.backEnd.pc.c_dlightIndexes +%= d.numIndexes;
+    }
+}
+
+/// Blends the fog over everything else
+fn drawFog() void {
+    @memset(calc.colors(), fogColor());
+    calc.fogTexCoords(tess.svars.texcoords[0][0..calc.count()]);
+
+    var d = base;
+    d.source = c.RHI_SRC_FOG;
+    d.colors = &tess.svars.colors[0];
+    setTexture(&d, 0, c.tr.fogImage, &tess.svars.texcoords[0][0], @sizeOf([2]f32));
+    d.stateBits = c.GLS_SRCBLEND_SRC_ALPHA | c.GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA;
+    if (tess.shader.*.fogPass == c.FP_EQUAL) d.stateBits |= c.GLS_DEPTHFUNC_EQUAL;
+    draw(&d);
+}
+
+fn drawLightsAndFog(not_lit: c_int) void {
+    const shader = tess.shader;
+    if (tess.dlightBits != 0 and shader.*.sort <= c.SS_OPAQUE and shader.*.surfaceFlags & not_lit == 0) drawDlights();
+    if (tess.fogNum != 0 and shader.*.fogPass != 0) drawFog();
+}
+
+// ---- the iterators a shader is drawn by ------------------------------------
+
+export fn RB_StageIteratorGeneric() void {
+    calc.deform();
+    initDraw(tess.shader.*.polygonOffset);
+    drawStages();
+    drawLightsAndFog(c.SURF_NODLIGHT | c.SURF_SKY);
+}
+
+/// One texture, lit by the entity's light
+export fn RB_StageIteratorVertexLitTexture() void {
+    calc.diffuseColor();
+    initDraw(0);
+
+    const stage = tess.xstages[0];
+    var d = base;
+    d.source = c.RHI_SRC_VERTEXLIT;
+    d.stateBits = stage.*.stateBits;
+    d.colors = &tess.svars.colors[0];
+    setTexture(&d, 0, animatedImage(&stage.*.bundle[0]), &tess.texCoords[0][0], @sizeOf([2][2]f32));
+    draw(&d);
+    drawLightsAndFog(0);
+}
+
+/// A texture and its lightmap, at once
+export fn RB_StageIteratorLightmappedMultitexture() void {
+    initDraw(0);
+
+    const stage = tess.xstages[0];
+    var d = base;
+    d.source = c.RHI_SRC_LIGHTMAPPED;
+    d.stateBits = c.GLS_DEFAULT;
+    d.colors = &tess.constantColor255[0];
+    setTexture(&d, 0, animatedImage(&stage.*.bundle[0]), &tess.texCoords[0][0], @sizeOf([2][2]f32));
+    setTexture(&d, 1, animatedImage(&stage.*.bundle[1]), &tess.texCoords[0][1], @sizeOf([2][2]f32));
+    d.texEnv1 = if (c.r_lightmap.*.integer != 0) c.GL_REPLACE else c.GL_MODULATE;
+    draw(&d);
+    drawLightsAndFog(0);
+}
+
+// ---- debugging, and the end of a batch -------------------------------------
+
+/// r_showtris: the triangles' outlines, over everything
+fn drawTris() void {
+    initDraw(0);
+    var d = base;
+    d.source = c.RHI_SRC_TRIS;
+    d.stateBits = c.GLS_POLYMODE_LINE | c.GLS_DEPTHMASK_TRUE;
+    d.image[0] = c.tr.whiteImage;
+    c.rhi.SetDepthRange.?(0, 0);
+    draw(&d);
+    c.rhi.SetDepthRange.?(0, 1);
+}
+
+/// r_shownormals
+fn drawNormals() void {
+    const lines = struct {
+        var xyz: [c.SHADER_MAX_VERTEXES * 2][4]f32 = @splat(@splat(0));
+    };
+    const white: [4]f32 = @splat(1);
+    const n = calc.count();
+    for (tess.xyz[0..n], tess.normal[0..n], 0..) |v, normal, i| {
+        for (0..3) |k| {
+            lines.xyz[i * 2][k] = v[k];
+            lines.xyz[i * 2 + 1][k] = v[k] + normal[k] * 2;
+        }
+    }
+    c.rhi.SetDepthRange.?(0, 0); // never occluded
+    c.RB_DrawDebugLines(tess.numVertexes, &lines.xyz, &white, c.GLS_DEPTHMASK_TRUE);
+    c.rhi.SetDepthRange.?(0, 1);
+}
+
+export fn RB_EndSurface() void {
+    if (tess.numIndexes == 0) return;
+
+    if (tess.indexes[c.SHADER_MAX_INDEXES - 1] != 0) {
+        c.ri.Error.?(c.ERR_DROP, "RB_EndSurface() - SHADER_MAX_INDEXES hit");
+        unreachable; // Error doesn't return
+    }
+    if (tess.xyz[c.SHADER_MAX_VERTEXES - 1][0] != 0) {
+        c.ri.Error.?(c.ERR_DROP, "RB_EndSurface() - SHADER_MAX_VERTEXES hit");
+        unreachable;
+    }
+
+    if (tess.shader == c.tr.shadowShader) {
+        c.RB_ShadowTessEnd();
+        return;
+    }
+
+    // for debugging of sort order issues, stop rendering after a given sort value
+    const last_sort = c.r_debugSort.*.integer;
+    if (last_sort != 0 and @as(f32, @floatFromInt(last_sort)) < tess.shader.*.sort) return;
+
+    const pc = &c.backEnd.pc;
+    pc.c_shaders +%= 1;
+    pc.c_vertexes +%= tess.numVertexes;
+    pc.c_indexes +%= tess.numIndexes;
+    pc.c_totalIndexes +%= tess.numIndexes *% tess.numPasses;
+
+    tess.currentStageIteratorFunc.?();
+
+    if (c.r_showtris.*.integer != 0) drawTris();
+    if (c.r_shownormals.*.integer != 0) drawNormals();
+
+    // so we can tell we don't have any unclosed surfaces
+    tess.numIndexes = 0;
+}
