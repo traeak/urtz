@@ -113,6 +113,13 @@ pub const State = struct {
     /// oracle: thinks 2/23/24/25 (never grounded) -> DOWN64, thinks 30+ (post
     /// jump) -> THIN, even while falling at vz = -170.
     been_grounded: bool = false,
+    /// The horizontal wall normal of the most recent solid probe that clipped
+    /// (`func54981` site3 / `0x27a1b`).  URT stores this in `playerState+96/
+    /// +100` and reuses it as the sweep direction of the airborne upper-body
+    /// stuck-check (`func42838`, the `mins[2]=10` probe): the check sweeps the
+    /// raised hull *into* the wall the player is pressed against, `end =
+    /// origin - 5*normal`.  Zero when no wall has been hit.
+    last_wall_normal: Vec3 = zero3,
     // collision box + trace params (pmove_t fields the slide-move reads)
     mins: Vec3 = .{ -16, -16, -24 },
     maxs: Vec3 = .{ 16, 16, 32 },
@@ -438,6 +445,10 @@ pub fn airMove(
         // here puts the native a trace ahead of the oracle for the rest of
         // the run.
         if (probes and !down64) thinProbeURT(state, tf, view_dir);
+        // The airborne upper-body stuck-check (`func42838`) fires between
+        // the thin probe and the committing slide, sweeping the raised hull
+        // into the wall normal captured by the site3 solid probe above.
+        if (probes and !down64) stuckCheckURT(state, tf);
         var impact: f32 = 0;
         urtStepSlideMove(state, tf, frametime, true, ground_plane, ground_normal, &impact);
     }
@@ -648,6 +659,34 @@ pub fn thinProbeURT(state: *State, tf: TraceFn, dir: Vec3) void {
         tf(&tr2, hs2, mins, maxs, .{ hs2[0] + dir[0] * 8.0, hs2[1] + dir[1] * 8.0, hs2[2] + dir[2] * 8.0 }, state.client_num, URT_TRIGGER_MASK);
     }
 }
+
+/// The airborne upper-body stuck-check (`func42838`, the only `trap_Trace`
+/// in that function, site `0x1f04c`).  Sweeps the *raised* hull
+/// (`mins[2]` forced to `10.0`, maxs unchanged at `45`) five units *into*
+/// the wall the player is pressed against: `end = origin - 5 * normal`,
+/// where `normal` is the horizontal wall normal captured by
+/// `stepSlideMoveURT`'s site3 solid probe (`playerState+96/+100` in the
+/// oracle).  Solid mask.  The fraction result is not consumed on the abbey
+/// hits (`f = 0.0001 < 1.0`), so this trace never moves the player — it
+/// exists purely to keep the trap-call sequence aligned with the oracle.
+///
+/// Emitted only while falling slowly (`-512 < vz < 0`) with a wall normal
+/// in hand; the entry gate's `pm_flags & 2048` and `ps+440 < 3` are
+/// always true in the scenarios observed.
+pub fn stuckCheckURT(state: *State, tf: TraceFn) void {
+    const vz = state.velocity[2];
+    if (!(vz > -512.0 and vz < 0.0)) return;
+    const n = state.last_wall_normal;
+    if (n[0] == 0 and n[1] == 0) return;
+    const o = state.origin;
+    const saved_mins_z = state.mins[2];
+    state.mins[2] = 10.0;
+    var tr = TraceResult{};
+    tf(&tr, o, state.mins, state.maxs,
+        .{ o[0] - n[0] * 5.0, o[1] - n[1] * 5.0, o[2] },
+        state.client_num, URT_SOLID_MASK);
+    state.mins[2] = saved_mins_z;
+}
 const MAX_CLIP_PLANES = 5;
 
 pub fn cross(a: Vec3, b: Vec3) Vec3 {
@@ -697,6 +736,11 @@ fn slideMove(
     numplanes += 1;
 
     var bumpcount: usize = 0;
+    // The horizontal wall normal of the first wall this slide clips.  URT
+    // records it in `playerState+96/+100` (and sets `pm_flags` bit 11 in
+    // `func57714` at `0x29a19`) so the *next* think's airborne stuck-check
+    // (`func42838`) can sweep the raised hull back into the same wall.
+    var wall_n: Vec3 = zero3;
     while (bumpcount < numbumps) : (bumpcount += 1) {
         const end = add(state.origin, scale(state.velocity, time_left));
         var tr = TraceResult{};
@@ -708,6 +752,10 @@ fn slideMove(
         }
         if (tr.fraction > 0) state.origin = tr.endpos;
         if (tr.fraction == 1) break;
+
+        if (wall_n[0] == 0 and wall_n[1] == 0 and @abs(tr.plane_normal[2]) < 0.5) {
+            wall_n = tr.plane_normal;
+        }
 
         time_left -= time_left * tr.fraction;
 
@@ -775,6 +823,9 @@ fn slideMove(
 
     if (gravity) state.velocity = end_velocity;
     if (state.pm_time != 0) state.velocity = primal_velocity;
+    // Publish the wall normal for the next think's stuck-check; clear it when
+    // this slide touched no vertical wall.
+    state.last_wall_normal = wall_n;
     return bumpcount != 0;
 }
 
