@@ -576,7 +576,7 @@ void R_PlaneForSurface (surfaceType_t *surfType, cplane_t *plane) {
 	srfTriangles_t	*tri;
 	srfPoly_t		*poly;
 	drawVert_t		*v1, *v2, *v3;
-	vec4_t			plane4;
+	vec4_t			plane4 = { 0, 0, 0, 0 };	// PlaneFromPoints may set no distance
 
 	if (!surfType) {
 		Com_Memset (plane, 0, sizeof(*plane));
@@ -1061,9 +1061,12 @@ void R_AddDrawSurf( surfaceType_t *surface, shader_t *shader,
 				   int fogIndex, int dlightMap ) {
 	int			index;
 
-	// instead of checking for overflow, we just mask the index
-	// so it wraps around
-	index = tr.refdef.numDrawSurfs & DRAWSURF_MASK;
+	// what doesn't fit isn't drawn: wrapping around overwrote the surfaces of
+	// the frame's earlier views, and this view's were sorted past the end
+	if ( tr.refdef.numDrawSurfs >= MAX_DRAWSURFS ) {
+		return;
+	}
+	index = tr.refdef.numDrawSurfs;
 	// the sort data is packed into a single 32 bit value so it can be
 	// compared quickly during the qsorting process
 	tr.refdef.drawSurfs[index].sort = (shader->sortedIndex << QSORT_SHADERNUM_SHIFT) 
@@ -1102,13 +1105,6 @@ void R_SortDrawSurfs( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 		// we still need to add it for hyperspace cases
 		R_AddDrawSurfCmd( drawSurfs, numDrawSurfs );
 		return;
-	}
-
-	// if we overflowed MAX_DRAWSURFS, the drawsurfs
-	// wrapped around in the buffer and we will be missing
-	// the first surfaces, not the last ones
-	if ( numDrawSurfs > MAX_DRAWSURFS ) {
-		numDrawSurfs = MAX_DRAWSURFS;
 	}
 
 	// sort the drawsurfs by sort type, then orientation, then shader

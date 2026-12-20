@@ -858,6 +858,28 @@ rails, lightning) into the batch that `shade.zig` draws.
 * Most surfaces take less time than in the C (200 vertexes of triangles 273 ns,
   not 782); models take the same. Drawing a demo takes the same time.
 
+Views (`src/render/main.zig`): replaces `code/renderer/tr_main.c`, which stays
+in the tree as the test's reference. It holds the renderer's state (`tr`,
+`ri`), sets up a view's matrices and frustum, culls, collects and sorts the
+surfaces to draw, and draws the view in a mirror or portal first.
+* The list holds 65,536 surfaces for all views of a frame. A full one wrapped
+  around: it overwrote the surfaces of earlier views, and those of a later view
+  were sorted past its end, over the lights and entities behind it. What
+  doesn't fit isn't drawn now (fixed in `tr_main.c` too).
+* The plane of a triangle or polygon without an area had a random distance when
+  it was a mirror or portal; it is 0 now (fixed in `tr_main.c` too).
+* A mirror with 128 vertexes or more no longer ends a debug build: the buffer
+  that limit was for was never used.
+* `zig build render-main-test` (part of `zig build test`) runs both, the C
+  without fused multiply-add, from the same state and compares all of it to the
+  last bit, the lists in their order, and the calls to the rest of the
+  renderer: culling, matrices, projections, sorting, a full list, entities, then
+  random views with mirrors and portals. Sixteen deliberate mistakes and the
+  original C fail it. In the game, 25 scenes are identical on Vulkan to such a
+  C build but for the clock.
+* Culling a box takes 6 ns, not 22; placing an entity 7 ns, not 23; sorting
+  3,000 surfaces 33 µs, not 37.
+
 Skins (`code/renderer/tr_skin.c`, moved out of `tr_image.c` so a test can
 build it alone) stay C, with these fixes:
 * a skin file with more than 32 surfaces wrote past `skin_t` into the
@@ -938,6 +960,7 @@ the file it replaces and checked against it by a differential test:
 | `src/render/bsp.zig` | `code/renderer/tr_bsp.c` (world map loading for the renderer) |
 | `src/render/curve.zig`, `stitch.zig` | `code/renderer/tr_curve.c`, `tr_stitch.c` (patch subdivision, LoD crack stitching; renderer glue in `tr_curve_glue.c`) |
 | `src/render/image.zig` | `code/renderer/tr_image.c` (finding, loading and resizing images, mip levels, brightness, the renderer's own images; the decoders are in `src/image`) |
+| `src/render/main.zig` | `code/renderer/tr_main.c` (the views of a frame: matrices, culling, the sorted list of surfaces, mirrors and portals; the renderer's state) |
 | `src/render/shade.zig`, `shade_calc.zig` | `code/renderer/tr_shade.c`, `tr_shade_calc.c` (drawing a batch with a shader: colours, waves, texture coordinates, deformations, dynamic lights, fog) |
 | `src/render/surface.zig` | `code/renderer/tr_surface.c` (map faces, curves, triangles, models, polygons, sprites, beams, rails and lightning into the batch) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |

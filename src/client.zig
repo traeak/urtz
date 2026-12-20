@@ -3,6 +3,7 @@
 comptime {
     _ = @import("platform/root.zig");
     _ = @import("render/gpu.zig");
+    _ = @import("render/main.zig"); // the views of a frame, the list of surfaces (was tr_main.c)
     _ = @import("render/bsp.zig"); // world map loading (was tr_bsp.c)
     _ = @import("render/image.zig"); // images (was tr_image.c)
     _ = @import("render/shade.zig"); // drawing with shaders (was tr_shade.c, tr_shade_calc.c)
