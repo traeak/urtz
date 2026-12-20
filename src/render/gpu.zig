@@ -116,6 +116,9 @@ var scene_ms: ?*c.SDL_GPUTexture = null;
 var depth: ?*c.SDL_GPUTexture = null;
 /// The samples of a pixel, of what is drawn into and of the pipelines
 var samples: c.SDL_GPUSampleCount = c.SDL_GPU_SAMPLECOUNT_1;
+/// r_alphaToCoverage: with multisampling, smooth edges for what is cut out by
+/// its alpha
+var alpha_to_coverage = false;
 var depth_format: c.SDL_GPUTextureFormat = c.SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
 const scene_format = c.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 /// UrtGpu_TestDepth's target, made on first use
@@ -177,7 +180,7 @@ fn sdlError() [*:0]const u8 {
 /// Create the device on `win` (a window created without SDL_WINDOW_OPENGL).
 /// `multisample`: the samples of a pixel wanted (r_ext_multisample), for
 /// smoother edges; fewer if the device can't
-pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i32) bool {
+pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i32, coverage: bool) bool {
     const dev = c.SDL_CreateGPUDevice(shipped_formats, debug, null) orelse {
         eng.print("SDL_CreateGPUDevice failed: {s}\n", .{sdlError()});
         return false;
@@ -214,6 +217,7 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
     if (!c.SDL_GPUTextureSupportsFormat(dev, depth_format, c.SDL_GPU_TEXTURETYPE_2D, c.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET))
         depth_format = c.SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT;
     samples = sampleCount(dev, multisample);
+    alpha_to_coverage = coverage and samples != c.SDL_GPU_SAMPLECOUNT_1;
 
     var pw: c_int = 0;
     var ph: c_int = 0;
@@ -543,7 +547,9 @@ const Key = packed struct(u32) {
     clear_stencil: bool = false,
     line_list: bool = false,
     stencil: u2 = 0,
-    _pad: u9 = 0,
+    /// The alpha test by the samples it covers (with multisampling)
+    alpha_coverage: bool = false,
+    _pad: u8 = 0,
 };
 
 fn blendFactor(f: u4, alpha: bool) c.SDL_GPUBlendFactor {
@@ -607,6 +613,7 @@ fn pipeline(key: Key) ?*c.SDL_GPUGraphicsPipeline {
         info.rasterizer_state.depth_bias_slope_factor = cfg.offsetFactor;
     }
     info.multisample_state.sample_count = samples;
+    info.multisample_state.enable_alpha_to_coverage = key.alpha_coverage;
 
     const ds = &info.depth_stencil_state;
     if (key.clear) {
@@ -985,6 +992,9 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
         .stencil = @intCast(d.stencil),
         .cull = @intCast(d.cull),
         .polygon_offset = d.polygonOffset != 0,
+        // (not where it is blended: the alpha is no longer the texture's)
+        .alpha_coverage = alpha_to_coverage and d.blend == 0 and
+            (d.alphaTest == c.GPU_ATEST_LT_80 or d.alphaTest == c.GPU_ATEST_GE_80),
     };
     const view_index = cur_view orelse new: {
         const view = currentViewport();
@@ -1005,7 +1015,7 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
     cmd.num_indices = @intCast(d.numIndexes);
     cmd.vertex_offset = @intCast(base);
     cmd.tex = .{ d.tex[0], d.tex[1] };
-    cmd.fs = .{ d.texEnv, d.alphaTest, 0, 0 };
+    cmd.fs = .{ d.texEnv, d.alphaTest, @intFromBool(key.alpha_coverage), 0 };
     cmds.append(gpa, cmd) catch return;
 }
 

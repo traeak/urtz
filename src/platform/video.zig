@@ -140,7 +140,9 @@ fn createWindow(w: c_int, h: c_int, mode: i32, fullscreen: bool, display: c.SDL_
     const debug = eng.cvarInt(eng.Cvar_Get("r_gpuDebug", "0", eng.CVAR_ARCHIVE | eng.CVAR_LATCH)) != 0;
     // smoother edges: 2, 4 or 8 samples a pixel
     const multisample = eng.cvarInt(eng.Cvar_Get("r_ext_multisample", "0", eng.CVAR_ARCHIVE | eng.CVAR_LATCH));
-    if (!gpu.init(win, debug, eng.cvarInt(eng.r_swapInterval), multisample)) {
+    // and with it, smooth edges for fences, grates and leaves
+    const coverage = eng.cvarInt(eng.Cvar_Get("r_alphaToCoverage", "1", eng.CVAR_ARCHIVE | eng.CVAR_LATCH)) != 0;
+    if (!gpu.init(win, debug, eng.cvarInt(eng.r_swapInterval), multisample, coverage)) {
         destroyWindow();
         return false;
     }

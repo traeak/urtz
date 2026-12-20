@@ -73,6 +73,41 @@ struct KernelContext_0
     }
     int at_0 = (&kernelContext_0)->fs_0->mode_0.y;
     bool _S3;
+    if(((&kernelContext_0)->fs_0->mode_0.z) != int(0))
+    {
+        if(at_0 == int(2))
+        {
+            _S3 = true;
+        }
+        else
+        {
+            _S3 = at_0 == int(3);
+        }
+    }
+    else
+    {
+        _S3 = false;
+    }
+    if(_S3)
+    {
+        float a_0 = (c_0.w - 0.5f) / max((fwidth((c_0.w))), 9.9999997473787516e-05f) + 0.5f;
+        float _S4;
+        if(at_0 == int(3))
+        {
+            _S4 = a_0;
+        }
+        else
+        {
+            _S4 = 1.0f - a_0;
+        }
+        c_0.w = saturate(_S4);
+        if((c_0.w) <= 0.0f)
+        {
+            discard_fragment();
+        }
+        pixelOutput_0 _S5 = { c_0 };
+        return _S5;
+    }
     if(at_0 == int(1))
     {
         _S3 = (c_0.w) <= 0.0f;
@@ -115,7 +150,7 @@ struct KernelContext_0
     {
         discard_fragment();
     }
-    pixelOutput_0 _S4 = { c_0 };
-    return _S4;
+    pixelOutput_0 _S6 = { c_0 };
+    return _S6;
 }
 

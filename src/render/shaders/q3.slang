@@ -58,6 +58,7 @@ VSOut vsMain(VSIn i) {
 struct FSUniforms {
     int4 mode;  // x: texenv (0 none 1 modulate 2 add 3 replace 4 decal)
                 // y: alpha test (0 none 1 GT0 2 LT80 3 GE80)
+                // z: 1 = alpha to coverage instead of the test at 0.5
 };
 [[vk::binding(0, 3)]] ConstantBuffer<FSUniforms> fs : register(b0, space3);
 
@@ -81,6 +82,15 @@ float4 fsMain(VSOut i) : SV_Target {
     }
 
     int at = fs.mode.y;
+    if (fs.mode.z != 0 && (at == 2 || at == 3)) {
+        // the samples of the pixel that are covered: the edge at 0.5 becomes
+        // a pixel wide instead of a step (for fences, grates and leaves)
+        float a = (c.a - 0.5) / max(fwidth(c.a), 0.0001) + 0.5;
+        c.a = saturate(at == 3 ? a : 1.0 - a);
+        if (c.a <= 0.0)
+            discard;
+        return c;
+    }
     if ((at == 1 && c.a <= 0.0) || (at == 2 && c.a >= 0.5) || (at == 3 && c.a < 0.5))
         discard;
 
