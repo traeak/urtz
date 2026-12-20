@@ -160,6 +160,10 @@ static qboolean	R_CullSurface( surfaceType_t *surface, shader_t *shader ) {
 }
 
 
+// a light as the surface sees it: a bmodel's is in its own space, where
+// R_DlightBmodel has put the lights
+#define	DLIGHT_ORIGIN( dl )	( tr.currentEntityNum != ENTITYNUM_WORLD ? (dl)->transformed : (dl)->origin )
+
 static int R_DlightFace( srfSurfaceFace_t *face, int dlightBits ) {
 	float		d;
 	int			i;
@@ -170,7 +174,7 @@ static int R_DlightFace( srfSurfaceFace_t *face, int dlightBits ) {
 			continue;
 		}
 		dl = &tr.refdef.dlights[i];
-		d = DotProduct( dl->origin, face->plane.normal ) - face->plane.dist;
+		d = DotProduct( DLIGHT_ORIGIN( dl ), face->plane.normal ) - face->plane.dist;
 		if ( d < -dl->radius || d > dl->radius ) {
 			// dlight doesn't reach the plane
 			dlightBits &= ~( 1 << i );
@@ -188,18 +192,20 @@ static int R_DlightFace( srfSurfaceFace_t *face, int dlightBits ) {
 static int R_DlightGrid( srfGridMesh_t *grid, int dlightBits ) {
 	int			i;
 	dlight_t	*dl;
+	const float	*origin;
 
 	for ( i = 0 ; i < tr.refdef.num_dlights ; i++ ) {
 		if ( ! ( dlightBits & ( 1 << i ) ) ) {
 			continue;
 		}
 		dl = &tr.refdef.dlights[i];
-		if ( dl->origin[0] - dl->radius > grid->meshBounds[1][0]
-			|| dl->origin[0] + dl->radius < grid->meshBounds[0][0]
-			|| dl->origin[1] - dl->radius > grid->meshBounds[1][1]
-			|| dl->origin[1] + dl->radius < grid->meshBounds[0][1]
-			|| dl->origin[2] - dl->radius > grid->meshBounds[1][2]
-			|| dl->origin[2] + dl->radius < grid->meshBounds[0][2] ) {
+		origin = DLIGHT_ORIGIN( dl );
+		if ( origin[0] - dl->radius > grid->meshBounds[1][0]
+			|| origin[0] + dl->radius < grid->meshBounds[0][0]
+			|| origin[1] - dl->radius > grid->meshBounds[1][1]
+			|| origin[1] + dl->radius < grid->meshBounds[0][1]
+			|| origin[2] - dl->radius > grid->meshBounds[1][2]
+			|| origin[2] + dl->radius < grid->meshBounds[0][2] ) {
 			// dlight doesn't reach the bounds
 			dlightBits &= ~( 1 << i );
 		}
@@ -321,6 +327,7 @@ void R_AddBrushModelSurfaces ( trRefEntity_t *ent ) {
 	int			clip;
 	model_t		*pModel;
 	int			i;
+	int			dlightBits;
 
 	pModel = R_GetModelByHandle( ent->e.hModel );
 
@@ -331,10 +338,10 @@ void R_AddBrushModelSurfaces ( trRefEntity_t *ent ) {
 		return;
 	}
 	
-	R_DlightBmodel( bmodel );
+	dlightBits = R_DlightBmodel( bmodel );
 
 	for ( i = 0 ; i < bmodel->numSurfaces ; i++ ) {
-		R_AddWorldSurface( bmodel->firstSurface + i, tr.currentEntity->needDlights );
+		R_AddWorldSurface( bmodel->firstSurface + i, dlightBits );
 	}
 }
 
@@ -550,6 +557,11 @@ qboolean R_inPVS( const vec3_t p1, const vec3_t p2 ) {
 	vis = CM_ClusterPVS( leaf->cluster );
 	leaf = R_PointInLeaf( p2 );
 
+	// nothing sees into a wall
+	if ( leaf->cluster < 0 || leaf->cluster >= tr.world->numClusters ) {
+		return qfalse;
+	}
+
 	if ( !(vis[leaf->cluster>>3] & (1<<(leaf->cluster&7))) ) {
 		return qfalse;
 	}
@@ -622,7 +634,7 @@ static void R_MarkLeaves (void) {
 		}
 
 		// check for door connection
-		if ( (tr.refdef.areamask[leaf->area>>3] & (1<<(leaf->area&7)) ) ) {
+		if ( leaf->area >= 0 && (tr.refdef.areamask[leaf->area>>3] & (1<<(leaf->area&7)) ) ) {
 			continue;		// not visible
 		}
 
@@ -664,5 +676,6 @@ void R_AddWorldSurfaces (void) {
 	if ( tr.refdef.num_dlights > 32 ) {
 		tr.refdef.num_dlights = 32 ;
 	}
-	R_RecursiveWorldNode( tr.world->nodes, 15, ( 1 << tr.refdef.num_dlights ) - 1 );
+	// (1 << 32 is 1 or anything else, but not what all 32 need)
+	R_RecursiveWorldNode( tr.world->nodes, 15, tr.refdef.num_dlights == 32 ? -1 : ( 1 << tr.refdef.num_dlights ) - 1 );
 }

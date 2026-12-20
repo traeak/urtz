@@ -55,10 +55,10 @@ void R_TransformDlights( int count, dlight_t *dl, orientationr_t *or) {
 =============
 R_DlightBmodel
 
-Determine which dynamic lights may effect this bmodel
+Determine which dynamic lights may effect this bmodel: one bit for each
 =============
 */
-void R_DlightBmodel( bmodel_t *bmodel ) {
+int R_DlightBmodel( bmodel_t *bmodel ) {
 	int			i, j;
 	dlight_t	*dl;
 	int			mask;
@@ -102,6 +102,7 @@ void R_DlightBmodel( bmodel_t *bmodel ) {
 			((srfTriangles_t *)surf->data)->dlightBits[ tr.smpFrame ] = mask;
 		}
 	}
+	return mask;
 }
 
 
@@ -182,11 +183,17 @@ static void R_SetupEntityLightingGrid( trRefEntity_t *ent ) {
 		data = gridData;
 		for ( j = 0 ; j < 3 ; j++ ) {
 			if ( i & (1<<j) ) {
+				if ( pos[j] >= tr.world->lightGridBounds[j] - 1 ) {
+					break;
+				}
 				factor *= frac[j];
 				data += gridStep[j];
 			} else {
 				factor *= (1.0f - frac[j]);
 			}
+		}
+		if ( j < 3 ) {
+			continue;	// past the grid's end
 		}
 
 		if ( !(data[0]+data[1]+data[2]) ) {
@@ -381,7 +388,7 @@ int R_LightForPoint( vec3_t point, vec3_t ambientLight, vec3_t directedLight, ve
 	trRefEntity_t ent;
 	
 	// bk010103 - this segfaults with -nolight maps
-	if ( tr.world->lightGridData == NULL )
+	if ( tr.world == NULL || tr.world->lightGridData == NULL )
 	  return qfalse;
 
 	Com_Memset(&ent, 0, sizeof(ent));

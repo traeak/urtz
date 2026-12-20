@@ -880,6 +880,24 @@ surfaces to draw, and draws the view in a mirror or portal first.
 * Culling a box takes 6 ns, not 22; placing an entity 7 ns, not 23; sorting
   3,000 surfaces 33 µs, not 37.
 
+The map and its lights (`src/render/world.zig`, `src/render/light.zig`):
+replace `code/renderer/tr_world.c` and `tr_light.c`, which stay in the tree as
+the reference of `world_test.zig`: random maps, lights and entities, where both
+have to leave the same state and make the same calls.
+`zig build render-world-test`, with `R_WORLD_FUZZ=n` for n random maps and
+`R_WORLD_BENCH=1` for the speed. Faults of the C, fixed in both:
+
+- Doors, lifts and other moving parts of the map were lit by the first dynamic
+  light only, and whether it reached a surface was checked where the part was
+  made, not where it has moved to.
+- With all 32 dynamic lights in a view the map had none of them.
+- Near the far edges of the light grid, samples of the next row or from past
+  the grid's end were mixed into the light of entities.
+- A point in a wall has no cluster: whether it can be seen was read from
+  before the visibility data. It can't be seen now. Leaves without an area
+  read before the area mask.
+- `R_LightForPoint` without a map crashed; there is no light then.
+
 Skins (`code/renderer/tr_skin.c`, moved out of `tr_image.c` so a test can
 build it alone) stay C, with these fixes:
 * a skin file with more than 32 surfaces wrote past `skin_t` into the
@@ -961,6 +979,8 @@ the file it replaces and checked against it by a differential test:
 | `src/render/curve.zig`, `stitch.zig` | `code/renderer/tr_curve.c`, `tr_stitch.c` (patch subdivision, LoD crack stitching; renderer glue in `tr_curve_glue.c`) |
 | `src/render/image.zig` | `code/renderer/tr_image.c` (finding, loading and resizing images, mip levels, brightness, the renderer's own images; the decoders are in `src/image`) |
 | `src/render/main.zig` | `code/renderer/tr_main.c` (the views of a frame: matrices, culling, the sorted list of surfaces, mirrors and portals; the renderer's state) |
+| `src/render/world.zig` | `code/renderer/tr_world.c` (the map's surfaces in a view: visible leaves, the tree, culling, the lights of each surface) |
+| `src/render/light.zig` | `code/renderer/tr_light.c` (the light of entities from the map's light grid and dynamic lights) |
 | `src/render/shade.zig`, `shade_calc.zig` | `code/renderer/tr_shade.c`, `tr_shade_calc.c` (drawing a batch with a shader: colours, waves, texture coordinates, deformations, dynamic lights, fog) |
 | `src/render/surface.zig` | `code/renderer/tr_surface.c` (map faces, curves, triangles, models, polygons, sprites, beams, rails and lightning into the batch) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |
