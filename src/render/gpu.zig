@@ -111,11 +111,16 @@ const Tex = struct {
 var device: ?*c.SDL_GPUDevice = null;
 var window: ?*c.SDL_Window = null;
 var scene: ?*c.SDL_GPUTexture = null;
+/// With r_ext_multisample: drawn into, and resolved into scene
+var scene_ms: ?*c.SDL_GPUTexture = null;
 var depth: ?*c.SDL_GPUTexture = null;
+/// The samples of a pixel, of what is drawn into and of the pipelines
+var samples: c.SDL_GPUSampleCount = c.SDL_GPU_SAMPLECOUNT_1;
 var depth_format: c.SDL_GPUTextureFormat = c.SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
 const scene_format = c.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 /// UrtGpu_TestDepth's target, made on first use
 var probe_tex: ?*c.SDL_GPUTexture = null;
+var probe_ms: ?*c.SDL_GPUTexture = null;
 var scene_w: u32 = 0;
 var scene_h: u32 = 0;
 var scene_fresh = true;
@@ -170,7 +175,9 @@ fn sdlError() [*:0]const u8 {
 // ---- lifetime (called from src/platform/video.zig) -------------------------
 
 /// Create the device on `win` (a window created without SDL_WINDOW_OPENGL).
-pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32) bool {
+/// `multisample`: the samples of a pixel wanted (r_ext_multisample), for
+/// smoother edges; fewer if the device can't
+pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i32) bool {
     const dev = c.SDL_CreateGPUDevice(shipped_formats, debug, null) orelse {
         eng.print("SDL_CreateGPUDevice failed: {s}\n", .{sdlError()});
         return false;
@@ -206,6 +213,7 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32) bool {
 
     if (!c.SDL_GPUTextureSupportsFormat(dev, depth_format, c.SDL_GPU_TEXTURETYPE_2D, c.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET))
         depth_format = c.SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT;
+    samples = sampleCount(dev, multisample);
 
     var pw: c_int = 0;
     var ph: c_int = 0;
@@ -213,7 +221,8 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32) bool {
     scene_w = @intCast(@max(pw, 1));
     scene_h = @intCast(@max(ph, 1));
     scene = createTexture(scene_format, scene_w, scene_h, 1, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    depth = createTexture(depth_format, scene_w, scene_h, 1, c.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
+    depth = createTarget(depth_format, c.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
+    if (samples != c.SDL_GPU_SAMPLECOUNT_1) scene_ms = createTarget(scene_format, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
     scene_fresh = true;
 
     sh_q3_vert = createShader(shader_q3_vert, c.SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
@@ -228,7 +237,7 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32) bool {
     ramp_sampler = createSampler(c.SDL_GPU_FILTER_NEAREST);
 
     white = createTexture(scene_format, 1, 1, 1, c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    if (scene == null or depth == null or white == null or sh_q3_vert == null or sh_q3_frag == null or
+    if (scene == null or depth == null or (samples != c.SDL_GPU_SAMPLECOUNT_1 and scene_ms == null) or white == null or sh_q3_vert == null or sh_q3_frag == null or
         sh_clear_vert == null or sh_clear_frag == null or ramp == null or present_pipe == null or
         present_sampler == null or ramp_sampler == null)
     {
@@ -242,9 +251,9 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32) bool {
     for (&ident, 0..) |*v, i| v.* = @intCast(i);
     setGamma(&ident, &ident, &ident);
 
-    eng.print("GPU renderer: {s}, {d}x{d}, depth {s}\n", .{
-        driverName(), scene_w, scene_h,
-        if (depth_format == c.SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT) "D24S8" else "D32FS8",
+    eng.print("GPU renderer: {s}, {d}x{d}, depth {s}, {d} sample{s}\n", .{
+        driverName(),                                                                         scene_w,               scene_h,
+        if (depth_format == c.SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT) "D24S8" else "D32FS8", sampleNumber(samples), if (samples == c.SDL_GPU_SAMPLECOUNT_1) "" else "s",
     });
     return true;
 }
@@ -269,7 +278,7 @@ pub fn shutdown() void {
         if (s.*) |x| c.SDL_ReleaseGPUShader(dev, x);
         s.* = null;
     }
-    for ([_]*?*c.SDL_GPUTexture{ &scene, &depth, &white, &ramp, &probe_tex }) |t| {
+    for ([_]*?*c.SDL_GPUTexture{ &scene, &scene_ms, &depth, &white, &ramp, &probe_tex, &probe_ms }) |t| {
         if (t.*) |x| c.SDL_ReleaseGPUTexture(dev, x);
         t.* = null;
     }
@@ -383,6 +392,44 @@ fn createTexture(format: c.SDL_GPUTextureFormat, w: u32, h: u32, levels: u32, us
     info.num_levels = levels;
     info.sample_count = c.SDL_GPU_SAMPLECOUNT_1;
     return c.SDL_CreateGPUTexture(device, &info);
+}
+
+/// What is drawn into, with the samples of a pixel
+fn createTarget(format: c.SDL_GPUTextureFormat, usage: c.SDL_GPUTextureUsageFlags) ?*c.SDL_GPUTexture {
+    var info = std.mem.zeroes(c.SDL_GPUTextureCreateInfo);
+    info.type = c.SDL_GPU_TEXTURETYPE_2D;
+    info.format = format;
+    info.usage = usage;
+    info.width = scene_w;
+    info.height = scene_h;
+    info.layer_count_or_depth = 1;
+    info.num_levels = 1;
+    info.sample_count = samples;
+    return c.SDL_CreateGPUTexture(device, &info);
+}
+
+fn sampleNumber(count: c.SDL_GPUSampleCount) u32 {
+    return @as(u32, 1) << @intCast(count);
+}
+
+/// The most samples, up to those wanted, that the colour and the depth
+/// buffers can both have
+fn sampleCount(dev: *c.SDL_GPUDevice, wanted: i32) c.SDL_GPUSampleCount {
+    if (wanted <= 1) return c.SDL_GPU_SAMPLECOUNT_1;
+    for ([_]c.SDL_GPUSampleCount{ c.SDL_GPU_SAMPLECOUNT_8, c.SDL_GPU_SAMPLECOUNT_4, c.SDL_GPU_SAMPLECOUNT_2 }) |count| {
+        if (wanted < sampleNumber(count)) continue;
+        if (c.SDL_GPUTextureSupportsSampleCount(dev, scene_format, count) and
+            c.SDL_GPUTextureSupportsSampleCount(dev, depth_format, count))
+        {
+            if (sampleNumber(count) != wanted) {
+                const why = if (wanted == 2 or wanted == 4 or wanted == 8) "the device can't" else "it can be 2, 4 or 8";
+                eng.print("GPU renderer: {d} samples a pixel instead of {d}: {s}\n", .{ sampleNumber(count), wanted, why });
+            }
+            return count;
+        }
+    }
+    eng.print("GPU renderer: no multisampling: the device can't\n", .{});
+    return c.SDL_GPU_SAMPLECOUNT_1;
 }
 
 fn createShader(sc: ShaderCode, stage: c.SDL_GPUShaderStage, num_samplers: u32, num_uniforms: u32) ?*c.SDL_GPUShader {
@@ -559,7 +606,7 @@ fn pipeline(key: Key) ?*c.SDL_GPUGraphicsPipeline {
         info.rasterizer_state.depth_bias_constant_factor = cfg.offsetUnits;
         info.rasterizer_state.depth_bias_slope_factor = cfg.offsetFactor;
     }
-    info.multisample_state.sample_count = c.SDL_GPU_SAMPLECOUNT_1;
+    info.multisample_state.sample_count = samples;
 
     const ds = &info.depth_stencil_state;
     if (key.clear) {
@@ -737,6 +784,13 @@ fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture) void {
     color.texture = probe orelse scene;
     color.load_op = if (scene_fresh or probe != null) c.SDL_GPU_LOADOP_CLEAR else c.SDL_GPU_LOADOP_LOAD;
     color.store_op = c.SDL_GPU_STOREOP_STORE;
+    if (samples != c.SDL_GPU_SAMPLECOUNT_1) {
+        // drawn with all samples, then their average where it is read; the
+        // scene's samples are kept for what is drawn after a readback
+        color.resolve_texture = color.texture;
+        color.texture = if (probe != null) probe_ms else scene_ms;
+        color.store_op = if (probe != null) c.SDL_GPU_STOREOP_RESOLVE else c.SDL_GPU_STOREOP_RESOLVE_AND_STORE;
+    }
     color.clear_color = .{ .r = 0, .g = 0, .b = 0, .a = if (probe != null) 0 else 1 };
     var ds = std.mem.zeroes(c.SDL_GPUDepthStencilTargetInfo);
     ds.texture = depth;
@@ -965,6 +1019,9 @@ export fn UrtGpu_TestDepth(count: c_int, points: [*]const c.gpuDepthTest_t, visi
     if (n == 0) return;
     flush();
     if (probe_tex == null) probe_tex = createTexture(scene_format, scene_w, scene_h, 1, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+    // as many samples as the depth buffer it is tested against
+    if (samples != c.SDL_GPU_SAMPLECOUNT_1 and probe_ms == null) probe_ms = createTarget(scene_format, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+    if (samples != c.SDL_GPU_SAMPLECOUNT_1 and probe_ms == null) return;
     const target = probe_tex orelse return;
 
     var tinfo = std.mem.zeroes(c.SDL_GPUTransferBufferCreateInfo);

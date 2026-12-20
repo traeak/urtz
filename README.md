@@ -1064,7 +1064,8 @@ that says so. To compare with OpenGL again, build the commit before the one
 that removed it. A config with `seta r_renderer "gl"` in it still works; the
 setting is ignored with a note. So are the other settings that only meant
 something to OpenGL (`r_glDriver`, `r_allowExtensions`, the `r_ext_*` ones
-except `r_ext_texture_filter_anisotropic` and `r_ext_max_anisotropy`,
+except `r_ext_texture_filter_anisotropic`, `r_ext_max_anisotropy` and
+`r_ext_multisample`,
 `r_colorbits`, `r_depthbits`, `r_stencilbits`, `r_stereo`, `r_finish`,
 `r_primitives`, `r_ignorehwgamma`, `r_drawBuffer`, `r_logFile`,
 `r_measureOverdraw`, `r_nobind`).
@@ -1257,6 +1258,7 @@ dedicated server.
 * `cl_demoBlink` - make the demo recording string flashing when recording a demo
 * `cl_chatArrow` - remove the **>** prefix from every chat message if set to zero
 * `cl_drawSpree` - draw the current spree in the hud
+* `r_ext_multisample` - smoother edges (MSAA): 0 (off), 2, 4 or 8 samples a pixel; fewer if the graphics card can't, which the console says; takes effect with `vid_restart`. In timed demos at 3840x2160 on a Radeon RX 6700 XT, 2 cost next to nothing, 4 about 3 to 9% of the frames a second, 8 about 20 to 33%
 
 ## Credits
 
