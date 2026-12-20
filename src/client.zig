@@ -3,6 +3,8 @@
 comptime {
     _ = @import("platform/root.zig");
     _ = @import("render/gpu.zig");
+    _ = @import("render/rhi.zig"); // the seam between the renderer and gpu.zig (was tr_rhi_gpu.c)
+    _ = @import("render/backend.zig"); // draws a frame's commands (was tr_backend.c)
     _ = @import("render/commands.zig"); // what the back end is to draw (was tr_cmds.c)
     _ = @import("render/scene.zig"); // what the game wants in a picture (was tr_scene.c)
     _ = @import("render/main.zig"); // the views of a frame, the list of surfaces (was tr_main.c)

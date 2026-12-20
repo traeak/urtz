@@ -5,7 +5,7 @@ tr_glconst.h -- the OpenGL numbers the renderer still uses as names
 The renderer grew up on OpenGL and names its clear bits, texture formats,
 filters, wrap modes and texture environments by the GL_* numbers.  There is
 no OpenGL behind them any more: the seam (tr_rhi.h) takes them as plain
-identifiers and tr_rhi_gpu.c translates them.  The values are GL's, because
+identifiers and src/render/rhi.zig translates them.  The values are GL's, because
 shader scripts' results (shader_t) and the Zig code that mirrors them hold
 the numbers.
 ===========================================================================

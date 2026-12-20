@@ -4,7 +4,7 @@ tr_gpu.h -- C side of the SDL3 GPU backend (src/render/gpu.zig)
 
 Plain C types only: this header is also translated for Zig (via
 src/c/platform.h), so it must not include any renderer headers.
-tr_rhi_gpu.c converts the renderer's rhiDraw_t / image_t into these.
+src/render/rhi.zig converts the renderer's rhiDraw_t / image_t into these.
 ===========================================================================
 */
 #ifndef TR_GPU_H
@@ -62,7 +62,7 @@ typedef struct {
 	int				stStride[2];
 } gpuDraw_t;
 
-/* filled by tr_rhi_gpu.c from r_offsetFactor / r_offsetUnits */
+/* filled by src/render/rhi.zig from r_offsetFactor / r_offsetUnits */
 typedef struct {
 	float	offsetFactor;
 	float	offsetUnits;

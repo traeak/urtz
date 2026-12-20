@@ -1,7 +1,7 @@
 //! SDL3 GPU backend for the Quake 3 renderer (Vulkan / Metal / D3D12).
 //!
 //! Implements the UrtGpu_* functions declared in code/renderer/tr_gpu.h,
-//! which code/renderer/tr_rhi_gpu.c plugs into the renderer's rhi table.
+//! which rhi.zig plugs into the renderer's rhi table.
 //!
 //! Frame model: SDL GPU cannot upload inside a render pass and keeps no
 //! state between passes, while the Q3 back end interleaves "build vertices"
@@ -805,7 +805,7 @@ fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture) void {
     c.SDL_EndGPURenderPass(pass);
 }
 
-// ---- exported to tr_rhi_gpu.c -----------------------------------------------------
+// ---- exported to rhi.zig ----------------------------------------------------------
 
 export fn UrtGpu_Active() c_int {
     return @intFromBool(device != null);
@@ -844,7 +844,7 @@ export fn UrtGpu_SetDepthRange(near: f32, far: f32) void {
 }
 
 /// GL semantics: the plane is given in the space of the current modelview
-/// (tr_rhi_gpu.c passes it after the Q3->GL axis flip) and stored in eye
+/// (rhi.zig passes it after the Q3->GL axis flip) and stored in eye
 /// space as plane * inverse(modelview).
 export fn UrtGpu_SetClipPlane(plane: ?[*]const f64) void {
     cur_view = null;

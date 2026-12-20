@@ -915,6 +915,22 @@ Faults of the C, fixed in both:
   reads the list too, and went on into what was left of the frame before.
 - A polygon with no corners or a negative number of them was copied.
 
+The back end and the seam to the hardware (`src/render/backend.zig`,
+`src/render/rhi.zig`): replace `code/renderer/tr_backend.c` and
+`tr_rhi_gpu.c`, which stay in the tree as the reference of
+`backend_test.zig`: the same random lists of commands on both, where
+`gpu.zig` has to get the same calls with the same contents.
+`zig build render-backend-test`, with `R_BACKEND_FUZZ=n` for n random games
+and `R_BACKEND_BENCH=1` for the speed. Faults of the C, fixed in both:
+
+- A 2D picture with the same shader as the last surface of the view before it
+  was drawn as a part of that: with its fog, its entity and its time.
+- 2D pictures asked for before a cinematic were drawn after it, so above it.
+- The check for a cinematic with sizes that aren't a power of two had no end
+  that C defines for sizes above 2^30.
+- A colour outside of 0 to 1 for 2D pictures had no defined result in C. It is
+  the low byte now, which is what x86 made of it.
+
 Skins (`code/renderer/tr_skin.c`, moved out of `tr_image.c` so a test can
 build it alone) stay C, with these fixes:
 * a skin file with more than 32 surfaces wrote past `skin_t` into the
@@ -1000,6 +1016,8 @@ the file it replaces and checked against it by a differential test:
 | `src/render/light.zig` | `code/renderer/tr_light.c` (the light of entities from the map's light grid and dynamic lights) |
 | `src/render/scene.zig` | `code/renderer/tr_scene.c` (what the game wants in a picture: entities, lights, polygons, the camera) |
 | `src/render/commands.zig` | `code/renderer/tr_cmds.c` (the list of commands for the back end, the frame's start and end, `r_speeds`) |
+| `src/render/backend.zig` | `code/renderer/tr_backend.c` (carries out the list of commands: views, 2D pictures, cinematics) |
+| `src/render/rhi.zig` | `code/renderer/tr_rhi_gpu.c` (the renderer's draw calls for `gpu.zig`, `r_rhiStats`) |
 | `src/render/shade.zig`, `shade_calc.zig` | `code/renderer/tr_shade.c`, `tr_shade_calc.c` (drawing a batch with a shader: colours, waves, texture coordinates, deformations, dynamic lights, fog) |
 | `src/render/surface.zig` | `code/renderer/tr_surface.c` (map faces, curves, triangles, models, polygons, sprites, beams, rails and lightning into the batch) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |
@@ -1032,7 +1050,7 @@ except `r_ext_texture_filter_anisotropic` and `r_ext_max_anisotropy`,
   graphics API: one self-contained draw call (state bits, cull, up to two
   textures, vertex/colour/texcoord arrays, indexes), view state (viewport,
   matrices, depth range, clip plane), clears, image upload and readback.
-  `tr_rhi_gpu.c` + `src/render/gpu.zig` implement it. The `GL_*` names left
+  `src/render/rhi.zig` + `src/render/gpu.zig` implement it. The `GL_*` names left
   in the renderer are plain numbers (`tr_glconst.h`).
 * The GPU backend records each frame's draws and replays them in one render
   pass into an offscreen scene texture, which is presented through the

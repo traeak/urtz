@@ -352,7 +352,6 @@ Used for cinematics.
 =============
 */
 void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *data, int client, qboolean dirty) {
-	int			i, j;
 	int			start, end;
 
 	if ( !tr.registered ) {
@@ -360,17 +359,18 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
 	}
 	R_SyncRenderThread();
 
+	// the 2D pictures before it are under it
+	if ( tess.numIndexes ) {
+		RB_EndSurface();
+	}
+
 	start = end = 0;
 	if ( r_speeds->integer ) {
 		start = ri.Milliseconds();
 	}
 
 	// make sure rows and cols are powers of 2
-	for ( i = 0 ; ( 1 << i ) < cols ; i++ ) {
-	}
-	for ( j = 0 ; ( 1 << j ) < rows ; j++ ) {
-	}
-	if ( ( 1 << i ) != cols || ( 1 << j ) != rows) {
+	if ( cols <= 0 || ( cols & ( cols - 1 ) ) || rows <= 0 || ( rows & ( rows - 1 ) ) ) {
 		ri.Error (ERR_DROP, "Draw_StretchRaw: size not a power of 2: %i by %i", cols, rows);
 	}
 
@@ -426,10 +426,11 @@ const void	*RB_SetColor( const void *data ) {
 
 	cmd = (const setColorCommand_t *)data;
 
-	backEnd.color2D[0] = cmd->color[0] * 255;
-	backEnd.color2D[1] = cmd->color[1] * 255;
-	backEnd.color2D[2] = cmd->color[2] * 255;
-	backEnd.color2D[3] = cmd->color[3] * 255;
+	// (by way of int: what doesn't fit in a byte has no meaning in C)
+	backEnd.color2D[0] = (int)( cmd->color[0] * 255 );
+	backEnd.color2D[1] = (int)( cmd->color[1] * 255 );
+	backEnd.color2D[2] = (int)( cmd->color[2] * 255 );
+	backEnd.color2D[3] = (int)( cmd->color[3] * 255 );
 
 	return (const void *)(cmd + 1);
 }
@@ -451,7 +452,9 @@ const void *RB_StretchPic ( const void *data ) {
 	}
 
 	shader = cmd->shader;
-	if ( shader != tess.shader ) {
+	// (an empty batch is the last one of a view: its fog, entity and time are
+	// not this picture's)
+	if ( shader != tess.shader || !tess.numIndexes ) {
 		if ( tess.numIndexes ) {
 			RB_EndSurface();
 		}

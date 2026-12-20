@@ -5,7 +5,7 @@ tr_rhi.h -- render hardware interface
 The seam between the Quake 3 renderer front/back end and a graphics API.
 Everything above this line computes geometry, colours, texture coordinates
 and texels on the CPU exactly as before; everything below it only moves
-that data to the GPU.  The implementation is tr_rhi_gpu.c over
+that data to the GPU.  The implementation is src/render/rhi.zig over
 src/render/gpu.zig: SDL3 GPU (Vulkan / Metal / D3D12).  The original OpenGL
 one, which it was checked against, is in git history.
 
@@ -124,7 +124,7 @@ typedef struct {
 
 extern rhiApi_t	rhi;
 
-void	RHI_InitGPU( void );	/* tr_rhi_gpu.c, needs UrtGpu_Active() */
+void	RHI_InitGPU( void );	/* src/render/rhi.zig, needs UrtGpu_Active() */
 void	RHI_PrintStats( void );
 
 /* counters, bumped by implementations */

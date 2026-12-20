@@ -1,0 +1,508 @@
+//! The back end and the seam to the hardware (backend.zig, rhi.zig) vs. the C
+//! they replaced (code/renderer/tr_backend.c, tr_rhi_gpu.c, through
+//! test/r_backend_ref.c): random lists of commands, the same for both.  What
+//! comes out below, at gpu.zig, and the state they leave are the same.
+//!
+//! R_BACKEND_FUZZ=n: n random games of some frames (4000).  R_BACKEND_BENCH=1
+//! times both.
+const std = @import("std");
+const c = @import("renderer_c");
+const backend = @import("backend.zig");
+const rhi = @import("rhi.zig");
+
+const testing = std.testing;
+const tr = &c.tr;
+const Vec3 = [3]f32;
+const shader_count = 8;
+
+extern var u_flares: c_int;
+extern var u_draws: [shader_count]c.rhiDraw_t;
+extern var u_shaders: [shader_count]c.shader_t;
+extern var u_lists: [4]?*const anyopaque;
+extern fn u_start(ref: c_int) void;
+extern fn u_cvar(i: c_int, value: f32) void;
+extern fn u_run(f: *const fn (?*anyopaque) callconv(.c) void, arg: ?*anyopaque) c_int;
+extern fn u_log(len: *usize) [*]const u8;
+extern fn u_quiet(on: c_int) void;
+extern fn u_wake() void;
+extern fn u_state() void;
+extern fn u_sizes(out: *[8]usize) void;
+
+/// Either side, with the same names
+fn Side(comptime prefix: []const u8) type {
+    const F = struct {
+        fn f(comptime name: []const u8, comptime T: type) *const T {
+            return @extern(*const T, .{ .name = prefix ++ name });
+        }
+    };
+    return struct {
+        const execute = F.f("RB_ExecuteRenderCommands", fn (*const anyopaque) callconv(.c) void);
+        const thread = F.f("RB_RenderThread", fn () callconv(.c) void);
+        const lines = F.f("RB_DrawDebugLines", fn (c_int, [*c]const [4]f32, *const [4]f32, c_ulong) callconv(.c) void);
+        const raw = F.f("RE_StretchRaw", fn (c_int, c_int, c_int, c_int, c_int, c_int, [*c]const u8, c_int, c_int) callconv(.c) void);
+        const upload = F.f("RE_UploadCinematic", fn (c_int, c_int, c_int, c_int, [*c]const u8, c_int, c_int) callconv(.c) void);
+        const stats = F.f("RHI_PrintStats", fn () callconv(.c) void);
+    };
+}
+const C = Side("ref_");
+const Z = Side("");
+
+const Cvar = enum(c_int) { shadows, fastsky, speeds, clear, show_images, smp, offset_factor, offset_units };
+
+fn set(which: Cvar, value: f32) void {
+    u_cvar(@backingInt(which), value);
+}
+
+// ---- random games ----------------------------------------------------------
+
+fn pick(r: std.Random, n: usize) usize {
+    return r.uintLessThan(usize, n);
+}
+
+fn chance(r: std.Random, n: usize) bool {
+    return pick(r, n) == 0;
+}
+
+fn num(r: std.Random, size: f32) f32 {
+    return switch (pick(r, 20)) {
+        0 => 0,
+        1 => -0.0,
+        2 => if (chance(r, 30)) std.math.nan(f32) else size,
+        else => (r.float(f32) * 2 - 1) * size,
+    };
+}
+
+fn vec(r: std.Random, size: f32) Vec3 {
+    return .{ num(r, size), num(r, size), num(r, size) };
+}
+
+fn matrix(r: std.Random) [16]f32 {
+    var m: [16]f32 = undefined;
+    for (&m) |*x| x.* = num(r, 3);
+    return m;
+}
+
+const image_count = 30;
+var images: [image_count]c.image_t = undefined;
+var entities: [40]c.trRefEntity_t = undefined;
+var dlights: [4]c.dlight_t = undefined;
+var surfaces: [c.SF_NUM_SURFACE_TYPES]c.surfaceType_t = undefined;
+var draw_surfs: [400]c.drawSurf_t = undefined;
+var pixels: [4]u8 = .{ 1, 2, 3, 4 };
+
+const src_blends = [_]c_ulong{
+    c.GLS_SRCBLEND_ZERO,                c.GLS_SRCBLEND_ONE,                 c.GLS_SRCBLEND_DST_COLOR,
+    c.GLS_SRCBLEND_ONE_MINUS_DST_COLOR, c.GLS_SRCBLEND_SRC_ALPHA,           c.GLS_SRCBLEND_ONE_MINUS_SRC_ALPHA,
+    c.GLS_SRCBLEND_DST_ALPHA,           c.GLS_SRCBLEND_ONE_MINUS_DST_ALPHA, c.GLS_SRCBLEND_ALPHA_SATURATE,
+};
+const dst_blends = [_]c_ulong{
+    c.GLS_DSTBLEND_ZERO,                c.GLS_DSTBLEND_ONE,                 c.GLS_DSTBLEND_SRC_COLOR,
+    c.GLS_DSTBLEND_ONE_MINUS_SRC_COLOR, c.GLS_DSTBLEND_SRC_ALPHA,           c.GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA,
+    c.GLS_DSTBLEND_DST_ALPHA,           c.GLS_DSTBLEND_ONE_MINUS_DST_ALPHA,
+};
+
+fn newState(r: std.Random) c_ulong {
+    var bits: c_ulong = 0;
+    if (r.boolean()) bits |= src_blends[pick(r, src_blends.len)] | dst_blends[pick(r, dst_blends.len)];
+    if (chance(r, 400)) bits = 1 + pick(r, 0xff); // only one of them, or neither of any
+    for ([_]c_ulong{ c.GLS_DEPTHTEST_DISABLE, c.GLS_DEPTHMASK_TRUE, c.GLS_DEPTHFUNC_EQUAL, c.GLS_POLYMODE_LINE }) |bit| {
+        if (chance(r, 3)) bits |= bit;
+    }
+    return bits | ([_]c_ulong{ 0, 0, c.GLS_ATEST_GT_0, c.GLS_ATEST_LT_80, c.GLS_ATEST_GE_80 })[pick(r, 5)];
+}
+
+fn newDraw(r: std.Random) c.rhiDraw_t {
+    var d = std.mem.zeroes(c.rhiDraw_t);
+    d.source = @intCast(pick(r, c.RHI_SRC_COUNT));
+    d.primitive = if (chance(r, 5)) c.RHI_PRIM_LINES else c.RHI_PRIM_TRIANGLES;
+    d.stencil = @intCast(if (chance(r, 3)) pick(r, 4) else 0);
+    d.stateBits = newState(r);
+    d.cullType = @intCast(pick(r, 4));
+    d.polygonOffset = @intCast(if (chance(r, 4)) 1 + pick(r, 2) else 0);
+    for (&d.color) |*x| x.* = num(r, 1);
+    if (!chance(r, 5)) d.image[0] = &images[pick(r, image_count)];
+    if (chance(r, 3)) d.image[1] = &images[pick(r, image_count)];
+    d.texEnv1 = if (chance(r, 300)) 0 else ([_]c_int{ c.GL_MODULATE, c.GL_ADD, c.GL_REPLACE, c.GL_DECAL })[pick(r, 4)];
+    return d;
+}
+
+const List = struct {
+    p: [*]u8,
+    fn add(l: *List, comptime T: type, cmd: T) void {
+        @memcpy(l.p[0..@sizeOf(T)], std.mem.asBytes(&cmd));
+        l.p += @sizeOf(T);
+    }
+    fn pic(l: *List, r: std.Random, shader: usize) void {
+        var cmd = std.mem.zeroes(c.stretchPicCommand_t);
+        cmd.commandId = c.RC_STRETCH_PIC;
+        cmd.shader = &u_shaders[shader];
+        cmd.x = num(r, 800);
+        cmd.y = num(r, 600);
+        cmd.w = num(r, 90);
+        cmd.h = num(r, 90);
+        cmd.s1 = num(r, 1);
+        cmd.t1 = num(r, 1);
+        cmd.s2 = num(r, 1);
+        cmd.t2 = num(r, 1);
+        l.add(c.stretchPicCommand_t, cmd);
+    }
+    fn view(l: *List, r: std.Random) void {
+        var cmd = std.mem.zeroes(c.drawSurfsCommand_t);
+        cmd.commandId = c.RC_DRAW_SURFS;
+        const d = &cmd.refdef;
+        d.time = r.int(c_int);
+        d.floatTime = num(r, 100);
+        d.rdflags = @intCast(([_]usize{ 0, 0, 0, c.RDF_NOWORLDMODEL, c.RDF_HYPERSPACE })[pick(r, 5)]);
+        d.entities = &entities;
+        d.num_entities = entities.len;
+        d.dlights = &dlights;
+        d.num_dlights = @intCast(pick(r, 5));
+        const v = &cmd.viewParms;
+        v.viewportX = @intCast(pick(r, 50));
+        v.viewportY = @intCast(pick(r, 50));
+        v.viewportWidth = @intCast(pick(r, 800));
+        v.viewportHeight = @intCast(pick(r, 600));
+        v.projectionMatrix = matrix(r);
+        v.world.modelMatrix = matrix(r);
+        v.world.origin = vec(r, 900);
+        v.isPortal = @intFromBool(chance(r, 3));
+        v.isMirror = @intFromBool(chance(r, 3));
+        v.portalPlane.normal = vec(r, 1);
+        v.portalPlane.dist = num(r, 900);
+        v.@"or".origin = vec(r, 900);
+        v.@"or".axis = .{ vec(r, 1), vec(r, 1), vec(r, 1) };
+        // some with much in common with those before
+        const n = if (chance(r, 8)) 0 else if (chance(r, 9)) draw_surfs.len else pick(r, 30);
+        const first = pick(r, draw_surfs.len - n + 1);
+        cmd.drawSurfs = draw_surfs[first..].ptr;
+        cmd.numDrawSurfs = @intCast(n);
+        l.add(c.drawSurfsCommand_t, cmd);
+    }
+};
+
+const Game = struct {
+    seed: u64,
+
+    fn run(comptime S: type, g: *const Game) void {
+        var prng = std.Random.DefaultPrng.init(g.seed);
+        const r = prng.random();
+        for (std.enums.values(Cvar)) |v| set(v, if (chance(r, 8)) 1 else 0);
+        if (chance(r, 4)) set(.shadows, 2);
+        if (chance(r, 12)) set(.show_images, 2);
+        set(.offset_factor, num(r, 2));
+        set(.offset_units, num(r, 2));
+        u_start(@intFromBool(S == C));
+        c.glConfig.vidWidth = @intCast(1 + pick(r, 3000));
+        c.glConfig.vidHeight = @intCast(1 + pick(r, 2000));
+        tr.registered = @intFromBool(!chance(r, 30));
+        tr.identityLight = ([_]f32{ 1, 0.5 })[pick(r, 2)];
+        tr.frameCount = @intCast(pick(r, 1000));
+        tr.numImages = image_count;
+        for (&images, 0..) |*image, i| {
+            image.* = std.mem.zeroes(c.image_t);
+            image.texnum = @intCast(i + 1);
+            image.mipmap = @intFromBool(r.boolean());
+            image.width = @as(c_int, 1) << @intCast(pick(r, 9));
+            image.height = @as(c_int, 1) << @intCast(pick(r, 9));
+            image.uploadWidth = image.width;
+            image.uploadHeight = image.height;
+            tr.images[i] = image;
+        }
+        tr.defaultImage = &images[0];
+        tr.whiteImage = &images[1];
+        for (&tr.scratchImage, 0..) |*s, i| s.* = &images[2 + i % 20];
+        for (&u_shaders, &u_draws) |*s, *d| {
+            s.* = std.mem.zeroes(c.shader_t);
+            s.entityMergable = @intFromBool(chance(r, 3));
+            s.timeOffset = num(r, 5);
+            d.* = newDraw(r);
+        }
+        for (&entities) |*e| {
+            e.* = std.mem.zeroes(c.trRefEntity_t);
+            e.e.origin = vec(r, 900);
+            e.e.shaderTime = num(r, 9);
+            e.e.renderfx = if (chance(r, 3)) c.RF_DEPTHHACK else 0;
+            e.needDlights = @intFromBool(chance(r, 3));
+        }
+        for (&dlights) |*l| {
+            l.* = std.mem.zeroes(c.dlight_t);
+            l.origin = vec(r, 900);
+        }
+        for (&surfaces, 0..) |*s, i| s.* = @intCast(i);
+        var sort: c_uint = 0;
+        for (&draw_surfs) |*s| {
+            // often the same but for one thing
+            switch (pick(r, 6)) {
+                0 => sort = sort & ~@as(c_uint, 3) | r.int(u2),
+                1 => sort = sort & ~@as(c_uint, 0xc) | @as(c_uint, r.int(u2)) << 2,
+                2 => sort = sort & ~@as(c_uint, 0x70) | @as(c_uint, r.int(u3)) << 4,
+                3, 4 => sort = sort & 0xff | @as(c_uint, @intCast(if (chance(r, 3)) c.ENTITYNUM_WORLD else pick(r, entities.len))) << 8,
+                else => {},
+            }
+            s.* = .{ .sort = sort, .surface = &surfaces[pick(r, 7)] };
+        }
+        const smp = chance(r, 3);
+        if (smp) set(.smp, 1);
+
+        for (0..1 + pick(r, 4)) |_| {
+            u_flares = @intCast(if (chance(r, 3)) pick(r, 200) else 0);
+            const buffer = if (chance(r, 3)) pick(r, 2) else 0;
+            const start: [*]u8 = &backend.backEndData[buffer].*.commands.cmds;
+            frame(r, start);
+            if (smp and chance(r, 3)) {
+                u_lists = .{ start, if (r.boolean()) start else null, null, null };
+                u_wake();
+                S.thread();
+            } else S.execute(start);
+            u_state();
+            between(S, r);
+        }
+        S.stats();
+        u_state();
+    }
+
+    fn frame(r: std.Random, start: [*]u8) void {
+        var l: List = .{ .p = start };
+        if (!chance(r, 9)) l.add(c.drawBufferCommand_t, .{ .commandId = c.RC_DRAW_BUFFER });
+        for (0..pick(r, 12)) |_| switch (pick(r, 9)) {
+            0, 1, 2 => {
+                const shader = pick(r, shader_count);
+                for (0..if (chance(r, 20)) 600 else 1 + pick(r, 8)) |_| l.pic(r, shader);
+            },
+            3, 4 => l.pic(r, pick(r, shader_count)),
+            5 => {
+                var cmd: c.setColorCommand_t = .{ .commandId = c.RC_SET_COLOR, .color = undefined };
+                for (&cmd.color) |*x| x.* = if (chance(r, 6)) num(r, 1e11) else if (chance(r, 4)) num(r, 4) else r.float(f32);
+                l.add(c.setColorCommand_t, cmd);
+            },
+            6, 7 => l.view(r),
+            else => {
+                if (r.boolean()) {
+                    var cmd = std.mem.zeroes(c.screenshotCommand_t);
+                    cmd.commandId = c.RC_SCREENSHOT;
+                    cmd.width = r.int(c_int);
+                    l.add(c.screenshotCommand_t, cmd);
+                } else {
+                    var cmd = std.mem.zeroes(c.videoFrameCommand_t);
+                    cmd.commandId = c.RC_VIDEOFRAME;
+                    cmd.width = r.int(c_int);
+                    l.add(c.videoFrameCommand_t, cmd);
+                }
+            },
+        };
+        // a sync has no end of the frame
+        if (!chance(r, 4)) l.add(c.swapBuffersCommand_t, .{ .commandId = c.RC_SWAP_BUFFERS });
+        std.mem.writeInt(c_int, l.p[0..4], if (chance(r, 20)) 99 else c.RC_END_OF_LIST, .native);
+    }
+
+    /// What isn't in the list
+    fn between(comptime S: type, r: std.Random) void {
+        const size = [2]c_int{ @as(c_int, 1) << @intCast(pick(r, 9)), @as(c_int, 1) << @intCast(pick(r, 9)) };
+        const client: c_int = @intCast(pick(r, 3));
+        switch (pick(r, 7)) {
+            0, 1 => {
+                const cols = if (chance(r, 40)) ([_]c_int{ 0, -4, 3, std.math.minInt(c_int), std.math.maxInt(c_int), 1 << 30 })[pick(r, 6)] else size[0];
+                const x = if (chance(r, 30)) std.math.maxInt(c_int) else @as(c_int, @intCast(pick(r, 90)));
+                for (0..1 + pick(r, 3)) |_| S.raw(x, 7, @intCast(pick(r, 800)), 99, cols, size[1], &pixels, client, @intFromBool(r.boolean()));
+            },
+            2 => S.upload(1, 1, size[0], size[1], &pixels, client, @intFromBool(r.boolean())),
+            3 => {
+                const color = [4]f32{ num(r, 1), num(r, 1), num(r, 1), 1 };
+                for (lines_xyz[0..10]) |*p| p.* = vec(r, 99) ++ [1]f32{0};
+                S.lines(@intCast(if (chance(r, 9)) 990 + pick(r, 20) else pick(r, 9)), &lines_xyz, &color, newState(r));
+            },
+            4 => {
+                const api = &rhi.rhi;
+                const image = &images[pick(r, image_count)];
+                const formats = [_]c_int{ 3, 4, c.GL_RGB, c.GL_RGB4, c.GL_RGB5, c.GL_RGB8, c.GL_RGB_S3TC, c.GL_RGB4_S3TC, c.GL_RGBA4, c.GL_RGBA8 };
+                api.ImageLevel.?(image, @intCast(pick(r, 5)), formats[pick(r, formats.len)], 4, 8, &pixels);
+                api.ImageFilter.?(image, c.GL_NEAREST, c.GL_LINEAR, @intCast(pick(r, 9)));
+                api.ImageWrap.?(image, if (r.boolean()) c.GL_REPEAT else c.GL_CLAMP);
+                api.ImageSetFilter.?(image, c.GL_LINEAR, c.GL_NEAREST);
+                api.ReadPixels.?(1, 2, 3, 4, 3, &pixels);
+                api.Clear.?(@intCast(([_]usize{ 0, 1, c.GL_STENCIL_BUFFER_BIT, 0xffff })[pick(r, 4)]), &[4]f32{ 1, 2, 3, 4 });
+                pixels[0] = 1;
+            },
+            5 => if (chance(r, 5)) rhi.rhi.DeleteAllImages.?(),
+            else => {},
+        }
+    }
+
+    fn zig(arg: ?*anyopaque) callconv(.c) void {
+        run(Z, @ptrCast(@alignCast(arg)));
+    }
+    fn ref(arg: ?*anyopaque) callconv(.c) void {
+        run(C, @ptrCast(@alignCast(arg)));
+    }
+};
+var lines_xyz: [2100][4]f32 = @splat(@splat(1));
+
+fn logged() []const u8 {
+    var len: usize = 0;
+    const p = u_log(&len);
+    return p[0..len];
+}
+
+var last: std.ArrayList(u8) = .empty;
+
+fn both(seed: u64) !void {
+    var g: Game = .{ .seed = seed };
+    const ref_failed = u_run(&Game.ref, &g);
+    last.clearRetainingCapacity();
+    try last.appendSlice(std.heap.c_allocator, logged());
+    const failed = u_run(&Game.zig, &g);
+    const mine = logged();
+    if (ref_failed == failed and std.mem.eql(u8, last.items, mine)) return;
+    var i: usize = 0;
+    while (i < last.items.len and i < mine.len and last.items[i] == mine[i]) i += 1;
+    const from = if (std.mem.findScalarLast(u8, mine[0..i], '\n')) |x| x + 1 else 0;
+    std.debug.print("seed {d}, after:\n{s}\nC:\n{s}\nZig:\n{s}\n", .{ seed, mine[from -| 500..from], last.items[from..@min(from + 300, last.items.len)], mine[from..@min(from + 300, mine.len)] });
+    return error.Different;
+}
+
+fn env(name: [*:0]const u8) ?[]const u8 {
+    return std.mem.span(std.c.getenv(name) orelse return null);
+}
+
+test "the C structs are the renderer's" {
+    var got: [8]usize = undefined;
+    u_sizes(&got);
+    const want = [8]usize{
+        @sizeOf(c.trGlobals_t), @sizeOf(c.backEndState_t), @sizeOf(c.drawSurfsCommand_t), @sizeOf(c.stretchPicCommand_t),
+        @sizeOf(c.gpuDraw_t),   @sizeOf(c.rhiDraw_t),      @sizeOf(c.rhiApi_t),           @sizeOf(c.shaderCommands_t),
+    };
+    try testing.expectEqual(want, got);
+}
+
+test "random frames" {
+    const times = try std.fmt.parseInt(usize, env("R_BACKEND_FUZZ") orelse "4000", 10);
+    const what = [_][]const u8{
+        "end of frame", "overflow",   "clip 0x",       "depth range 0x0p+0 0x1.3", "draw blend 1", "alpha 3",      "stencil 3",
+        "rotate",       "clear 7",    "clear 1 ",      "invalid blend",            "invalid env",  "power of 2",   "cinematic upload",
+        "sub image",    "screenshot", "video",         "sleep, active",            "smpFrame 1",   "entity 2D or", "entity world or",
+        "hyper 1",      "test 64",    "delete images", " 2000 verts",              "debug=",       "env 4",        "color 0 ",
+    };
+    var seen: [what.len]usize = @splat(0);
+    for (0..times) |seed| {
+        try both(seed);
+        for (&seen, what) |*n, s| n.* += std.mem.count(u8, logged(), s);
+    }
+    for (seen, what) |n, s| {
+        if (env("R_BACKEND_FUZZ") != null) std.debug.print("{s}: {d}\n", .{ s, n });
+        if (n == 0) {
+            std.debug.print("never: {s}\n", .{s});
+            return error.Missing;
+        }
+    }
+}
+
+/// A side, with a shader and nothing that gets in the way
+fn ready(comptime S: type) List {
+    for (std.enums.values(Cvar)) |v| set(v, 0);
+    u_start(@intFromBool(S == C));
+    u_flares = 0;
+    c.glConfig.vidWidth = 800;
+    c.glConfig.vidHeight = 600;
+    tr.registered = c.qtrue;
+    for (&images, 0..) |*image, i| {
+        image.* = std.mem.zeroes(c.image_t);
+        image.texnum = @intCast(i + 1);
+    }
+    tr.defaultImage = &images[0];
+    for (&tr.scratchImage) |*s| s.* = &images[2];
+    for (&u_shaders, &u_draws) |*s, *d| {
+        s.* = std.mem.zeroes(c.shader_t);
+        d.* = std.mem.zeroes(c.rhiDraw_t);
+    }
+    for (&entities) |*e| e.* = std.mem.zeroes(c.trRefEntity_t);
+    for (&surfaces, 0..) |*s, i| s.* = @intCast(i);
+    return .{ .p = &backend.backEndData[0].*.commands.cmds };
+}
+
+fn finish(comptime S: type, l: List) void {
+    std.mem.writeInt(c_int, l.p[0..4], c.RC_END_OF_LIST, .native);
+    S.execute(&backend.backEndData[0].*.commands.cmds);
+}
+
+test "a 2D picture has nothing of the view before it" {
+    inline for (.{ C, Z }) |S| {
+        var prng = std.Random.DefaultPrng.init(1);
+        const r = prng.random();
+        var l = ready(S);
+        // shader 3, fog 2, entity 5; then a picture with the same shader
+        draw_surfs[0] = .{ .sort = 5 << 8 | 3 << 4 | 2 << 2, .surface = &surfaces[2] };
+        l.view(r);
+        const cmd: *align(1) c.drawSurfsCommand_t = @ptrCast(l.p - @sizeOf(c.drawSurfsCommand_t));
+        cmd.drawSurfs = &draw_surfs;
+        cmd.numDrawSurfs = 1;
+        l.pic(r, 3);
+        l.add(c.swapBuffersCommand_t, .{ .commandId = c.RC_SWAP_BUFFERS });
+        finish(S, l);
+        try testing.expect(std.mem.find(u8, logged(), "\nend 3 fog 2") != null);
+        const end = std.mem.findLast(u8, logged(), "\nend 3 ").? + 1;
+        const text = logged()[end..];
+        try testing.expect(std.mem.startsWith(u8, text, "end 3 fog 0 "));
+        try testing.expect(std.mem.find(u8, text[0..std.mem.findScalar(u8, text, '\n').?], "entity 2D ") != null);
+        try testing.expect(std.mem.find(u8, text, ": 4 verts") != null);
+    }
+}
+
+test "pictures before a cinematic are under it" {
+    inline for (.{ C, Z }) |S| {
+        var prng = std.Random.DefaultPrng.init(1);
+        var l = ready(S);
+        l.pic(prng.random(), 1);
+        finish(S, l); // what R_SyncRenderThread does
+        S.raw(0, 0, 800, 600, 256, 256, &pixels, 0, 1);
+        const pic = std.mem.find(u8, logged(), "\nend 1 ") orelse return error.Missing;
+        const video = std.mem.find(u8, logged(), " texture 3 ") orelse return error.Missing;
+        try testing.expect(pic < video);
+    }
+}
+
+fn now() u64 {
+    var t: std.c.timespec = undefined;
+    _ = std.c.clock_gettime(.MONOTONIC, &t);
+    return @as(u64, @intCast(t.sec)) * 1_000_000_000 + @as(u64, @intCast(t.nsec));
+}
+
+test "speed" {
+    if (env("R_BACKEND_BENCH") == null) return error.SkipZigTest;
+    u_quiet(1);
+    defer u_quiet(0);
+    const Kind = enum { pictures, surfaces, draws };
+    for (std.enums.values(Kind)) |kind| {
+        var best: [2]u64 = @splat(std.math.maxInt(u64));
+        const n = 1000;
+        for (0..200) |_| inline for (.{ C, Z }, 0..) |S, k| {
+            var prng = std.Random.DefaultPrng.init(1);
+            const r = prng.random();
+            var l = ready(S);
+            switch (kind) {
+                .pictures => for (0..n) |_| l.pic(r, 1),
+                .surfaces => {
+                    for (&draw_surfs, 0..) |*d, i| d.* = .{ .sort = @intCast((i / 4 % 30) << 8 | (i / 8 % 8) << 4), .surface = &surfaces[2] };
+                    l.view(r);
+                    const cmd: *align(1) c.drawSurfsCommand_t = @ptrCast(l.p - @sizeOf(c.drawSurfsCommand_t));
+                    cmd.drawSurfs = &draw_surfs;
+                    cmd.numDrawSurfs = draw_surfs.len;
+                },
+                .draws => {},
+            }
+            std.mem.writeInt(c_int, l.p[0..4], c.RC_END_OF_LIST, .native);
+            var d = newDraw(r);
+            d.stateBits = c.GLS_SRCBLEND_SRC_ALPHA | c.GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA;
+            d.texEnv1 = c.GL_MODULATE;
+            const from = now();
+            if (kind == .draws) {
+                for (0..n) |_| rhi.rhi.Draw.?(&d);
+            } else S.execute(&backend.backEndData[0].*.commands.cmds);
+            best[k] = @min(best[k], now() - from);
+        };
+        const per: f64 = if (kind == .surfaces) draw_surfs.len else n;
+        std.debug.print("{s:<10} C {d:>8.2} ns   Zig {d:>8.2} ns   {d:.2}\n", .{
+            @tagName(kind),                         @as(f64, @floatFromInt(best[0])) / per,
+            @as(f64, @floatFromInt(best[1])) / per, @as(f64, @floatFromInt(best[1])) / @as(f64, @floatFromInt(best[0])),
+        });
+    }
+}
