@@ -844,8 +844,10 @@ rails, lightning) into the batch that `shade.zig` draws.
   surfaces do (fixed in `tr_surface.c` too).
 * Triangles whose indexes are not in threes are copied as they are; the C read
   past them. The AltiVec and PowerPC versions of the models' vertexes are gone.
-* Kept as it was: curves and triangles add their dynamic lights before a full
-  batch is drawn, so what goes into the next batch misses them.
+* Curves and triangles added their dynamic lights before a full batch was
+  drawn, so the part in the next batch went unlit, and what was already in the
+  full one was drawn with lights not its own. They add them to each batch they
+  are in (fixed in `tr_surface.c` too).
 * `zig build render-surface-test` (part of `zig build test`) puts the same
   surfaces in with both, the C without fused multiply-add, and compares the
   whole batch to the last bit, and when a full one is drawn: every normal a

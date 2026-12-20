@@ -1,5 +1,6 @@
 /* The reference and the stubs of src/render/surface_test.zig: the original
- * code/renderer/tr_surface.c (what it exports renamed ref_*), and what it and
+ * code/renderer/tr_surface.c (what it exports renamed ref_*; two faults fixed
+ * there: the rails' room, the lights of what goes on in a new batch), and what it and
  * src/render/surface.zig need of the renderer.  Both sides fill the same
  * tess, which the test puts back between them.  What they draw, also a full
  * batch on the way, goes to a log. */

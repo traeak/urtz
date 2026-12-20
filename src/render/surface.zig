@@ -163,9 +163,9 @@ inline fn putDrawVert(i: usize, v: *const c.drawVert_t, needs_normal: bool) void
 }
 
 fn triangles(srf: *const c.srfTriangles_t) void {
+    RB_CheckOverflow(srf.numVerts, srf.numIndexes);
     const dlight_bits = srf.dlightBits[at(c.backEnd.smpFrame)];
     tess.dlightBits |= dlight_bits;
-    RB_CheckOverflow(srf.numVerts, srf.numIndexes);
 
     addIndexes(srf.indexes[0..many(srf.numIndexes)]);
     const n = many(srf.numVerts);
@@ -307,8 +307,6 @@ fn usedLines(table: *[c.MAX_GRID_SIZE]u8, size: c_int, errors: [*]const f32, all
 /// when it is larger than one
 fn grid(cv: *const c.srfGridMesh_t) void {
     const dlight_bits = cv.dlightBits[at(c.backEnd.smpFrame)];
-    tess.dlightBits |= dlight_bits;
-
     const allowed = lodErrorForVolume(cv.lodOrigin, cv.lodRadius);
     var width_table: [c.MAX_GRID_SIZE]u8 = undefined;
     var height_table: [c.MAX_GRID_SIZE]u8 = undefined;
@@ -330,6 +328,7 @@ fn grid(cv: *const c.srfGridMesh_t) void {
             c.RB_EndSurface();
             c.RB_BeginSurface(tess.shader, tess.fogNum);
         };
+        tess.dlightBits |= dlight_bits; // of each batch it is in
 
         const first = at(tess.numVertexes);
         const needs_normal = tess.shader.*.needsNormal != 0;

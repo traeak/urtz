@@ -488,6 +488,40 @@ test "rails and lightning past a full batch draw it, and stay inside" {
     }
 }
 
+test "a surface's lights are in every batch it is in, and in no other" {
+    var prng = std.Random.DefaultPrng.init(8);
+    const r = prng.random();
+    for ([_]c_int{ c.SF_FACE, c.SF_TRIANGLES, c.SF_GRID }) |kind| for ([_]bool{ false, true }) |nearly_full| {
+        setup(r);
+        const surf = switch (kind) {
+            c.SF_FACE => newFace(r, 40, 120),
+            c.SF_TRIANGLES => newTriangles(r, 40, 120),
+            else => newGrid(r, G, G), // several batches
+        };
+        const bits: *[c.SMP_FRAMES]c_int = switch (kind) {
+            c.SF_FACE => &@as(*c.srfSurfaceFace_t, @ptrCast(@alignCast(surf))).dlightBits,
+            c.SF_TRIANGLES => &tris.dlightBits,
+            else => &@as(*c.srfGridMesh_t, @ptrCast(&grid_buf)).dlightBits,
+        };
+        bits.* = @splat(6);
+        for (&grid_errors) |*t| @memset(t, 0);
+        set(.lod_error, 800);
+        // what is there before is lit by another light
+        tess.numVertexes = if (nearly_full) V - 10 else 0;
+        tess.numIndexes = if (nearly_full) 3 else 0;
+        tess.dlightBits = if (nearly_full) 1 else 0;
+        const log = try both(.{ .surface = .{ kind, surf } });
+        var batches: usize = 0;
+        var lines = std.mem.splitScalar(u8, log, '\n');
+        while (lines.next()) |line| if (std.mem.startsWith(u8, line, "batch ")) {
+            try has(line, if (nearly_full and batches == 0) " dlight 1 " else " dlight 6 ");
+            batches += 1;
+        };
+        try testing.expectEqual(nearly_full or kind == c.SF_GRID, batches != 0);
+        try testing.expectEqual(6, tess.dlightBits);
+    };
+}
+
 test "more than a batch holds is refused" {
     var prng = std.Random.DefaultPrng.init(5);
     const r = prng.random();
