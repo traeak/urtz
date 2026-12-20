@@ -568,6 +568,15 @@ export fn FS_FOpenFileRead(filename: ?[*:0]const u8, file: ?*align(1) c.fileHand
                     continue;
                 };
                 reference(pack, name);
+                if (isMenu(name)) {
+                    const size: c_int = @intCast(PK3_FileSize(pack.handle, entry.index));
+                    if (editMenu(z, size)) |menu| {
+                        h.file = menu;
+                        c.Q_strncpyz(&h.name, name, h.name.len);
+                        return FS_filelength(f);
+                    }
+                    continue;
+                }
                 h.zip = z;
                 c.Q_strncpyz(&h.name, name, h.name.len);
                 if (debugging()) Com_Printf("FS_FOpenFileRead: %s (found in '%s')\n", name, &pack.filename);
@@ -600,6 +609,53 @@ fn isThere(name: [*:0]const u8) bool {
         }
     }
     return false;
+}
+
+/// The game's graphics menus, which offer "Compress Textures:", something
+/// only OpenGL did; anti-aliasing takes its place
+fn isMenu(name: [*:0]const u8) bool {
+    return same(name, "ui/system.menu") or same(name, "ui/ingame_system.menu");
+}
+
+/// The menu read from z (which it closes) with the item changed, if it is
+/// there as in Urban Terror 4.3, else as it was
+fn editMenu(z: *Pk3File, size: c_int) ?*FILE {
+    const a = std.heap.c_allocator;
+    const text = a.alloc(u8, @intCast(size)) catch {
+        PK3_CloseFile(z);
+        return null;
+    };
+    defer a.free(text);
+    const got = PK3_Read(z, text.ptr, size);
+    PK3_CloseFile(z);
+    if (got != size) return null;
+    const f = tmpfile() orelse return null;
+
+    const label = "\"Compress Textures:\"";
+    const cvar = "cvar \"r_ext_compressed_textures\"";
+    const kind = "ITEM_TYPE_YESNO";
+    const edited = edited: {
+        const at = std.mem.find(u8, text, label) orelse break :edited false;
+        const k = std.mem.findLast(u8, text[0..at], kind) orelse break :edited false;
+        if (40 <= at - k) break :edited false;
+        const v = std.mem.find(u8, text[at..], cvar) orelse break :edited false;
+        if (40 <= v) break :edited false;
+        const end = at + v + cvar.len;
+        const parts = [_][]const u8{
+            text[0..k],
+            "ITEM_TYPE_MULTI",
+            text[k + kind.len .. at],
+            "\"Anti-aliasing:\"",
+            text[at + label.len .. at + v],
+            "cvar \"r_ext_multisample\" cvarFloatList { \"Off\" 0 \"2x\" 2 \"4x\" 4 \"8x\" 8 }",
+            text[end..],
+        };
+        for (parts) |p| _ = fwrite(p.ptr, 1, p.len, f);
+        break :edited true;
+    };
+    if (!edited) _ = fwrite(text.ptr, 1, text.len, f);
+    _ = fseek(f, 0, SEEK_SET);
+    return f;
 }
 
 fn openReplacement(name: [*:0]const u8) ?*FILE {
