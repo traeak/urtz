@@ -243,6 +243,18 @@ pub const Engine = struct {
             const f: f32 = @bitCast(v);
             self.rec.line("      X+{d:<4} = {d:>12}  0x{x:>8}  f={d:.4}", .{ i, v, @as(u32, @bitCast(v)), f });
         }
+        // func42838 stuck-check gate fields (beyond the 232 window above).
+        {
+            const y440 = img[(@as(usize, @as(u32, @bitCast(Y + 440))) & mask) / 4];
+            const thr = img[(0x207cbb4 & mask) / 4];
+            const g_c40 = img[(0x2166c40 & mask) / 4];
+            const y220 = img[(@as(usize, @as(u32, @bitCast(Y + 220))) & mask) / 4];
+            self.rec.line("      Y+440 = {d}  0x{x}  f={d:.4}   global[207cbb4] = {d} 0x{x} f={d:.4}   global[2166c40]={d}  Y+220&1024={d}  Y+220={d} 0x{x}", .{
+                y440, @as(u32, @bitCast(y440)), @as(f32, @bitCast(y440)),
+                thr, @as(u32, @bitCast(thr)), @as(f32, @bitCast(thr)),
+                g_c40, (y220 & 1024) >> 10, y220, @as(u32, @bitCast(y220)),
+            });
+        }
     }
 
     pub fn setArgv(self: *Engine, args: []const []const u8) void {

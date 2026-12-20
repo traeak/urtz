@@ -368,3 +368,106 @@ Items 1 and 2 are the blockers.  Both are answerable with a targeted
 interpreter dump at those pcs on a map where the stepped and unstepped
 paths diverge — abbey `move` (74 missing traces) is the likely place to
 see it.
+
+---
+
+## func42838 — the airborne upper-body stuck-check (abbey `move` blocker)
+
+The last remaining abbey `move` divergence is a single `trap_Trace` the
+native never issues.  It is the *only* trace in `func42838` (one
+`OP_ARG 32` contentMask site, pc `0x1f03d`, call at `0x1f04c`); every
+other `OP_CALL` in the function goes to a helper or `trap106` (sqrt).
+
+### Trace shape (decoded from the abbey oracle, two occurrences)
+
+```
+start = origin
+end   = origin - 5.0 * (ps+96, ps+100, 0)     # const 0x40A00000 = 5.0
+mins  = (X+184) with mins[2] temporarily forced to 10.0  # 0x41200000
+maxs  = (X+196) = (15,15,45)
+passEntity = ps+140 (client num)
+contentMask = X+28 = URT_SOLID_MASK (0x2010001)
+```
+
+`ps+96 / ps+100` is the horizontal **wall normal** of the surface the
+player is pressed against (observed `(-1, 0)` on both abbey hits, matching
+the trace's `norm=(-1.00,0.00,0.00)`).  The sweep goes *into* the wall
+(`end = origin - 5*normal`), and `f=0.0001` confirms the upper body
+(`z ∈ [10,45]`) is embedded.  `mins[2]` is saved to `local188` at
+`0x1efbc` and restored at `0x1f05a` immediately after the call, so the
+hull mod is local to this one trace.
+
+### Entry gate (all must hold to reach the trace)
+
+| pc | condition | meaning |
+|----|-----------|---------|
+| `0x1eeb0` | `(ps+12 & 2048) != 0` | pm_flags bit 11 (always set in abbey move: `0x1800`/`0x1820`) |
+| `0x1eed5` | `ps+40 < 0` | vz falling |
+| `0x1eef8` | `ps+40 > -512` | vz not too fast |
+| `0x1ef1d` | `ps+440 < global[0x207cbb4]` | stuck-counter below threshold (observed `0 < 3`) |
+
+Plus the **call-site** gate.  `func42838` has three callers; on the abbey
+`move` case the trace comes from the **`PM_WalkMove`** site (`func43626`,
+pc `0x1f7c7`), gated on `*(X+212) <= 1` (observed `0`).  The two
+`pmove`-level sites (`0x26c8a` needs `X+232 == 2`; `0x26f9d` needs
+`Y+220 & 1024 != 0` and `global[0x2166c40] != 0`) are *not* taken here
+— all read `0`/`1` in the dump — so the stuck-check is a walk-time probe,
+not an air-time one.  (The player's `vz = -10` at the hit is the small
+negative velocity of stepping down off the ledge, not a jump.)
+
+### Why it does not change the player's position
+
+After the call, `0x1f061` tests `local140 >= 1.0` (the trace fraction).
+On the abbey hits `f = 0.0001 < 1.0`, so the "stuck, push out" branch at
+`0x1f07b` is *not* taken and control falls through to the same path the
+native already runs.  That is why the native's position matches the oracle
+despite never issuing the trace — the divergence is purely the one-trace
+ordering shift (`8 value-diff` = the cascade of every later call being
+compared against the wrong oracle line).
+
+### Port cost (why it is still open)
+
+Replicating the trace requires modelling state the native `State` does not
+currently carry:
+
+1. `ps+96/100` — last horizontal wall normal (capture from the probe
+   trace results in `walkMove`/`urtStepSlideMove`).
+2. `X+212` — the `PM_WalkMove` call-site counter/flag gating the call
+   (observed `0`; producer not yet identified).
+3. `ps+440` — a stuck/air counter (semantics unknown; observed `0`/`1`).
+4. `global[0x207cbb4]` — the counter's threshold (observed `3`, so
+   `ps+440 < 3` is effectively always true here).
+5. `pm_flags` bit 11 — always set in this scenario, but its setter is
+   unidentified.
+
+Items 2–5 are bare globals/offsets with no obvious producer in the
+disassembly; each needs a value dump across thinks to pin its identity
+before a faithful gate can be written.  A wrong gate fires the trace in
+the wrong thinks and *adds* diffs rather than removing them, so this is a
+deliberate stop rather than an oversight.
+
+### Where it would slot in the native
+
+In `walkMove`, the stuck-check runs *after* the step-slide probes and
+*before* the committing slide — i.e. between the thin-probe tail of
+`urtStepSlideMove`'s pre-slide and the raised slide.  Concretely, emit it
+just before the `urtStepSlideMove(...)` call at the end of `walkMove`,
+gated on `X+212 <= 1` and `-512 < vz < 0`:
+
+```zig
+if (probes and !down64) thinProbeURT(state, tf, view_dir);
+// >>> func42838 stuck-check goes here (gated on the six fields above) <<<
+var impact: f32 = 0;
+urtStepSlideMove(state, tf, frametime, true, ground_plane, ground_normal, &impact);
+```
+
+The trace itself is a one-liner once the wall normal is in hand:
+
+```zig
+var saved = state.mins;
+state.mins[2] = 10.0;
+tf(&tr, state.origin, state.mins, state.maxs,
+   sub(state.origin, scale(.{ wall_n[0], wall_n[1], 0 }, 5.0)),
+   state.client_num, URT_SOLID_MASK);
+state.mins = saved;
+```
