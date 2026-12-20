@@ -898,6 +898,23 @@ have to leave the same state and make the same calls.
   read before the area mask.
 - `R_LightForPoint` without a map crashed; there is no light then.
 
+Scenes and the commands of a frame (`src/render/scene.zig`,
+`src/render/commands.zig`): replace `code/renderer/tr_scene.c` and
+`tr_cmds.c`, which stay in the tree as the reference of `scene_test.zig`: the
+same random frames on both, where the rest of the renderer has to get the same
+to the last byte of the list of commands. `zig build render-scene-test`, with
+`R_SCENE_FUZZ=n` for n random games and `R_SCENE_BENCH=1` for the speed.
+Faults of the C, fixed in both:
+
+- A frame with more pictures and text than fit in the list of commands (about
+  5,400) could leave no room for the command that ends it either: it was never
+  sent, so the list stayed full and the screen stood still until something else
+  emptied it (a change of the gamma, a new map, a restart of the video). What
+  doesn't fit is still left out, but the frame is always sent.
+- The list had an end only once it was sent. A shader that is loaded before
+  reads the list too, and went on into what was left of the frame before.
+- A polygon with no corners or a negative number of them was copied.
+
 Skins (`code/renderer/tr_skin.c`, moved out of `tr_image.c` so a test can
 build it alone) stay C, with these fixes:
 * a skin file with more than 32 surfaces wrote past `skin_t` into the
@@ -981,6 +998,8 @@ the file it replaces and checked against it by a differential test:
 | `src/render/main.zig` | `code/renderer/tr_main.c` (the views of a frame: matrices, culling, the sorted list of surfaces, mirrors and portals; the renderer's state) |
 | `src/render/world.zig` | `code/renderer/tr_world.c` (the map's surfaces in a view: visible leaves, the tree, culling, the lights of each surface) |
 | `src/render/light.zig` | `code/renderer/tr_light.c` (the light of entities from the map's light grid and dynamic lights) |
+| `src/render/scene.zig` | `code/renderer/tr_scene.c` (what the game wants in a picture: entities, lights, polygons, the camera) |
+| `src/render/commands.zig` | `code/renderer/tr_cmds.c` (the list of commands for the back end, the frame's start and end, `r_speeds`) |
 | `src/render/shade.zig`, `shade_calc.zig` | `code/renderer/tr_shade.c`, `tr_shade_calc.c` (drawing a batch with a shader: colours, waves, texture coordinates, deformations, dynamic lights, fog) |
 | `src/render/surface.zig` | `code/renderer/tr_surface.c` (map faces, curves, triangles, models, polygons, sprites, beams, rails and lightning into the batch) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |

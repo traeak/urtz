@@ -3,6 +3,8 @@
 comptime {
     _ = @import("platform/root.zig");
     _ = @import("render/gpu.zig");
+    _ = @import("render/commands.zig"); // what the back end is to draw (was tr_cmds.c)
+    _ = @import("render/scene.zig"); // what the game wants in a picture (was tr_scene.c)
     _ = @import("render/main.zig"); // the views of a frame, the list of surfaces (was tr_main.c)
     _ = @import("render/world.zig"); // the map's surfaces in a view (was tr_world.c)
     _ = @import("render/light.zig"); // the lights that reach what (was tr_light.c)

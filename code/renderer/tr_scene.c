@@ -52,6 +52,7 @@ void R_ToggleSmpFrame( void ) {
 	}
 
 	backEndData[tr.smpFrame]->commands.used = 0;
+	*(int *)backEndData[tr.smpFrame]->commands.cmds = RC_END_OF_LIST;
 
 	r_firstSceneDrawSurf = 0;
 
@@ -131,8 +132,13 @@ void RE_AddPolyToScene( qhandle_t hShader, int numVerts, const polyVert_t *verts
 		return;
 	}
 
+	// nothing to draw, or nothing that could be copied
+	if ( numVerts < 1 || !verts ) {
+		return;
+	}
+
 	for ( j = 0; j < numPolys; j++ ) {
-		if ( r_numpolyverts + numVerts > max_polyverts || r_numpolys >= max_polys ) {
+		if ( numVerts > max_polyverts - r_numpolyverts || r_numpolys >= max_polys ) {
       /*
       NOTE TTimo this was initially a PRINT_WARNING
       but it happens a lot with high fighting scenes and particles

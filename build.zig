@@ -99,14 +99,13 @@ const snd_ref_src = [_][]const u8{
 const codec_ref_src = [_][]const u8{ "snd_codec.c", "snd_codec_wav.c", "snd_codec_ogg.c" };
 
 const renderer_src = [_][]const u8{
-    "code/renderer/tr_backend.c",   "code/renderer/tr_bsp_glue.c",
-    "code/renderer/tr_cmds.c",      "code/renderer/tr_curve_glue.c",
-    "code/renderer/tr_flares.c",    "code/renderer/tr_font.c",
-    "code/renderer/tr_init.c",      "code/renderer/tr_marks.c",
-    "code/renderer/tr_mesh_glue.c", "code/renderer/tr_model_glue.c",
-    "code/renderer/tr_noise.c",     "code/renderer/tr_scene.c",
-    "code/renderer/tr_rhi_gpu.c",   "code/renderer/tr_shader_glue.c",
-    "code/renderer/tr_shadows.c",   "code/renderer/tr_skin.c",
+    "code/renderer/tr_backend.c",    "code/renderer/tr_bsp_glue.c",
+    "code/renderer/tr_curve_glue.c", "code/renderer/tr_flares.c",
+    "code/renderer/tr_font.c",       "code/renderer/tr_init.c",
+    "code/renderer/tr_marks.c",      "code/renderer/tr_mesh_glue.c",
+    "code/renderer/tr_model_glue.c", "code/renderer/tr_noise.c",
+    "code/renderer/tr_rhi_gpu.c",    "code/renderer/tr_shader_glue.c",
+    "code/renderer/tr_shadows.c",    "code/renderer/tr_skin.c",
     "code/renderer/tr_sky.c",
 };
 
@@ -720,6 +719,26 @@ pub fn build(b: *std.Build) void {
     const r_world_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_world_test_mod }));
     test_step.dependOn(&r_world_test_run.step);
     b.step("render-world-test", "Test the map's surfaces and the lights").dependOn(&r_world_test_run.step);
+
+    // Scenes and the commands of a frame (src/render/scene.zig, commands.zig)
+    // vs. tr_scene.c and tr_cmds.c, which stay in the tree as the reference
+    // (test/r_scene_ref.c).  R_SCENE_FUZZ=n and R_SCENE_BENCH=1 as with the
+    // shaders' above.
+    const r_scene_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/render/scene_test.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "renderer_c", .module = renderer_c.createModule() }},
+    });
+    r_scene_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/r_scene_ref.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-DNDEBUG" }) });
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) r_scene_test_mod.addCMacro(d[0], d[1]);
+    r_scene_test_mod.linkSystemLibrary("m", .{});
+    const r_scene_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_scene_test_mod }));
+    test_step.dependOn(&r_scene_test_run.step);
+    b.step("render-scene-test", "Test scenes and the commands of a frame").dependOn(&r_scene_test_run.step);
 
     // The sound mixer (src/sound/mixer.zig) vs. snd_dma.c and snd_dmahd.c.
     // SND_FUZZ=n runs n scenarios; the test reads it itself (zig 0.17

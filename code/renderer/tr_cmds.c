@@ -158,6 +158,11 @@ void R_IssueRenderCommands( qboolean runPerformanceCounters ) {
 			GLimp_WakeRenderer( cmdList );
 		}
 	}
+
+	// R_ShaderFixCommands reads the list before it is sent
+	if ( !glConfig.smpActive ) {
+		*(int *)cmdList->cmds = RC_END_OF_LIST;
+	}
 }
 
 
@@ -185,19 +190,19 @@ void R_SyncRenderThread( void ) {
 
 /*
 ============
-R_GetCommandBuffer
+R_GetCommandBufferReserved
 
 make sure there is enough command space, waiting on the
 render thread if needed.
 ============
 */
-void *R_GetCommandBuffer( int bytes ) {
+static void *R_GetCommandBufferReserved( int bytes, int reserved ) {
 	renderCommandList_t	*cmdList;
 
 	cmdList = &backEndData[tr.smpFrame]->commands;
 
 	// always leave room for the end of list command
-	if ( cmdList->used + bytes + 4 > MAX_RENDER_COMMANDS ) {
+	if ( cmdList->used + bytes + reserved + 4 > MAX_RENDER_COMMANDS ) {
 		if ( bytes > MAX_RENDER_COMMANDS - 4 ) {
 			ri.Error( ERR_FATAL, "R_GetCommandBuffer: bad size %i", bytes );
 		}
@@ -207,7 +212,21 @@ void *R_GetCommandBuffer( int bytes ) {
 
 	cmdList->used += bytes;
 
+	// R_ShaderFixCommands reads the list before it is sent
+	*(int *)(cmdList->cmds + cmdList->used) = RC_END_OF_LIST;
+
 	return cmdList->cmds + cmdList->used - bytes;
+}
+
+/*
+============
+R_GetCommandBuffer
+
+There is always room for RE_EndFrame: the list would stay full for ever
+============
+*/
+void *R_GetCommandBuffer( int bytes ) {
+	return R_GetCommandBufferReserved( bytes, sizeof( swapBuffersCommand_t ) );
 }
 
 
@@ -358,7 +377,7 @@ void RE_EndFrame( int *frontEndMsec, int *backEndMsec ) {
 	if ( !tr.registered ) {
 		return;
 	}
-	cmd = R_GetCommandBuffer( sizeof( *cmd ) );
+	cmd = R_GetCommandBufferReserved( sizeof( *cmd ), 0 );
 	if ( !cmd ) {
 		return;
 	}
