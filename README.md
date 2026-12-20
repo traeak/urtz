@@ -931,6 +931,26 @@ and `R_BACKEND_BENCH=1` for the speed. Faults of the C, fixed in both:
 - A colour outside of 0 to 1 for 2D pictures had no defined result in C. It is
   the low byte now, which is what x86 made of it.
 
+The sky, flares and shadows (`src/render/sky.zig`, `flares.zig`,
+`shadows.zig`): replace `code/renderer/tr_sky.c`, `tr_flares.c` and
+`tr_shadows.c`, which stay in the tree as the reference of `sky_test.zig`:
+the same random games on both, each with other leftovers in the batch, so that
+what is read without having been written makes a difference.
+`zig build render-sky-test`, with `R_SKY_FUZZ=n` for n random games and
+`R_SKY_BENCH=1` for the speed. Faults of the C, fixed in both:
+
+- The vertexes of the clouds were added once for each stage of the sky's shader,
+  though all stages draw the first ones. With three stages and a sky all around
+  that could be more than a batch holds, which ended the game with an error.
+- A side of the sky was missing if it reached very far (about 2^29 times the
+  size of the box).
+- A flare brighter than white became dark.
+- Flares were drawn at the depth of what was in the batch before, and the sun
+  with its alpha.
+
+`RB_DrawSun` isn't called, as in the C. `RB_AddDlightFlares`, which wasn't
+either, is gone.
+
 Skins (`code/renderer/tr_skin.c`, moved out of `tr_image.c` so a test can
 build it alone) stay C, with these fixes:
 * a skin file with more than 32 surfaces wrote past `skin_t` into the
@@ -1018,6 +1038,9 @@ the file it replaces and checked against it by a differential test:
 | `src/render/commands.zig` | `code/renderer/tr_cmds.c` (the list of commands for the back end, the frame's start and end, `r_speeds`) |
 | `src/render/backend.zig` | `code/renderer/tr_backend.c` (carries out the list of commands: views, 2D pictures, cinematics) |
 | `src/render/rhi.zig` | `code/renderer/tr_rhi_gpu.c` (the renderer's draw calls for `gpu.zig`, `r_rhiStats`) |
+| `src/render/sky.zig` | `code/renderer/tr_sky.c` (the sky box, clouds, the sun) |
+| `src/render/flares.zig` | `code/renderer/tr_flares.c` (the glare of lights) |
+| `src/render/shadows.zig` | `code/renderer/tr_shadows.c` (shadow volumes and flat shadows) |
 | `src/render/shade.zig`, `shade_calc.zig` | `code/renderer/tr_shade.c`, `tr_shade_calc.c` (drawing a batch with a shader: colours, waves, texture coordinates, deformations, dynamic lights, fog) |
 | `src/render/surface.zig` | `code/renderer/tr_surface.c` (map faces, curves, triangles, models, polygons, sprites, beams, rails and lightning into the batch) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |

@@ -411,7 +411,7 @@ pub fn modulateByFog(to: []Color, rgb: bool, alpha: bool) void {
     }
 }
 
-/// The same for the colour of a flare (tr_flares.c), which is in fog at the
+/// The same for the colour of a flare (flares.zig), which is in fog at the
 /// first vertex of the batch
 export fn RB_CalcModulateColorsByFog(to: [*]Color) void {
     modulateByFog(to[0..count()], true, false);

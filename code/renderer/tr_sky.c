@@ -274,6 +274,18 @@ void RB_ClipSkyPolygons( shaderCommands_t *input )
 		}
 		ClipSkyPolygon( 3, p[0], 0 );
 	}
+
+	// (so that it all fits in an int)
+	for ( i = 0; i < 6; i++ )
+	{
+		for ( j = 0; j < 2; j++ )
+		{
+			if ( sky_mins[j][i] < -9999 )
+				sky_mins[j][i] = -9999;
+			if ( sky_maxs[j][i] > 9999 )
+				sky_maxs[j][i] = 9999;
+		}
+	}
 }
 
 /*
@@ -610,6 +622,10 @@ static void FillCloudBox( const shader_t *shader, int stage )
 		else if ( sky_maxs_subd[1] > HALF_SKY_SUBDIVISIONS ) 
 			sky_maxs_subd[1] = HALF_SKY_SUBDIVISIONS;
 
+		// nothing of it is on this side
+		if ( sky_mins_subd[0] >= sky_maxs_subd[0] || sky_mins_subd[1] >= sky_maxs_subd[1] )
+			continue;
+
 		//
 		// iterate through the subdivisions
 		//
@@ -638,7 +654,6 @@ static void FillCloudBox( const shader_t *shader, int stage )
 */
 void R_BuildCloudData( shaderCommands_t *input )
 {
-	int			i;
 	shader_t	*shader;
 
 	shader = input->shader;
@@ -654,12 +669,9 @@ void R_BuildCloudData( shaderCommands_t *input )
 
 	if ( input->shader->sky.cloudHeight )
 	{
-		for ( i = 0; i < MAX_SHADER_STAGES; i++ )
-		{
-			if ( !tess.xstages[i] ) {
-				break;
-			}
-			FillCloudBox( input->shader, i );
+		// (once for all stages: they draw the same vertexes)
+		if ( tess.xstages[0] ) {
+			FillCloudBox( input->shader, 0 );
 		}
 	}
 }
@@ -775,6 +787,7 @@ void RB_DrawSun( void ) {
 		tess.vertexColors[tess.numVertexes][0] = 255;
 		tess.vertexColors[tess.numVertexes][1] = 255;
 		tess.vertexColors[tess.numVertexes][2] = 255;
+		tess.vertexColors[tess.numVertexes][3] = 255;
 		tess.numVertexes++;
 
 		VectorCopy( origin, temp );
@@ -786,6 +799,7 @@ void RB_DrawSun( void ) {
 		tess.vertexColors[tess.numVertexes][0] = 255;
 		tess.vertexColors[tess.numVertexes][1] = 255;
 		tess.vertexColors[tess.numVertexes][2] = 255;
+		tess.vertexColors[tess.numVertexes][3] = 255;
 		tess.numVertexes++;
 
 		VectorCopy( origin, temp );
@@ -797,6 +811,7 @@ void RB_DrawSun( void ) {
 		tess.vertexColors[tess.numVertexes][0] = 255;
 		tess.vertexColors[tess.numVertexes][1] = 255;
 		tess.vertexColors[tess.numVertexes][2] = 255;
+		tess.vertexColors[tess.numVertexes][3] = 255;
 		tess.numVertexes++;
 
 		VectorCopy( origin, temp );
@@ -808,6 +823,7 @@ void RB_DrawSun( void ) {
 		tess.vertexColors[tess.numVertexes][0] = 255;
 		tess.vertexColors[tess.numVertexes][1] = 255;
 		tess.vertexColors[tess.numVertexes][2] = 255;
+		tess.vertexColors[tess.numVertexes][3] = 255;
 		tess.numVertexes++;
 
 		tess.indexes[tess.numIndexes++] = 0;

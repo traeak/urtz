@@ -406,15 +406,20 @@ void RB_RenderFlare( flare_t *f ) {
 			return;
 	}
 
-	iColor[0] = color[0] * fogFactors[0];
-	iColor[1] = color[1] * fogFactors[1];
-	iColor[2] = color[2] * fogFactors[2];
+	// (more than the brightest there is would be dark again)
+	iColor[0] = (int)( color[0] * fogFactors[0] );
+	iColor[1] = (int)( color[1] * fogFactors[1] );
+	iColor[2] = (int)( color[2] * fogFactors[2] );
+	iColor[0] = iColor[0] < 0 ? 0 : iColor[0] > 255 ? 255 : iColor[0];
+	iColor[1] = iColor[1] < 0 ? 0 : iColor[1] > 255 ? 255 : iColor[1];
+	iColor[2] = iColor[2] < 0 ? 0 : iColor[2] > 255 ? 255 : iColor[2];
 	
 	RB_BeginSurface( tr.flareShader, f->fogNum );
 
 	// FIXME: use quadstamp?
 	tess.xyz[tess.numVertexes][0] = f->windowX - size;
 	tess.xyz[tess.numVertexes][1] = f->windowY - size;
+	tess.xyz[tess.numVertexes][2] = 0;
 	tess.texCoords[tess.numVertexes][0][0] = 0;
 	tess.texCoords[tess.numVertexes][0][1] = 0;
 	tess.vertexColors[tess.numVertexes][0] = iColor[0];
@@ -425,6 +430,7 @@ void RB_RenderFlare( flare_t *f ) {
 
 	tess.xyz[tess.numVertexes][0] = f->windowX - size;
 	tess.xyz[tess.numVertexes][1] = f->windowY + size;
+	tess.xyz[tess.numVertexes][2] = 0;
 	tess.texCoords[tess.numVertexes][0][0] = 0;
 	tess.texCoords[tess.numVertexes][0][1] = 1;
 	tess.vertexColors[tess.numVertexes][0] = iColor[0];
@@ -435,6 +441,7 @@ void RB_RenderFlare( flare_t *f ) {
 
 	tess.xyz[tess.numVertexes][0] = f->windowX + size;
 	tess.xyz[tess.numVertexes][1] = f->windowY + size;
+	tess.xyz[tess.numVertexes][2] = 0;
 	tess.texCoords[tess.numVertexes][0][0] = 1;
 	tess.texCoords[tess.numVertexes][0][1] = 1;
 	tess.vertexColors[tess.numVertexes][0] = iColor[0];
@@ -445,6 +452,7 @@ void RB_RenderFlare( flare_t *f ) {
 
 	tess.xyz[tess.numVertexes][0] = f->windowX + size;
 	tess.xyz[tess.numVertexes][1] = f->windowY - size;
+	tess.xyz[tess.numVertexes][2] = 0;
 	tess.texCoords[tess.numVertexes][0][0] = 1;
 	tess.texCoords[tess.numVertexes][0][1] = 0;
 	tess.vertexColors[tess.numVertexes][0] = iColor[0];
