@@ -108,8 +108,7 @@ const renderer_src = [_][]const u8{
     "code/renderer/tr_noise.c",     "code/renderer/tr_scene.c",
     "code/renderer/tr_rhi_gpu.c",   "code/renderer/tr_shader_glue.c",
     "code/renderer/tr_shadows.c",   "code/renderer/tr_skin.c",
-    "code/renderer/tr_sky.c",       "code/renderer/tr_surface.c",
-    "code/renderer/tr_world.c",
+    "code/renderer/tr_sky.c",       "code/renderer/tr_world.c",
 };
 
 // The IJG JPEG library 6, replaced by src/image/jpeg.zig and kept as the
@@ -664,6 +663,25 @@ pub fn build(b: *std.Build) void {
     const r_shade_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_shade_test_mod }));
     test_step.dependOn(&r_shade_test_run.step);
     b.step("render-shade-test", "Test drawing with shaders").dependOn(&r_shade_test_run.step);
+
+    // Surfaces into the batch (src/render/surface.zig) vs. tr_surface.c,
+    // which stays in the tree as the reference (test/r_surface_ref.c).
+    // R_SURFACE_FUZZ=n and R_SURFACE_BENCH=1 as with the shaders' above.
+    const r_surface_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/render/surface_test.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "renderer_c", .module = renderer_c.createModule() }},
+    });
+    r_surface_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/r_surface_ref.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-DNDEBUG" }) }); // beams to infinity, too
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) r_surface_test_mod.addCMacro(d[0], d[1]);
+    r_surface_test_mod.linkSystemLibrary("m", .{});
+    const r_surface_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_surface_test_mod }));
+    test_step.dependOn(&r_surface_test_run.step);
+    b.step("render-surface-test", "Test surfaces into the batch").dependOn(&r_surface_test_run.step);
 
     // The sound mixer (src/sound/mixer.zig) vs. snd_dma.c and snd_dmahd.c.
     // SND_FUZZ=n runs n scenarios; the test reads it itself (zig 0.17

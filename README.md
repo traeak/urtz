@@ -835,6 +835,27 @@ the fog.
   lightmapped one 56 ns, not 116); specular light takes a fifth more,
   turbulence a tenth. Drawing a demo takes the same time.
 
+Surfaces (`src/render/surface.zig`): replaces `code/renderer/tr_surface.c`,
+which stays in the tree as the test's reference. It puts map faces, curves and
+triangles, models, polygons and what entities are drawn as (sprites, beams,
+rails, lightning) into the batch that `shade.zig` draws.
+* Rails and lightning did not make sure of their room: 251 rails merged into
+  one batch ran past its end. They draw a full batch first now, as the other
+  surfaces do (fixed in `tr_surface.c` too).
+* Triangles whose indexes are not in threes are copied as they are; the C read
+  past them. The AltiVec and PowerPC versions of the models' vertexes are gone.
+* Kept as it was: curves and triangles add their dynamic lights before a full
+  batch is drawn, so what goes into the next batch misses them.
+* `zig build render-surface-test` (part of `zig build test`) puts the same
+  surfaces in with both, the C without fused multiply-add, and compares the
+  whole batch to the last bit, and when a full one is drawn: every normal a
+  model can have, every size of curve, every kind of entity, then random
+  surfaces. Eleven deliberately broken builds fail it. In the game, 25 scenes
+  are identical on Vulkan to such a C build; they have no beams, rails or
+  lightning, which rest on the test.
+* Most surfaces take less time than in the C (200 vertexes of triangles 273 ns,
+  not 782); models take the same. Drawing a demo takes the same time.
+
 Skins (`code/renderer/tr_skin.c`, moved out of `tr_image.c` so a test can
 build it alone) stay C, with these fixes:
 * a skin file with more than 32 surfaces wrote past `skin_t` into the
@@ -916,6 +937,7 @@ the file it replaces and checked against it by a differential test:
 | `src/render/curve.zig`, `stitch.zig` | `code/renderer/tr_curve.c`, `tr_stitch.c` (patch subdivision, LoD crack stitching; renderer glue in `tr_curve_glue.c`) |
 | `src/render/image.zig` | `code/renderer/tr_image.c` (finding, loading and resizing images, mip levels, brightness, the renderer's own images; the decoders are in `src/image`) |
 | `src/render/shade.zig`, `shade_calc.zig` | `code/renderer/tr_shade.c`, `tr_shade_calc.c` (drawing a batch with a shader: colours, waves, texture coordinates, deformations, dynamic lights, fog) |
+| `src/render/surface.zig` | `code/renderer/tr_surface.c` (map faces, curves, triangles, models, polygons, sprites, beams, rails and lightning into the batch) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |
 | `src/render/model.zig` | `code/renderer/tr_model.c` (MD3 model loading, tags, bounds; renderer glue in `tr_model_glue.c`) |
 | `src/render/mesh.zig` | `code/renderer/tr_mesh.c` (adding MD3 models to the scene: frames, level of detail, culling, fog, shaders; renderer glue in `tr_mesh_glue.c`) |
