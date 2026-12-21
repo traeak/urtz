@@ -281,6 +281,7 @@ pub fn main(init: std.process.Init) !void {
 
     std.debug.print("qvmdiff: running native '{s}' scenario...\n", .{scenario});
     if (init.environ_map.get("PMV_DEBUG") != null) native.setPmoveDebug(true);
+    if (init.environ_map.get("YAW_DEBUG") != null) native.yaw_debug = true;
     if (std.mem.eql(u8, scenario, "live")) {
         // Mirror qvmrec's 'live': seed a team, connect, begin, join red
         // via the team command, then 20 frames holding the attack button.

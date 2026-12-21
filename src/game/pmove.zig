@@ -447,6 +447,9 @@ pub fn airMove(
             wishdir[0],        wishdir[1],        wishspeed,         p.air_accelerate,
             state.velocity[0], state.velocity[1], state.velocity[2],
         });
+        std.debug.print("YAW fwd=({d:.6},{d:.6}) right=({d:.6},{d:.6}) fmove={d:.1} smove={d:.1} wishdir=({d:.6},{d:.6})\n", .{
+            fwd[0], fwd[1], right[0], right[1], fmove, smove, wishdir[0], wishdir[1],
+        });
     }
 
     // slide along a steep ground plane even without a groundentity
@@ -1721,6 +1724,11 @@ pub fn pmoveSingle(ctx: Context) void {
     var right: Vec3 = undefined;
     var up: Vec3 = undefined;
     angleVectors(ctx.viewangles, &forward, &right, &up);
+    if (debug_dump) {
+        std.debug.print("PMYAW viewangles[1]={d:.6} rad fwd=({d:.6},{d:.6}) right=({d:.6},{d:.6})\n", .{
+            ctx.viewangles[1], forward[0], forward[1], right[0], right[1],
+        });
+    }
 
     // PM_DEAD and above: no user movement input
     if (@as(PmType, @fromBackingInt(@intCast(st.pm_type))) == .dead or st.pm_type > @backingInt(PmType.dead)) {

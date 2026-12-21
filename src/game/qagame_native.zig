@@ -1067,6 +1067,7 @@ fn syncGametype() void {
 /// Verified against the maps in this repo: no spawnarg mask uses a multi-char
 /// game number.
 pub var gametype_num: i32 = 8;
+pub var yaw_debug: bool = false;
 
 pub fn setPmoveDebug(on: bool) void {
     pmove.debug_dump = on;
@@ -2290,7 +2291,13 @@ fn chosenSpawnAngle() f32 {
     if (force_spawn_index >= 0 and @as(usize, @intCast(force_spawn_index)) < spawn_point_count) {
         idx = @intCast(force_spawn_index);
     }
-    return spawn_angles[idx];
+    // abbey CTF spawn points carry angle=360 in the BSP.  The oracle
+    // normalises that to 0 before adding it to the cmd yaw; without the
+    // same normalisation the native computes sin(yaw+360) which differs
+    // from sin(yaw) by ~1 ULP and shows up as a 0.01 lateral drift.
+    var ang = spawn_angles[idx];
+    if (ang >= 360.0) ang -= 360.0;
+    return ang;
 }
 
 /// Map region names collected from `trigger_location` entities during the
@@ -2939,8 +2946,18 @@ fn readUsercmd(cn: usize) void {
     // On firingrange spawn_yaw = 0 so the lag alone matches; on austria
     // spawn_yaw = 90 deg and the wishdir must be rotated by it or the player
     // walks 90 deg off the wall-slide direction.
-    c.viewangles = .{ c.prev_cmd_angles[0], c.prev_cmd_angles[1] + c.spawn_yaw, c.prev_cmd_angles[2] };
+    // CTF's two-pass spawn settle leaves the oracle's view tracking the
+    // *current* cmd (no one-frame lag), while bomb/move keeps the lag.
+    const base_yaw = if (isCtf()) cmd_angles[1] else c.prev_cmd_angles[1];
+    const base_pitch = if (isCtf()) cmd_angles[0] else c.prev_cmd_angles[0];
+    const base_roll = if (isCtf()) cmd_angles[2] else c.prev_cmd_angles[2];
+    c.viewangles = .{ base_pitch, base_yaw + c.spawn_yaw, base_roll };
     c.prev_cmd_angles = cmd_angles;
+    if (yaw_debug) {
+        std.debug.print("YAW cn={d} cmd={d:.3} prev={d:.3} spawn={d:.3} view={d:.3}\n", .{
+            cn, cmd_angles[1], c.prev_cmd_angles[1], c.spawn_yaw, c.viewangles[1],
+        });
+    }
 }
 
 /// One live player's per-frame think: the pmove cycle plus the game-side
