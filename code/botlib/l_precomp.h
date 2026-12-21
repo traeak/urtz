@@ -104,6 +104,7 @@ typedef struct source_s
 	indent_t *indentstack;					//stack with indents
 	int skip;								// > 0 if skipping conditional code
 	token_t token;							//last read token
+	int expansions;							//defines expanded since a token of the script
 } source_t;
 
 

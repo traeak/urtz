@@ -236,7 +236,7 @@ void QDECL ScriptError(script_t *script, char *str, ...)
 	if (script->flags & SCFL_NOERRORS) return;
 
 	va_start(ap, str);
-	vsprintf(text, str, ap);
+	Q_vsnprintf(text, sizeof(text), str, ap);
 	va_end(ap);
 #ifdef BOTLIB
 	botimport.Print(PRT_ERROR, "file %s, line %d: %s\n", script->filename, script->line, text);
@@ -262,7 +262,7 @@ void QDECL ScriptWarning(script_t *script, char *str, ...)
 	if (script->flags & SCFL_NOWARNINGS) return;
 
 	va_start(ap, str);
-	vsprintf(text, str, ap);
+	Q_vsnprintf(text, sizeof(text), str, ap);
 	va_end(ap);
 #ifdef BOTLIB
 	botimport.Print(PRT_WARNING, "file %s, line %d: %s\n", script->filename, script->line, text);
@@ -386,7 +386,7 @@ int PS_ReadEscapeCharacter(script_t *script, char *ch)
 				else if (c >= 'A' && c <= 'Z') c = c - 'A' + 10;
 				else if (c >= 'a' && c <= 'z') c = c - 'a' + 10;
 				else break;
-				val = (val << 4) + c;
+				if (val <= 0xFF) val = (val << 4) + c;
 			} //end for
 			script->script_p--;
 			if (val > 0xFF)
@@ -405,7 +405,7 @@ int PS_ReadEscapeCharacter(script_t *script, char *ch)
 				c = *script->script_p;
 				if (c >= '0' && c <= '9') c = c - '0';
 				else break;
-				val = val * 10 + c;
+				if (val <= 0xFF) val = val * 10 + c;
 			} //end for
 			script->script_p--;
 			if (val > 0xFF)
@@ -553,6 +553,19 @@ int PS_ReadName(script_t *script, token_t *token)
 // Returns:					-
 // Changes Globals:		-
 //============================================================================
+//the unsigned long a double converts to (C leaves it undefined out of range)
+static unsigned long ulong_of(double f)
+{
+	if (f != f) return 0;
+	if (f >= (double) ULONG_MAX + 1.0) return ULONG_MAX;
+	if (f < 0)
+	{
+		if (f <= (double) LONG_MIN) return (unsigned long) LONG_MIN;
+		return (unsigned long) (long) f;
+	} //end if
+	return (unsigned long) f;
+} //end of the function ulong_of
+
 void NumberValue(char *string, int subtype, unsigned long int *intvalue,
 															double *floatvalue)
 {
@@ -570,6 +583,7 @@ void NumberValue(char *string, int subtype, unsigned long int *intvalue,
 				if (dotfound) return;
 				dotfound = 10;
 				string++;
+				if (!*string) break;
 			} //end if
 			if (dotfound)
 			{
@@ -583,7 +597,7 @@ void NumberValue(char *string, int subtype, unsigned long int *intvalue,
 			} //end else
 			string++;
 		} //end while
-		*intvalue = (unsigned long) *floatvalue;
+		*intvalue = ulong_of(*floatvalue);
 	} //end if
 	else if (subtype & TT_DECIMAL)
 	{
@@ -835,7 +849,9 @@ int PS_ReadPrimitive(script_t *script, token_t *token)
 		} //end if
 		token->string[len++] = *script->script_p++;
 	} //end while
-	token->string[len] = 0;
+	//a ; alone is a token of its own (it gave an empty one and stayed there)
+	if (!len && *script->script_p == ';') token->string[len++] = *script->script_p++;
+	if (len < MAX_TOKEN) token->string[len] = 0;
 	//copy the token into the script structure
 	Com_Memcpy(&script->token, token, sizeof(token_t));
 	//primitive reading successfull
@@ -948,6 +964,7 @@ int PS_ExpectTokenType(script_t *script, int type, int subtype, token_t *token)
 {
 	char str[MAX_TOKEN];
 
+	strcpy(str, "");
 	if (!PS_ReadToken(script, token))
 	{
 		ScriptError(script, "couldn't read expected token");
@@ -990,7 +1007,7 @@ int PS_ExpectTokenType(script_t *script, int type, int subtype, token_t *token)
 		if (token->subtype != subtype)
 		{
 			ScriptError(script, "expected %s, found %s",
-							script->punctuations[subtype], token->string);
+							PunctuationFromNum(script, subtype), token->string);
 			return 0;
 		} //end if
 	} //end else if
@@ -1099,7 +1116,7 @@ void PS_UnreadToken(script_t *script, token_t *token)
 //============================================================================
 char PS_NextWhiteSpaceChar(script_t *script)
 {
-	if (script->whitespace_p != script->endwhitespace_p)
+	if (script->whitespace_p != script->endwhitespace_p && *script->whitespace_p)
 	{
 		return *script->whitespace_p++;
 	} //end if
@@ -1120,7 +1137,7 @@ void StripDoubleQuotes(char *string)
 	{
 		memmove(string, string+1, strlen(string));
 	} //end if
-	if (string[strlen(string)-1] == '\"')
+	if (*string && string[strlen(string)-1] == '\"')
 	{
 		string[strlen(string)-1] = '\0';
 	} //end if
@@ -1137,7 +1154,7 @@ void StripSingleQuotes(char *string)
 	{
 		memmove(string, string+1, strlen(string));
 	} //end if
-	if (string[strlen(string)-1] == '\'')
+	if (*string && string[strlen(string)-1] == '\'')
 	{
 		string[strlen(string)-1] = '\0';
 	} //end if
@@ -1382,7 +1399,7 @@ script_t *LoadScriptMemory(char *ptr, int length, char *name)
 	buffer = GetClearedMemory(sizeof(script_t) + length + 1);
 	script = (script_t *) buffer;
 	Com_Memset(script, 0, sizeof(script_t));
-	strcpy(script->filename, name);
+	Q_strncpyz(script->filename, name, sizeof(script->filename));
 	script->buffer = (char *) buffer + sizeof(script_t);
 	script->buffer[length] = 0;
 	script->length = length;
@@ -1428,6 +1445,6 @@ void PS_SetBaseFolder(char *path)
 #ifdef BSPC
 	sprintf(basefolder, path);
 #else
-	Com_sprintf(basefolder, sizeof(basefolder), path);
+	Com_sprintf(basefolder, sizeof(basefolder), "%s", path);
 #endif
 } //end of the function PS_SetBaseFolder

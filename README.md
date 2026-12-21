@@ -948,6 +948,51 @@ what is read without having been written makes a difference.
 - Flares were drawn at the depth of what was in the batch before, and the sun
   with its alpha.
 
+The bot library's script parser (`src/botlib/script.zig`, `precomp.zig`):
+replaces `code/botlib/l_script.c` and `l_precomp.c`, which stay in the tree
+as the reference of `parse_test.zig` (through `test/botparse_ref*.c`). It is
+the first part of the bot library in Zig; the rest is still C and calls it as
+before. Besides the bots' characters, chats and weights, it reads the UI's
+menus and the cgame's HUD (`PC_ReadTokenHandle`). The test runs random
+scripts and include files through the menus' handles, a source's calls and a
+script's on both, with the same calls in the same order, and compares what
+they give back, print, open and allocate, and what either leaves allocated
+fails it; also each length around a token's limit for `#`, `##` and joined
+strings, and with `BOT_CORPUS=dir` and `BOT_CORPUS_LIST=file` real files (the
+72 menus, HUD and bot files of the game's pk3s, the bot files as the bot
+library reads them: 113,706 tokens). It passes built for 32-bit x86 as well,
+where a long is 32 bits as on Windows. `zig build botlib-parse-test`, with
+`BOT_PARSE_FUZZ=n` for n random programs and `BOT_PARSE_BENCH=1` for the
+speed; the test's header lists what helps to look into a difference. The variadic `ScriptError`, `ScriptWarning`, `SourceError` and
+`SourceWarning` stay in C, `code/botlib/l_varargs.c`. Faults of the C, fixed
+in both:
+
+- After a name longer than a token, `PC_ReadTokenHandle` copied it without
+  its zero past the end of the UI's or cgame's token, and at the end of a
+  script it copied a token it had never set.
+- `__DATE__` and `__TIME__` freed `ctime`'s static buffer.
+- `##` made names and strings longer than a token without a check, and
+  `#include` copied a name of up to 1023 chars into 64 bytes.
+- `#if defined` at the end of a line and a binary operator without its second
+  value (`#if ++ 1`) followed null pointers; `#if` arithmetic overflowed,
+  divided the smallest long by -1 (a trap) and shifted by any count.
+- `#eval`'s and `$evalint`'s tokens and `#` of an argument had values from the
+  stack.
+- Defines that expand into each other (A as B and B as A) went on until memory
+  ran out, which would hang the game on such a menu. Past 1024 expansions with
+  no token of the file read between, it is an error now.
+- Memory was left by an `#if` or `$evalint` that couldn't be evaluated, a
+  `##` that couldn't merge, a define from a string that failed, a file
+  included again while open, a define's own name in its body and a macro's
+  arguments that couldn't all be read; `PC_RemoveGlobalDefine` freed a define
+  it left in the list.
+- `PS_NextWhiteSpaceChar` read on past the script's end after a read that
+  ended there, and `PC_WhiteSpaceBeforeToken` subtracted from a null pointer;
+  in primitive mode (which nothing turns on) a `;` gave an empty token without
+  moving on, so skipping to a string never ended.
+- An escape with many digits overflowed an int, `1.` read past its string,
+  and texts of errors and warnings could overflow their 1024 bytes.
+
 `RB_DrawSun` isn't called, as in the C. `RB_AddDlightFlares`, which wasn't
 either, is gone.
 
@@ -1002,7 +1047,7 @@ the file it replaces and checked against it by a differential test:
 | `src/server/client.zig` | `code/server/sv_client.c` (the clients: connecting and leaving, the gamestate they start from, the pure-pk3 check, downloads, their commands and their moves; most exposed to what anyone sends) |
 | `src/server/main.zig` | `code/server/sv_main.c` (what comes without a connection: status, info, rcon and its rate limits, floods of them; commands waiting for each client; masters; pings, timeouts and the frame; the variadic `SV_SendServerCommand`, `SV_BroadcastMessageToClient` and `SV_LogPrintf` stay in C, `code/server/sv_varargs.c`) |
 | `src/server/init.zig` | `code/server/sv_init.c` (starting and stopping the server, loading a map, configstrings, client slots, the pk3 list of a pure server, the server's cvars; `src/server/slots.zig` has the client slots there are, which the whole server goes by rather than `sv_maxclients`) |
-| `src/server/game.zig` | `code/server/sv_game.c` (the game VM: loading, restarting and ending it, and every system call it makes: the server, the entities and clients it shares, and the bot library, which stays in C behind `botlib_export`'s table) |
+| `src/server/game.zig` | `code/server/sv_game.c` (the game VM: loading, restarting and ending it, and every system call it makes: the server, the entities and clients it shares, and the bot library behind `botlib_export`'s table, whose script parser is Zig and the rest C) |
 | `src/server/bot.zig` | `code/server/sv_bot.c` (the bots' side of the server: their slots, the commands and snapshots they read, debug polygons, and the engine that the bot library is given; the variadic `BotImport_Print` stays in C, `code/server/sv_varargs.c`) |
 | `src/qcommon/cmd.zig` | `code/qcommon/cmd.c` (the command buffer, cut into lines at a newline or a `;` outside quotes; the tokenizer every command, rcon and server command goes through; the commands and what runs them) |
 | `src/qcommon/cvar.zig` | `code/qcommon/cvar.c` (the cvars: found by name in any case, what each may be set to, what goes into userinfo, serverinfo and the config, and their console commands) |
@@ -1041,6 +1086,8 @@ the file it replaces and checked against it by a differential test:
 | `src/render/sky.zig` | `code/renderer/tr_sky.c` (the sky box, clouds, the sun) |
 | `src/render/flares.zig` | `code/renderer/tr_flares.c` (the glare of lights) |
 | `src/render/shadows.zig` | `code/renderer/tr_shadows.c` (shadow volumes and flat shadows) |
+| `src/botlib/script.zig` | `code/botlib/l_script.c` (the bot library's lexer: C-like tokens from a script in memory or a file) |
+| `src/botlib/precomp.zig` | `code/botlib/l_precomp.c` (the precompiler over it: defines, includes, `#if`, `$evalint`; the menus' and HUD's handles; the variadic error and warning functions stay in C, `code/botlib/l_varargs.c`) |
 | `src/render/shade.zig`, `shade_calc.zig` | `code/renderer/tr_shade.c`, `tr_shade_calc.c` (drawing a batch with a shader: colours, waves, texture coordinates, deformations, dynamic lights, fog) |
 | `src/render/surface.zig` | `code/renderer/tr_surface.c` (map faces, curves, triangles, models, polygons, sprites, beams, rails and lightning into the batch) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |

@@ -131,7 +131,7 @@ void QDECL SourceError(source_t *source, char *str, ...)
 	va_list ap;
 
 	va_start(ap, str);
-	vsprintf(text, str, ap);
+	Q_vsnprintf(text, sizeof(text), str, ap);
 	va_end(ap);
 #ifdef BOTLIB
 	botimport.Print(PRT_ERROR, "file %s, line %d: %s\n", source->scriptstack->filename, source->scriptstack->line, text);
@@ -155,7 +155,7 @@ void QDECL SourceWarning(source_t *source, char *str, ...)
 	va_list ap;
 
 	va_start(ap, str);
-	vsprintf(text, str, ap);
+	Q_vsnprintf(text, sizeof(text), str, ap);
 	va_end(ap);
 #ifdef BOTLIB
 	botimport.Print(PRT_WARNING, "file %s, line %d: %s\n", source->scriptstack->filename, source->scriptstack->line, text);
@@ -225,6 +225,7 @@ void PC_PushScript(source_t *source, script_t *script)
 		if (!Q_stricmp(s->filename, script->filename))
 		{
 			SourceError(source, "%s recursively included", script->filename);
+			FreeScript(script);
 			return;
 		} //end if
 	} //end for
@@ -311,7 +312,11 @@ int PC_ReadSourceToken(source_t *source, token_t *token)
 	while(!source->tokens)
 	{
 		//if there's a token to read from the script
-		if (PS_ReadToken(source->scriptstack, token)) return qtrue;
+		if (PS_ReadToken(source->scriptstack, token))
+		{
+			source->expansions = 0;
+			return qtrue;
+		} //end if
 		//if at the end of the script
 		if (EndOfScript(source->scriptstack))
 		{
@@ -359,6 +364,22 @@ int PC_UnreadSourceToken(source_t *source, token_t *token)
 // Returns:					-
 // Changes Globals:		-
 //============================================================================
+//the arguments read so far, when they couldn't all be read (they were left)
+static void PC_FreeParms(token_t **parms, int numparms)
+{
+	int i;
+	token_t *t, *next;
+
+	for (i = 0; i < numparms; i++)
+	{
+		for (t = parms[i]; t; t = next)
+		{
+			next = t->next;
+			PC_FreeToken(t);
+		} //end for
+		parms[i] = NULL;
+	} //end for
+} //end of the function PC_FreeParms
 int PC_ReadDefineParms(source_t *source, define_t *define, token_t **parms, int maxparms)
 {
 	token_t token, *t, *last;
@@ -390,11 +411,13 @@ int PC_ReadDefineParms(source_t *source, define_t *define, token_t **parms, int 
 		if (numparms >= maxparms)
 		{
 			SourceError(source, "define %s with too many parms", define->name);
+			PC_FreeParms(parms, define->numparms);
 			return qfalse;
 		} //end if
 		if (numparms >= define->numparms)
 		{
 			SourceWarning(source, "define %s has too many parms", define->name);
+			PC_FreeParms(parms, define->numparms);
 			return qfalse;
 		} //end if
 		parms[numparms] = NULL;
@@ -406,6 +429,7 @@ int PC_ReadDefineParms(source_t *source, define_t *define, token_t **parms, int 
 			if (!PC_ReadSourceToken(source, &token))
 			{
 				SourceError(source, "define %s incomplete", define->name);
+				PC_FreeParms(parms, define->numparms);
 				return qfalse;
 			} //end if
 			//
@@ -485,12 +509,14 @@ int PC_MergeTokens(token_t *t1, token_t *t2)
 	//merging of a name with a name or number
 	if (t1->type == TT_NAME && (t2->type == TT_NAME || t2->type == TT_NUMBER))
 	{
+		if (strlen(t1->string) + strlen(t2->string) >= MAX_TOKEN) return qfalse;
 		strcat(t1->string, t2->string);
 		return qtrue;
 	} //end if
 	//merging of two strings
 	if (t1->type == TT_STRING && t2->type == TT_STRING)
 	{
+		if (strlen(t1->string) - 1 + strlen(t2->string) - 1 >= MAX_TOKEN) return qfalse;
 		//remove trailing double quote
 		t1->string[strlen(t1->string)-1] = '\0';
 		//concat without leading double quote
@@ -549,12 +575,13 @@ void PC_PrintDefineHashTable(define_t **definehash)
 
 int PC_NameHash(char *name)
 {
-	int register hash, i;
+	unsigned int hash;
+	int i;
 
 	hash = 0;
 	for (i = 0; name[i] != '\0'; i++)
 	{
-		hash += name[i] * (119 + i);
+		hash += (unsigned int) name[i] * (119 + i);
 		//hash += (name[i] << 7) + i;
 		//hash += (name[i] << (i&15));
 	} //end while
@@ -743,7 +770,6 @@ int PC_ExpandBuiltinDefine(source_t *source, token_t *deftoken, define_t *define
 			strncat(token->string, curtime+4, 7);
 			strncat(token->string+7, curtime+20, 4);
 			strcat(token->string, "\"");
-			free(curtime);
 			token->type = TT_NAME;
 			token->subtype = strlen(token->string);
 			*firsttoken = token;
@@ -757,7 +783,6 @@ int PC_ExpandBuiltinDefine(source_t *source, token_t *deftoken, define_t *define
 			strcpy(token->string, "\"");
 			strncat(token->string, curtime+11, 8);
 			strcat(token->string, "\"");
-			free(curtime);
 			token->type = TT_NAME;
 			token->subtype = strlen(token->string);
 			*firsttoken = token;
@@ -846,6 +871,7 @@ int PC_ExpandDefine(source_t *source, token_t *deftoken, define_t *define,
 					//step over the stringizing operator
 					dt = dt->next;
 					//stringize the define parameter tokens
+					Com_Memset(&token, 0, sizeof(token_t));
 					if (!PC_StringizeTokens(parms[parmnum], &token))
 					{
 						SourceError(source, "can't stringize tokens");
@@ -885,6 +911,20 @@ int PC_ExpandDefine(source_t *source, token_t *deftoken, define_t *define,
 					if (!PC_MergeTokens(t1, t2))
 					{
 						SourceError(source, "can't merge %s with %s", t1->string, t2->string);
+						//free the expansion and the arguments
+						for (t1 = first; t1; t1 = t2)
+						{
+							t2 = t1->next;
+							PC_FreeToken(t1);
+						} //end for
+						for (i = 0; i < define->numparms; i++)
+						{
+							for (pt = parms[i]; pt; pt = nextpt)
+							{
+								nextpt = pt->next;
+								PC_FreeToken(pt);
+							} //end for
+						} //end for
 						return qfalse;
 					} //end if
 					PC_FreeToken(t1->next);
@@ -918,10 +958,20 @@ int PC_ExpandDefine(source_t *source, token_t *deftoken, define_t *define,
 // Returns:					-
 // Changes Globals:		-
 //============================================================================
+//defines expanded with no token of the script read between, past which they
+//expand into each other (the menus and bot files need 1)
+#define MAX_EXPANSIONS		1024
+
 int PC_ExpandDefineIntoSource(source_t *source, token_t *deftoken, define_t *define)
 {
 	token_t *firsttoken, *lasttoken;
 
+	//(defines that expand into each other went on until memory ran out)
+	if (++source->expansions > MAX_EXPANSIONS)
+	{
+		SourceError(source, "define %s expands into itself", deftoken->string);
+		return qfalse;
+	} //end if
 	if (!PC_ExpandDefine(source, deftoken, define, &firsttoken, &lasttoken)) return qfalse;
 
 	if (firsttoken && lasttoken)
@@ -996,14 +1046,14 @@ int PC_Directive_include(source_t *source)
 		script = LoadScriptFile(token.string);
 		if (!script)
 		{
-			strcpy(path, source->includepath);
-			strcat(path, token.string);
+			Q_strncpyz(path, source->includepath, sizeof(path));
+			Q_strcat(path, sizeof(path), token.string);
 			script = LoadScriptFile(path);
 		} //end if
 	} //end if
 	else if (token.type == TT_PUNCTUATION && *token.string == '<')
 	{
-		strcpy(path, source->includepath);
+		Q_strncpyz(path, source->includepath, sizeof(path));
 		while(PC_ReadSourceToken(source, &token))
 		{
 			if (token.linescrossed > 0)
@@ -1012,7 +1062,7 @@ int PC_Directive_include(source_t *source)
 				break;
 			} //end if
 			if (token.type == TT_PUNCTUATION && *token.string == '>') break;
-			strncat(path, token.string, MAX_PATH - 1);
+			Q_strcat(path, sizeof(path), token.string);
 		} //end while
 		if (*token.string != '>')
 		{
@@ -1086,7 +1136,8 @@ int PC_ReadLine(source_t *source, token_t *token)
 //============================================================================
 int PC_WhiteSpaceBeforeToken(token_t *token)
 {
-	return token->endwhitespace_p - token->whitespace_p > 0;
+	//(as addresses: after a failed read the end is null)
+	return (size_t) token->endwhitespace_p > (size_t) token->whitespace_p;
 } //end of the function PC_WhiteSpaceBeforeToken
 //============================================================================
 //
@@ -1290,6 +1341,7 @@ int PC_Directive_define(source_t *source)
 		if (t->type == TT_NAME && !strcmp(t->string, define->name))
 		{
 			SourceError(source, "recursive define (removed recursion)");
+			PC_FreeToken(t);
 			continue;
 		} //end if
 		PC_ClearTokenWhiteSpace(t);
@@ -1364,8 +1416,8 @@ define_t *PC_DefineFromString(char *string)
 	FreeScript(script);
 	//if the define was created succesfully
 	if (res > 0) return def;
-	//free the define is created
-	if (src.defines) PC_FreeDefine(def);
+	//free the define if created (src.defines was always empty with the hash)
+	if (def) PC_FreeDefine(def);
 	//
 	return NULL;
 } //end of the function PC_DefineFromString
@@ -1415,14 +1467,18 @@ int PC_AddGlobalDefine(char *string)
 //============================================================================
 int PC_RemoveGlobalDefine(char *name)
 {
-	define_t *define;
+	define_t *define, **link;
 
-	define = PC_FindDefine(globaldefines, name);
-	if (define)
+	for (link = &globaldefines; *link; link = &(*link)->next)
 	{
-		PC_FreeDefine(define);
-		return qtrue;
-	} //end if
+		define = *link;
+		if (!strcmp(define->name, name))
+		{
+			*link = define->next;
+			PC_FreeDefine(define);
+			return qtrue;
+		} //end if
+	} //end for
 	return qfalse;
 } //end of the function PC_RemoveGlobalDefine
 //============================================================================
@@ -1728,7 +1784,7 @@ int PC_EvaluateTokens(source_t *source, token_t *tokens, signed long int *intval
 					break;
 				} //end if
 				t = t->next;
-				if (!strcmp(t->string, "("))
+				if (t && !strcmp(t->string, "("))
 				{
 					brace = qtrue;
 					t = t->next;
@@ -1788,7 +1844,7 @@ int PC_EvaluateTokens(source_t *source, token_t *tokens, signed long int *intval
 				AllocValue(v);
 				if (negativevalue)
 				{
-					v->intvalue = - (signed int) t->intvalue;
+					v->intvalue = (signed int) (0u - (unsigned int) t->intvalue);
 					v->floatvalue = - t->floatvalue;
 				} //end if
 				else
@@ -1984,6 +2040,12 @@ int PC_EvaluateTokens(source_t *source, token_t *tokens, signed long int *intval
 		if (error) break;
 		v1 = v;
 		v2 = v->next;
+		if (!v2 && o->operator != P_LOGIC_NOT && o->operator != P_BIN_NOT && o->operator != P_QUESTIONMARK)
+		{
+			SourceError(source, "mising values in #if/#elif");
+			error = 1;
+			break;
+		} //end if
 #ifdef DEBUG_EVAL
 		if (integer)
 		{
@@ -2002,7 +2064,7 @@ int PC_EvaluateTokens(source_t *source, token_t *tokens, signed long int *intval
 									v1->floatvalue = !v1->floatvalue; break;
 			case P_BIN_NOT:			v1->intvalue = ~v1->intvalue;
 									break;
-			case P_MUL:				v1->intvalue *= v2->intvalue;
+			case P_MUL:				v1->intvalue = (signed long) ((unsigned long) v1->intvalue * (unsigned long) v2->intvalue);
 									v1->floatvalue *= v2->floatvalue; break;
 			case P_DIV:				if (!v2->intvalue || !v2->floatvalue)
 									{
@@ -2010,7 +2072,8 @@ int PC_EvaluateTokens(source_t *source, token_t *tokens, signed long int *intval
 										error = 1;
 										break;
 									}
-									v1->intvalue /= v2->intvalue;
+									if (v2->intvalue == -1) v1->intvalue = (signed long) (0ul - (unsigned long) v1->intvalue);
+									else v1->intvalue /= v2->intvalue;
 									v1->floatvalue /= v2->floatvalue; break;
 			case P_MOD:				if (!v2->intvalue)
 									{
@@ -2018,10 +2081,11 @@ int PC_EvaluateTokens(source_t *source, token_t *tokens, signed long int *intval
 										error = 1;
 										break;
 									}
-									v1->intvalue %= v2->intvalue; break;
-			case P_ADD:				v1->intvalue += v2->intvalue;
+									if (v2->intvalue == -1) v1->intvalue = 0;
+									else v1->intvalue %= v2->intvalue; break;
+			case P_ADD:				v1->intvalue = (signed long) ((unsigned long) v1->intvalue + (unsigned long) v2->intvalue);
 									v1->floatvalue += v2->floatvalue; break;
-			case P_SUB:				v1->intvalue -= v2->intvalue;
+			case P_SUB:				v1->intvalue = (signed long) ((unsigned long) v1->intvalue - (unsigned long) v2->intvalue);
 									v1->floatvalue -= v2->floatvalue; break;
 			case P_LOGIC_AND:		v1->intvalue = v1->intvalue && v2->intvalue;
 									v1->floatvalue = v1->floatvalue && v2->floatvalue; break;
@@ -2039,9 +2103,9 @@ int PC_EvaluateTokens(source_t *source, token_t *tokens, signed long int *intval
 									v1->floatvalue = v1->floatvalue > v2->floatvalue; break;
 			case P_LOGIC_LESS:		v1->intvalue = v1->intvalue < v2->intvalue;
 									v1->floatvalue = v1->floatvalue < v2->floatvalue; break;
-			case P_RSHIFT:			v1->intvalue >>= v2->intvalue;
+			case P_RSHIFT:			v1->intvalue >>= (v2->intvalue & (sizeof(long) * 8 - 1));
 									break;
-			case P_LSHIFT:			v1->intvalue <<= v2->intvalue;
+			case P_LSHIFT:			v1->intvalue = (signed long) ((unsigned long) v1->intvalue << (v2->intvalue & (sizeof(long) * 8 - 1)));
 									break;
 			case P_BIN_AND:			v1->intvalue &= v2->intvalue;
 									break;
@@ -2138,6 +2202,17 @@ int PC_EvaluateTokens(source_t *source, token_t *tokens, signed long int *intval
 // Returns:					-
 // Changes Globals:		-
 //============================================================================
+//the tokens of an expression that couldn't be evaluated (they were left)
+static void PC_FreeTokenList(token_t *t)
+{
+	token_t *next;
+
+	for (; t; t = next)
+	{
+		next = t->next;
+		PC_FreeToken(t);
+	} //end for
+} //end of the function PC_FreeTokenList
 int PC_Evaluate(source_t *source, signed long int *intvalue,
 												double *floatvalue, int integer)
 {
@@ -2190,9 +2265,14 @@ int PC_Evaluate(source_t *source, signed long int *intvalue,
 				if (!define)
 				{
 					SourceError(source, "can't evaluate %s, not defined", token.string);
+					PC_FreeTokenList(firsttoken);
 					return qfalse;
 				} //end if
-				if (!PC_ExpandDefineIntoSource(source, &token, define)) return qfalse;
+				if (!PC_ExpandDefineIntoSource(source, &token, define))
+				{
+					PC_FreeTokenList(firsttoken);
+					return qfalse;
+				} //end if
 			} //end else
 		} //end if
 		//if the token is a number or a punctuation
@@ -2207,11 +2287,16 @@ int PC_Evaluate(source_t *source, signed long int *intvalue,
 		else //can't evaluate the token
 		{
 			SourceError(source, "can't evaluate %s", token.string);
+			PC_FreeTokenList(firsttoken);
 			return qfalse;
 		} //end else
 	} while(PC_ReadLine(source, &token));
 	//
-	if (!PC_EvaluateTokens(source, firsttoken, intvalue, floatvalue, integer)) return qfalse;
+	if (!PC_EvaluateTokens(source, firsttoken, intvalue, floatvalue, integer))
+	{
+		PC_FreeTokenList(firsttoken);
+		return qfalse;
+	} //end if
 	//
 #ifdef DEBUG_EVAL
 	Log_Write("eval:");
@@ -2295,9 +2380,14 @@ int PC_DollarEvaluate(source_t *source, signed long int *intvalue,
 				if (!define)
 				{
 					SourceError(source, "can't evaluate %s, not defined", token.string);
+					PC_FreeTokenList(firsttoken);
 					return qfalse;
 				} //end if
-				if (!PC_ExpandDefineIntoSource(source, &token, define)) return qfalse;
+				if (!PC_ExpandDefineIntoSource(source, &token, define))
+				{
+					PC_FreeTokenList(firsttoken);
+					return qfalse;
+				} //end if
 			} //end else
 		} //end if
 		//if the token is a number or a punctuation
@@ -2315,11 +2405,16 @@ int PC_DollarEvaluate(source_t *source, signed long int *intvalue,
 		else //can't evaluate the token
 		{
 			SourceError(source, "can't evaluate %s", token.string);
+			PC_FreeTokenList(firsttoken);
 			return qfalse;
 		} //end else
 	} while(PC_ReadSourceToken(source, &token));
 	//
-	if (!PC_EvaluateTokens(source, firsttoken, intvalue, floatvalue, integer)) return qfalse;
+	if (!PC_EvaluateTokens(source, firsttoken, intvalue, floatvalue, integer))
+	{
+		PC_FreeTokenList(firsttoken);
+		return qfalse;
+	} //end if
 	//
 #ifdef DEBUG_EVAL
 	Log_Write("$eval:");
@@ -2423,10 +2518,30 @@ int PC_Directive_pragma(source_t *source)
 // Returns:					-
 // Changes Globals:		-
 //============================================================================
+//abs() of the long as an int, as the C had it, without abs(INT_MIN)
+static int abs_int(signed long int value)
+{
+	int i = (int) value;
+
+	return i < 0 && i != INT_MIN ? -i : i;
+} //end of the function abs_int
+//the unsigned long a double converts to (C leaves it undefined out of range)
+static unsigned long ulong_of(double f)
+{
+	if (f != f) return 0;
+	if (f >= (double) ULONG_MAX + 1.0) return ULONG_MAX;
+	if (f < 0)
+	{
+		if (f <= (double) LONG_MIN) return (unsigned long) LONG_MIN;
+		return (unsigned long) (long) f;
+	} //end if
+	return (unsigned long) f;
+} //end of the function ulong_of
 void UnreadSignToken(source_t *source)
 {
 	token_t token;
 
+	Com_Memset(&token, 0, sizeof(token_t));
 	token.line = source->scriptstack->line;
 	token.whitespace_p = source->scriptstack->script_p;
 	token.endwhitespace_p = source->scriptstack->script_p;
@@ -2449,13 +2564,16 @@ int PC_Directive_eval(source_t *source)
 
 	if (!PC_Evaluate(source, &value, NULL, qtrue)) return qfalse;
 	//
+	Com_Memset(&token, 0, sizeof(token_t));
 	token.line = source->scriptstack->line;
 	token.whitespace_p = source->scriptstack->script_p;
 	token.endwhitespace_p = source->scriptstack->script_p;
 	token.linescrossed = 0;
-	sprintf(token.string, "%d", abs(value));
+	sprintf(token.string, "%d", abs_int(value));
 	token.type = TT_NUMBER;
 	token.subtype = TT_INTEGER|TT_LONG|TT_DECIMAL;
+	token.intvalue = (unsigned long) (long) abs_int(value);
+	token.floatvalue = abs_int(value);
 	PC_UnreadSourceToken(source, &token);
 	if (value < 0) UnreadSignToken(source);
 	return qtrue;
@@ -2472,6 +2590,7 @@ int PC_Directive_evalfloat(source_t *source)
 	token_t token;
 
 	if (!PC_Evaluate(source, NULL, &value, qfalse)) return qfalse;
+	Com_Memset(&token, 0, sizeof(token_t));
 	token.line = source->scriptstack->line;
 	token.whitespace_p = source->scriptstack->script_p;
 	token.endwhitespace_p = source->scriptstack->script_p;
@@ -2479,6 +2598,8 @@ int PC_Directive_evalfloat(source_t *source)
 	sprintf(token.string, "%1.2f", fabs(value));
 	token.type = TT_NUMBER;
 	token.subtype = TT_FLOAT|TT_LONG|TT_DECIMAL;
+	token.intvalue = ulong_of(fabs(value));
+	token.floatvalue = fabs(value);
 	PC_UnreadSourceToken(source, &token);
 	if (value < 0) UnreadSignToken(source);
 	return qtrue;
@@ -2554,11 +2675,12 @@ int PC_DollarDirective_evalint(source_t *source)
 
 	if (!PC_DollarEvaluate(source, &value, NULL, qtrue)) return qfalse;
 	//
+	Com_Memset(&token, 0, sizeof(token_t));
 	token.line = source->scriptstack->line;
 	token.whitespace_p = source->scriptstack->script_p;
 	token.endwhitespace_p = source->scriptstack->script_p;
 	token.linescrossed = 0;
-	sprintf(token.string, "%d", abs(value));
+	sprintf(token.string, "%d", abs_int(value));
 	token.type = TT_NUMBER;
 	token.subtype = TT_INTEGER|TT_LONG|TT_DECIMAL;
 #ifdef NUMBERVALUE
@@ -2581,6 +2703,7 @@ int PC_DollarDirective_evalfloat(source_t *source)
 	token_t token;
 
 	if (!PC_DollarEvaluate(source, NULL, &value, qfalse)) return qfalse;
+	Com_Memset(&token, 0, sizeof(token_t));
 	token.line = source->scriptstack->line;
 	token.whitespace_p = source->scriptstack->script_p;
 	token.endwhitespace_p = source->scriptstack->script_p;
@@ -2589,7 +2712,7 @@ int PC_DollarDirective_evalfloat(source_t *source)
 	token.type = TT_NUMBER;
 	token.subtype = TT_FLOAT|TT_LONG|TT_DECIMAL;
 #ifdef NUMBERVALUE
-	token.intvalue = (unsigned long) value;
+	token.intvalue = ulong_of(value);
 	token.floatvalue = value;
 #endif //NUMBERVALUE
 	PC_UnreadSourceToken(source, &token);
@@ -2813,6 +2936,7 @@ int PC_ExpectTokenType(source_t *source, int type, int subtype, token_t *token)
 {
 	char str[MAX_TOKEN];
 
+	strcpy(str, "");
 	if (!PC_ReadToken(source, token))
 	{
 		SourceError(source, "couldn't read expected token");
@@ -2957,10 +3081,10 @@ void PC_UnreadToken(source_t *source, token_t *token)
 //============================================================================
 void PC_SetIncludePath(source_t *source, char *path)
 {
-	strncpy(source->includepath, path, MAX_PATH);
+	Q_strncpyz(source->includepath, path, MAX_PATH + 1);
 	//add trailing path seperator
-	if (source->includepath[strlen(source->includepath)-1] != '\\' &&
-		source->includepath[strlen(source->includepath)-1] != '/')
+	if (!*source->includepath || (source->includepath[strlen(source->includepath)-1] != '\\' &&
+		source->includepath[strlen(source->includepath)-1] != '/'))
 	{
 		strcat(source->includepath, PATHSEPERATOR_STR);
 	} //end if
@@ -3167,8 +3291,9 @@ int PC_ReadTokenHandle(int handle, pc_token_t *pc_token)
 	if (!sourceFiles[handle])
 		return 0;
 
+	Com_Memset(&token, 0, sizeof(token_t));
 	ret = PC_ReadToken(sourceFiles[handle], &token);
-	strcpy(pc_token->string, token.string);
+	Q_strncpyz(pc_token->string, token.string, MAX_TOKEN);
 	pc_token->type = token.type;
 	pc_token->subtype = token.subtype;
 	pc_token->intvalue = token.intvalue;

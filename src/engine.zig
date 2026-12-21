@@ -29,6 +29,8 @@ comptime {
     _ = @import("server/main.zig"); // replaces code/server/sv_main.c (packets, rcon, masters, the frame)
     _ = @import("server/ccmds.zig"); // replaces code/server/sv_ccmds.c (the operator's commands, server-side demos)
     _ = @import("server/net_chan.zig"); // replaces code/server/sv_net_chan.c
+    _ = @import("botlib/script.zig"); // replaces code/botlib/l_script.c (the bot library's lexer)
+    _ = @import("botlib/precomp.zig"); // replaces code/botlib/l_precomp.c (its precompiler, which reads the menus)
     if (builtin.os.tag != .windows) _ = @import("sys/unix.zig"); // replaces code/unix/unix_shared.c and linux_signals.c (time, paths, directories, signals)
     if (builtin.os.tag != .windows) _ = @import("sys/unix_main.zig"); // replaces code/unix/unix_main.c (start, end, terminal, events)
     if (builtin.os.tag == .windows) _ = @import("sys/windows.zig"); // replaces code/win32/win_sys.c

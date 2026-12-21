@@ -73,8 +73,7 @@ const botlib_src = [_][]const u8{
     "code/botlib/be_ai_goal.c",    "code/botlib/be_ai_move.c",      "code/botlib/be_ai_weap.c",
     "code/botlib/be_ai_weight.c",  "code/botlib/be_ea.c",           "code/botlib/be_interface.c",
     "code/botlib/l_crc.c",         "code/botlib/l_libvar.c",        "code/botlib/l_log.c",
-    "code/botlib/l_memory.c",      "code/botlib/l_precomp.c",       "code/botlib/l_script.c",
-    "code/botlib/l_struct.c",
+    "code/botlib/l_memory.c",      "code/botlib/l_struct.c",        "code/botlib/l_varargs.c",
 };
 
 const sys_src = [_][]const u8{
@@ -231,6 +230,15 @@ pub fn build(b: *std.Build) void {
     for (common_defines) |d| server_c.defineCMacro(d[0], d[1]);
     if (os == .windows) server_c.defineCMacro("__USE_MINGW_SETJMP_NON_SEH", "1");
     if (optimize != .debug) server_c.defineCMacro("NDEBUG", "1");
+    // The bot library's headers (src/c/botlib.h) for src/botlib, the part of
+    // it in Zig: its script parser's types as its C has them.
+    const botlib_c = b.addTranslateC(.{
+        .root_source_file = b.path("src/c/botlib.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    for (common_defines) |d| botlib_c.defineCMacro(d[0], d[1]);
+    botlib_c.defineCMacro("BOTLIB", "1");
     const zig_lib = b.addLibrary(.{
         .name = "urt_zig",
         .root_module = b.createModule(.{
@@ -244,6 +252,7 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "msg", .module = msg_mod },
                 .{ .name = "bsp", .module = bsp_mod },
                 .{ .name = "server_c", .module = server_c.createModule() },
+                .{ .name = "botlib_c", .module = botlib_c.createModule() },
             },
         }),
     });
@@ -781,6 +790,29 @@ pub fn build(b: *std.Build) void {
     const r_sky_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_sky_test_mod }));
     test_step.dependOn(&r_sky_test_run.step);
     b.step("render-sky-test", "Test the sky, flares and shadows").dependOn(&r_sky_test_run.step);
+
+    // The bot library's script parser (src/botlib/script.zig, precomp.zig)
+    // vs. l_script.c and l_precomp.c, which stay in the tree as the
+    // reference (test/botparse_ref.c).  BOT_PARSE_FUZZ=n, BOT_CORPUS=dir with
+    // BOT_CORPUS_LIST=file, BOT_PARSE_BENCH=1: see the test.
+    const botparse_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/botlib/parse_test.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "botlib_c", .module = botlib_c.createModule() }},
+    });
+    botparse_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/botparse_ref.c", "test/botparse_ref_script.c", "test/botparse_ref_precomp.c", "code/botlib/l_varargs.c", "code/qcommon/q_shared.c",
+    }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-DNDEBUG" }) });
+    for (common_defines) |d| if (d[0].len != 0) botparse_test_mod.addCMacro(d[0], d[1]);
+    botparse_test_mod.addCMacro("BOTLIB", "1");
+    const botparse_test = b.addTest(.{ .name = "botparse-test", .root_module = botparse_test_mod });
+    const botparse_test_run = b.addRunArtifact(botparse_test);
+    test_step.dependOn(&botparse_test_run.step);
+    b.step("botlib-parse-test", "Test the bot library's script parser").dependOn(&botparse_test_run.step);
+    // (the test as a program in zig-out/bin, to run it by hand)
+    b.step("botlib-parse-test-bin", "Build the bot parser's test as a program").dependOn(&b.addInstallArtifact(botparse_test, .{}).step);
 
     // The sound mixer (src/sound/mixer.zig) vs. snd_dma.c and snd_dmahd.c.
     // SND_FUZZ=n runs n scenarios; the test reads it itself (zig 0.17
