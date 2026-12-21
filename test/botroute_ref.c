@@ -260,7 +260,9 @@ static int u_pointcontents(vec3_t point) { u_die("botimport.PointContents"); ret
 
 botlib_import_t botimport;
 int bot_developer;
+#ifndef U_NO_AASSETTINGS	/* the movement test has it from both sides */
 aas_settings_t aassettings;
+#endif
 
 void u_start(void)
 {
@@ -284,8 +286,28 @@ static float u_max_routingcache = 4096;
 void u_set_checksum(int sum) { Com_sprintf(u_checksum, sizeof(u_checksum), "%d", sum); }
 void u_set_max_routingcache(float kb) { u_max_routingcache = kb; }
 
+/* variables set by the test, else their defaults */
+static struct { char name[64]; float value; } u_vars[64];
+static int u_nvars;
+void u_clear_libvars(void) { u_nvars = 0; }
+void u_set_libvar(const char *name, float value)
+{
+	int i;
+	for (i = 0; i < u_nvars; i++)
+		if (!strcmp(u_vars[i].name, name)) break;
+	if (i == u_nvars) {
+		if (u_nvars == 64) abort();
+		Q_strncpyz(u_vars[i].name, name, sizeof(u_vars[i].name));
+		u_nvars++;
+	}
+	u_vars[i].value = value;
+}
+
 float LibVarValue(char *var_name, char *value)
 {
+	int i;
+	for (i = 0; i < u_nvars; i++)
+		if (!strcmp(u_vars[i].name, var_name)) return u_vars[i].value;
 	if (!strcmp(var_name, "max_routingcache")) return u_max_routingcache;
 	return atof(value);
 }

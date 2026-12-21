@@ -110,6 +110,13 @@ void AAS_InitAASLinkHeap(void)
 		aasworld.linkheapsize = max_aaslinks;
 		aasworld.linkheap = (aas_link_t *) GetHunkMemory(max_aaslinks * sizeof(aas_link_t));
 	} //end if
+	//no links: none free (the C wrote the first and the one before it)
+	if (max_aaslinks <= 0)
+	{
+		aasworld.freelinks = NULL;
+		numaaslinks = max_aaslinks;
+		return;
+	} //end if
 	//link the links on the heap
 	aasworld.linkheap[0].prev_ent = NULL;
 	aasworld.linkheap[0].next_ent = &aasworld.linkheap[1];
@@ -118,7 +125,7 @@ void AAS_InitAASLinkHeap(void)
 		aasworld.linkheap[i].prev_ent = &aasworld.linkheap[i - 1];
 		aasworld.linkheap[i].next_ent = &aasworld.linkheap[i + 1];
 	} //end for
-	aasworld.linkheap[max_aaslinks-1].prev_ent = &aasworld.linkheap[max_aaslinks-2];
+	aasworld.linkheap[max_aaslinks-1].prev_ent = max_aaslinks > 1 ? &aasworld.linkheap[max_aaslinks-2] : NULL;
 	aasworld.linkheap[max_aaslinks-1].next_ent = NULL;
 	//pointer to the first free link
 	aasworld.freelinks = &aasworld.linkheap[0];
@@ -265,7 +272,7 @@ int AAS_PointAreaNum(vec3_t point)
 //===========================================================================
 int AAS_PointReachabilityAreaIndex( vec3_t origin )
 {
-	int areanum, cluster, i, index;
+	int areanum, cluster, i, index, portalnum;
 
 	if (!aasworld.initialized)
 		return 0;
@@ -287,8 +294,10 @@ int AAS_PointReachabilityAreaIndex( vec3_t origin )
 	areanum = aasworld.areasettings[areanum].clusterareanum;
 	if (cluster < 0)
 	{
-		cluster = aasworld.portals[-cluster].frontcluster;
-		areanum = aasworld.portals[-cluster].clusterareanum[0];
+		//the portal's front cluster (the C read the portal again by minus that cluster)
+		portalnum = -cluster;
+		cluster = aasworld.portals[portalnum].frontcluster;
+		areanum = aasworld.portals[portalnum].clusterareanum[0];
 	} //end if
 
 	index = 0;

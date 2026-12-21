@@ -1054,6 +1054,74 @@ of the C, fixed in both:
 Kept as the C does them: `AAS_PredictRoute` adds each step's time from the
 start point rather than from that step's, and travel times past 65,535 wrap.
 
+The bot library's sampling and movement (`src/botlib/sample.zig`,
+`move.zig`): which area a point is in, box and area traces through the AAS
+tree, the faces a point is in, entities linked into the areas they touch,
+and the prediction of a client's movement frame by frame. They are tested
+against the C (`code/botlib/be_aas_sample.c`, `be_aas_move.c`, kept as the
+reference in `test/botmove_ref*.c`). Both sides get the same random calls in
+the same order, including:
+
+- points and traces in every presence;
+- a link heap that runs out;
+- weapon jumps, friction and acceleration;
+- predictions with every stop event and changed physics settings.
+
+What comes back, what is printed and what is allocated are compared, and so
+is what gets filled in, field by field over junk that differs between the
+sides. The BSP traces, contents and entity collisions the code calls are
+stubs that answer a hash of their arguments, so both sides see the same
+world.
+
+By default the test runs in 40 made-up worlds: rooms over floors of
+different heights, with ceilings (some so low only crouching fits), solid
+cells, walls with ladders, liquids, jump pads and teleporters. With
+`BOT_MOVE_MAPS=dir` it also runs the real `.aas` files: all 34 maps of the
+game's pk3s match, with 4 runs of 2,000 calls each. Built for 32-bit x86 it
+passes on 200 made-up worlds and on ut4_abbey. Run it with
+`zig build botlib-move-test`.
+
+Of 13 planted mistakes, 8 are caught (one only on the real maps, whose sloped
+planes it needs). The other 5 can't show:
+
+- the trace epsilon added in float: it differs only where the next line
+  clamps the result anyway;
+- the fall damage squared in float, which differs only at exactly 40;
+- a ladder distance compared without C's int truncation, which differs only
+  for NaN or past an int's range;
+- a link stack check a step later: the overflows do happen (in strip worlds
+  whose trees are 140 to 220 deep, and on the real maps with a box over
+  everything), but the one more entry taken is a node, never an area;
+- a ground face's normal taken as down when it is level, which no ground
+  face is.
+
+On the real maps `AAS_AreaGroundFace` and `AAS_TraceEndFace` never find a
+face, in the C as in the Zig: an optimized AAS file keeps only ladder faces
+(`AAS_KeepFace` in `be_aas_optimize.c`). The made-up worlds cover the faces
+being found.
+
+Faults of the C, fixed in both (each is seen with the original C as the
+reference):
+
+- `AAS_PointReachabilityAreaIndex` took a portal's front cluster and then
+  read the portal again by the minus of that cluster, before the portals
+  (wrong indexes: 67 for 16). The index of a point in a portal area changes
+  with the fix.
+- `AAS_InitAASLinkHeap` with no links (`max_aaslinks` 0 or less) wrote the
+  first link and the one before it of an empty heap. The test crashes in
+  `AAS_AllocAASLink`.
+- `AAS_PredictClientMovement` gave the prediction a bounding box from its
+  stack, never set, which stopping on a bounding box reads (it stopped on a
+  box of junk). It now drops that stop event; `AAS_ClientMovementHitBBox`
+  is the one with a box.
+
+Kept as the C does them:
+
+- on the ground the water friction is used, and in water the ground friction;
+- the BFG jump uses the rocket's damage;
+- the velocity of a stop for falling damage is per frame, not per second;
+- air control does nothing.
+
 `RB_DrawSun` isn't called, as in the C. `RB_AddDlightFlares`, which wasn't
 either, is gone.
 
@@ -1108,7 +1176,7 @@ the file it replaces and checked against it by a differential test:
 | `src/server/client.zig` | `code/server/sv_client.c` (the clients: connecting and leaving, the gamestate they start from, the pure-pk3 check, downloads, their commands and their moves; most exposed to what anyone sends) |
 | `src/server/main.zig` | `code/server/sv_main.c` (what comes without a connection: status, info, rcon and its rate limits, floods of them; commands waiting for each client; masters; pings, timeouts and the frame; the variadic `SV_SendServerCommand`, `SV_BroadcastMessageToClient` and `SV_LogPrintf` stay in C, `code/server/sv_varargs.c`) |
 | `src/server/init.zig` | `code/server/sv_init.c` (starting and stopping the server, loading a map, configstrings, client slots, the pk3 list of a pure server, the server's cvars; `src/server/slots.zig` has the client slots there are, which the whole server goes by rather than `sv_maxclients`) |
-| `src/server/game.zig` | `code/server/sv_game.c` (the game VM: loading, restarting and ending it, and every system call it makes: the server, the entities and clients it shares, and the bot library behind `botlib_export`'s table, whose script parser and route finding are Zig and the rest C) |
+| `src/server/game.zig` | `code/server/sv_game.c` (the game VM: loading, restarting and ending it, and every system call it makes: the server, the entities and clients it shares, and the bot library behind `botlib_export`'s table, whose script parser, route finding, sampling and movement are Zig and the rest C) |
 | `src/server/bot.zig` | `code/server/sv_bot.c` (the bots' side of the server: their slots, the commands and snapshots they read, debug polygons, and the engine that the bot library is given; the variadic `BotImport_Print` stays in C, `code/server/sv_varargs.c`) |
 | `src/qcommon/cmd.zig` | `code/qcommon/cmd.c` (the command buffer, cut into lines at a newline or a `;` outside quotes; the tokenizer every command, rcon and server command goes through; the commands and what runs them) |
 | `src/qcommon/cvar.zig` | `code/qcommon/cvar.c` (the cvars: found by name in any case, what each may be set to, what goes into userinfo, serverinfo and the config, and their console commands) |
@@ -1151,6 +1219,8 @@ the file it replaces and checked against it by a differential test:
 | `src/botlib/precomp.zig` | `code/botlib/l_precomp.c` (the precompiler over it: defines, includes, `#if`, `$evalint`; the menus' and HUD's handles; the variadic error and warning functions stay in C, `code/botlib/l_varargs.c`) |
 | `src/botlib/route.zig` | `code/botlib/be_aas_route.c` (route finding: travel times and routes between areas through the AAS clusters and portals, their caches, route prediction, random goals, hiding places) |
 | `src/botlib/routealt.zig` | `code/botlib/be_aas_routealt.c` (alternative routes) |
+| `src/botlib/sample.zig` | `code/botlib/be_aas_sample.c` (the area a point is in, box and area traces through the AAS tree, faces, entities linked into areas) |
+| `src/botlib/move.zig` | `code/botlib/be_aas_move.c` (physics settings, ground, ladders, water, weapon jumps, client movement prediction) |
 | `src/render/shade.zig`, `shade_calc.zig` | `code/renderer/tr_shade.c`, `tr_shade_calc.c` (drawing a batch with a shader: colours, waves, texture coordinates, deformations, dynamic lights, fog) |
 | `src/render/surface.zig` | `code/renderer/tr_surface.c` (map faces, curves, triangles, models, polygons, sprites, beams, rails and lightning into the batch) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |

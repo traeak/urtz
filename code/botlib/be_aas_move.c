@@ -999,10 +999,11 @@ int AAS_PredictClientMovement(struct aas_clientmove_s *move,
 								int maxframes, float frametime,
 								int stopevent, int stopareanum, int visualize)
 {
-	vec3_t mins, maxs;
+	//no bounding box to hit: the C's was never set, so stopping on one is dropped
+	vec3_t mins = {0, 0, 0}, maxs = {0, 0, 0};
 	return AAS_ClientMovementPrediction(move, entnum, origin, presencetype, onground,
 										velocity, cmdmove, cmdframes, maxframes,
-										frametime, stopevent, stopareanum,
+										frametime, stopevent & ~SE_HITBOUNDINGBOX, stopareanum,
 										mins, maxs, visualize);
 } //end of the function AAS_PredictClientMovement
 //===========================================================================
