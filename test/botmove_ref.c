@@ -51,7 +51,8 @@ void QDECL AAS_Error(char *fmt, ...)
 	botimport.Print(PRT_FATAL, str);
 }
 
-/* be_aas_reach.c's */
+/* be_aas_reach.c's (the reachability's test has reach.zig's) */
+#ifndef U_REACH_ZIG
 int AAS_AreaReachability(int areanum)
 {
 	if (areanum < 0 || areanum >= aasworld.numareas)
@@ -61,6 +62,7 @@ int AAS_AreaReachability(int areanum)
 	}
 	return aasworld.areasettings[areanum].numreachableareas;
 }
+#endif
 
 /* a line or box through the BSP: now and then something is hit */
 bsp_trace_t AAS_Trace(vec3_t start, vec3_t mins, vec3_t maxs, vec3_t end, int passent, int contentmask)

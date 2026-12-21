@@ -67,12 +67,12 @@ const qcommon_src = [_][]const u8{
 const botlib_src = [_][]const u8{
     "code/botlib/be_aas_bspq3.c",    "code/botlib/be_aas_cluster.c", "code/botlib/be_aas_debug.c",
     "code/botlib/be_aas_entity.c",   "code/botlib/be_aas_file.c",    "code/botlib/be_aas_main.c",
-    "code/botlib/be_aas_optimize.c", "code/botlib/be_aas_reach.c",   "code/botlib/be_ai_char.c",
-    "code/botlib/be_ai_chat.c",      "code/botlib/be_ai_gen.c",      "code/botlib/be_ai_goal.c",
-    "code/botlib/be_ai_move.c",      "code/botlib/be_ai_weap.c",     "code/botlib/be_ai_weight.c",
-    "code/botlib/be_ea.c",           "code/botlib/be_interface.c",   "code/botlib/l_crc.c",
-    "code/botlib/l_libvar.c",        "code/botlib/l_log.c",          "code/botlib/l_memory.c",
-    "code/botlib/l_struct.c",        "code/botlib/l_varargs.c",
+    "code/botlib/be_aas_optimize.c", "code/botlib/be_ai_char.c",     "code/botlib/be_ai_chat.c",
+    "code/botlib/be_ai_gen.c",       "code/botlib/be_ai_goal.c",     "code/botlib/be_ai_move.c",
+    "code/botlib/be_ai_weap.c",      "code/botlib/be_ai_weight.c",   "code/botlib/be_ea.c",
+    "code/botlib/be_interface.c",    "code/botlib/l_crc.c",          "code/botlib/l_libvar.c",
+    "code/botlib/l_log.c",           "code/botlib/l_memory.c",       "code/botlib/l_struct.c",
+    "code/botlib/l_varargs.c",
 };
 
 const sys_src = [_][]const u8{
@@ -870,6 +870,35 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&botmove_test_run.step);
     b.step("botlib-move-test", "Test the bot library's sampling and movement").dependOn(&botmove_test_run.step);
     b.step("botlib-move-test-bin", "Build the bot movement's test as a program").dependOn(&b.addInstallArtifact(botmove_test, .{}).step);
+    // The bot library's reachability (src/botlib/reach.zig) vs.
+    // be_aas_reach.c renamed ref_* (test/botreach_ref_reach.c), both on the
+    // one sampling and movement: made-up worlds, or BOT_REACH_MAPS=dir of
+    // unoptimized AAS files (BOT_REACH_BSP=dir: their BSPs' entities).
+    const botreach_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/botlib/reach_test.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "botlib_c", .module = botlib_c.createModule() }},
+    });
+    botreach_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/botroute_ref.c",       "test/botmove_ref.c",      "test/botreach_ref_reach.c",
+        "code/botlib/be_aas_file.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-DNDEBUG", "-DU_NO_AASSETTINGS", "-DU_REACH_ZIG", "-Wno-absolute-value" }) });
+    for (common_defines) |d| if (d[0].len != 0) botreach_test_mod.addCMacro(d[0], d[1]);
+    botreach_test_mod.addCMacro("BOTLIB", "1");
+    botreach_test_mod.linkSystemLibrary("m", .{});
+    const botreach_test = b.addTest(.{ .name = "botreach-test", .root_module = botreach_test_mod });
+    const botreach_test_run = b.addRunArtifact(botreach_test);
+    for ([_][]const u8{ "BOT_REACH_MAPS", "BOT_REACH_BSP", "BOT_REACH_ONLY", "BOT_REACH_OPS", "BOT_REACH_WORLDS", "BOT_REACH_SEED", "BOT_REACH_RUNS", "BOT_REACH_COVER", "BOT_ROUTE_DUMP" }) |name| {
+        if (b.graph.environ_map.get(name)) |v| {
+            botreach_test_run.setEnvironmentVariable(name, v);
+            botreach_test_run.has_side_effects = true;
+        }
+    }
+    test_step.dependOn(&botreach_test_run.step);
+    b.step("botlib-reach-test", "Test the bot library's reachability").dependOn(&botreach_test_run.step);
+    b.step("botlib-reach-test-bin", "Build the bot reachability's test as a program").dependOn(&b.addInstallArtifact(botreach_test, .{}).step);
     // (the test as a program in zig-out/bin, to run it by hand)
     b.step("botlib-parse-test-bin", "Build the bot parser's test as a program").dependOn(&b.addInstallArtifact(botparse_test, .{}).step);
 

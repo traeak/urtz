@@ -311,7 +311,13 @@ float LibVarValue(char *var_name, char *value)
 	if (!strcmp(var_name, "max_routingcache")) return u_max_routingcache;
 	return atof(value);
 }
-float LibVarGetValue(char *var_name) { return 0; }
+float LibVarGetValue(char *var_name)
+{
+	int i;
+	for (i = 0; i < u_nvars; i++)
+		if (!strcmp(u_vars[i].name, var_name)) return u_vars[i].value;
+	return 0;
+}
 char *LibVarGetString(char *var_name)
 {
 	if (!strcmp(var_name, "sv_mapChecksum")) return u_checksum;
@@ -334,7 +340,10 @@ void QDECL Log_Write(char *fmt, ...)
 	u_log("log: %s\n", buf);
 }
 
-int Sys_MilliSeconds(void) { return 0; }
+/* a clock that moves on by a step each time it is read (0: it stands) */
+static int u_ms, u_ms_step;
+void u_set_clock(int start, int step) { u_ms = start; u_ms_step = step; }
+int Sys_MilliSeconds(void) { int t = u_ms; u_ms += u_ms_step; return t; }
 
 /* q_shared.c's error and print */
 void QDECL Com_Error(int level, const char *error, ...)

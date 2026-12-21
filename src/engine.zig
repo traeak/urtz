@@ -35,6 +35,7 @@ comptime {
     _ = @import("botlib/routealt.zig"); // replaces code/botlib/be_aas_routealt.c (alternative routes)
     _ = @import("botlib/sample.zig"); // replaces code/botlib/be_aas_sample.c (points, traces and entity links in the AAS)
     _ = @import("botlib/move.zig"); // replaces code/botlib/be_aas_move.c (movement prediction)
+    _ = @import("botlib/reach.zig"); // replaces code/botlib/be_aas_reach.c (reachability between areas)
     if (builtin.os.tag != .windows) _ = @import("sys/unix.zig"); // replaces code/unix/unix_shared.c and linux_signals.c (time, paths, directories, signals)
     if (builtin.os.tag != .windows) _ = @import("sys/unix_main.zig"); // replaces code/unix/unix_main.c (start, end, terminal, events)
     if (builtin.os.tag == .windows) _ = @import("sys/windows.zig"); // replaces code/win32/win_sys.c

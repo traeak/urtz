@@ -1122,6 +1122,118 @@ Kept as the C does them:
 - the velocity of a stop for falling damage is per frame, not per second;
 - air control does nothing.
 
+The bot library's reachability (`src/botlib/reach.zig`): how a bot gets from
+one area to the next, worked out for a map whose AAS file has none (walking,
+steps, barrier and water jumps, walking off ledges, jumps, ladders, swimming,
+teleporters, elevators, bobbing platforms, jump pads, the grapple and weapon
+jumps). It is tested against the C (`code/botlib/be_aas_reach.c`, built with
+its names made `ref_*` in `test/botreach_ref_reach.c`). Both sides share one
+sampling and movement. Each run makes the same random calls on both sides,
+including:
+
+- every reachability function on pairs of areas, mostly nearby ones;
+- the questions about areas and faces;
+- the best area for a point or a jump pad;
+- a link heap that runs out;
+- no world loaded.
+
+It then works out the whole map's reachabilities a slice at a time, on a
+clock that stands still or moves on. The C and the Zig must give the same
+results, prints, allocations and link lists, the same stored reachabilities
+and area settings, and the same free entity links. Neither side may change
+the shared AAS world. The BSP's entities and models come from a table: the
+map's own, or made-up ones with keys missing, doubled, too long or pointing
+nowhere.
+
+The made-up worlds (`BOT_REACH_WORLDS`, 200) are grids of rooms that share
+faces, edges and vertexes. They have floors at many heights, low ceilings,
+columns of two areas with ladders, ladder tops, pools, and thin jump pad
+areas. They also have the pads' triggers and targets, teleporters with and
+without a `target_teleporter`, plats, bobbing platforms and weapons. The
+default run must make every kind of reachability the C counts. With
+`BOT_REACH_MAPS=dir` it also runs unoptimized `.aas` files, made from the
+game's BSPs with `bspc -bsp2aas` (the shipped ones keep only ladder faces).
+`BOT_REACH_BSP=dir` adds those BSPs' entities and models. The real maps
+make no ladder, teleporter, plat, jump pad or weapon jump links of their own.
+So each map is given some at load, the same on both sides: ladders on a
+twelfth of its walls, and two each of jump pads, teleporters, plats or
+bobbing platforms, and weapons or quad damage. All 30 maps that bspc converts match, with 2
+runs each; bspc failed on 5 others. Built for 32-bit x86 the made-up worlds
+pass too. Run it with `zig build botlib-reach-test`.
+
+Under the test, 99.5% of the C's lines run (gcov, made-up worlds and maps).
+One of the lines that don't run could: the heap running out inside a jump
+pad's air control, which needs a straight-up pad just as the heap empties.
+The rest can't run:
+
+- the BFG jump (its loop stops at the rocket);
+- the swim branch of the grapple (swim areas return earlier);
+- an edge pair swapped in the step (the edge's direction sets the order);
+- a link to area 0.
+
+Each of the 23 places that make a link was given a travel time one too high
+in turn, and so were the 11 lines that change a time later. The test caught
+all but 2, whose times are overwritten before use. Of 11 mistakes planted in
+the C arithmetic the Zig copies, 8 are caught:
+
+- the ladder test's int-truncated abs taken in float (only on the real
+  maps, whose sloped walls it needs);
+- float to unsigned short, and float to int, saturating instead of
+  wrapping;
+- a vector step in float instead of double;
+- a time added after truncating the setting instead of before (with
+  negative fractional settings);
+- the bobbing platform's flags shifted without wrapping;
+- its model number added instead of or'd (with a model number past 65535
+  and odd flags).
+
+The other 3 can't show. Two compares made in float instead of double
+differ only when a point is exactly the float nearest to another minus 0.1.
+The third or's two 16-bit halves with `+` instead of `|`, and every caller
+masks or zeroes the low half.
+
+A live run puts an unoptimized `.aas` in a scratch homepath and starts the
+dedicated server with `bot_forcereachability 1`. It worked out and wrote
+ut4_killroom, ut4_abbey and ut4_uptown. The same run on the build before the
+port, made for a baseline CPU, wrote byte-identical files. The old build made
+for this machine's CPU differs by a bit or two in 2 points of killroom. The
+likely cause is the C compiler fusing multiplies and adds for this CPU,
+which Zig doesn't do; the baseline build's match supports that. On the
+shipped `.aas` files, the dedicated server ran two bots on ut4_abbey, then
+changed map to ut4_killroom. The run was dedicated only, with no client.
+
+Faults of the C, fixed in both (each is seen with the original C as the
+reference):
+
+- The jump pad, grapple and weapon jump reachabilities took a face's centre
+  by the area's signed face number. For an area on a face's back that is a
+  face before the start of the faces: the jump pad's crashes the test, and
+  the others aim their traces at the wrong place. The bobbing platform's
+  check of the face a point is in did the same (caught by the Zig sampling's
+  bounds check).
+- A bobbing platform's reachability was written through the heap's answer
+  without checking whether the heap had run out (a crash on a full heap).
+- A trigger_multiple or trigger_teleport with no model took the model number
+  from a buffer that was never set.
+- A jump pad pushing sideways faster than 100 left its areas linked. That is
+  a link heap entry each, never given back, and later traces differ.
+
+The C's best jump points are now zeroed at the start, as the Zig's are.
+Reading them unset never showed up.
+
+Kept as the C does them:
+
+- a ladder face, or a shared edge, counts as vertical when the upward part
+  of its normal, cut to an int, is 0;
+- a step's vertical plane distance is overwritten by the height found for
+  the edge before;
+- an elevator's box grows for each spot around it;
+- a jump or walk off a ledge adds the second falling damage only when the
+  first doesn't apply. That happens only with `phys_falldelta10` set below
+  `phys_falldelta5`, never with the defaults;
+- a jump pad's air control search starts where its straight prediction
+  ended.
+
 `RB_DrawSun` isn't called, as in the C. `RB_AddDlightFlares`, which wasn't
 either, is gone.
 
@@ -1221,6 +1333,7 @@ the file it replaces and checked against it by a differential test:
 | `src/botlib/routealt.zig` | `code/botlib/be_aas_routealt.c` (alternative routes) |
 | `src/botlib/sample.zig` | `code/botlib/be_aas_sample.c` (the area a point is in, box and area traces through the AAS tree, faces, entities linked into areas) |
 | `src/botlib/move.zig` | `code/botlib/be_aas_move.c` (physics settings, ground, ladders, water, weapon jumps, client movement prediction) |
+| `src/botlib/reach.zig` | `code/botlib/be_aas_reach.c` (reachability between areas: walking, steps, jumps, ladders, swimming, teleporters, elevators, bobbing platforms, jump pads, grapple, weapon jumps; the area questions) |
 | `src/render/shade.zig`, `shade_calc.zig` | `code/renderer/tr_shade.c`, `tr_shade_calc.c` (drawing a batch with a shader: colours, waves, texture coordinates, deformations, dynamic lights, fog) |
 | `src/render/surface.zig` | `code/renderer/tr_surface.c` (map faces, curves, triangles, models, polygons, sprites, beams, rails and lightning into the batch) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |

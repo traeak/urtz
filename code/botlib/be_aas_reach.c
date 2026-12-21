@@ -2112,7 +2112,7 @@ int AAS_Reachability_Jump(int area1num, int area2num)
 	int stopevent, areas[10], numareas;
 	float phys_jumpvel, maxjumpdistance, maxjumpheight, height, bestdist, speed;
 	vec_t *v1, *v2, *v3, *v4;
-	vec3_t beststart, beststart2, bestend, bestend2;
+	vec3_t beststart = {0, 0, 0}, beststart2 = {0, 0, 0}, bestend = {0, 0, 0}, bestend2 = {0, 0, 0};
 	vec3_t teststart, testend, dir, velocity, cmdmove, up = {0, 0, 1}, sidewards;
 	aas_area_t *area1, *area2;
 	aas_face_t *face1, *face2;
@@ -2765,7 +2765,8 @@ void AAS_Reachability_Teleport(void)
 			botimport.Print(PRT_MESSAGE, "trigger_multiple model = \"%s\"\n", model);
 //#endif REACH_DEBUG
 			VectorClear(angles);
-			AAS_BSPModelMinsMaxsOrigin(atoi(model+1), angles, mins, maxs, origin);
+			//no model: only model[0] was set
+			AAS_BSPModelMinsMaxsOrigin(model[0] ? atoi(model+1) : 0, angles, mins, maxs, origin);
 			//
 			if (!AAS_ValueForBSPEpairKey(ent, "target", target, MAX_EPAIRKEY))
 			{
@@ -2802,7 +2803,8 @@ void AAS_Reachability_Teleport(void)
 			botimport.Print(PRT_MESSAGE, "trigger_teleport model = \"%s\"\n", model);
 //#endif REACH_DEBUG
 			VectorClear(angles);
-			AAS_BSPModelMinsMaxsOrigin(atoi(model+1), angles, mins, maxs, origin);
+			//no model: only model[0] was set
+			AAS_BSPModelMinsMaxsOrigin(model[0] ? atoi(model+1) : 0, angles, mins, maxs, origin);
 			//
 			if (!AAS_ValueForBSPEpairKey(ent, "target", target, MAX_EPAIRKEY))
 			{
@@ -3156,7 +3158,8 @@ aas_lreachability_t *AAS_FindFaceReachabilities(vec3_t *facepoints, int numpoint
 	int facenum, edgenum, bestfacenum;
 	float *v1, *v2, *v3, *v4;
 	float bestdist, speed, hordist, dist;
-	vec3_t beststart, beststart2, bestend, bestend2, tmp, hordir, testpoint;
+	vec3_t beststart = {0, 0, 0}, beststart2 = {0, 0, 0}, bestend = {0, 0, 0}, bestend2 = {0, 0, 0};
+	vec3_t tmp, hordir, testpoint;
 	aas_lreachability_t *lreach, *lreachabilities;
 	aas_area_t *area;
 	aas_face_t *face;
@@ -3244,7 +3247,7 @@ aas_lreachability_t *AAS_FindFaceReachabilities(vec3_t *facepoints, int numpoint
 		testpoint[2] = 0;
 		testpoint[2] = (bestfaceplane->dist - DotProduct(bestfaceplane->normal, testpoint)) / bestfaceplane->normal[2];
 		//
-		if (!AAS_PointInsideFace(bestfacenum, testpoint, 0.1f))
+		if (!AAS_PointInsideFace(abs(bestfacenum), testpoint, 0.1f))
 		{
 			//if the faces are not overlapping then only go down
 			if (bestend[2] - 16 > beststart[2]) continue;
@@ -3447,6 +3450,7 @@ void AAS_Reachability_FuncBobbing(void)
 					if (!AAS_PointAreaNum(endreach->end)) continue;
 					//
 					lreach = AAS_AllocReachability();
+					if (!lreach) continue;
 					lreach->areanum = endreach->areanum;
 					if (i == 0) lreach->edgenum = ((int)move_start[axis] << 16) | ((int) move_end[axis] & 0x0000ffff);
 					else lreach->edgenum = ((int)move_end[axis] << 16) | ((int) move_start[axis] & 0x0000ffff);
@@ -3664,7 +3668,12 @@ void AAS_Reachability_JumpPad(void)
 			} //end if
 		} //end if
 		//
-		if (fabs(velocity[0]) > 100 || fabs(velocity[1]) > 100) continue;
+		if (fabs(velocity[0]) > 100 || fabs(velocity[1]) > 100)
+		{
+			//the jump pad's areas were left linked
+			AAS_UnlinkFromAreas(areas);
+			continue;
+		} //end if
 		//check for areas we can reach with air control
 		for (area2num = 1; area2num < aasworld.numareas; area2num++)
 		{
@@ -3700,8 +3709,8 @@ void AAS_Reachability_JumpPad(void)
 				face2 = &aasworld.faces[abs(face2num)];
 				//if it is not a ground face
 				if (!(face2->faceflags & FACE_GROUND)) continue;
-				//get the center of the face
-				AAS_FaceCenter(face2num, facecenter);
+				//get the center of the face (by its number, not the signed index)
+				AAS_FaceCenter(abs(face2num), facecenter);
 				//only go higher up
 				if (facecenter[2] < areastart[2]) continue;
 				//get the jumppad jump z velocity
@@ -3835,8 +3844,8 @@ int AAS_Reachability_Grapple(int area1num, int area2num)
 		VectorSubtract(v, areastart, dir);
 		//if the face plane is facing away
 		if (DotProduct(aasworld.planes[face2->planenum].normal, dir) > 0) continue;
-		//get the center of the face
-		AAS_FaceCenter(face2num, facecenter);
+		//get the center of the face (by its number, not the signed index)
+		AAS_FaceCenter(abs(face2num), facecenter);
 		//only go higher up with the grapple
 		if (facecenter[2] < areastart[2] + 64) continue;
 		//only use vertical faces or downward facing faces
@@ -4039,8 +4048,8 @@ int AAS_Reachability_WeaponJump(int area1num, int area2num)
 		face2 = &aasworld.faces[abs(face2num)];
 		//if it is not a solid face
 		if (!(face2->faceflags & FACE_GROUND)) continue;
-		//get the center of the face
-		AAS_FaceCenter(face2num, facecenter);
+		//get the center of the face (by its number, not the signed index)
+		AAS_FaceCenter(abs(face2num), facecenter);
 		//only go higher up with weapon jumps
 		if (facecenter[2] < areastart[2] + 64) continue;
 		//NOTE: set to 2 to allow bfg jump reachabilities
