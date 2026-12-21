@@ -65,9 +65,9 @@ const qcommon_src = [_][]const u8{
 };
 
 const botlib_src = [_][]const u8{
-    "code/botlib/be_ai_chat.c", "code/botlib/be_ai_move.c",
-    "code/botlib/be_ea.c",      "code/botlib/be_interface.c",
-    "code/botlib/l_logwrite.c", "code/botlib/l_varargs.c",
+    "code/botlib/be_ai_chat.c",   "code/botlib/be_ea.c",
+    "code/botlib/be_interface.c", "code/botlib/l_logwrite.c",
+    "code/botlib/l_varargs.c",
 };
 
 const sys_src = [_][]const u8{
@@ -1033,6 +1033,34 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&botgoal_test_run.step);
     b.step("botlib-goal-test", "Test the bot library's goals").dependOn(&botgoal_test_run.step);
     b.step("botlib-goal-test-bin", "Build the bot goals' test as a program").dependOn(&b.addInstallArtifact(botgoal_test, .{}).step);
+    // The bots' movement (src/botlib/travel.zig) vs. be_ai_move.c renamed
+    // ref_* (test/bottravel_ref_move.c), on a made-up AAS
+    // (test/bottravel_aas.c).
+    const bottravel_test_mod = zmod(b, .{
+        .root_source_file = b.path("src/botlib/travel_test.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "botlib_c", .module = botlib_c.createModule() }},
+    });
+    bottravel_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/botai_ref.c",        "test/bottravel_ref_move.c", "test/bottravel_aas.c",
+        "code/botlib/l_varargs.c", "code/qcommon/q_shared.c",   "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-DNDEBUG" }) });
+    for (common_defines) |d| if (d[0].len != 0) bottravel_test_mod.addCMacro(d[0], d[1]);
+    bottravel_test_mod.addCMacro("BOTLIB", "1");
+    bottravel_test_mod.linkSystemLibrary("m", .{});
+    const bottravel_test = b.addTest(.{ .name = "bottravel-test", .root_module = bottravel_test_mod });
+    const bottravel_test_run = b.addRunArtifact(bottravel_test);
+    for ([_][]const u8{ "BOT_TRAVEL_RUNS", "BOT_TRAVEL_SEED", "BOT_TRAVEL_OPS", "BOT_TRAVEL_ONLY", "BOT_TRAVEL_CONLY", "BOT_TRAVEL_DUMP" }) |name| {
+        if (b.graph.environ_map.get(name)) |v| {
+            bottravel_test_run.setEnvironmentVariable(name, v);
+            bottravel_test_run.has_side_effects = true;
+        }
+    }
+    test_step.dependOn(&bottravel_test_run.step);
+    b.step("botlib-travel-test", "Test the bots' movement along reachabilities").dependOn(&bottravel_test_run.step);
+    b.step("botlib-travel-test-bin", "Build the bots' travel test as a program").dependOn(&b.addInstallArtifact(bottravel_test, .{}).step);
     // (the test as a program in zig-out/bin, to run it by hand)
     b.step("botlib-parse-test-bin", "Build the bot parser's test as a program").dependOn(&b.addInstallArtifact(botparse_test, .{}).step);
 

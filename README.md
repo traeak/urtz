@@ -1573,6 +1573,67 @@ Kept as the C does them: camp spot and map location goals keep the number
 and flags of the goal given; numbers can be shared; "counldn't load" is
 printed as it is.
 
+The bots' movement (`src/botlib/travel.zig`): choosing the reachability to
+take towards a goal, and travelling every kind of it (walking, crouching,
+barrier jumps, ladders, ledges, jumps, swimming, water jumps, teleporters,
+elevators, bobbing platforms, the grapple, rocket and BFG jumps, jump pads),
+with avoided reachabilities and spots, view targets and gaps. It is tested
+against the C (`code/botlib/be_ai_move.c`, its names made `ref_*` in
+`test/bottravel_ref_move.c`) the same way, over a made-up AAS world
+(`test/bottravel_aas.c`), with the elementary actions (`EA_*`) logged. A
+world has 24 reachabilities of every kind and of kinds there aren't (in a
+third of the worlds all of one kind), and platforms with entities at the ends
+of their way, between, or none. Bots are put near a reachability's start or
+end at the distances the movement decides by, looking about where it wants
+them to, on the ground, in the air, in water, at a ladder, on a platform or
+another entity. After each call the result, what was pressed and asked, and
+the bot's whole move state must be the same.
+
+2,000 scenarios (`BOT_TRAVEL_RUNS`, the default) match, and 20,000 with
+another seed. Run it with `zig build botlib-travel-test`. Under the test
+(gcov) 1,377 of 1,401 lines of `be_ai_move.c` run; the 24 that don't are
+`Intersection` and `BotFinishTravel_Walk`, which nothing calls (they aren't
+ported). Of 63 mistakes planted in the Zig the default run catches 57, and
+20,000 scenarios 60. Of the other three, returning early from the avoid spots
+makes no difference to the only caller; -0.8 as a float rather than a double
+matters for one value of a dot product; and predicting a visible position
+over 19 hops rather than 20 wasn't reached. Valgrind finds nothing in the Zig.
+
+Live, five bots played team deathmatch on ut4_abbey for 150 seconds, their
+positions (to a unit), moves and kills printed by builds made for it: the
+server before this part, that one with the fixed C, and the Zig. A run
+depends on when it starts. One run of the Zig and two of the fixed C started
+alike, and their 11,154 lines are the same. Other runs differ with each
+build as much as between them (over four runs before and four after:
+97,355 to 107,286 units covered and 99,052 to 109,167; 15 to 21 kills and 15
+to 19). On ut4_casa, one run each, the bots got 16 kills before and after.
+The bots nearly only walked and walked off ledges (a few barrier jumps); the
+other kinds of travel rest on the test.
+
+Faults of the C, fixed in both. Each was shown with the C that has only that
+fix taken out: the first two with AddressSanitizer, the others by a different
+result:
+
+- A brush model numbered 256 had its type written one past the table.
+- Standing on an entity with a model past the table read outside it.
+- `BotMoveToGoal` cleared only part of its result, leaving the weapon, the
+  direction and the view angles as the caller had them.
+- The BFG jump compared the bot's view with angles not set yet, so it hardly
+  ever jumped.
+- Leaving a bobbing platform at its end, the bot moved the platform's way and
+  not towards the reachability's end.
+- The distance from an avoid spot to a reachability's end was reckoned and
+  dropped, and an older one used.
+- On top of an elevator wasn't tested (on top of a bobbing platform was,
+  twice).
+- Resetting the last avoided reachability looked at the tries one past the
+  last, not its own.
+- The place of a bobbing platform with no entity was used without being set.
+
+Kept as the C does them: an elevator's distance to its end is a whole number;
+a travel's result replaces flags set before it; `offhandgrapple` 0.5 is on in
+some tests and off in others.
+
 `RB_DrawSun` isn't called, as in the C. `RB_AddDlightFlares`, which wasn't
 either, is gone.
 
@@ -1690,6 +1751,7 @@ the file it replaces and checked against it by a differential test:
 | `src/botlib/gen.zig` | `code/botlib/be_ai_gen.c` (genetic selection) |
 | `src/botlib/character.zig` | `code/botlib/be_ai_char.c` (bot characters) |
 | `src/botlib/goal.zig` | `code/botlib/be_ai_goal.c` (item goals, map locations and camp spots, the goal stack, avoided goals) |
+| `src/botlib/travel.zig` | `code/botlib/be_ai_move.c` (the bots' movement: choosing reachabilities and travelling them) |
 | `src/render/shade.zig`, `shade_calc.zig` | `code/renderer/tr_shade.c`, `tr_shade_calc.c` (drawing a batch with a shader: colours, waves, texture coordinates, deformations, dynamic lights, fog) |
 | `src/render/surface.zig` | `code/renderer/tr_surface.c` (map faces, curves, triangles, models, polygons, sprites, beams, rails and lightning into the batch) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |

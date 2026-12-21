@@ -317,7 +317,8 @@ int BotReachabilityArea(vec3_t origin, int client)
 		} //end if
 
 		modelnum = AAS_EntityModelindex(bsptrace.ent);
-		modeltype = modeltypes[modelnum];
+		//(read past the types)
+		modeltype = modelnum >= 0 && modelnum < MAX_MODELS ? modeltypes[modelnum] : 0;
 
 		//if standing on a func_plat or func_bobbing then the bot is assumed to be
 		//in the area the reachability points to
@@ -522,7 +523,8 @@ void BotSetBrushModelTypes(void)
 		if (model[0]) modelnum = atoi(model+1);
 		else modelnum = 0;
 
-		if (modelnum < 0 || modelnum > MAX_MODELS)
+		//(took MAX_MODELS too, and wrote past the types)
+		if (modelnum < 0 || modelnum >= MAX_MODELS)
 		{
 			botimport.Print(PRT_MESSAGE, "entity %s model number out of range\n", classname);
 			continue;
@@ -695,7 +697,8 @@ int BotAvoidSpots(vec3_t origin, aas_reachability_t *reach, bot_avoidspot_t *avo
 		} //end if
 		else
 		{
-			VectorDistanceSquared(avoidspots[i].origin, reach->end);
+			//(the distance was dropped)
+			squareddist = VectorDistanceSquared(avoidspots[i].origin, reach->end);
 			// if the reachability leads closer to the avoid spot
 			if (squareddist < squaredradius && 
 				VectorDistanceSquared(avoidspots[i].origin, reach->start) > squareddist)
@@ -2236,6 +2239,8 @@ void BotFuncBobStartEnd(aas_reachability_t *reach, vec3_t start, vec3_t end, vec
 		botimport.Print(PRT_MESSAGE, "BotFuncBobStartEnd: no entity with model %d\n", modelnum);
 		VectorSet(start, 0, 0, 0);
 		VectorSet(end, 0, 0, 0);
+		//(was left unset)
+		VectorSet(origin, 0, 0, 0);
 		return;
 	} //end if
 	AAS_BSPModelMinsMaxsOrigin(modelnum, angles, mins, maxs, NULL);
@@ -2460,8 +2465,9 @@ bot_moveresult_t BotFinishTravel_FuncBobbing(bot_movestate_t *ms, aas_reachabili
 		if (dist > 60) dist = 60;
 		speed = 360 - (360 - 6 * dist);
 		//
-		if (speed > 5) EA_Move(ms->client, dir, speed);
-		VectorCopy(dir, result.movedir);
+		//(moved along dir, the platform's way)
+		if (speed > 5) EA_Move(ms->client, hordir, speed);
+		VectorCopy(hordir, result.movedir);
 		//
 		if (ms->moveflags & MFL_SWIMMING) result.flags |= MOVERESULT_SWIMVIEW;
 	} //end if
@@ -2779,6 +2785,9 @@ bot_moveresult_t BotTravel_BFGJump(bot_movestate_t *ms, aas_reachability_t *reac
 	hordir[2] = 0;
 	//
 	dist = VectorNormalize(hordir);
+	//(weren't set yet when compared with the view below)
+	Vector2Angles(hordir, result.ideal_viewangles);
+	result.ideal_viewangles[PITCH] = 90;
 	//
 	if (dist < 5 &&
 			fabs(AngleDiff(result.ideal_viewangles[0], ms->viewangles[0])) < 5 &&
@@ -3016,6 +3025,8 @@ void BotMoveToGoal(bot_moveresult_t *result, int movestate, bot_goal_t *goal, in
 	//bsp_trace_t trace;
 	//static int debugline;
 
+	//(the weapon, direction and view angles were left as they were)
+	Com_Memset(result, 0, sizeof(bot_moveresult_t));
 	result->failure = qfalse;
 	result->type = 0;
 	result->blocked = qfalse;
@@ -3193,7 +3204,8 @@ void BotMoveToGoal(bot_moveresult_t *result, int movestate, bot_goal_t *goal, in
 			else if ((reach.traveltype & TRAVELTYPE_MASK) == TRAVEL_ELEVATOR ||
 				(reach.traveltype & TRAVELTYPE_MASK) == TRAVEL_FUNCBOB)
 			{
-				if ((result->flags & MOVERESULT_ONTOPOF_FUNCBOB) ||
+				//(asked for the func_bobbing twice)
+				if ((result->flags & MOVERESULT_ONTOPOF_ELEVATOR) ||
 					(result->flags & MOVERESULT_ONTOPOF_FUNCBOB))
 				{
 					ms->reachability_time = AAS_Time() + 5;
@@ -3509,7 +3521,8 @@ void BotResetLastAvoidReach(int movestate)
 	if (latesttime)
 	{
 		ms->avoidreachtimes[latest] = 0;
-		if (ms->avoidreachtries[i] > 0) ms->avoidreachtries[latest]--;
+		//(looked at avoidreachtries[i], one past the last)
+		if (ms->avoidreachtries[latest] > 0) ms->avoidreachtries[latest]--;
 	} //end if
 } //end of the function BotResetLastAvoidReach
 //===========================================================================
