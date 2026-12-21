@@ -668,6 +668,14 @@ fn spawnEntities() void {
             g_entities[child].s.number = @intCast(child);
             g_entities[child].r.current_origin = origin;
             trapLinkEntity(&g_entities[child]);
+            // A team-assigned mrsentry thinks every frame (the sentry's
+            // line-of-sight sweep).  Unteamed ones (no `team` spawnarg)
+            // never think, so only collect the teamed slots.  The ent
+            // number carried as pass_entity is the mrsentry's own slot.
+            if (team_val.len > 0 and mrsentry_count < MAX_GENTITIES) {
+                mrsentries[mrsentry_count] = .{ .ent = @intCast(child), .origin = origin };
+                mrsentry_count += 1;
+            }
         }
         // CTF flag entities consult their `disable_<classname>` cvar at
         // spawn, so a server can take one flag out of play.  The read
@@ -951,6 +959,14 @@ const Client = struct {
     /// a wrong probe direction here while firingrange's 0-degree spawn hid
     /// it completely.
     spawn_yaw: f32 = 0,
+    /// The origin the player was placed at by the team-join spawn, BEFORE
+    /// the spawn-settle pmove passes (66ms + 34ms) drop them into the
+    /// floor.  The oracle's ut_mrsentry think fires during the spawn
+    /// freeze, before the player's first pmove, so its line-of-sight
+    /// target is this pre-settle position (sp[2]+9), not the post-fall
+    /// state.origin.  Kept separate because state.origin is mutated by
+    /// the settle passes.
+    spawn_origin: [3]f32 = .{ 0, 0, 0 },
     state: pmove.State = .{},
     cmd: pmove.Cmd = .{},
     /// View angles decoded from the usercmd, in degrees.  pmove derives the
@@ -1068,9 +1084,13 @@ fn syncGametype() void {
 /// game number.
 pub var gametype_num: i32 = 8;
 pub var yaw_debug: bool = false;
+pub var mrs_debug: bool = false;
 
 pub fn setPmoveDebug(on: bool) void {
     pmove.debug_dump = on;
+}
+pub fn setWaterDebug(on: bool) void {
+    pmove.water_debug = on;
 }
 var current_gametype: u8 = '8';
 
@@ -1322,14 +1342,44 @@ fn moverCycle(slot: c_int) void {
 fn placeCtfFlags() void {
     var fi: usize = 0;
     while (fi < ctf_flag_count) : (fi += 1) {
-        const ent = &g_entities[@intCast(ctf_flags[fi])];
-        const o = ent.r.current_origin;
-        const mins = [3]f32{ -15, -15, -15 };
-        const maxs = [3]f32{ 15, 15, 15 };
-        const end = [3]f32{ o[0], o[1], o[2] - 4096 };
+        placeOneCtfFlag(fi);
+    }
+}
+
+fn placeOneCtfFlag(fi: usize) void {
+    const ent = &g_entities[@intCast(ctf_flags[fi])];
+    const o = ent.r.current_origin;
+    const mins = [3]f32{ -15, -15, -15 };
+    const maxs = [3]f32{ 15, 15, 15 };
+    const end = [3]f32{ o[0], o[1], o[2] - 4096 };
+    var tr: TraceT = undefined;
+    trapTrace(&tr, o, mins, maxs, end, ent.s.number, 1);
+    trapLinkEntity(ent);
+}
+
+/// ut_mrsentry per-frame line-of-sight sweep (oracle func226251).  Each
+/// team-assigned sentry casts a point trace from its own origin to the
+/// live enemy player's current origin: mins=maxs=0 (a pure point trace),
+/// pass_entity = the sentry's own entity number (so it never hits
+/// itself), content_mask = 1 (CONTENTS_SOLID).  The turret aim sin/cos
+/// math is not a logic trap, so only the trace is replayed here.
+fn mrsentryThink(idx: usize) void {
+    const ms = mrsentries[idx];
+    if (mrs_debug) {
+        std.debug.print("MRS think idx={d} ent={d} origin=({d:.0},{d:.0},{d:.0}) count={d}\n", .{ idx, ms.ent, ms.origin[0], ms.origin[1], ms.origin[2], mrsentry_count });
+    }
+    var pi: usize = 0;
+    while (pi < MAX_CLIENTS) : (pi += 1) {
+        if (!clients[pi].active or !clients[pi].spawned) continue;
+        const target = clients[pi].spawn_origin;
+        if (mrs_debug) {
+            std.debug.print("  -> target ({d:.0},{d:.0},{d:.0})\n", .{ target[0], target[1], target[2] });
+        }
+        const mins = [3]f32{ 0, 0, 0 };
+        const maxs = [3]f32{ 0, 0, 0 };
         var tr: TraceT = undefined;
-        trapTrace(&tr, o, mins, maxs, end, ent.s.number, 1);
-        trapLinkEntity(ent);
+        trapTrace(&tr, ms.origin, mins, maxs, target, ms.ent, 1);
+        return;
     }
 }
 
@@ -1400,10 +1450,10 @@ fn runFrame() void {
     if (!target_loc_pass and level_time >= 200) {
         target_loc_pass = true;
         emitLocationBatch(location_names[0..location_count]);
-        // The CTF flag drop-and-link rides the same one-shot pass: the
-        // oracle emits it immediately after the final location string
-        // and before the clock reads that close the block.
-        placeCtfFlags();
+        // The CTF flag drop-and-link no longer rides here: the oracle
+        // ent-orders it between the mrsentry sweeps (ents 119/121) and
+        // the func_rotating mover cycles (ents 196+), so it joins the
+        // ascending-entity-index pass below as kind=4 jobs.
     }
     // The trigger_location half of the CS_LOCATION table is NOT emitted
     // here; it joins the ascending-entity-index pass below.
@@ -1421,10 +1471,17 @@ fn runFrame() void {
         doors_linked = true;
         var mi: usize = 0;
         var di: usize = 0;
-        while (mi < mover_count or di < door_count) {
-            if (di < door_count and (mi >= mover_count or doors[di] < movers[mi])) {
+        var si: usize = 0;
+        while (mi < mover_count or di < door_count or si < mrsentry_count) {
+            const m: c_int = if (mi < mover_count) movers[mi] else std.math.maxInt(c_int);
+            const d: c_int = if (di < door_count) doors[di] else std.math.maxInt(c_int);
+            const s: c_int = if (si < mrsentry_count) mrsentries[si].ent else std.math.maxInt(c_int);
+            if (d <= m and d <= s) {
                 trapLinkEntity(&g_entities[@intCast(doors[di])]);
                 di += 1;
+            } else if (s <= m) {
+                mrsentryThink(si);
+                si += 1;
             } else {
                 moverCycle(movers[mi]);
                 mi += 1;
@@ -1445,6 +1502,21 @@ fn runFrame() void {
         while (mj < mover_count) : (mj += 1) {
             jobs[njobs] = .{ .ent = movers[mj], .kind = 0, .idx = 0 };
             njobs += 1;
+        }
+        var msi: usize = 0;
+        while (msi < mrsentry_count) : (msi += 1) {
+            jobs[njobs] = .{ .ent = mrsentries[msi].ent, .kind = 3, .idx = msi };
+            njobs += 1;
+        }
+        // CTF flag drop-and-link: one-shot, ent-ordered between the
+        // mrsentry sweeps and the mover cycles (oracle round-start frame).
+        if (target_loc_pass and !flags_placed) {
+            flags_placed = true;
+            var fi: usize = 0;
+            while (fi < ctf_flag_count) : (fi += 1) {
+                jobs[njobs] = .{ .ent = ctf_flags[fi], .kind = 4, .idx = fi };
+                njobs += 1;
+            }
         }
         var pi: usize = 0;
         while (pi < pending_unlink_count) {
@@ -1474,6 +1546,8 @@ fn runFrame() void {
             switch (j.kind) {
                 0 => moverCycle(j.ent),
                 1 => trapUnlinkEntity(&g_entities[@intCast(j.ent)]),
+                3 => mrsentryThink(j.idx),
+                4 => placeOneCtfFlag(j.idx),
                 else => emitLocationBatch(trigger_loc_names[j.idx .. j.idx + 1]),
             }
         }
@@ -2004,6 +2078,7 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
     // allsolid, so no movement behaviour was observable at all.
     if (chosenSpawn()) |sp| {
         clients[cn].state.origin = .{ sp[0], sp[1], sp[2] + 9 };
+        clients[cn].spawn_origin = .{ sp[0], sp[1], sp[2] + 9 };
         // The spawn yaw carries into the frame-1 step-slide probe direction.
         clients[cn].viewangles[1] = chosenSpawnAngle();
         clients[cn].spawn_yaw = chosenSpawnAngle();
@@ -2333,6 +2408,21 @@ var teams_seen: u32 = 0;
 var movers: [MAX_GENTITIES]c_int = undefined;
 var mover_count: usize = 0;
 
+/// ut_mrsentry (deployable sentry gun) entities.  Each team-assigned
+/// mrsentry runs a per-frame think (oracle func226251) that casts a
+/// point line-of-sight trace from the sentry origin to the live enemy
+/// player's current origin: mins=maxs=0, pass_entity = the mrsentry's
+/// own entity number (so it never hits itself), content_mask = 1
+/// (CONTENTS_SOLID).  Unteamed mrsentries (no `team` spawnarg) do not
+/// think.  The native collects the team-mrsentry slots at spawn and
+/// replays the trace in the frame's ascending-entity think queue.
+const Mrsentry = struct {
+    ent: c_int,
+    origin: [3]f32,
+};
+var mrsentries: [MAX_GENTITIES]Mrsentry = undefined;
+var mrsentry_count: usize = 0;
+
 /// Door entities (func_door).  Each runs a one-shot deferred-init think
 /// that links it once the level clock reaches 100 ms.  The oracle's think
 /// queue services doors and movers in ascending entity index, so the two
@@ -2359,6 +2449,7 @@ var loc_written: usize = 0;
 var loc_unknown_written: bool = false;
 var target_loc_pass: bool = false;
 var trigger_loc_pass: bool = false;
+var flags_placed: bool = false;
 
 /// Temp entities created during a live spawn have a short lifetime; the
 /// oracle unlinks them ~350 ms later (the team-join bodies at frame 7,

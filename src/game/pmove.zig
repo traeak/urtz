@@ -936,6 +936,7 @@ pub const SURF_SLICK: i32 = 0x2;
 
 /// Set by the differential harness to dump per-think walk vectors to stderr.
 pub var debug_dump: bool = false;
+pub var water_debug: bool = false;
 /// `PMF_TIME_KNOCKBACK` (bg_public.h) — pm_time is an air-accelerate only time.
 pub const PMF_TIME_KNOCKBACK: i32 = 64;
 /// `PMF_DUCKED` (bg_public.h:149).
@@ -1528,6 +1529,7 @@ pub fn setWaterLevel(state: *State, pc: PointContentsFn) void {
     var point = state.origin;
     point[2] = state.origin[2] + MINS_Z + 1;
     var cont = pc(point, state.client_num);
+    if (water_debug) std.debug.print("WATER feet=({d:.4},{d:.4},{d:.4}) cont={d} origin_z={d:.4}\n", .{ point[0], point[1], point[2], cont, state.origin[2] });
 
     if (cont & MASK_WATER != 0) {
         const sample2 = @as(f32, @floatFromInt(state.viewheight)) - MINS_Z;
