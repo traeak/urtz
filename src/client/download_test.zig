@@ -7,6 +7,7 @@
 //! DOWNLOAD_URL=https://... also fetches that, over the network, and prints
 //! its size and SHA-256.
 const std = @import("std");
+const as = @import("as");
 const http = @import("http.zig");
 const download = @import("download.zig");
 const Io = std.Io;
@@ -200,7 +201,7 @@ fn settled() !void {
 }
 
 fn expectFile(n: usize) !void {
-    try expectEqual(n, @as(usize, @intCast(dl_len)));
+    try expectEqual(n, as.usize(dl_len));
     for (dl_data[0..n], 0..) |b, i| if (b != byteAt(i)) {
         std.debug.print("byte {d} of {d} differs\n", .{ i, n });
         return error.WrongData;
@@ -396,7 +397,7 @@ test "downloads" {
         }
         std.debug.print("{d} ms\n", .{t0.durationTo(Io.Timestamp.now(io, .awake)).toMilliseconds()});
         var sum: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(dl_data[0..@intCast(dl_len)], &sum, .{});
+        std.crypto.hash.sha2.Sha256.hash(dl_data[0..as.usize(dl_len)], &sum, .{});
         std.debug.print("{s}: \"{s}\", {d} bytes, {x}\n", .{ u, err, dl_len, &sum });
         try settled();
     }

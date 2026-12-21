@@ -25,6 +25,7 @@
 //! Known and not fixed (the same in both): forcecvar reads its arguments
 //! again for each client, after the game has run for the one before.
 const std = @import("std");
+const as = @import("as");
 const builtin = @import("builtin");
 const c = @import("server_c");
 const slots = @import("slots.zig");
@@ -47,7 +48,7 @@ fn running() bool {
 }
 
 fn slotOf(client: *const c.client_t) c_int {
-    return @intCast(client - m.svs.clients);
+    return as.c_int(client - m.svs.clients);
 }
 
 fn argv(n: c_int) [*:0]u8 {
@@ -191,7 +192,7 @@ export fn SV_GetMapSoundingLike(dest: [*]u8, s: [*:0]const u8, size: c_int) void
         Com_Printf("Maps found matching %s%s%s:\n", c.S_COLOR_YELLOW, s, c.S_COLOR_WHITE);
         const shown = matches[0..@min(count, matches.len)];
         std.mem.sort([*:0]u8, shown, {}, mapBefore);
-        for (shown, 1..) |map, n| Com_Printf(" %2d: [%s]\n", @as(c_int, @intCast(n)), map);
+        for (shown, 1..) |map, n| Com_Printf(" %2d: [%s]\n", as.c_int(n), map);
         if (matches.len < count) Com_Printf("...and more\n");
         dest[0] = 0;
         return;
@@ -216,7 +217,7 @@ fn SV_Map_f() callconv(.c) void {
     var cheat = false;
     var kill_bots = false;
     if (c.Q_stricmpn(cmd, "sp", 2) == 0) {
-        c.Cvar_SetValue("g_gametype", @floatFromInt(c.GT_SINGLE_PLAYER));
+        c.Cvar_SetValue("g_gametype", as.f32(c.GT_SINGLE_PLAYER));
         c.Cvar_SetValue("g_doWarmup", 0);
         // may not set sv_maxclients directly, always set latched
         _ = c.Cvar_SetLatched("sv_maxclients", "8");
@@ -226,7 +227,7 @@ fn SV_Map_f() callconv(.c) void {
             cheat = true;
             kill_bots = true;
         }
-        if (m.sv_gametype.*.integer == c.GT_SINGLE_PLAYER) c.Cvar_SetValue("g_gametype", @floatFromInt(c.GT_FFA));
+        if (m.sv_gametype.*.integer == c.GT_SINGLE_PLAYER) c.Cvar_SetValue("g_gametype", as.f32(c.GT_FFA));
     }
 
     c.SV_SpawnServer(&mapname, @intFromBool(kill_bots));
@@ -293,11 +294,11 @@ fn SV_MapRestart_f() callconv(.c) void {
         c.SV_AddServerCommand(client, "map_restart\n");
 
         // again, but not for the first time
-        const denied = c.VM_ExplicitArgString(m.gvm, c.VM_Call(m.gvm, c.GAME_CLIENT_CONNECT, @as(c_int, @intCast(i)), @as(c_int, c.qfalse), bot));
+        const denied = c.VM_ExplicitArgString(m.gvm, c.VM_Call(m.gvm, c.GAME_CLIENT_CONNECT, as.c_int(i), @as(c_int, c.qfalse), bot));
         if (denied != null) {
             // it was connected before, so this shouldn't happen
             c.SV_DropClient(client, denied);
-            Com_Printf("SV_MapRestart_f(%d): dropped client %i - denied!\n", delay, @as(c_int, @intCast(i)));
+            Com_Printf("SV_MapRestart_f(%d): dropped client %i - denied!\n", delay, as.c_int(i));
             continue;
         }
         // one still loading starts without the last map's command
@@ -379,7 +380,7 @@ fn SV_Teleport_f() callconv(.c) void {
         origin = c.SV_GameClientNum(slotOf(target)).*.origin;
         cl2 = target;
     } else {
-        for (&origin, 2..) |*o, n| o.* = @floatCast(c.atof(argv(@intCast(n))));
+        for (&origin, 2..) |*o, n| o.* = as.f32(c.atof(argv(as.c_int(n))));
     }
 
     ps1.*.origin = origin;
@@ -405,7 +406,7 @@ fn SV_Position_f() callconv(.c) void {
     if (is(argv(1), "all")) {
         for (slots.all(), 0..) |*client, i| {
             if (client.state == c.CS_FREE) continue;
-            printPosition(@intCast(i));
+            printPosition(as.c_int(i));
         }
     } else {
         const client = playerByHandle() orelse return;
@@ -485,7 +486,7 @@ fn SV_ForceCvar_f() callconv(.c) void {
 }
 
 fn pad(width: c_int, len: usize) void {
-    var n: c_int = width - @as(c_int, @intCast(@min(len, 1 << 20)));
+    var n: c_int = width - as.c_int(@min(len, 1 << 20));
     while (0 < n) : (n -= 1) Com_Printf(" ");
 }
 
@@ -500,7 +501,7 @@ fn SV_Status_f() callconv(.c) void {
     var name: [c.MAX_NAME_LENGTH]u8 = undefined;
     for (slots.all(), 0..) |*client, i| {
         if (client.state == c.CS_FREE) continue;
-        const slot: c_int = @intCast(i);
+        const slot: c_int = as.c_int(i);
         Com_Printf("%3i ", slot);
         Com_Printf("%5i ", c.SV_GameClientNum(slot).*.persistant[c.PERS_SCORE]);
 
@@ -610,7 +611,7 @@ fn writeInt(file: c.fileHandle_t, v: c_int) void {
 /// A message ends where its last bit is, in a byte the bits after haven't
 /// been written to: that byte's rest is set, not left as it was in memory
 fn endMessage(msg: *c.msg_t) void {
-    if (msg.bit & 7 == 0 and 0 < msg.cursize) msg.data[@intCast(msg.cursize - 1)] = 0;
+    if (msg.bit & 7 == 0 and 0 < msg.cursize) msg.data[as.usize(msg.cursize - 1)] = 0;
 }
 
 /// SVD_StartDemoFile: the file, with the gamestate in it, as a client's
@@ -627,7 +628,7 @@ fn startDemoFile(client: *c.client_t, path: [*:0]const u8) bool {
     if (demo42) {
         // the mod's version, the demo's, and two zeros
         const s = c.Cvar_VariableString("g_modversion");
-        const size: c_int = @intCast(c.strlen(s));
+        const size: c_int = as.c_int(c.strlen(s));
         writeInt(file, size);
         _ = c.FS_Write(s, size, file);
         writeInt(file, c.DEMO_VERSION);
@@ -646,7 +647,7 @@ fn startDemoFile(client: *c.client_t, path: [*:0]const u8) bool {
     for (m.sv.configstrings, 0..) |cs, i| {
         if (cs[0] != 0) {
             c.MSG_WriteByte(&msg, c.svc_configstring);
-            c.MSG_WriteShort(&msg, @intCast(i));
+            c.MSG_WriteShort(&msg, as.c_int(i));
             c.MSG_WriteBigString(&msg, cs);
         }
     }

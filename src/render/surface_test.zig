@@ -6,6 +6,7 @@
 //! R_SURFACE_FUZZ=n puts in n random surfaces (30000).  R_SURFACE_BENCH=1
 //! times both.
 const std = @import("std");
+const as = @import("as");
 const c = @import("renderer_c");
 const surface = @import("surface.zig");
 
@@ -31,7 +32,7 @@ comptime {
 const Cvar = enum(c_int) { rail_width, rail_core_width, rail_segment, lod_error, flares };
 
 fn set(which: Cvar, value: f32) void {
-    u_cvar(@backingInt(which), value, if (@abs(value) < 1e6) @intFromFloat(value) else 0);
+    u_cvar(@backingInt(which), value, if (@abs(value) < 1e6) as.c_int(value) else 0);
 }
 
 var white: c.image_t = undefined;
@@ -156,11 +157,11 @@ fn setup(r: std.Random) void {
 
     c.tr.whiteImage = &white;
     shader = std.mem.zeroes(c.shader_t);
-    shader.index = @intCast(pick(r, 1000));
+    shader.index = as.c_int(pick(r, 1000));
     shader.needsNormal = @intFromBool(r.boolean());
     const b = &c.backEnd;
     b.* = std.mem.zeroes(c.backEndState_t);
-    b.smpFrame = @intCast(pick(r, c.SMP_FRAMES));
+    b.smpFrame = as.c_int(pick(r, c.SMP_FRAMES));
     b.viewParms.@"or" = orientation(r);
     b.viewParms.isMirror = @intFromBool(chance(r, 3));
     b.@"or" = orientation(r);
@@ -172,7 +173,7 @@ fn setup(r: std.Random) void {
     set(.rail_core_width, ([_]f32{ 6, 0, 1, -5 })[pick(r, 4)]);
     set(.rail_segment, ([_]f32{ 32, 32, 5, 0, -8, 1.5, std.math.nan(f32) })[pick(r, 7)]);
     set(.lod_error, ([_]f32{ 800, 800, 250, 0, -1, 5000, 1e30, std.math.nan(f32) })[pick(r, 8)]);
-    set(.flares, @floatFromInt(pick(r, 2)));
+    set(.flares, as.f32(pick(r, 2)));
 
     for (&tess.xyz, &tess.normal, &tess.texCoords) |*v, *n, *st| {
         v.* = vec(r, 100) ++ [1]f32{num(r, 1)};
@@ -181,19 +182,19 @@ fn setup(r: std.Random) void {
     }
     r.bytes(@ptrCast(&tess.vertexColors));
     r.bytes(@ptrCast(&tess.vertexDlightBits));
-    for (&tess.indexes) |*i| i.* = @intCast(pick(r, V));
+    for (&tess.indexes) |*i| i.* = as.c_uint(pick(r, V));
     tess.indexes[I - 1] = 0;
     tess.xyz[V - 1][0] = 0;
     tess.shader = &shader;
-    tess.fogNum = @intCast(pick(r, 5));
+    tess.fogNum = as.c_int(pick(r, 5));
     tess.dlightBits = @bitCast(r.int(u32));
-    tess.numVertexes = @intCast(switch (pick(r, 5)) {
+    tess.numVertexes = as.c_int(switch (pick(r, 5)) {
         0 => 0,
         1 => V - 1 - pick(r, 20),
         2 => pick(r, V),
         else => pick(r, 200),
     });
-    tess.numIndexes = @intCast(switch (pick(r, 6)) {
+    tess.numIndexes = as.c_int(switch (pick(r, 6)) {
         0 => 0,
         1 => I - 3 - 3 * pick(r, 20),
         2 => 3 * pick(r, I / 3),
@@ -240,19 +241,19 @@ fn newPoly(r: std.Random, n: usize) *anyopaque {
         p.* = .{ .xyz = vec(r, 4000), .st = .{ num(r, 4), num(r, 4) }, .modulate = undefined };
         r.bytes(&p.modulate);
     }
-    poly = .{ .surfaceType = c.SF_POLY, .hShader = 0, .fogIndex = 0, .numVerts = @intCast(n), .verts = &poly_points };
+    poly = .{ .surfaceType = c.SF_POLY, .hShader = 0, .fogIndex = 0, .numVerts = as.c_int(n), .verts = &poly_points };
     return &poly;
 }
 
 fn newTriangles(r: std.Random, verts: usize, indexes: usize) *anyopaque {
     for (points[0..verts]) |*p| p.* = drawVert(r);
-    for (indexes_buf[0..indexes]) |*i| i.* = @intCast(pick(r, @max(verts, 1)));
+    for (indexes_buf[0..indexes]) |*i| i.* = as.c_int(pick(r, @max(verts, 1)));
     tris = std.mem.zeroes(c.srfTriangles_t);
     tris.surfaceType = c.SF_TRIANGLES;
     tris.dlightBits = lights(r);
-    tris.numVerts = @intCast(verts);
+    tris.numVerts = as.c_int(verts);
     tris.verts = &points;
-    tris.numIndexes = @intCast(indexes);
+    tris.numIndexes = as.c_int(indexes);
     tris.indexes = &indexes_buf;
     return &tris;
 }
@@ -265,16 +266,16 @@ fn newFace(r: std.Random, n: usize, indexes: usize) *anyopaque {
     f.surfaceType = c.SF_FACE;
     f.plane.normal = direction(r);
     f.dlightBits = lights(r);
-    f.numPoints = @intCast(n);
-    f.numIndices = @intCast(indexes);
-    f.ofsIndices = @intCast(ofs);
+    f.numPoints = as.c_int(n);
+    f.numIndices = as.c_int(indexes);
+    f.ofsIndices = as.c_int(ofs);
     const p: [*][8]f32 = @ptrCast(&f.points);
     for (p[0..n]) |*v| {
         v.* = vec(r, 4000) ++ [5]f32{ num(r, 8), num(r, 8), r.float(f32), r.float(f32), 0 };
         v[7] = @bitCast(r.int(u32)); // the colour, at times a NaN that signals
     }
     const to: [*]c_int = @ptrCast(@alignCast(&face_buf[ofs]));
-    for (to[0..indexes]) |*i| i.* = @intCast(pick(r, @max(n, 1)));
+    for (to[0..indexes]) |*i| i.* = as.c_int(pick(r, @max(n, 1)));
     return f;
 }
 
@@ -288,19 +289,19 @@ fn newMesh(r: std.Random, n: usize, num_tris: usize) *anyopaque {
     s.* = std.mem.zeroes(c.md3Surface_t);
     s.ident = c.SF_MD3;
     s.numFrames = max_frames;
-    s.numVerts = @intCast(n);
-    s.numTriangles = @intCast(num_tris);
+    s.numVerts = as.c_int(n);
+    s.numTriangles = as.c_int(num_tris);
     s.ofsXyzNormals = @sizeOf(c.md3Surface_t);
-    s.ofsSt = s.ofsXyzNormals + @as(c_int, @intCast(n * 8 * max_frames));
-    s.ofsTriangles = s.ofsSt + @as(c_int, @intCast(n * 8));
+    s.ofsSt = s.ofsXyzNormals + as.c_int(n * 8 * max_frames);
+    s.ofsTriangles = s.ofsSt + as.c_int(n * 8);
     const base = mesh_buf[from..];
-    r.bytes(base[@intCast(s.ofsXyzNormals)..@intCast(s.ofsSt)]);
-    const st: [*]align(1) f32 = @ptrCast(&base[@intCast(s.ofsSt)]);
+    r.bytes(base[as.usize(s.ofsXyzNormals)..as.usize(s.ofsSt)]);
+    const st: [*]align(1) f32 = @ptrCast(&base[as.usize(s.ofsSt)]);
     for (st[0 .. n * 2]) |*x| x.* = num(r, 4);
-    const to: [*]align(1) c_int = @ptrCast(&base[@intCast(s.ofsTriangles)]);
-    for (to[0 .. num_tris * 3]) |*i| i.* = @intCast(pick(r, @max(n, 1)));
-    entity.e.frame = @intCast(pick(r, max_frames));
-    entity.e.oldframe = @intCast(pick(r, max_frames));
+    const to: [*]align(1) c_int = @ptrCast(&base[as.usize(s.ofsTriangles)]);
+    for (to[0 .. num_tris * 3]) |*i| i.* = as.c_int(pick(r, @max(n, 1)));
+    entity.e.frame = as.c_int(pick(r, max_frames));
+    entity.e.oldframe = as.c_int(pick(r, max_frames));
     entity.e.backlerp = switch (pick(r, 8)) {
         0 => 0,
         1 => 1,
@@ -322,8 +323,8 @@ fn newGrid(r: std.Random, w: usize, h: usize) *anyopaque {
     g.dlightBits = lights(r);
     g.lodOrigin = vec(r, 4000);
     g.lodRadius = r.float(f32) * 500;
-    g.width = @intCast(w);
-    g.height = @intCast(h);
+    g.width = as.c_int(w);
+    g.height = as.c_int(h);
     const scale = ([_]f32{ 0, 1, 10, 100 })[pick(r, 4)];
     for (&grid_errors) |*t| for (t) |*x| {
         x.* = r.float(f32) * scale;
@@ -337,7 +338,7 @@ fn newGrid(r: std.Random, w: usize, h: usize) *anyopaque {
 
 fn newEntity(r: std.Random, kind: c_uint) void {
     const e = &entity.e;
-    e.reType = @intCast(kind);
+    e.reType = as.c_uint(kind);
     const size = ([_]f32{ 10, 500, 8000 })[pick(r, 3)];
     e.origin = vec(r, size);
     e.oldorigin = if (chance(r, 12)) e.origin else vec(r, size);
@@ -419,8 +420,8 @@ test "every direction a model's normal can have, still and between frames" {
             tess.numIndexes = 0;
             const s: *align(1) c.md3Surface_t = @ptrCast(newMesh(r, n, 10));
             const bytes: [*]u8 = @ptrCast(s);
-            const v: [*]align(1) [4]u16 = @ptrCast(bytes + @as(usize, @intCast(s.ofsXyzNormals)));
-            for (0..n) |i| v[i][3] = @intCast(part * n + i);
+            const v: [*]align(1) [4]u16 = @ptrCast(bytes + as.usize(s.ofsXyzNormals));
+            for (0..n) |i| v[i][3] = as.u16(part * n + i);
             entity.e.frame = 0;
             entity.e.oldframe = 1;
             entity.e.backlerp = lerp;
@@ -440,8 +441,8 @@ test "every size of grid, in an empty batch and one nearly full" {
     @memset(&grid_errors[1], 0);
     set(.lod_error, 800);
     for (2..G + 1) |w| for (2..G + 1) |h| for ([_]c_int{ 0, 500, 990 }) |verts| {
-        g.width = @intCast(w);
-        g.height = @intCast(h);
+        g.width = as.c_int(w);
+        g.height = as.c_int(h);
         tess.numVertexes = verts;
         tess.numIndexes = 3;
         tess.indexes[I - 1] = 0;
@@ -540,7 +541,7 @@ test "triangles whose indexes are not in threes" {
         tess.numIndexes = 0;
         tess.indexes[n] = 12345;
         _ = u_surface(0, c.SF_TRIANGLES, newTriangles(r, 3, n));
-        try testing.expectEqual(@as(c_int, @intCast(n)), tess.numIndexes);
+        try testing.expectEqual(as.c_int(n), tess.numIndexes);
         try testing.expectEqual(12345, tess.indexes[n]);
     }
 }
@@ -567,7 +568,7 @@ test "speed" {
     const Kind = enum { face, face4, triangles, mesh_still, mesh_lerp, grid, poly, sprite, rings, lightning };
     for (std.enums.values(Kind)) |kind| for ([_]c_int{ 0, 1 }) |normals| {
         setup(r);
-        shader.needsNormal = @intCast(normals);
+        shader.needsNormal = as.c_uint(normals);
         set(.rail_segment, 32);
         set(.rail_width, 16);
         set(.lod_error, 800);
@@ -599,13 +600,13 @@ test "speed" {
         for (0..14) |round| for (0..2) |k| {
             const ref = (round + k) & 1;
             const from = now();
-            u_bench(@intCast(ref), call[0], call[1], times);
+            u_bench(as.c_int(ref), call[0], call[1], times);
             best[ref] = @min(best[ref], now() - from);
         };
         std.debug.print("{s:<12} normals {d}  C {d:>8.1} ns   Zig {d:>8.1} ns   {d:.2}\n", .{
-            @tagName(kind),                                                      normals,
-            @as(f64, @floatFromInt(best[1])) / times,                            @as(f64, @floatFromInt(best[0])) / times,
-            @as(f64, @floatFromInt(best[0])) / @as(f64, @floatFromInt(best[1])),
+            @tagName(kind),                    normals,
+            as.f64(best[1]) / times,           as.f64(best[0]) / times,
+            as.f64(best[0]) / as.f64(best[1]),
         });
     };
 }
@@ -613,5 +614,5 @@ test "speed" {
 fn now() u64 {
     var t: std.c.timespec = undefined;
     _ = std.c.clock_gettime(.MONOTONIC, &t);
-    return @as(u64, @intCast(t.sec)) * 1_000_000_000 + @as(u64, @intCast(t.nsec));
+    return as.u64(t.sec) * 1_000_000_000 + as.u64(t.nsec);
 }

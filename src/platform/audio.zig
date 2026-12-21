@@ -7,6 +7,7 @@
 //! callback runs with the stream lock held, which is also what
 //! SNDDMA_BeginPainting/Submit take, so mixing and playback never overlap.
 const std = @import("std");
+const as = @import("as");
 const c = @import("c");
 const eng = @import("engine.zig");
 
@@ -29,17 +30,17 @@ fn audioCallback(userdata: ?*anyopaque, s: ?*c.SDL_AudioStream, additional: c_in
     _ = total;
     if (!inited or ring.len == 0 or additional <= 0) return;
 
-    var need: usize = @intCast(additional);
-    var pos: usize = @as(usize, @intCast(dmapos.load(.monotonic))) * bytes_per_sample;
+    var need: usize = as.usize(additional);
+    var pos: usize = as.usize(dmapos.load(.monotonic)) * bytes_per_sample;
     while (0 < need) {
         if (ring.len <= pos) pos = 0;
         const n = @min(need, ring.len - pos);
-        _ = c.SDL_PutAudioStreamData(s, ring.ptr + pos, @intCast(n));
+        _ = c.SDL_PutAudioStreamData(s, ring.ptr + pos, as.c_int(n));
         pos += n;
         need -= n;
     }
     if (ring.len <= pos) pos = 0;
-    dmapos.store(@intCast(pos / bytes_per_sample), .monotonic);
+    dmapos.store(as.c_int(pos / bytes_per_sample), .monotonic);
 }
 
 /// The device rate for s_khz, which s_sdlSpeed 0 (its default) leaves the
@@ -107,10 +108,10 @@ export fn SNDDMA_Init() c_int {
 
     var mix = eng.cvarInt(s_sdlMixSamps);
     if (mix <= 0) mix = dev_frames * channels * 10;
-    mix = @intCast(std.math.ceilPowerOfTwo(u32, @intCast(mix)) catch 65536);
+    mix = as.i32(std.math.ceilPowerOfTwo(u32, as.u32(mix)) catch 65536);
 
-    bytes_per_sample = @intCast(@divExact(bits, 8));
-    ring = std.heap.c_allocator.alloc(u8, @as(usize, @intCast(mix)) * bytes_per_sample) catch {
+    bytes_per_sample = as.usize(@divExact(bits, 8));
+    ring = std.heap.c_allocator.alloc(u8, as.usize(mix) * bytes_per_sample) catch {
         eng.print("SNDDMA_Init: out of memory\n", .{});
         c.SDL_DestroyAudioStream(st);
         c.SDL_QuitSubSystem(c.SDL_INIT_AUDIO);

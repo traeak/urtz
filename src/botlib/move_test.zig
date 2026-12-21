@@ -19,6 +19,7 @@
 //! BOT_MOVE_OPS=n calls a run (2000).  BOT_ROUTE_DUMP=dir writes both logs
 //! to dir/c.log and dir/zig.log on a difference.
 const std = @import("std");
+const as = @import("as");
 const c = @import("botlib_c");
 comptime {
     _ = @import("sample.zig");
@@ -207,7 +208,7 @@ const World = struct {
 };
 
 fn randArea(r: Rng) c_int {
-    return 1 + @as(c_int, @intCast(r.uintLessThan(u32, @intCast(w().numareas - 1))));
+    return 1 + as.c_int(r.uintLessThan(u32, as.u32(w().numareas - 1)));
 }
 
 fn badArea(r: Rng) c_int {
@@ -220,7 +221,7 @@ fn someArea(r: Rng) c_int {
 }
 
 fn jitter(r: Rng, range: f32) f32 {
-    if (r.boolean()) return @floatFromInt(r.intRangeAtMost(i32, @intFromFloat(-range), @intFromFloat(range)));
+    if (r.boolean()) return as.f32(r.intRangeAtMost(i32, as.i32(-range), as.i32(range)));
     return (r.float(f32) * 2 - 1) * range;
 }
 
@@ -232,7 +233,7 @@ fn point(r: Rng, world: *const World) [3]f32 {
         for (0..3) |i| p[i] = world.lo[i] + r.float(f32) * (world.hi[i] - world.lo[i]);
         return p;
     }
-    const a = w().areas[@intCast(randArea(r))];
+    const a = w().areas[as.usize(randArea(r))];
     if (k == 1) return a.center;
     if (k == 2) {
         // a hair above its floor, where float and double part ways
@@ -327,7 +328,7 @@ fn logList(label: []const u8, list: LinkP) void {
 /// The link heap and the areas' lists of entities, hashed
 fn digestLinks(comptime S: type, label: []const u8) void {
     var h = std.hash.Wyhash.init(0);
-    const cap: usize = @intCast(w().linkheapsize + 1);
+    const cap: usize = as.usize(w().linkheapsize + 1);
     var free: usize = 0;
     var l = w().freelinks;
     while (l != null and free < cap) : (l = l.*.next_ent) {
@@ -336,11 +337,11 @@ fn digestLinks(comptime S: type, label: []const u8) void {
     }
     var linked: usize = 0;
     if (w().arealinkedentities != null) {
-        for (0..@intCast(w().numareas)) |a| {
+        for (0..as.usize(w().numareas)) |a| {
             var e = w().arealinkedentities[a];
             var n: usize = 0;
             while (e != null and n < cap) : (e = e.*.next_ent) {
-                const rec = [_]isize{ @intCast(a), heapIndex(e), e.*.entnum, e.*.areanum, heapIndex(e.*.prev_ent) };
+                const rec = [_]isize{ as.isize(a), heapIndex(e), e.*.entnum, e.*.areanum, heapIndex(e.*.prev_ent) };
                 h.update(std.mem.sliceAsBytes(&rec));
                 n += 1;
             }
@@ -368,7 +369,7 @@ const stopevents = [_]c_int{ c.SE_HITGROUND, c.SE_LEAVEGROUND, c.SE_ENTERWATER, 
 fn stopEvent(r: Rng) c_int {
     return switch (r.uintLessThan(u32, 4)) {
         0 => stopevents[r.uintLessThan(usize, stopevents.len)],
-        1 => @intCast(r.int(u32) & 0x1fff),
+        1 => as.c_int(r.int(u32) & 0x1fff),
         2 => stopevents[r.uintLessThan(usize, stopevents.len)] | stopevents[r.uintLessThan(usize, stopevents.len)],
         else => c.SE_HITGROUND | c.SE_LEAVEGROUND | c.SE_ENTERWATER | c.SE_ENTERSLIME | c.SE_ENTERLAVA | c.SE_HITGROUNDDAMAGE | c.SE_GAP,
     };
@@ -393,10 +394,10 @@ const Predict = struct {
 
 fn predictArgs(r: Rng, world: *const World) Predict {
     const a = randArea(r);
-    const ar = w().areas[@intCast(a)];
+    const ar = w().areas[as.usize(a)];
     var origin = ar.center;
     if (r.uintLessThan(u32, 3) != 0) origin = point(r, world);
-    origin[2] += @floatFromInt(r.intRangeAtMost(i32, -8, 64));
+    origin[2] += as.f32(r.intRangeAtMost(i32, -8, 64));
     const zs = [_]f32{ 0, 0, 300, -400, 1.5, 200 };
     var p: Predict = .{
         .entnum = passent(r),
@@ -417,8 +418,8 @@ fn predictArgs(r: Rng, world: *const World) Predict {
     if (r.uintLessThan(u32, 10) == 0) p.cmdmove = .{ 0, 0, 0 };
     const box_at = point(r, world);
     for (0..3) |i| {
-        p.mins[i] = box_at[i] - @as(f32, @floatFromInt(r.intRangeAtMost(i32, 4, 40)));
-        p.maxs[i] = box_at[i] + @as(f32, @floatFromInt(r.intRangeAtMost(i32, 4, 40)));
+        p.mins[i] = box_at[i] - as.f32(r.intRangeAtMost(i32, 4, 40));
+        p.maxs[i] = box_at[i] + as.f32(r.intRangeAtMost(i32, 4, 40));
     }
     return p;
 }
@@ -427,8 +428,8 @@ fn box(r: Rng, world: *const World, mins: *[3]f32, maxs: *[3]f32) void {
     const p = point(r, world);
     const big = r.uintLessThan(u32, 15) == 0;
     for (0..3) |i| {
-        const lo: f32 = if (big) world.hi[i] - world.lo[i] else @floatFromInt(r.intRangeAtMost(i32, 0, 64));
-        const hi: f32 = if (big) world.hi[i] - world.lo[i] else @floatFromInt(r.intRangeAtMost(i32, 0, 64));
+        const lo: f32 = if (big) world.hi[i] - world.lo[i] else as.f32(r.intRangeAtMost(i32, 0, 64));
+        const hi: f32 = if (big) world.hi[i] - world.lo[i] else as.f32(r.intRangeAtMost(i32, 0, 64));
         mins[i] = p[i] - lo;
         maxs[i] = p[i] + hi;
     }
@@ -463,7 +464,7 @@ fn op(comptime S: type, r: Rng, world: *const World) void {
         // a box trace, and the face it ended in
         var start = point(r, world);
         const dir = unit(r);
-        const len: f32 = if (r.uintLessThan(u32, 10) == 0) 0 else @floatFromInt(r.intRangeAtMost(i32, 1, 700));
+        const len: f32 = if (r.uintLessThan(u32, 10) == 0) 0 else as.f32(r.intRangeAtMost(i32, 1, 700));
         var end: [3]f32 = .{ start[0] + dir[0] * len, start[1] + dir[1] * len, start[2] + dir[2] * len };
         if (r.uintLessThan(u32, 3) == 0) end = point(r, world);
         const pres = presence(r);
@@ -486,34 +487,34 @@ fn op(comptime S: type, r: Rng, world: *const World) void {
         const with_points = r.boolean();
         const n = S.traceAreas(&start, &end, &areas, if (with_points) &points else null, maxareas);
         log("trace areas {x} {x} {d} {}: {d} first {d}", .{ vb(start), vb(end), maxareas, with_points, n, areas[0] });
-        for (0..@intCast(n)) |i| {
+        for (0..as.usize(n)) |i| {
             if (with_points) log("  {d} {x}", .{ areas[i], vb(points[i]) }) else log("  {d}", .{areas[i]});
         }
     } else if (k < 360) {
-        const fnum = r.uintLessThan(u32, @intCast(w().numfaces));
-        const f: *c.aas_face_t = &w().faces[0..@intCast(w().numfaces)][fnum];
-        var pnormal: [3]f32 = if (r.boolean()) w().planes[@intCast(f.planenum)].normal else unit(r);
+        const fnum = r.uintLessThan(u32, as.u32(w().numfaces));
+        const f: *c.aas_face_t = &w().faces[0..as.usize(w().numfaces)][fnum];
+        var pnormal: [3]f32 = if (r.boolean()) w().planes[as.usize(f.planenum)].normal else unit(r);
         var p = point(r, world);
         if (r.boolean() and 0 < f.numedges) {
-            const e = w().edges[@intCast(@abs(w().edgeindex[@intCast(f.firstedge)]))];
-            p = w().vertexes[@intCast(e.v[0])];
+            const e = w().edges[as.usize(@abs(w().edgeindex[as.usize(f.firstedge)]))];
+            p = w().vertexes[as.usize(e.v[0])];
             for (&p) |*x| x.* += jitter(r, 40);
         }
         const eps = ([_]f32{ 0, 0.01, 0.1, 1, -0.5 })[r.uintLessThan(usize, 5)];
-        if (seen() and S.pointInsideFace(@intCast(fnum), &p, eps) != 0) stats.inside += 1;
-        log("inside face {d} {x} {x} {x}: {d} {d}", .{ fnum, vb(pnormal), vb(p), bits(eps), S.insideFace(f, &pnormal, &p, eps), S.pointInsideFace(@intCast(fnum), &p, eps) });
+        if (seen() and S.pointInsideFace(as.c_int(fnum), &p, eps) != 0) stats.inside += 1;
+        log("inside face {d} {x} {x} {x}: {d} {d}", .{ fnum, vb(pnormal), vb(p), bits(eps), S.insideFace(f, &pnormal, &p, eps), S.pointInsideFace(as.c_int(fnum), &p, eps) });
     } else if (k < 400) {
         const a = randArea(r);
         var p = point(r, world);
         if (r.boolean()) {
-            const ar = w().areas[@intCast(a)];
+            const ar = w().areas[as.usize(a)];
             p = .{ ar.center[0] + jitter(r, 60), ar.center[1] + jitter(r, 60), ar.mins[2] };
         }
         const f = S.groundFace(a, &p);
         log("ground face {d} {x}: {d}", .{ a, vb(p), faceIndex(f) });
         if (seen() and f != null) stats.ground_faces += 1;
     } else if (k < 410) {
-        const fnum: c_int = @intCast(r.uintLessThan(u32, @intCast(w().numfaces)));
+        const fnum: c_int = as.c_int(r.uintLessThan(u32, as.u32(w().numfaces)));
         var n = junk([3]f32);
         var d = junk(f32);
         S.facePlane(fnum, &n, &d);
@@ -522,7 +523,7 @@ fn op(comptime S: type, r: Rng, world: *const World) void {
         var mins: [3]f32 = undefined;
         var maxs: [3]f32 = undefined;
         box(r, world, &mins, &maxs);
-        const pn: c_int = @intCast(r.uintLessThan(u32, @intCast(w().numplanes)));
+        const pn: c_int = as.c_int(r.uintLessThan(u32, as.u32(w().numplanes)));
         const p = S.planeFromNum(pn);
         log("plane {d}: {d} side {d}", .{ pn, planeIndex(p), S.boxOnPlaneSide2(&mins, &maxs, p) });
     } else if (k < 440) {
@@ -540,10 +541,10 @@ fn op(comptime S: type, r: Rng, world: *const World) void {
         box(r, world, &mins, &maxs);
         if (r.boolean()) {
             const pres = presence(r);
-            ents[e] = S.linkClientBBox(&mins, &maxs, @intCast(e), pres);
+            ents[e] = S.linkClientBBox(&mins, &maxs, as.c_int(e), pres);
             logList("link client", ents[e]);
         } else {
-            ents[e] = S.linkEntity(&mins, &maxs, @intCast(e));
+            ents[e] = S.linkEntity(&mins, &maxs, as.c_int(e));
             logList("link", ents[e]);
         }
         if (seen() and w().freelinks == null) stats.heap_empty += 1;
@@ -560,7 +561,7 @@ fn op(comptime S: type, r: Rng, world: *const World) void {
         const max = r.intRangeAtMost(c_int, 0, 40);
         const n = S.bboxAreas(&mins, &maxs, &areas, max);
         log("bbox areas {x} {x} {d}: {d}", .{ vb(mins), vb(maxs), max, n });
-        for (areas[0..@intCast(n)]) |a| log("  {d}", .{a});
+        for (areas[0..as.usize(n)]) |a| log("  {d}", .{a});
     } else if (k < 500) {
         const l = S.allocLink();
         log("alloc link: {d} ({d})", .{ heapIndex(l), S.numaaslinks.* });
@@ -717,21 +718,21 @@ fn settle(r: Rng) void {
     const links = [_]f32{ 6144, 6144, 64, 16, 8, 2, 1, 0, -5 };
     u_set_libvar("max_aaslinks", links[r.uintLessThan(usize, links.len)]);
     if (r.boolean()) return;
-    u_set_libvar("phys_gravity", @floatFromInt(r.intRangeAtMost(i32, 300, 1200)));
+    u_set_libvar("phys_gravity", as.f32(r.intRangeAtMost(i32, 300, 1200)));
     u_set_libvar("phys_friction", r.float(f32) * 10);
     u_set_libvar("phys_waterfriction", r.float(f32) * 3);
-    u_set_libvar("phys_stopspeed", @floatFromInt(r.intRangeAtMost(i32, 0, 200)));
+    u_set_libvar("phys_stopspeed", as.f32(r.intRangeAtMost(i32, 0, 200)));
     u_set_libvar("phys_maxsteepness", 0.4 + r.float(f32) * 0.5);
-    u_set_libvar("phys_maxstep", @floatFromInt(r.intRangeAtMost(i32, 8, 30)));
-    u_set_libvar("phys_jumpvel", @floatFromInt(r.intRangeAtMost(i32, 150, 400)));
-    u_set_libvar("phys_maxbarrier", @floatFromInt(r.intRangeAtMost(i32, 20, 60)));
-    u_set_libvar("phys_maxwalkvelocity", @floatFromInt(r.intRangeAtMost(i32, 100, 400)));
-    u_set_libvar("phys_maxcrouchvelocity", @floatFromInt(r.intRangeAtMost(i32, 50, 200)));
-    u_set_libvar("phys_maxswimvelocity", @floatFromInt(r.intRangeAtMost(i32, 50, 300)));
-    u_set_libvar("phys_walkaccelerate", @floatFromInt(r.intRangeAtMost(i32, 1, 20)));
+    u_set_libvar("phys_maxstep", as.f32(r.intRangeAtMost(i32, 8, 30)));
+    u_set_libvar("phys_jumpvel", as.f32(r.intRangeAtMost(i32, 150, 400)));
+    u_set_libvar("phys_maxbarrier", as.f32(r.intRangeAtMost(i32, 20, 60)));
+    u_set_libvar("phys_maxwalkvelocity", as.f32(r.intRangeAtMost(i32, 100, 400)));
+    u_set_libvar("phys_maxcrouchvelocity", as.f32(r.intRangeAtMost(i32, 50, 200)));
+    u_set_libvar("phys_maxswimvelocity", as.f32(r.intRangeAtMost(i32, 50, 300)));
+    u_set_libvar("phys_walkaccelerate", as.f32(r.intRangeAtMost(i32, 1, 20)));
     u_set_libvar("phys_airaccelerate", r.float(f32) * 3);
-    u_set_libvar("phys_swimaccelerate", @floatFromInt(r.intRangeAtMost(i32, 1, 10)));
-    u_set_libvar("phys_maxvelocity", @floatFromInt(r.intRangeAtMost(i32, 200, 500)));
+    u_set_libvar("phys_swimaccelerate", as.f32(r.intRangeAtMost(i32, 1, 10)));
+    u_set_libvar("phys_maxvelocity", as.f32(r.intRangeAtMost(i32, 200, 500)));
 }
 
 fn run(comptime S: type, side: c_int, world: *const World, seed: u64, ops: usize) ![]u8 {
@@ -826,7 +827,7 @@ fn runBoth(world: *const World, seed: u64, ops: usize) !void {
 fn bounds(name: [:0]const u8) World {
     var lo: [3]f32 = .{ 1e9, 1e9, 1e9 };
     var hi: [3]f32 = .{ -1e9, -1e9, -1e9 };
-    for (w().areas[1..@intCast(w().numareas)]) |a| {
+    for (w().areas[1..as.usize(w().numareas)]) |a| {
         for (0..3) |i| {
             lo[i] = @min(lo[i], a.mins[i]);
             hi[i] = @max(hi[i], a.maxs[i]);
@@ -861,7 +862,7 @@ fn loadMap(dir: []const u8, file: []const u8) !?World {
     errdefer gpa.free(name);
     var nbuf: [256]u8 = undefined;
     const qpath = try std.fmt.bufPrintSentinel(&nbuf, "maps/{s}.aas", .{name}, 0);
-    u_file_set(qpath, data.items.ptr, @intCast(data.items.len));
+    u_file_set(qpath, data.items.ptr, as.c_int(data.items.len));
     var header: c.aas_header_t = undefined;
     @memcpy(std.mem.asBytes(&header), data.items[0..@sizeOf(c.aas_header_t)]);
     if (header.version == c.AASVERSION) AAS_DData(@as([*]u8, @ptrCast(&header)) + 8, @sizeOf(c.aas_header_t) - 8);
@@ -953,13 +954,13 @@ const Planes = struct {
         var p = std.mem.zeroes(c.aas_plane_t);
         p.normal[axis] = 1;
         p.dist = dist;
-        p.type = @intCast(axis);
+        p.type = as.c_int(axis);
         try self.list.append(gpa, p);
         var q = p;
         q.normal[axis] = -1;
         q.dist = -dist;
         try self.list.append(gpa, q);
-        const n: c_int = @intCast(self.list.items.len - 2);
+        const n: c_int = as.c_int(self.list.items.len - 2);
         try self.map.put(gpa, key, n);
         return n;
     }
@@ -985,15 +986,15 @@ const Geometry = struct {
         f.planenum = planenum;
         f.faceflags = flags;
         f.numedges = 4;
-        f.firstedge = @intCast(self.edgeindex.items.len);
+        f.firstedge = as.c_int(self.edgeindex.items.len);
         f.frontarea = front;
         f.backarea = back;
-        const v0: c_int = @intCast(self.vertexes.items.len);
+        const v0: c_int = as.c_int(self.vertexes.items.len);
         for (corners) |p| try self.vertexes.append(gpa, p);
         for (0..4) |k| {
-            const a = v0 + @as(c_int, @intCast(k));
-            const b = v0 + @as(c_int, @intCast((k + 1) % 4));
-            const e: c_int = @intCast(self.edges.items.len);
+            const a = v0 + as.c_int(k);
+            const b = v0 + as.c_int((k + 1) % 4);
+            const e: c_int = as.c_int(self.edges.items.len);
             // stored backwards now and then, with the minus of its number
             if (r.boolean()) {
                 try self.edges.append(gpa, .{ .v = .{ a, b } });
@@ -1003,7 +1004,7 @@ const Geometry = struct {
                 try self.edgeindex.append(gpa, -e);
             }
         }
-        const n: c_int = @intCast(self.faces.items.len);
+        const n: c_int = as.c_int(self.faces.items.len);
         try self.faces.append(gpa, f);
         return n;
     }
@@ -1049,7 +1050,7 @@ fn synthWorld(r: Rng, name: [:0]const u8) !World {
     try geo.edges.append(gpa, std.mem.zeroes(c.aas_edge_t));
     try geo.vertexes.append(gpa, .{ 0, 0, 0 });
 
-    const n_areas: usize = @intCast(numareas);
+    const n_areas: usize = as.usize(numareas);
     const areas = try gpa.alloc(c.aas_area_t, n_areas);
     @memset(std.mem.sliceAsBytes(areas), 0);
     const settings = try gpa.alloc(c.aas_areasettings_t, n_areas);
@@ -1065,28 +1066,28 @@ fn synthWorld(r: Rng, name: [:0]const u8) !World {
     for (0..gy) |j| for (0..gx) |i| {
         const cl = at(cells, gx, i, j);
         if (cl.solid) continue;
-        const a: usize = @intCast(cl.area);
-        const x0 = @as(f32, @floatFromInt(i)) * CELL;
-        const y0 = @as(f32, @floatFromInt(j)) * CELL;
+        const a: usize = as.usize(cl.area);
+        const x0 = as.f32(i) * CELL;
+        const y0 = as.f32(j) * CELL;
         const x1 = x0 + CELL;
         const y1 = y0 + CELL;
         const h = cl.floor;
         const top = if (cl.top != 0) cl.top else h + 128;
         areas[a] = .{
-            .areanum = @intCast(a),
+            .areanum = as.c_int(a),
             .mins = .{ x0, y0, h },
             .maxs = .{ x1, y1, top },
             .center = .{ x0 + CELL / 2, y0 + CELL / 2, h + @min(24, (top - h) / 2) },
         };
         const fp = try planes.get(2, h);
         const ground = if (r.uintLessThan(u32, 10) == 0)
-            try geo.face(r, fp ^ 1, c.FACE_GROUND, .{ .{ x0, y0, h }, .{ x1, y0, h }, .{ x1, y1, h }, .{ x0, y1, h } }, @intCast(a), 0)
+            try geo.face(r, fp ^ 1, c.FACE_GROUND, .{ .{ x0, y0, h }, .{ x1, y0, h }, .{ x1, y1, h }, .{ x0, y1, h } }, as.c_int(a), 0)
         else
-            try geo.face(r, fp, c.FACE_GROUND, .{ .{ x0, y0, h }, .{ x0, y1, h }, .{ x1, y1, h }, .{ x1, y0, h } }, @intCast(a), 0);
+            try geo.face(r, fp, c.FACE_GROUND, .{ .{ x0, y0, h }, .{ x0, y1, h }, .{ x1, y1, h }, .{ x1, y0, h } }, as.c_int(a), 0);
         try lists[a].append(gpa, ground);
         if (cl.top != 0) {
             const tp = try planes.get(2, cl.top);
-            const ceil = try geo.face(r, tp ^ 1, c.FACE_SOLID, .{ .{ x0, y0, top }, .{ x1, y0, top }, .{ x1, y1, top }, .{ x0, y1, top } }, @intCast(a), 0);
+            const ceil = try geo.face(r, tp ^ 1, c.FACE_SOLID, .{ .{ x0, y0, top }, .{ x1, y0, top }, .{ x1, y1, top }, .{ x0, y1, top } }, as.c_int(a), 0);
             try lists[a].append(gpa, ceil);
         }
         const s = &settings[a];
@@ -1111,8 +1112,8 @@ fn synthWorld(r: Rng, name: [:0]const u8) !World {
             zlo = @min(zlo, cl.floor);
             zhi = @max(zhi, if (cl.top != 0) cl.top else cl.floor + 128);
         }
-        const b = @as(f32, @floatFromInt(if (axis == 0) ni else nj)) * CELL;
-        const lo = @as(f32, @floatFromInt(if (axis == 0) j else i)) * CELL;
+        const b = as.f32(if (axis == 0) ni else nj) * CELL;
+        const lo = as.f32(if (axis == 0) j else i) * CELL;
         const hi = lo + CELL;
         const corners: [4][3]f32 = if (axis == 0)
             .{ .{ b, lo, zlo }, .{ b, lo, zhi }, .{ b, hi, zhi }, .{ b, hi, zlo } }
@@ -1122,18 +1123,18 @@ fn synthWorld(r: Rng, name: [:0]const u8) !World {
         if (r.uintLessThan(u32, 6) == 0) flags |= c.FACE_LADDER;
         const f = try geo.face(r, try planes.get(axis, b), flags, corners, front.area, back.area);
         if (!front.solid) {
-            try lists[@intCast(front.area)].append(gpa, f);
-            if (flags & c.FACE_LADDER != 0) settings[@intCast(front.area)].areaflags |= c.AREA_LADDER;
+            try lists[as.usize(front.area)].append(gpa, f);
+            if (flags & c.FACE_LADDER != 0) settings[as.usize(front.area)].areaflags |= c.AREA_LADDER;
         }
         if (!back.solid) {
-            try lists[@intCast(back.area)].append(gpa, -f);
-            if (flags & c.FACE_LADDER != 0) settings[@intCast(back.area)].areaflags |= c.AREA_LADDER;
+            try lists[as.usize(back.area)].append(gpa, -f);
+            if (flags & c.FACE_LADDER != 0) settings[as.usize(back.area)].areaflags |= c.AREA_LADDER;
         }
     };
     var faceindex: std.ArrayList(c.aas_faceindex_t) = .empty;
     for (1..n_areas) |a| {
-        areas[a].firstface = @intCast(faceindex.items.len);
-        areas[a].numfaces = @intCast(lists[a].items.len);
+        areas[a].firstface = as.c_int(faceindex.items.len);
+        areas[a].numfaces = as.c_int(lists[a].items.len);
         try faceindex.appendSlice(gpa, lists[a].items);
     }
 
@@ -1147,7 +1148,7 @@ fn synthWorld(r: Rng, name: [:0]const u8) !World {
         gx: usize,
         strip: bool,
         fn node(self: @This(), planenum: c_int, front: c_int, back: c_int) !c_int {
-            const n: c_int = @intCast(self.nodes.items.len);
+            const n: c_int = as.c_int(self.nodes.items.len);
             try self.nodes.append(gpa, .{ .planenum = planenum, .children = .{ front, back } });
             return n;
         }
@@ -1155,28 +1156,28 @@ fn synthWorld(r: Rng, name: [:0]const u8) !World {
             if (x1 - x0 == 1 and y1 - y0 == 1) {
                 const cl = self.cells[y0 * self.gx + x0];
                 if (cl.solid) return 0;
-                const n: c_int = @intCast(self.nodes.items.len);
+                const n: c_int = as.c_int(self.nodes.items.len);
                 try self.nodes.append(gpa, undefined);
                 var above: c_int = -cl.area;
                 if (cl.top != 0) above = try self.node(try self.planes.get(2, cl.top), 0, -cl.area);
-                self.nodes.items[@intCast(n)] = .{ .planenum = try self.planes.get(2, cl.floor), .children = .{ above, 0 } };
+                self.nodes.items[as.usize(n)] = .{ .planenum = try self.planes.get(2, cl.floor), .children = .{ above, 0 } };
                 return n;
             }
-            const n: c_int = @intCast(self.nodes.items.len);
+            const n: c_int = as.c_int(self.nodes.items.len);
             try self.nodes.append(gpa, undefined);
             var nd = std.mem.zeroes(c.aas_node_t);
             if (y1 - y0 <= x1 - x0) {
                 const mid = if (self.strip) x1 - 1 else (x0 + x1) / 2;
-                nd.planenum = try self.planes.get(0, @as(f32, @floatFromInt(mid)) * CELL);
+                nd.planenum = try self.planes.get(0, as.f32(mid) * CELL);
                 nd.children[0] = try self.build(mid, x1, y0, y1);
                 nd.children[1] = try self.build(x0, mid, y0, y1);
             } else {
                 const mid = (y0 + y1) / 2;
-                nd.planenum = try self.planes.get(1, @as(f32, @floatFromInt(mid)) * CELL);
+                nd.planenum = try self.planes.get(1, as.f32(mid) * CELL);
                 nd.children[0] = try self.build(x0, x1, mid, y1);
                 nd.children[1] = try self.build(x0, x1, y0, mid);
             }
-            self.nodes.items[@intCast(n)] = nd;
+            self.nodes.items[as.usize(n)] = nd;
             return n;
         }
     };
@@ -1193,21 +1194,21 @@ fn synthWorld(r: Rng, name: [:0]const u8) !World {
     for (0..gy) |j| for (0..gx) |i| {
         const cl = at(cells, gx, i, j);
         if (cl.solid) continue;
-        const s = &settings[@intCast(cl.area)];
-        s.cluster = @intCast(1 + (j / by) * nbx + i / bx);
+        const s = &settings[as.usize(cl.area)];
+        s.cluster = as.c_int(1 + (j / by) * nbx + i / bx);
         s.numreachableareas = if (r.uintLessThan(u32, 5) == 0) 0 else r.intRangeAtMost(c_int, 1, 3);
         // a portal to the next block over
         if (i + 1 < gx and (i + 1) % bx == 0 and r.uintLessThan(u32, 3) == 0) {
-            const other: c_int = @intCast(1 + (j / by) * nbx + (i + 1) / bx);
+            const other: c_int = as.c_int(1 + (j / by) * nbx + (i + 1) / bx);
             try portals.append(gpa, .{ .areanum = cl.area, .frontcluster = s.cluster, .backcluster = other, .clusterareanum = .{ 0, 0 } });
-            s.cluster = -@as(c_int, @intCast(portals.items.len - 1));
+            s.cluster = -as.c_int(portals.items.len - 1);
             s.contents |= c.AREACONTENTS_CLUSTERPORTAL;
         }
     };
     const clusters = try gpa.alloc(c.aas_cluster_t, numclusters);
     @memset(std.mem.sliceAsBytes(clusters), 0);
     for (1..numclusters) |cn| {
-        const cc: c_int = @intCast(cn);
+        const cc: c_int = as.c_int(cn);
         var next: c_int = 0;
         for ([_]bool{ true, false }) |with_reach| {
             for (1..n_areas) |a| {
@@ -1217,7 +1218,7 @@ fn synthWorld(r: Rng, name: [:0]const u8) !World {
                     s.clusterareanum = next;
                     next += 1;
                 } else if (s.cluster < 0) {
-                    const p = &portals.items[@intCast(-s.cluster)];
+                    const p = &portals.items[as.usize(-s.cluster)];
                     for (0..2) |side| {
                         if ((if (side == 0) p.frontcluster else p.backcluster) == cc) {
                             p.clusterareanum[side] = next;
@@ -1246,27 +1247,27 @@ fn synthWorld(r: Rng, name: [:0]const u8) !World {
     };
     const aw = w();
     aw.areas = sy.areas.ptr;
-    aw.numareas = @intCast(sy.areas.len);
+    aw.numareas = as.c_int(sy.areas.len);
     aw.areasettings = sy.settings.ptr;
-    aw.numareasettings = @intCast(sy.settings.len);
+    aw.numareasettings = as.c_int(sy.settings.len);
     aw.nodes = sy.nodes.ptr;
-    aw.numnodes = @intCast(sy.nodes.len);
+    aw.numnodes = as.c_int(sy.nodes.len);
     aw.planes = sy.planes.ptr;
-    aw.numplanes = @intCast(sy.planes.len);
+    aw.numplanes = as.c_int(sy.planes.len);
     aw.portals = sy.portals.ptr;
-    aw.numportals = @intCast(sy.portals.len);
+    aw.numportals = as.c_int(sy.portals.len);
     aw.clusters = sy.clusters.ptr;
-    aw.numclusters = @intCast(sy.clusters.len);
+    aw.numclusters = as.c_int(sy.clusters.len);
     aw.faces = sy.faces.ptr;
-    aw.numfaces = @intCast(sy.faces.len);
+    aw.numfaces = as.c_int(sy.faces.len);
     aw.faceindex = sy.faceindex.ptr;
-    aw.faceindexsize = @intCast(sy.faceindex.len);
+    aw.faceindexsize = as.c_int(sy.faceindex.len);
     aw.edges = sy.edges.ptr;
-    aw.numedges = @intCast(sy.edges.len);
+    aw.numedges = as.c_int(sy.edges.len);
     aw.edgeindex = sy.edgeindex.ptr;
-    aw.edgeindexsize = @intCast(sy.edgeindex.len);
+    aw.edgeindexsize = as.c_int(sy.edgeindex.len);
     aw.vertexes = sy.vertexes.ptr;
-    aw.numvertexes = @intCast(sy.vertexes.len);
+    aw.numvertexes = as.c_int(sy.vertexes.len);
     aw.loaded = c.qtrue;
     synth_world = sy;
     var world = bounds(name);

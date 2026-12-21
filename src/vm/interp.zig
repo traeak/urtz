@@ -19,6 +19,7 @@
 //! Engine errors (Com_Error) longjmp out of here, so nothing on this path
 //! uses `defer` or holds resources.
 const std = @import("std");
+const as = @import("as");
 const t = @import("types.zig");
 const Vm = t.Vm;
 const Op = t.Op;
@@ -81,9 +82,9 @@ fn dumpSyscallArgs(image: [*]u8, mask: u32, pc: u32, args: *const [16]isize) voi
 /// into code offsets.  Instruction numbers -> code offsets go to
 /// vm.instructionPointers.
 export fn VM_PrepareInterpreter(vm: *Vm, header: *t.Header) void {
-    const code_len: usize = @intCast(header.codeLength);
-    const count: usize = @intCast(header.instructionCount);
-    const code: [*]const u8 = @as([*]const u8, @ptrCast(header)) + @as(usize, @intCast(header.codeOffset));
+    const code_len: usize = as.usize(header.codeLength);
+    const count: usize = as.usize(header.instructionCount);
+    const code: [*]const u8 = @as([*]const u8, @ptrCast(header)) + as.usize(header.codeOffset);
     const out: [*]i32 = @ptrCast(@alignCast(t.Hunk_Alloc(vm.codeLength * 4, t.h_high).?));
     vm.codeBase = @ptrCast(out);
     const ips = vm.instructionPointers.?;
@@ -91,8 +92,8 @@ export fn VM_PrepareInterpreter(vm: *Vm, header: *t.Header) void {
     var pc: usize = 0;
     for (0..count) |n| {
         if (code_len <= pc) t.Com_Error(t.ERR_FATAL, "VM_PrepareInterpreter: pc > header->codeLength");
-        ips[n] = @intCast(pc);
-        const op: Op = @fromBackingInt(@intCast(code[pc]));
+        ips[n] = as.c_int(pc);
+        const op: Op = @fromBackingInt(as.u8(code[pc]));
         out[pc] = code[pc];
         pc += 1;
         switch (op.operandSize()) {
@@ -112,12 +113,12 @@ export fn VM_PrepareInterpreter(vm: *Vm, header: *t.Header) void {
 
     pc = 0;
     for (0..count) |_| {
-        const op: Op = @fromBackingInt(@intCast(code[pc]));
+        const op: Op = @fromBackingInt(as.u8(code[pc]));
         pc += 1;
         if (op.isBranch()) {
             const target = out[pc];
             if (target < 0 or count <= target) t.Com_Error(t.ERR_DROP, "VM_PrepareInterpreter: branch target out of range");
-            out[pc] = ips[@intCast(target)];
+            out[pc] = ips[as.usize(target)];
         }
         pc += op.operandSize();
     }
@@ -134,7 +135,7 @@ inline fn st32(image: [*]u8, mask: u32, addr: i32, v: i32) void {
     p.* = v;
 }
 inline fn fetch(code: [*]const i32, pc: *u32) Op {
-    const op: Op = @fromBackingInt(@intCast(@as(u8, @truncate(@as(u32, @bitCast(code[pc.*]))))));
+    const op: Op = @fromBackingInt(as.u8(@as(u8, @truncate(@as(u32, @bitCast(code[pc.*]))))));
     pc.* += 1;
     return op;
 }
@@ -162,9 +163,9 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
     const image = vm.dataBase.?;
     const mask: u32 = @bitCast(vm.dataMask);
     const code: [*]const i32 = @ptrCast(@alignCast(vm.codeBase.?));
-    const code_len: u32 = @intCast(vm.codeLength);
+    const code_len: u32 = as.u32(vm.codeLength);
     const ips = vm.instructionPointers.?;
-    const n_instr: u32 = @intCast(@divTrunc(vm.instructionPointersLength, 4));
+    const n_instr: u32 = as.u32(@divTrunc(vm.instructionPointersLength, 4));
 
     // Operand stack: a ring indexed by u8, so stray pushes/pops can only
     // scramble values, never memory.  `sp` is the top; C's &stack[1] on exit
@@ -174,7 +175,7 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
 
     ps -%= 48;
     var k: i32 = 9;
-    while (0 <= k) : (k -= 1) st32(image, mask, ps +% 8 +% k * 4, args[@intCast(k)]);
+    while (0 <= k) : (k -= 1) st32(image, mask, ps +% 8 +% k * 4, args[as.usize(k)]);
     st32(image, mask, ps +% 4, 0); // return stack
     st32(image, mask, ps, -1); // terminates the loop on return
 
@@ -237,9 +238,9 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                     n = ((srci +% n) & m) - srci;
                     n = ((desti +% n) & m) - desti;
                     if (0 < n) {
-                        const len: usize = @intCast(n);
-                        const s: usize = @intCast(srci);
-                        const d: usize = @intCast(desti);
+                        const len: usize = as.usize(n);
+                        const s: usize = as.usize(srci);
+                        const d: usize = as.usize(desti);
                         @memmove(image[d..][0..len], image[s..][0..len]);
                     }
                     pc += 4;
@@ -247,7 +248,7 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                 },
                 .call => {
                     // save current program counter
-                    st32(image, mask, ps, @intCast(pc));
+                    st32(image, mask, ps, as.i32(pc));
                     sp -%= 1;
                     if (r0 < 0) {
                         // Record where the trap was issued from, so the
@@ -261,19 +262,19 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                         st32(image, mask, ps +% 4, -1 - r0);
                         // the VM's stack holds 32-bit ints; system calls take intptr_t
                         var argarr: [16]isize = undefined;
-                        for (&argarr, 0..) |*a, j| a.* = ld32(image, mask, ps +% 4 +% @as(i32, @intCast(j)) * 4);
+                        for (&argarr, 0..) |*a, j| a.* = ld32(image, mask, ps +% 4 +% as.i32(j) * 4);
                         if (dump_args_pc == pc) dumpSyscallArgs(image, mask, pc, &argarr);
                         const r: i32 = @truncate(vm.systemCall.?(&argarr));
                         sp +%= 1;
                         stack[sp] = r;
                         const ret = ld32(image, mask, ps);
                         if (code_len <= u(ret)) t.Com_Error(t.ERR_DROP, "VM program counter out of range after system call");
-                        pc = @intCast(ret);
+                        pc = as.u32(ret);
                         vm.callLevel = saved_level;
                     } else if (code_len <= u(r0) or n_instr <= u(r0)) {
                         t.Com_Error(t.ERR_DROP, "VM program counter out of range in OP_CALL");
                     } else {
-                        pc = @intCast(ips[@intCast(r0)]);
+                        pc = as.u32(ips[as.usize(r0)]);
                     }
                 },
                 // push and pop are only needed for discarded or bad function return values
@@ -288,12 +289,12 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                     const ret = ld32(image, mask, ps);
                     if (ret == -1) break :sw; // leaving the VM
                     if (code_len <= u(ret)) t.Com_Error(t.ERR_DROP, "VM program counter out of range in OP_LEAVE");
-                    pc = @intCast(ret);
+                    pc = as.u32(ret);
                 },
 
                 .jump => {
                     if (n_instr <= u(r0)) t.Com_Error(t.ERR_DROP, "VM program counter out of range in OP_JUMP");
-                    pc = @intCast(ips[@intCast(r0)]);
+                    pc = as.u32(ips[as.usize(r0)]);
                     sp -%= 1;
                 },
                 inline .eq, .ne, .lti, .lei, .gti, .gei, .ltu, .leu, .gtu, .geu, .eqf, .nef, .ltf, .lef, .gtf, .gef => |o| {
@@ -318,7 +319,7 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                         else => unreachable,
                     };
                     // targets were translated to code offsets (and checked) in Prepare
-                    pc = if (taken) @intCast(code[pc]) else pc + 4;
+                    pc = if (taken) as.u32(code[pc]) else pc + 4;
                 },
 
                 .negi => stack[sp] = 0 -% r0,
@@ -354,11 +355,11 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                 },
                 .bcom => stack[sp] = ~r0,
                 .negf => stack[sp] = i(-f(r0)),
-                .cvif => stack[sp] = i(@floatFromInt(r0)),
+                .cvif => stack[sp] = i(as.f32(r0)),
                 .cvfi => {
                     const x = f(r0);
                     // x86 cvttss2si: NaN and out-of-range give INT_MIN
-                    stack[sp] = if (-2147483648.0 <= x and x < 2147483648.0) @intFromFloat(x) else std.math.minInt(i32);
+                    stack[sp] = if (-2147483648.0 <= x and x < 2147483648.0) as.i32(x) else std.math.minInt(i32);
                 },
                 .sex8 => stack[sp] = @as(i8, @truncate(r0)),
                 .sex16 => stack[sp] = @as(i16, @truncate(r0)),

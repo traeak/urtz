@@ -46,6 +46,7 @@
 //! CL_SaveConsoleHistory with no line entered yet would take line -1 and
 //! go round for ever (it's called only after Enter adds one).
 const std = @import("std");
+const as = @import("as");
 const builtin = @import("builtin");
 const c = @import("client_c");
 
@@ -307,7 +308,7 @@ fn sc(b: u8) c_int {
 }
 
 fn len0(s: [*c]const u8) c_int {
-    return @intCast(strlen(s));
+    return as.c_int(strlen(s));
 }
 
 /// tolower on a key number
@@ -316,7 +317,7 @@ fn lower(key: c_int) c_int {
 }
 
 fn down(k: c_int) bool {
-    return keys[@intCast(k)].down != 0;
+    return keys[as.usize(k)].down != 0;
 }
 
 // ---- edit fields ------------------------------------------------------------
@@ -345,9 +346,9 @@ fn variableSizeDraw(edit: *c.field_t, x: c_int, y: c_int, width: c_int, size: c_
     if (c.MAX_STRING_CHARS <= drawLen) Com_Error(c.ERR_DROP, "drawLen >= MAX_STRING_CHARS");
 
     var str: [c.MAX_STRING_CHARS]u8 = undefined;
-    const n: usize = @intCast(drawLen);
+    const n: usize = as.usize(drawLen);
     const from: [*]const u8 = @ptrCast(&edit.buffer);
-    @memcpy(str[0..n], (from + @as(usize, @intCast(prestep)))[0..n]);
+    @memcpy(str[0..n], (from + as.usize(prestep))[0..n]);
     str[n] = 0;
 
     if (size == SMALLCHAR_WIDTH) {
@@ -366,7 +367,7 @@ fn variableSizeDraw(edit: *c.field_t, x: c_int, y: c_int, width: c_int, size: c_
     if (size == SMALLCHAR_WIDTH) {
         c.SCR_DrawSmallChar(cx, y, cursorChar);
     } else {
-        str[0] = @intCast(cursorChar);
+        str[0] = as.u8(cursorChar);
         str[1] = 0;
         c.SCR_DrawBigString(cx, y, &str, 1.0);
     }
@@ -404,9 +405,9 @@ pub export fn Field_KeyDownEvent(edit: *c.field_t, key_in: c_int) void {
     const len = len0(&edit.buffer);
     switch (key) {
         c.K_DEL => if (edit.cursor < len) {
-            const at: usize = @intCast(edit.cursor);
+            const at: usize = as.usize(edit.cursor);
             const b: [*]u8 = @ptrCast(&edit.buffer);
-            std.mem.copyForwards(u8, b[at..][0..@intCast(len - edit.cursor)], b[at + 1 ..][0..@intCast(len - edit.cursor)]);
+            std.mem.copyForwards(u8, b[at..][0..as.usize(len - edit.cursor)], b[at + 1 ..][0..as.usize(len - edit.cursor)]);
         },
         c.K_RIGHTARROW => if (edit.cursor < len) {
             edit.cursor += 1;
@@ -447,8 +448,8 @@ pub export fn Field_CharEvent(edit: *c.field_t, ch: c_int) void {
     const b: [*]u8 = @ptrCast(&edit.buffer);
     if (ch == ctrl_h) { // backspace
         if (0 < edit.cursor) {
-            const at: usize = @intCast(edit.cursor);
-            std.mem.copyForwards(u8, b[at - 1 ..][0..@intCast(len + 1 - edit.cursor)], b[at..][0..@intCast(len + 1 - edit.cursor)]);
+            const at: usize = as.usize(edit.cursor);
+            std.mem.copyForwards(u8, b[at - 1 ..][0..as.usize(len + 1 - edit.cursor)], b[at..][0..as.usize(len + 1 - edit.cursor)]);
             edit.cursor -= 1;
             if (edit.cursor < edit.scroll) edit.scroll -%= 1;
         }
@@ -472,18 +473,18 @@ pub export fn Field_CharEvent(edit: *c.field_t, ch: c_int) void {
 
     if (key_overstrikeMode != 0) {
         if (edit.cursor == MAX_EDIT_LINE - 1) return;
-        b[@intCast(edit.cursor)] = @truncate(@as(c_uint, @bitCast(ch)));
+        b[as.usize(edit.cursor)] = @truncate(@as(c_uint, @bitCast(ch)));
         edit.cursor += 1;
     } else { // insert
         if (len == MAX_EDIT_LINE - 1) return; // full
-        const at: usize = @intCast(edit.cursor);
-        const n: usize = @intCast(len + 1 - edit.cursor);
+        const at: usize = as.usize(edit.cursor);
+        const n: usize = as.usize(len + 1 - edit.cursor);
         std.mem.copyBackwards(u8, b[at + 1 ..][0..n], b[at..][0..n]);
         b[at] = @truncate(@as(c_uint, @bitCast(ch)));
         edit.cursor += 1;
     }
     if (edit.widthInChars <= edit.cursor) edit.scroll +%= 1;
-    if (edit.cursor == len + 1) b[@intCast(edit.cursor)] = 0;
+    if (edit.cursor == len + 1) b[as.usize(edit.cursor)] = 0;
 }
 
 // ---- the console line ---------------------------------------------------
@@ -520,7 +521,7 @@ fn consoleKey(key: c_int) void {
             c.Cbuf_AddText("\n");
         }
         // into the history
-        historyEditLines[@intCast(@rem(nextHistoryLine, COMMAND_HISTORY))] = f.*;
+        historyEditLines[as.usize(@rem(nextHistoryLine, COMMAND_HISTORY))] = f.*;
         nextHistoryLine += 1;
         historyLine = nextHistoryLine;
         c.Field_Clear(f);
@@ -541,7 +542,7 @@ fn consoleKey(key: c_int) void {
         (lower(key) == 'p' and down(c.K_CTRL)))
     {
         if (nextHistoryLine - historyLine < COMMAND_HISTORY and 0 < historyLine) historyLine -= 1;
-        f.* = historyEditLines[@intCast(@rem(historyLine, COMMAND_HISTORY))];
+        f.* = historyEditLines[as.usize(@rem(historyLine, COMMAND_HISTORY))];
         return;
     }
     if ((key == c.K_MWHEELDOWN and down(c.K_SHIFT)) or key == c.K_DOWNARROW or (key == c.K_KP_DOWNARROW and !down(c.K_KP_NUMLOCK)) or
@@ -554,7 +555,7 @@ fn consoleKey(key: c_int) void {
             f.widthInChars = c.g_console_field_width;
             return;
         }
-        f.* = historyEditLines[@intCast(@rem(historyLine, COMMAND_HISTORY))];
+        f.* = historyEditLines[as.usize(@rem(historyLine, COMMAND_HISTORY))];
         return;
     }
 
@@ -632,7 +633,7 @@ pub export fn Key_SetOverstrikeMode(state: c.qboolean) void {
 
 pub export fn Key_IsDown(keynum: c_int) c.qboolean {
     if (keynum < 0 or MAX_KEYS <= keynum) return qfalse;
-    return keys[@intCast(keynum)].down;
+    return keys[as.usize(keynum)].down;
 }
 
 fn hexDigit(ch: c_int) c_int {
@@ -657,7 +658,7 @@ pub export fn Key_StringToKeynum(str: [*c]const u8) c_int {
 var tinystr: [5]u8 = undefined;
 
 fn hexChar(n: c_int) u8 {
-    return @intCast(if (9 < n) n - 10 + 'a' else n + '0');
+    return as.u8(if (9 < n) n - 10 + 'a' else n + '0');
 }
 
 /// Key_KeynumToString: a printable ascii character, a name or 0xnn
@@ -666,7 +667,7 @@ pub export fn Key_KeynumToString(keynum: c_int) [*c]u8 {
     if (keynum < 0 or MAX_KEYS <= keynum) return @constCast("<OUT OF RANGE>");
     // printable ascii (not the quote)
     if (32 < keynum and keynum < 127 and keynum != '"' and keynum != ';') {
-        tinystr[0] = @intCast(keynum);
+        tinystr[0] = as.u8(keynum);
         tinystr[1] = 0;
         return &tinystr;
     }
@@ -685,7 +686,7 @@ pub export fn Key_KeynumToString(keynum: c_int) [*c]u8 {
 /// written at the next chance
 pub export fn Key_SetBinding(keynum: c_int, binding: [*c]const u8) void {
     if (keynum < 0 or MAX_KEYS <= keynum) return;
-    const k = &keys[@intCast(keynum)];
+    const k = &keys[as.usize(keynum)];
     if (k.binding != null) c.Z_Free(k.binding);
     k.binding = c.CopyString(binding);
     c.cvar_modifiedFlags |= c.CVAR_ARCHIVE;
@@ -693,14 +694,14 @@ pub export fn Key_SetBinding(keynum: c_int, binding: [*c]const u8) void {
 
 pub export fn Key_GetBinding(keynum: c_int) [*c]u8 {
     if (keynum < 0 or MAX_KEYS <= keynum) return @constCast("");
-    return keys[@intCast(keynum)].binding;
+    return keys[as.usize(keynum)].binding;
 }
 
 /// Key_GetKey: the first key bound to the binding, or -1
 pub export fn Key_GetKey(binding: [*c]const u8) c_int {
     if (binding != null) {
         for (&keys, 0..) |*k, i| {
-            if (k.binding != null and c.Q_stricmp(binding, k.binding) == 0) return @intCast(i);
+            if (k.binding != null and c.Q_stricmp(binding, k.binding) == 0) return as.c_int(i);
         }
     }
     return -1;
@@ -721,7 +722,7 @@ fn unbind() callconv(.c) void {
 
 fn unbindall() callconv(.c) void {
     for (&keys, 0..) |*k, i| {
-        if (k.binding != null) Key_SetBinding(@intCast(i), "");
+        if (k.binding != null) Key_SetBinding(as.c_int(i), "");
     }
 }
 
@@ -737,7 +738,7 @@ fn bind() callconv(.c) void {
         return;
     }
     if (argc == 2) {
-        const kb = keys[@intCast(b)].binding;
+        const kb = keys[as.usize(b)].binding;
         if (kb != null and kb[0] != 0) {
             c.Com_Printf("\"%s\" = \"%s\"\n", c.Cmd_Argv(1), kb);
         } else {
@@ -761,14 +762,14 @@ pub export fn Key_WriteBindings(f: c.fileHandle_t) void {
     c.FS_Printf(f, "unbindall\n");
     for (&keys, 0..) |*k, i| {
         if (k.binding != null and k.binding[0] != 0)
-            c.FS_Printf(f, "bind %s \"%s\"\n", Key_KeynumToString(@intCast(i)), k.binding);
+            c.FS_Printf(f, "bind %s \"%s\"\n", Key_KeynumToString(as.c_int(i)), k.binding);
     }
 }
 
 fn bindlist() callconv(.c) void {
     for (&keys, 0..) |*k, i| {
         if (k.binding != null and k.binding[0] != 0)
-            c.Com_Printf("%s \"%s\"\n", Key_KeynumToString(@intCast(i)), k.binding);
+            c.Com_Printf("%s \"%s\"\n", Key_KeynumToString(as.c_int(i)), k.binding);
     }
 }
 
@@ -834,7 +835,7 @@ fn catching(what: c_int) bool {
 pub export fn CL_KeyEvent(key_in: c_int, isDown: c.qboolean, time: c_uint) void {
     var key = key_in;
     if (key < 0 or MAX_KEYS <= key) return; // (see the header)
-    const k = &keys[@intCast(key)];
+    const k = &keys[as.usize(key)];
 
     // auto-repeat, and BUTTON_ANY
     k.down = isDown;
@@ -850,7 +851,7 @@ pub export fn CL_KeyEvent(key_in: c_int, isDown: c.qboolean, time: c_uint) void 
     // alt-enter: full screen (on Windows the system's)
     if (builtin.os.tag != .windows and key == c.K_ENTER and isDown != 0 and down(c.K_ALT)) {
         Key_ClearStates();
-        c.Cvar_SetValue("r_fullscreen", @floatFromInt(@intFromBool(c.Cvar_VariableIntegerValue("r_fullscreen") == 0)));
+        c.Cvar_SetValue("r_fullscreen", as.f32(@intFromBool(c.Cvar_VariableIntegerValue("r_fullscreen") == 0)));
         return;
     }
 
@@ -938,7 +939,7 @@ pub export fn CL_KeyEvent(key_in: c_int, isDown: c.qboolean, time: c_uint) void 
         consoleKey(key);
     } else {
         // the binding
-        const kb = keys[@intCast(key)].binding;
+        const kb = keys[as.usize(key)].binding;
         if (kb == null) {
             if (200 <= key) c.Com_Printf("%s is unbound, use controls menu to set.\n", Key_KeynumToString(key));
         } else if (kb[0] == '+') {
@@ -982,7 +983,7 @@ pub export fn CL_CharEvent(key: c_int) void {
 pub export fn Key_ClearStates() void {
     anykeydown = 0;
     for (&keys, 0..) |*k, i| {
-        if (k.down != 0) CL_KeyEvent(@intCast(i), qfalse, 0);
+        if (k.down != 0) CL_KeyEvent(as.c_int(i), qfalse, 0);
         k.down = qfalse;
         k.repeats = 0;
     }
@@ -1010,13 +1011,13 @@ pub export fn CL_LoadConsoleHistory() void {
     if (0 <= consoleSaveBufferSize and consoleSaveBufferSize < MAX_CONSOLE_SAVE_BUFFER and
         c.FS_Read(&consoleSaveBuffer, consoleSaveBufferSize, f) == consoleSaveBufferSize)
     {
-        @memset(consoleSaveBuffer[@intCast(consoleSaveBufferSize)..], 0);
+        @memset(consoleSaveBuffer[as.usize(consoleSaveBufferSize)..], 0);
         const base: [*c]u8 = &consoleSaveBuffer;
         var text_p: [*c]u8 = base;
         var numLines: c_int = 0;
         var i: c_int = COMMAND_HISTORY - 1;
         while (0 <= i) : (i -= 1) {
-            const h = &historyEditLines[@intCast(i)];
+            const h = &historyEditLines[as.usize(i)];
             var token = c.COM_Parse(&text_p);
             if (token[0] == 0) break;
             h.cursor = atoi(token);
@@ -1027,12 +1028,12 @@ pub export fn CL_LoadConsoleHistory() void {
             if (token[0] == 0) break;
             const numChars = atoi(token);
             text_p += 1;
-            const left = len0(base) - @as(c_int, @intCast(@intFromPtr(text_p) - @intFromPtr(base)));
+            const left = len0(base) - as.c_int(@intFromPtr(text_p) - @intFromPtr(base));
             if (numChars < 0 or MAX_EDIT_LINE <= numChars or left < numChars) {
                 c.Com_DPrintf(c.S_COLOR_YELLOW ++ "WARNING: probable corrupt history\n");
                 break;
             }
-            const n: usize = @intCast(numChars);
+            const n: usize = as.usize(numChars);
             const to: [*]u8 = @ptrCast(&h.buffer);
             @memcpy(to[0..n], text_p[0..n]);
             h.buffer[n] = 0;
@@ -1042,8 +1043,8 @@ pub export fn CL_LoadConsoleHistory() void {
             text_p += n;
             numLines += 1;
         }
-        const from: usize = @intCast(i + 1);
-        const n: usize = @intCast(numLines);
+        const from: usize = as.usize(i + 1);
+        const n: usize = as.usize(numLines);
         std.mem.copyForwards(c.field_t, historyEditLines[0..n], historyEditLines[from..][0..n]);
         for (historyEditLines[n..]) |*h| c.Field_Clear(h);
         nextHistoryLine = numLines;
@@ -1060,11 +1061,11 @@ pub export fn CL_SaveConsoleHistory() void {
     const last = @rem(nextHistoryLine - 1, COMMAND_HISTORY);
     var i = last;
     while (true) {
-        const h = &historyEditLines[@intCast(i)];
+        const h = &historyEditLines[as.usize(i)];
         if (h.buffer[0] != 0) {
             const lineLength = len0(&h.buffer);
             const saveBufferLength = len0(&consoleSaveBuffer);
-            const additionalLength = lineLength + @as(c_int, @intCast("999 999 999  ".len));
+            const additionalLength = lineLength + as.c_int("999 999 999  ".len);
             if (saveBufferLength + additionalLength < MAX_CONSOLE_SAVE_BUFFER) {
                 c.Q_strcat(&consoleSaveBuffer, MAX_CONSOLE_SAVE_BUFFER, c.va(@constCast("%d %d %d %s "), h.cursor, h.scroll, lineLength, &h.buffer));
             } else break;

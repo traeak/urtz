@@ -24,6 +24,7 @@
 //! must fit 44100 bytes, so at 44100 Hz under 4 frames a second loses most
 //! or all of it (with a warning).
 const std = @import("std");
+const as = @import("as");
 const c = @import("client_c");
 
 extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
@@ -112,7 +113,7 @@ fn writeFile(data: [*]const u8, len: c_int, f: c.fileHandle_t) void {
 
 /// What the buffer has, to the file
 fn flush(f: c.fileHandle_t) void {
-    writeFile(&buffer, @intCast(bufIndex), f);
+    writeFile(&buffer, as.c_int(bufIndex), f);
 }
 
 fn putString(s: []const u8) void {
@@ -131,7 +132,7 @@ fn put2(x: c_int) void {
 }
 
 fn startChunk(s: []const u8) void {
-    afd.chunkStack[@intCast(afd.chunkStackTop)] = @intCast(bufIndex);
+    afd.chunkStack[as.usize(afd.chunkStackTop)] = as.c_int(bufIndex);
     afd.chunkStackTop += 1;
     putString(s);
     put4(0);
@@ -141,9 +142,9 @@ fn startChunk(s: []const u8) void {
 fn endChunk() void {
     const end = bufIndex;
     afd.chunkStackTop -= 1;
-    const start: usize = @intCast(afd.chunkStack[@intCast(afd.chunkStackTop)]);
+    const start: usize = as.usize(afd.chunkStack[as.usize(afd.chunkStackTop)]);
     bufIndex = start + 4;
-    put4(@intCast(end - start - 8));
+    put4(as.c_int(end - start - 8));
     bufIndex = end;
 }
 
@@ -241,7 +242,7 @@ fn writeHeader() void {
     }
     endChunk();
 
-    afd.moviOffset = @intCast(bufIndex);
+    afd.moviOffset = as.c_int(bufIndex);
     startChunk("LIST"); // its size is written at the end
     putString("movi");
 }
@@ -269,7 +270,7 @@ export fn CL_OpenAVIForWriting(fileName: [*:0]const u8) c.qboolean {
     c.Q_strncpyz(&afd.fileName, fileName, afd.fileName.len);
 
     afd.frameRate = frameRate;
-    afd.framePeriod = @intFromFloat(@as(f32, 1000000.0) / @as(f32, @floatFromInt(frameRate)));
+    afd.framePeriod = as.c_int(@as(f32, 1000000.0) / as.f32(frameRate));
     afd.width = c.cls.glconfig.vidWidth;
     afd.height = c.cls.glconfig.vidHeight;
     afd.motionJpeg = @intFromBool(c.cl_aviMotionJpeg.*.integer != 0);
@@ -301,7 +302,7 @@ export fn CL_OpenAVIForWriting(fileName: [*:0]const u8) c.qboolean {
     // not the real header yet, but the room it takes
     writeHeader();
     flush(afd.f);
-    afd.fileSize = @intCast(bufIndex);
+    afd.fileSize = as.c_int(bufIndex);
 
     bufIndex = 0;
     startChunk("idx1");
@@ -367,12 +368,12 @@ export fn CL_WriteAVIAudioFrame(pcmBuffer: [*]const u8, size_in: c_int) void {
         Com_Printf(c.S_COLOR_YELLOW ++ "WARNING: Audio capture buffer overflow -- truncating\n");
         size = pcm_buffer_size - bytesInBuffer;
     }
-    const n: usize = @intCast(size);
-    @memcpy(pcmCaptureBuffer[@intCast(bytesInBuffer)..][0..n], pcmBuffer[0..n]);
+    const n: usize = as.usize(size);
+    @memcpy(pcmCaptureBuffer[as.usize(bytesInBuffer)..][0..n], pcmBuffer[0..n]);
     bytesInBuffer += size;
 
-    const samples = @ceil(@as(f32, @floatFromInt(afd.a.rate)) / @as(f32, @floatFromInt(afd.frameRate)));
-    if (bytesInBuffer < @as(c_int, @intFromFloat(samples)) *% afd.a.sampleSize) return;
+    const samples = @ceil(as.f32(afd.a.rate) / as.f32(afd.frameRate));
+    if (bytesInBuffer < as.c_int(samples) *% afd.a.sampleSize) return;
     writeChunk("01wb", 0, &pcmCaptureBuffer, bytesInBuffer);
     afd.numAudioFrames += 1;
     afd.a.totalBytes +%= bytesInBuffer;
@@ -419,7 +420,7 @@ export fn CL_CloseAVI() c.qboolean {
     writeHeader();
     bufIndex = 4;
     put4(afd.fileSize -% 8); // "RIFF" size
-    bufIndex = @intCast(afd.moviOffset + 4); // past "LIST"
+    bufIndex = as.usize(afd.moviOffset + 4); // past "LIST"
     put4(afd.moviSize);
     flush(afd.f);
 

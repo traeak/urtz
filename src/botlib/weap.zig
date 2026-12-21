@@ -15,6 +15,7 @@
 //!    it wrapped to a small block).
 
 const std = @import("std");
+const as = @import("as");
 const c = @import("botlib_c");
 
 const MAX_PATH = c.MAX_QPATH;
@@ -102,7 +103,7 @@ var projectileinfo_struct = c.structdef_t{ .size = @sizeOf(c.projectileinfo_t), 
 /// (int) of a float as x86 does it: out of range (or NaN), the lowest int
 pub fn toInt(f: f32) c_int {
     if (f != f or f <= -2147483649.0 or 2147483648.0 <= f) return std.math.minInt(c_int);
-    return @intFromFloat(f);
+    return as.c_int(f);
 }
 
 fn validWeaponNumber(weaponnum: c_int) bool {
@@ -121,7 +122,7 @@ fn stateFromHandle(handle: c_int) ?*WeaponState {
         c.botimport.Print.?(c.PRT_FATAL, str("move state handle %d out of range\n"), handle);
         return null;
     }
-    return botweaponstates[@intCast(handle)] orelse {
+    return botweaponstates[as.usize(handle)] orelse {
         c.botimport.Print.?(c.PRT_FATAL, str("invalid move state %d\n"), handle);
         return null;
     };
@@ -151,9 +152,9 @@ fn loadWeaponConfig(filename: [*c]u8) ?*WeaponConfig {
     };
     // (in 64 bits: where an unsigned long is 32, Windows and 32-bit, the C's
     // size wrapped to a small block; past an int there is none)
-    const size: u64 = @sizeOf(WeaponConfig) + @as(u64, @intCast(max_weaponinfo)) * @sizeOf(c.weaponinfo_t) +
-        @as(u64, @intCast(max_projectileinfo)) * @sizeOf(c.projectileinfo_t);
-    const got = if (std.math.maxInt(c_int) < size) null else c.GetClearedHunkMemory(@intCast(size));
+    const size: u64 = @sizeOf(WeaponConfig) + as.u64(max_weaponinfo) * @sizeOf(c.weaponinfo_t) +
+        as.u64(max_projectileinfo) * @sizeOf(c.projectileinfo_t);
+    const got = if (std.math.maxInt(c_int) < size) null else c.GetClearedHunkMemory(as.c_ulong(size));
     const block: [*]u8 = @ptrCast(got orelse {
         // (the C wrote to the block it didn't get)
         c.botimport.Print.?(c.PRT_ERROR, str("no memory for %d weapons and %d projectiles\n"), max_weaponinfo, max_projectileinfo);
@@ -162,7 +163,7 @@ fn loadWeaponConfig(filename: [*c]u8) ?*WeaponConfig {
     });
     const wc: *WeaponConfig = @ptrCast(@alignCast(block));
     wc.weaponinfo = @ptrCast(@alignCast(block + @sizeOf(WeaponConfig)));
-    wc.projectileinfo = @ptrCast(@alignCast(@as([*]u8, @ptrCast(wc.weaponinfo)) + @as(usize, @intCast(max_weaponinfo)) * @sizeOf(c.weaponinfo_t)));
+    wc.projectileinfo = @ptrCast(@alignCast(@as([*]u8, @ptrCast(wc.weaponinfo)) + as.usize(max_weaponinfo) * @sizeOf(c.weaponinfo_t)));
     wc.numweapons = max_weaponinfo;
     wc.numprojectiles = 0;
     while (c.PC_ReadToken(source, &token) != 0) {
@@ -179,8 +180,8 @@ fn loadWeaponConfig(filename: [*c]u8) ?*WeaponConfig {
                 c.FreeSource(source);
                 return null;
             }
-            wc.weaponinfo[@intCast(weaponinfo.number)] = weaponinfo;
-            wc.weaponinfo[@intCast(weaponinfo.number)].valid = c.qtrue;
+            wc.weaponinfo[as.usize(weaponinfo.number)] = weaponinfo;
+            wc.weaponinfo[as.usize(weaponinfo.number)].valid = c.qtrue;
         } else if (c.strcmp(&token.string, "projectileinfo") == 0) {
             if (max_projectileinfo <= wc.numprojectiles) {
                 c.botimport.Print.?(c.PRT_ERROR, str("more than %d projectiles defined in %s\n"), max_projectileinfo, &path);
@@ -188,7 +189,7 @@ fn loadWeaponConfig(filename: [*c]u8) ?*WeaponConfig {
                 c.FreeSource(source);
                 return null;
             }
-            const p = &wc.projectileinfo[@intCast(wc.numprojectiles)];
+            const p = &wc.projectileinfo[as.usize(wc.numprojectiles)];
             p.* = std.mem.zeroes(c.projectileinfo_t);
             if (c.ReadStructure(source, &projectileinfo_struct, @ptrCast(p)) == 0) {
                 c.FreeMemory(wc);
@@ -205,11 +206,11 @@ fn loadWeaponConfig(filename: [*c]u8) ?*WeaponConfig {
     }
     c.FreeSource(source);
     // the weapons get their projectiles
-    for (0..@intCast(wc.numweapons)) |i| {
+    for (0..as.usize(wc.numweapons)) |i| {
         const w = &wc.weaponinfo[i];
         if (w.valid == 0) continue;
         if (w.name[0] == 0) {
-            c.botimport.Print.?(c.PRT_ERROR, str("weapon %d has no name in %s\n"), @as(c_int, @intCast(i)), &path);
+            c.botimport.Print.?(c.PRT_ERROR, str("weapon %d has no name in %s\n"), as.c_int(i), &path);
             c.FreeMemory(wc);
             return null;
         }
@@ -218,7 +219,7 @@ fn loadWeaponConfig(filename: [*c]u8) ?*WeaponConfig {
             c.FreeMemory(wc);
             return null;
         }
-        const found = for (wc.projectileinfo[0..@intCast(wc.numprojectiles)]) |*p| {
+        const found = for (wc.projectileinfo[0..as.usize(wc.numprojectiles)]) |*p| {
             if (c.strcmp(&p.name, &w.projectile) == 0) {
                 w.proj = p.*;
                 break true;
@@ -236,8 +237,8 @@ fn loadWeaponConfig(filename: [*c]u8) ?*WeaponConfig {
 }
 
 fn weaponWeightIndex(wwc: *c.weightconfig_t, wc: *WeaponConfig) [*c]c_int {
-    const n: usize = @intCast(wc.numweapons);
-    const index: [*c]c_int = @ptrCast(@alignCast(c.GetClearedMemory(@intCast(@sizeOf(c_int) * n))));
+    const n: usize = as.usize(wc.numweapons);
+    const index: [*c]c_int = @ptrCast(@alignCast(c.GetClearedMemory(as.c_ulong(@sizeOf(c_int) * n))));
     for (0..n) |i| index[i] = c.FindFuzzyWeight(wwc, &wc.weaponinfo[i].name);
     return index;
 }
@@ -268,7 +269,7 @@ export fn BotGetWeaponInfo(weaponstate: c_int, weapon: c_int, weaponinfo: *c.wea
     if (!validWeaponNumber(weapon)) return;
     _ = stateFromHandle(weaponstate) orelse return;
     const wc = weaponconfig orelse return;
-    weaponinfo.* = wc.weaponinfo[@intCast(weapon)];
+    weaponinfo.* = wc.weaponinfo[as.usize(weapon)];
 }
 
 export fn BotChooseBestFightWeapon(weaponstate: c_int, inventory: [*c]c_int) c_int {
@@ -279,14 +280,14 @@ export fn BotChooseBestFightWeapon(weaponstate: c_int, inventory: [*c]c_int) c_i
     if (ws.weaponweightindex == null) return 0;
     var bestweight: f32 = 0;
     var bestweapon: c_int = 0;
-    for (0..@intCast(wc.numweapons)) |i| {
+    for (0..as.usize(wc.numweapons)) |i| {
         if (wc.weaponinfo[i].valid == 0) continue;
         const index = ws.weaponweightindex[i];
         if (index < 0) continue;
         const weight = c.FuzzyWeight(inventory, wwc, index);
         if (bestweight < weight) {
             bestweight = weight;
-            bestweapon = @intCast(i);
+            bestweapon = as.c_int(i);
         }
     }
     return bestweapon;
@@ -301,7 +302,7 @@ export fn BotAllocWeaponState() c_int {
     for (1..c.MAX_CLIENTS + 1) |i| {
         if (botweaponstates[i] == null) {
             botweaponstates[i] = @ptrCast(@alignCast(c.GetClearedMemory(@sizeOf(WeaponState))));
-            return @intCast(i);
+            return as.c_int(i);
         }
     }
     return 0;
@@ -312,13 +313,13 @@ export fn BotFreeWeaponState(handle: c_int) void {
         c.botimport.Print.?(c.PRT_FATAL, str("move state handle %d out of range\n"), handle);
         return;
     }
-    const ws = botweaponstates[@intCast(handle)] orelse {
+    const ws = botweaponstates[as.usize(handle)] orelse {
         c.botimport.Print.?(c.PRT_FATAL, str("invalid move state %d\n"), handle);
         return;
     };
     freeWeaponWeights(handle);
     c.FreeMemory(ws);
-    botweaponstates[@intCast(handle)] = null;
+    botweaponstates[as.usize(handle)] = null;
 }
 
 export fn BotSetupWeaponAI() c_int {
@@ -335,6 +336,6 @@ export fn BotShutdownWeaponAI() void {
     if (weaponconfig) |wc| c.FreeMemory(wc);
     weaponconfig = null;
     for (1..c.MAX_CLIENTS + 1) |i| {
-        if (botweaponstates[i] != null) BotFreeWeaponState(@intCast(i));
+        if (botweaponstates[i] != null) BotFreeWeaponState(as.c_int(i));
     }
 }

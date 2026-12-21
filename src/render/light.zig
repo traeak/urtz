@@ -3,6 +3,7 @@
 //! Replaces code/renderer/tr_light.c, which stays in the tree as the
 //! reference of world_test.zig (test/r_world_ref.c).
 const std = @import("std");
+const as = @import("as");
 const c = @import("renderer_c");
 
 const Vec3 = [3]f32;
@@ -14,7 +15,7 @@ extern var r_debugLight: *c.cvar_t;
 
 /// C's (int) as x86 does it: what doesn't fit, and NaN, is the lowest int.
 fn toInt(x: f32) c_int {
-    return if (-2147483648.0 <= x and x < 2147483648.0) @intFromFloat(x) else std.math.minInt(c_int);
+    return if (-2147483648.0 <= x and x < 2147483648.0) as.c_int(x) else std.math.minInt(c_int);
 }
 
 fn dot(a: Vec3, b: Vec3) f32 {
@@ -36,7 +37,7 @@ fn along(v: Vec3, s: f32, dir: Vec3) Vec3 {
 
 /// The current view's lights
 pub fn dlights() []c.dlight_t {
-    const n: usize = @intCast(std.math.clamp(c.tr.refdef.num_dlights, 0, c.MAX_DLIGHTS));
+    const n: usize = as.usize(std.math.clamp(c.tr.refdef.num_dlights, 0, c.MAX_DLIGHTS));
     return if (n == 0) &.{} else c.tr.refdef.dlights[0..n];
 }
 
@@ -44,7 +45,7 @@ pub fn dlights() []c.dlight_t {
 /// back end (before it lights surfaces)
 pub export fn R_TransformDlights(count: c_int, dl: [*c]c.dlight_t, space: *const c.orientationr_t) void {
     if (count <= 0) return;
-    for (dl[0..@intCast(count)]) |*l| {
+    for (dl[0..as.usize(count)]) |*l| {
         const from = sub(l.origin, space.origin);
         for (&l.transformed, space.axis) |*to, axis| to.* = dot(from, axis);
     }
@@ -54,7 +55,7 @@ pub export fn R_TransformDlights(count: c_int, dl: [*c]c.dlight_t, space: *const
 /// space, one bit for each; its surfaces have them all until they are checked
 pub fn dlightBmodel(bmodel: *const c.bmodel_t) c_int {
     const lights = dlights();
-    R_TransformDlights(@intCast(lights.len), lights.ptr, &c.tr.@"or");
+    R_TransformDlights(as.c_int(lights.len), lights.ptr, &c.tr.@"or");
 
     var mask: u32 = 0;
     for (lights, 0..) |*l, i| {
@@ -65,7 +66,7 @@ pub fn dlightBmodel(bmodel: *const c.bmodel_t) c_int {
     const bits: c_int = @bitCast(mask);
     c.tr.currentEntity.*.needDlights = @intFromBool(mask != 0);
 
-    if (0 < bmodel.numSurfaces) for (bmodel.firstSurface[0..@intCast(bmodel.numSurfaces)]) |*surf| {
+    if (0 < bmodel.numSurfaces) for (bmodel.firstSurface[0..as.usize(bmodel.numSurfaces)]) |*surf| {
         if (surfaceLights(surf.data)) |to| to.* = bits;
     };
     return bits;
@@ -73,7 +74,7 @@ pub fn dlightBmodel(bmodel: *const c.bmodel_t) c_int {
 
 /// Where a surface has its lights, if it can be lit
 pub fn surfaceLights(data: [*c]c.surfaceType_t) ?*c_int {
-    const frame: usize = @intCast(c.tr.smpFrame);
+    const frame: usize = as.usize(c.tr.smpFrame);
     return switch (data.*) {
         c.SF_FACE => &@as(*c.srfSurfaceFace_t, @ptrCast(@alignCast(data))).dlightBits[frame],
         c.SF_GRID => &@as(*c.srfGridMesh_t, @ptrCast(@alignCast(data))).dlightBits[frame],
@@ -100,11 +101,11 @@ fn gridLighting(ent: *Entity) void {
     for (&pos, &frac, from, world.*.lightGridInverseSize, bounds) |*p, *f, x, inverse, n| {
         const v = x * inverse;
         p.* = toInt(@floor(v));
-        f.* = v - @as(f32, @floatFromInt(p.*));
+        f.* = v - as.f32(p.*);
         p.* = @max(@min(p.*, n - 1), 0);
     }
-    const step = [3]usize{ 8, 8 * @as(usize, @intCast(bounds[0])), 8 * @as(usize, @intCast(bounds[0])) * @as(usize, @intCast(bounds[1])) };
-    const first = @as(usize, @intCast(pos[0])) * step[0] + @as(usize, @intCast(pos[1])) * step[1] + @as(usize, @intCast(pos[2])) * step[2];
+    const step = [3]usize{ 8, 8 * as.usize(bounds[0]), 8 * as.usize(bounds[0]) * as.usize(bounds[1]) };
+    const first = as.usize(pos[0]) * step[0] + as.usize(pos[1]) * step[1] + as.usize(pos[2]) * step[2];
 
     var ambient: Vec3 = @splat(0);
     var directed: Vec3 = @splat(0);
@@ -125,8 +126,8 @@ fn gridLighting(ent: *Entity) void {
         const data = world.*.lightGridData[at..][0..8].*;
         if (data[0] | data[1] | data[2] == 0) continue; // in a wall
         total += factor;
-        for (&ambient, data[0..3]) |*to, x| to.* += factor * @as(f32, @floatFromInt(x));
-        for (&directed, data[3..6]) |*to, x| to.* += factor * @as(f32, @floatFromInt(x));
+        for (&ambient, data[0..3]) |*to, x| to.* += factor * as.f32(x);
+        for (&directed, data[3..6]) |*to, x| to.* += factor * as.f32(x);
 
         const quarter = c.FUNCTABLE_SIZE / 4;
         const lng = @as(usize, data[6]) * (c.FUNCTABLE_SIZE / 256);
@@ -155,8 +156,8 @@ fn logLight(ent: *const Entity) void {
     const strongest = struct {
         fn f(light: Vec3) c_int {
             const red = toInt(light[0]);
-            if (@as(f32, @floatFromInt(red)) < light[1]) return toInt(light[1]);
-            if (@as(f32, @floatFromInt(red)) < light[2]) return toInt(light[2]);
+            if (as.f32(red) < light[1]) return toInt(light[1]);
+            if (as.f32(red) < light[2]) return toInt(light[2]);
             return red;
         }
     }.f;
@@ -182,7 +183,7 @@ pub export fn R_SetupEntityLighting(refdef: *const c.trRefdef_t, ent: *Entity) v
 
     const origin = lightOrigin(&ent.e);
     var light_dir = scaled(ent.lightDir, @sqrt(dot(ent.directedLight, ent.directedLight)));
-    if (0 < refdef.num_dlights) for (refdef.dlights[0..@intCast(refdef.num_dlights)]) |*l| {
+    if (0 < refdef.num_dlights) for (refdef.dlights[0..as.usize(refdef.num_dlights)]) |*l| {
         var dir = sub(l.origin, origin);
         const distance = c.VectorNormalize(&dir);
         const near = if (distance < 16) 16 else distance; // or it gets too strong
@@ -191,7 +192,7 @@ pub export fn R_SetupEntityLighting(refdef: *const c.trRefdef_t, ent: *Entity) v
         light_dir = along(light_dir, strength, dir);
     };
 
-    const most: f32 = @floatFromInt(tr.identityLightByte);
+    const most: f32 = as.f32(tr.identityLightByte);
     for (&ent.ambientLight) |*x| {
         if (most < x.*) x.* = most;
     }

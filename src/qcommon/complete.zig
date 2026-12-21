@@ -11,6 +11,7 @@
 //!  - An empty line was looked at in front of its start.
 //!  - A match that filled the line left the cursor past its end.
 const std = @import("std");
+const as = @import("as");
 const c = @import("server_c");
 const common = @import("common.zig");
 
@@ -31,7 +32,7 @@ export fn Field_Clear(edit: *c.field_t) void {
 }
 
 fn begins(s: [*c]const u8, with: [*:0]const u8) bool {
-    return c.Q_stricmpn(s, with, @intCast(std.mem.len(with))) == 0;
+    return c.Q_stricmpn(s, with, as.c_int(std.mem.len(with))) == 0;
 }
 
 /// Counts a match, and cuts the shortest to what they have in common
@@ -74,9 +75,9 @@ fn lineLength() usize {
 fn putMatch() bool {
     if (matches == 0) return false;
     const offset = lineLength() - std.mem.len(typed);
-    c.Q_strncpyz(field.buffer[offset..].ptr, &shortest, @intCast(field.buffer.len - offset));
+    c.Q_strncpyz(field.buffer[offset..].ptr, &shortest, as.c_int(field.buffer.len - offset));
     if (matches == 1) c.Q_strcat(&field.buffer, field.buffer.len, " ");
-    field.cursor = @intCast(lineLength());
+    field.cursor = as.c_int(lineLength());
     if (matches == 1) return false;
     Com_Printf("]%s\n", &field.buffer);
     return true;

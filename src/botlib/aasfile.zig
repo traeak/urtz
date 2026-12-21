@@ -13,6 +13,7 @@
 //!    box's mins and maxs, floats, went through LittleLong there, an int.)
 
 const std = @import("std");
+const as = @import("as");
 const c = @import("botlib_c");
 
 extern fn atoi(s: [*c]const u8) c_int;
@@ -36,7 +37,7 @@ fn leF(f: f32) f32 {
 fn items(p: anytype, n: c_int) []@typeInfo(@TypeOf(p)).pointer.child {
     if (n <= 0) return &.{};
     const base: [*]@typeInfo(@TypeOf(p)).pointer.child = @ptrCast(p);
-    return base[0..@intCast(n)];
+    return base[0..as.usize(n)];
 }
 
 export fn AAS_SwapAASData() void {
@@ -161,7 +162,7 @@ export fn AAS_DumpAASData() void {
 }
 
 export fn AAS_LoadAASLump(fp: c.fileHandle_t, offset: c_int, length: c_int, lastoffset: *c_int, size: c_int) ?[*]u8 {
-    if (length == 0) return @ptrCast(c.GetClearedHunkMemory(@intCast(size + 1)));
+    if (length == 0) return @ptrCast(c.GetClearedHunkMemory(as.c_ulong(size + 1)));
     if (offset != lastoffset.*) {
         c.botimport.Print.?(c.PRT_WARNING, str("AAS file not sequentially read\n"));
         if (c.botimport.FS_Seek.?(fp, offset, c.FS_SEEK_SET) != 0) {
@@ -171,7 +172,7 @@ export fn AAS_LoadAASLump(fp: c.fileHandle_t, offset: c_int, length: c_int, last
             return null;
         }
     }
-    const buf: [*]u8 = @ptrCast(c.GetClearedHunkMemory(@intCast(length + 1)));
+    const buf: [*]u8 = @ptrCast(c.GetClearedHunkMemory(as.c_ulong(length + 1)));
     _ = c.botimport.FS_Read.?(buf, length, fp);
     lastoffset.* += length;
     return buf;
@@ -181,7 +182,7 @@ export fn AAS_DData(data: [*]u8, size: c_int) void {
     var i: c_int = 0;
     while (i < size) : (i += 1) {
         const k: u8 = @truncate(@as(c_uint, @bitCast(i)));
-        data[@intCast(i)] ^= k *% 119;
+        data[as.usize(i)] ^= k *% 119;
     }
 }
 
@@ -225,8 +226,8 @@ export fn AAS_LoadAASFile(filename: [*c]u8) c_int {
     }
     inline for (lumps) |l| {
         const T = Elem(l.ptr);
-        const offset = le(header.lumps[@intCast(l.lump)].fileofs);
-        const length = le(header.lumps[@intCast(l.lump)].filelen);
+        const offset = le(header.lumps[as.usize(l.lump)].fileofs);
+        const length = le(header.lumps[as.usize(l.lump)].filelen);
         if (length < 0 or (length != 0 and (offset < 0 or filelen < offset or filelen - offset < length))) {
             c.AAS_Error(str("aas file %s has a lump outside it\n"), filename);
             AAS_DumpAASData();
@@ -247,7 +248,7 @@ export fn AAS_LoadAASFile(filename: [*c]u8) c_int {
 var write_offset: c_int = 0;
 
 export fn AAS_WriteAASLump(fp: c.fileHandle_t, h: *c.aas_header_t, lumpnum: c_int, data: ?*anyopaque, length: c_int) c_int {
-    const lump = &h.lumps[@intCast(lumpnum)];
+    const lump = &h.lumps[as.usize(lumpnum)];
     lump.fileofs = le(write_offset);
     lump.filelen = le(length);
     if (0 < length) _ = c.botimport.FS_Write.?(data, length, fp);

@@ -12,6 +12,7 @@
 //!    one past the edges (faces).
 
 const std = @import("std");
+const as = @import("as");
 const c = @import("botlib_c");
 
 const Optimized = struct {
@@ -42,7 +43,7 @@ fn many(p: anytype) [*]@typeInfo(@TypeOf(p)).pointer.child {
 }
 
 fn at(i: c_int) usize {
-    return @intCast(i);
+    return as.usize(i);
 }
 
 /// abs() of an int as x86 has it: INT_MIN stays INT_MIN

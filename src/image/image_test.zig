@@ -14,6 +14,7 @@
 //! IMAGE_CORPUS=dir loads every .tga, .png, .bmp and .pcx in dir/*.pk3
 //! both ways, and times both.
 const std = @import("std");
+const as = @import("as");
 const root = @import("root.zig");
 const common = @import("common.zig");
 const pk3 = @import("pk3");
@@ -61,9 +62,9 @@ fn compare(format: Format, data: []const u8, opt: Options) !Outcome {
     var levels: c_int = 0;
     // Slack for what the C reads past the end of the file: up to the
     // image's pixel data (TGA, BMP, PCX); PNG stays in bounds.
-    ref_set_slack(@intCast(@min(65536 + 8 * headerPixels(format, data), 1 << 25)));
+    ref_set_slack(as.c_int(@min(65536 + 8 * headerPixels(format, data), 1 << 25)));
     defer ref_set_slack(1 << 25);
-    const r = ref_load(@backingInt(format), name, data.ptr, @intCast(data.len), &pic, &w, &h, &msg, &levels);
+    const r = ref_load(@backingInt(format), name, data.ptr, as.c_int(data.len), &pic, &w, &h, &msg, &levels);
     defer ref_free(pic);
 
     var rep: common.Report = .{ .name = name };
@@ -74,8 +75,8 @@ fn compare(format: Format, data: []const u8, opt: Options) !Outcome {
     switch (r) {
         1 => {
             const img = try got;
-            try std.testing.expectEqual(@as(u32, @intCast(w)), img.width);
-            try std.testing.expectEqual(@as(u32, @intCast(h)), img.height);
+            try std.testing.expectEqual(as.u32(w), img.width);
+            try std.testing.expectEqual(as.u32(h), img.height);
             const ref = pic.?[0..img.pixels.len];
             if (opt.rgb_only) {
                 for (0..img.pixels.len / 4) |i| try std.testing.expectEqualSlices(u8, ref[i * 4 ..][0..3], img.pixels[i * 4 ..][0..3]);
@@ -166,13 +167,13 @@ fn makeTga(r: std.Random, t: Tga) ![]u8 {
             var run: usize = 1;
             while (i + run < n and run < 128 and std.mem.eql(u8, px[i * bytes ..][0..bytes], px[(i + run) * bytes ..][0..bytes])) run += 1;
             if (1 < run) {
-                try f.append(gpa, @intCast(0x80 | (run - 1)));
+                try f.append(gpa, as.u8(0x80 | (run - 1)));
                 try f.appendSlice(gpa, px[i * bytes ..][0..bytes]);
                 i += run;
             } else {
                 var lit: usize = 1;
                 while (i + lit < n and lit < 128 and (n <= i + lit + 1 or !std.mem.eql(u8, px[(i + lit) * bytes ..][0..bytes], px[(i + lit + 1) * bytes ..][0..bytes]))) lit += 1;
-                try f.append(gpa, @intCast(lit - 1));
+                try f.append(gpa, as.u8(lit - 1));
                 try f.appendSlice(gpa, px[i * bytes ..][0 .. lit * bytes]);
                 i += lit;
             }
@@ -300,8 +301,8 @@ fn makeBmp(r: std.Random, bits: u16, w: i32, h: i32) ![]u8 {
     r.bytes(f);
     f[0] = 'B';
     f[1] = 'M';
-    std.mem.writeInt(u32, f[2..6], @intCast(len), .little);
-    std.mem.writeInt(u32, f[10..14], @intCast(54 + palette), .little);
+    std.mem.writeInt(u32, f[2..6], as.u32(len), .little);
+    std.mem.writeInt(u32, f[10..14], as.u32(54 + palette), .little);
     std.mem.writeInt(u32, f[14..18], 40, .little);
     std.mem.writeInt(i32, f[18..22], w, .little);
     std.mem.writeInt(i32, f[22..26], h, .little);
@@ -357,7 +358,7 @@ test "BMP: errors and damaged files, as LoadBMP" {
         defer gpa.free(f);
         var d = damage(r, .bmp, f, 54);
         // Truncated with the size field to match: reads past the end.
-        if (6 <= d.len and r.boolean()) std.mem.writeInt(u32, d[2..6], @intCast(d.len), .little);
+        if (6 <= d.len and r.boolean()) std.mem.writeInt(u32, d[2..6], as.u32(d.len), .little);
         if (!smallEnough(.bmp, d)) continue;
         // 16-bit is decoded from the file; LoadBMP read its own output.
         if (common.le16(d, 28) == 16) d[28] = 24;
@@ -403,7 +404,7 @@ fn makePcx(r: std.Random, w: u16, h: u16, overrun: bool) ![]u8 {
             if (run == 1 and v < 0xC0 and r.boolean()) {
                 try f.append(gpa, v);
             } else {
-                try f.append(gpa, @intCast(0xC0 | run));
+                try f.append(gpa, as.u8(0xC0 | run));
                 try f.append(gpa, v);
             }
             x += @max(run, 0);
@@ -475,7 +476,7 @@ const Png = struct {
 
 fn chunk(f: *std.ArrayList(u8), @"type": *const [4]u8, data: []const u8) !void {
     var n: [4]u8 = undefined;
-    std.mem.writeInt(u32, &n, @intCast(data.len), .big);
+    std.mem.writeInt(u32, &n, as.u32(data.len), .big);
     try f.appendSlice(gpa, &n);
     try f.appendSlice(gpa, @"type");
     try f.appendSlice(gpa, data);
@@ -523,7 +524,7 @@ fn rawImage(r: std.Random, p: Png, special: ?[]const u8) ![]u8 {
                 while (x + bpp <= len) : (x += bpp) if (r.uintLessThan(u8, 3) == 0) @memcpy(line[x..][0..bpp], s[0..bpp]);
             };
             if (p.colour == 3 and 0 < p.palette and bits == 8) for (line) |*b| {
-                b.* = @intCast(b.* % @min(p.palette + 2, 256)); // mostly in the palette
+                b.* = as.u8(b.* % @min(p.palette + 2, 256)); // mostly in the palette
             };
             const filter = r.uintLessThan(u8, 5);
             try out.append(gpa, filter);
@@ -535,7 +536,7 @@ fn rawImage(r: std.Random, p: Png, special: ?[]const u8) ![]u8 {
                     0 => 0,
                     1 => a,
                     2 => b,
-                    3 => @intCast((@as(u16, a) + b) / 2),
+                    3 => as.u8((@as(u16, a) + b) / 2),
                     else => paeth(a, b, c),
                 };
                 try out.append(gpa, v -% pred);
@@ -566,8 +567,8 @@ fn zlib(r: std.Random, raw: []const u8, stored: bool) ![]u8 {
             const n = @min(raw.len - i, r.intRangeAtMost(usize, 1, 65535));
             const last = i + n == raw.len;
             try aw.writer.writeByte(@intFromBool(last));
-            try aw.writer.writeInt(u16, @intCast(n), .little);
-            try aw.writer.writeInt(u16, ~@as(u16, @intCast(n)), .little);
+            try aw.writer.writeInt(u16, as.u16(n), .little);
+            try aw.writer.writeInt(u16, ~as.u16(n), .little);
             try aw.writer.writeAll(raw[i..][0..n]);
             i += n;
             if (last) break;
@@ -652,7 +653,7 @@ fn randomPng(r: std.Random, trns_buf: *[256]u8) Png {
             0 => {
                 if (p.depth < 16) {
                     trns_buf[0] = 0;
-                    trns_buf[1] &= @intCast((@as(u16, 1) << @intCast(p.depth)) - 1);
+                    trns_buf[1] &= as.u8((@as(u16, 1) << @intCast(p.depth)) - 1);
                 }
                 p.trns = trns_buf[0..2];
             },
@@ -863,9 +864,9 @@ test "PNG: Adam7 decodes as the plain image, small ones too" {
         for (px) |*v| v.* = r.int(u32) >> @intCast(32 - @as(u6, k[1]));
         var pal: [48]u8 = undefined;
         r.bytes(&pal);
-        const plain = try packPng(r, @intCast(w), @intCast(h), k[0], k[1], px, false, &pal);
+        const plain = try packPng(r, as.u32(w), as.u32(h), k[0], k[1], px, false, &pal);
         defer gpa.free(plain);
-        const adam7 = try packPng(r, @intCast(w), @intCast(h), k[0], k[1], px, true, &pal);
+        const adam7 = try packPng(r, as.u32(w), as.u32(h), k[0], k[1], px, true, &pal);
         defer gpa.free(adam7);
         const a = try zigLoad(.png, plain, &rep);
         defer gpa.free(a.pixels);
@@ -942,7 +943,7 @@ test "corpus (IMAGE_CORPUS=dir of pk3s)" {
                 got += n;
             }
             if (got != data.len or data.len == 0) continue;
-            const s = &stats[@intCast(@backingInt(format))];
+            const s = &stats[as.usize(@backingInt(format))];
             s[0] += 1;
             if (format == .tga) tga_kinds[data[2] & 0x7f | (data[17] & 0x20) << 2] += 1;
             if (format == .png and 28 < data.len) png_kinds[data[25] & 0x7f | (data[28] & 1) << 7] += 1;
@@ -962,22 +963,22 @@ test "corpus (IMAGE_CORPUS=dir of pk3s)" {
                 var h: c_int = 0;
                 var msg: [*:0]const u8 = "";
                 var levels: c_int = 0;
-                _ = ref_load(@backingInt(format), "x", data.ptr, @intCast(data.len), &pic, &w, &h, &msg, &levels);
+                _ = ref_load(@backingInt(format), "x", data.ptr, as.c_int(data.len), &pic, &w, &h, &msg, &levels);
                 ref_free(pic);
             }
             var t1 = std.Io.Timestamp.now(io, .awake);
-            s[2] += @intCast(t0.durationTo(t1).nanoseconds);
+            s[2] += as.u64(t0.durationTo(t1).nanoseconds);
             t0 = t1;
             {
                 var rep: common.Report = .{ .name = "x" };
                 if (root.load(format, std.heap.c_allocator, std.heap.c_allocator, data, &rep)) |img| std.heap.c_allocator.free(img.pixels) else |_| {}
             }
             t1 = std.Io.Timestamp.now(io, .awake);
-            s[3] += @intCast(t0.durationTo(t1).nanoseconds);
+            s[3] += as.u64(t0.durationTo(t1).nanoseconds);
         }
     }
     for (stats, 0..) |s, f| if (0 < s[0]) std.debug.print("{t}: {d} files, {d} loaded, C {d} ms, Zig {d} ms\n", .{
-        @as(Format, @fromBackingInt(@intCast(f))), s[0], s[1], s[2] / 1_000_000, s[3] / 1_000_000,
+        @as(Format, @fromBackingInt(as.c_int(f))), s[0], s[1], s[2] / 1_000_000, s[3] / 1_000_000,
     });
     for (tga_kinds, 0..) |n, k| if (0 < n) std.debug.print("  TGA type {d}{s}: {d}\n", .{ k & 0x7f, if (k & 0x80 != 0) " top-down" else "", n });
     for (png_kinds, 0..) |n, k| if (0 < n) std.debug.print("  PNG colour type {d}{s}: {d}\n", .{ k & 0x7f, if (k & 0x80 != 0) " Adam7" else "", n });

@@ -23,6 +23,7 @@
 //!  - COM_DefaultExtension of an empty name looked in front of it, Com_SkipTokens
 //!    behind the end of an empty string, and COM_Compress(NULL) wrote to it.
 const std = @import("std");
+const as = @import("as");
 
 extern fn Com_Printf(fmt: [*:0]const u8, ...) void;
 extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
@@ -49,7 +50,7 @@ fn span(s: Cs) []const u8 {
 }
 
 fn lenInt(s: Cs) c_int {
-    return @intCast(span(s).len);
+    return as.c_int(span(s).len);
 }
 
 /// Over itself too, if not from before
@@ -276,7 +277,7 @@ export fn COM_Compress(data_p: S) c_int {
         }
     }
     out[0] = 0;
-    return @intCast(@intFromPtr(out) - @intFromPtr(data_p));
+    return as.c_int(@intFromPtr(out) - @intFromPtr(data_p));
 }
 
 export fn COM_MatchToken(buf_p: *S, match: Cs) void {
@@ -311,12 +312,12 @@ export fn SkipRestOfLine(data: *S) void {
 }
 
 fn count(n: c_int) usize {
-    return @intCast(@max(n, 0));
+    return as.usize(@max(n, 0));
 }
 
 export fn Parse1DMatrix(buf_p: *S, x: c_int, m: [*c]f32) void {
     COM_MatchToken(buf_p, "(");
-    for (0..count(x)) |i| m[i] = @floatCast(atof(COM_Parse(buf_p)));
+    for (0..count(x)) |i| m[i] = as.f32(atof(COM_Parse(buf_p)));
     COM_MatchToken(buf_p, ")");
 }
 
@@ -389,7 +390,7 @@ export fn Q_strncpyz(dest: S, src: Cs, destsize: c_int) void {
     if (dest == null) Com_Error(err_fatal, "Q_strncpyz: NULL dest");
     if (src == null) Com_Error(err_fatal, "Q_strncpyz: NULL src");
     if (destsize < 1) Com_Error(err_fatal, "Q_strncpyz: destsize < 1");
-    const size: usize = @intCast(destsize);
+    const size: usize = as.usize(destsize);
     var i: usize = 0;
     while (i < size - 1 and src[i] != 0) : (i += 1) dest[i] = src[i];
     @memset(dest[i..size], 0);
@@ -665,7 +666,7 @@ fn setValue(comptime size: usize, s: S, key: Cs, value_: Cs) c_int {
     const length = n + old.len;
     if (size <= length) {
         Com_Printf(if (size == big_info) "WARNING: BIG Info string length exceeded\n" else "WARNING: Info string length exceeded\n");
-        return @intCast(length);
+        return as.c_int(length);
     }
     @memcpy(new[n..][0 .. old.len + 1], s[0 .. old.len + 1]);
     @memcpy(s[0 .. length + 1], new[0 .. length + 1]);

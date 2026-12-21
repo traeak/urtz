@@ -22,6 +22,7 @@
 //! * a point trace before any map was loaded reads cm_playerCurveClip as 0
 //!   rather than dereferencing NULL.
 const std = @import("std");
+const as = @import("as");
 const load = @import("load.zig");
 const query = @import("query.zig");
 const boxtrace = @import("boxtrace.zig");
@@ -201,7 +202,7 @@ fn planeFromPoints(plane: *vec4, a: vec3, b: vec3, c: vec3) bool {
 }
 
 fn u(i: c_int) usize {
-    return @intCast(i);
+    return as.usize(i);
 }
 
 // ---- windings (cm_polylib.c) ----------------------------------------------------
@@ -222,9 +223,9 @@ fn baseWindingForPlane(normal: []const f32, dist: f32) Winding {
     var max: f32 = -MAX_MAP_BOUNDS;
     var x: i32 = -1;
     for (0..3) |i| {
-        const v: f32 = @floatCast(@abs(@as(f64, normal[i])));
+        const v: f32 = as.f32(@abs(@as(f64, normal[i])));
         if (max < v) {
-            x = @intCast(i);
+            x = as.i32(i);
             max = v;
         }
     }
@@ -325,8 +326,8 @@ fn needsSubdivision(a: vec3, b: vec3, c: vec3) bool {
     var delta: vec3 = undefined;
     for (0..3) |i| {
         // the linear midpoint, and the curve's (C's 0.5 makes them double)
-        const lmid: f32 = @floatCast(0.5 * @as(f64, a[i] + c[i]));
-        const cmid: f32 = @floatCast(0.5 * (0.5 * @as(f64, a[i] + b[i]) + 0.5 * @as(f64, b[i] + c[i])));
+        const lmid: f32 = as.f32(0.5 * @as(f64, a[i] + c[i]));
+        const cmid: f32 = as.f32(0.5 * (0.5 * @as(f64, a[i] + b[i]) + 0.5 * @as(f64, b[i] + c[i])));
         delta[i] = cmid - lmid;
     }
     const dist: f32 = @sqrt(dot(&delta, &delta));
@@ -337,9 +338,9 @@ fn needsSubdivision(a: vec3, b: vec3, c: vec3) bool {
 /// out2, out3, c.
 fn subdivide(a: vec3, b: vec3, c: vec3, out1: *vec3, out2: *vec3, out3: *vec3) void {
     for (0..3) |i| {
-        out1[i] = @floatCast(0.5 * @as(f64, a[i] + b[i]));
-        out3[i] = @floatCast(0.5 * @as(f64, b[i] + c[i]));
-        out2[i] = @floatCast(0.5 * @as(f64, out1[i] + out3[i]));
+        out1[i] = as.f32(0.5 * @as(f64, a[i] + b[i]));
+        out3[i] = as.f32(0.5 * @as(f64, b[i] + c[i]));
+        out2[i] = as.f32(0.5 * @as(f64, out1[i] + out3[i]));
     }
 }
 
@@ -503,7 +504,7 @@ fn addPlane(plane: vec4) c_int {
 /// The plane, or the same one either way round, among those so far.
 fn findPlane2(plane: vec4, flipped: *c_int) c_int {
     for (planes[0..u(numPlanes)], 0..) |*p, i| {
-        if (planeEqual(p, plane, flipped)) return @intCast(i);
+        if (planeEqual(p, plane, flipped)) return as.c_int(i);
     }
     flipped.* = 0;
     return addPlane(plane);
@@ -520,7 +521,7 @@ fn findPlane(p1: vec3, p2: vec3, p3: vec3) c_int {
         if (outside(dot(&p1, &p.plane) - p.plane[3], PLANE_TRI_EPSILON)) continue;
         if (outside(dot(&p2, &p.plane) - p.plane[3], PLANE_TRI_EPSILON)) continue;
         if (outside(dot(&p3, &p.plane) - p.plane[3], PLANE_TRI_EPSILON)) continue;
-        return @intCast(i);
+        return as.c_int(i);
     }
     return addPlane(plane);
 }
@@ -863,7 +864,7 @@ fn patchCollideFromGrid(g: *const Grid, pf: *PatchCollide) void {
 }
 
 fn hunk(comptime T: type, n: usize) [*]T {
-    return @ptrCast(@alignCast(Hunk_Alloc(@intCast(n * @sizeOf(T)), h_high)));
+    return @ptrCast(@alignCast(Hunk_Alloc(as.c_int(n * @sizeOf(T)), h_high)));
 }
 
 /// The collision facets of a width by height patch of control points,
@@ -983,7 +984,7 @@ fn tracePointThroughPatchCollide(tw: *TraceWork, pc: *const PatchCollide) void {
         const offset = dot(&tw.offsets[u(p.signbits)], &p.plane);
         const d1 = dot(&tw.start, &p.plane) - p.plane[3] + offset;
         const d2 = dot(&tw.end, &p.plane) - p.plane[3] + offset;
-        tw.trace.fraction = @floatCast((@as(f64, d1) - SURFACE_CLIP_EPSILON) / @as(f64, d1 - d2));
+        tw.trace.fraction = as.f32((@as(f64, d1) - SURFACE_CLIP_EPSILON) / @as(f64, d1 - d2));
         if (tw.trace.fraction < 0) tw.trace.fraction = 0;
         tw.trace.plane.normal = xyz(p.plane);
         tw.trace.plane.dist = p.plane[3];
@@ -1004,7 +1005,7 @@ fn checkFacetPlane(plane: *const vec4, start: vec3, end: vec3, enterFrac: *f32, 
 
     if (d2 < d1) {
         // enter
-        var f: f32 = @floatCast((@as(f64, d1) - SURFACE_CLIP_EPSILON) / @as(f64, d1 - d2));
+        var f: f32 = as.f32((@as(f64, d1) - SURFACE_CLIP_EPSILON) / @as(f64, d1 - d2));
         if (f < 0) f = 0;
         // always favor previous plane hits and thus also the surface plane hit
         if (enterFrac.* < f) {
@@ -1013,7 +1014,7 @@ fn checkFacetPlane(plane: *const vec4, start: vec3, end: vec3, enterFrac: *f32, 
         }
     } else {
         // leave
-        var f: f32 = @floatCast((@as(f64, d1) + SURFACE_CLIP_EPSILON) / @as(f64, d1 - d2));
+        var f: f32 = as.f32((@as(f64, d1) + SURFACE_CLIP_EPSILON) / @as(f64, d1 - d2));
         if (1 < f) f = 1;
         if (f < leaveFrac.*) leaveFrac.* = f;
     }
@@ -1044,7 +1045,7 @@ fn expand(tw: *const TraceWork, p: *const PatchPlane, plane: *vec4, startp: *vec
         } else {
             // this works even though the plane might be flipped because
             // the bbox is centered
-            plane[3] = @floatCast(@as(f64, plane[3]) + @abs(@as(f64, offset)));
+            plane[3] = as.f32(@as(f64, plane[3]) + @abs(@as(f64, offset)));
         }
         startp.* = tw.start;
         endp.* = tw.end;
@@ -1081,7 +1082,7 @@ pub export fn CM_TraceThroughPatchCollide(tw: *TraceWork, pc: *const PatchCollid
             expand(tw, p, &plane, &startp, &endp, false);
             if (!checkFacetPlane(&plane, startp, endp, &enterFrac, &leaveFrac, &hit)) break false;
             if (hit) {
-                hitnum = @intCast(j);
+                hitnum = as.c_int(j);
                 bestplane = plane;
             }
         } else true;
@@ -1172,7 +1173,7 @@ pub export fn CM_DrawDebugSurface(drawPoly: DrawPoly) void {
             }
             if (w) |*ww| {
                 const color: c_int = if (debugFacet != null and debugFacet.? == facet) 4 else 1;
-                drawPoly(color, @intCast(ww.numpoints), @ptrCast(&ww.p));
+                drawPoly(color, as.c_int(ww.numpoints), @ptrCast(&ww.p));
             } else {
                 Com_Printf("winding chopped away by border planes\n");
             }
@@ -1191,5 +1192,5 @@ fn boxOut(plane: *vec4, mins: vec3, maxs: vec3, sign: f64) void {
     var v1: vec3 = undefined;
     for (0..3) |i| v1[i] = if (0 < plane[i]) maxs[i] else mins[i];
     const v2: vec3 = .{ -plane[0], -plane[1], -plane[2] };
-    plane[3] = @floatCast(@as(f64, plane[3]) + sign * @abs(@as(f64, dot(&v1, &v2))));
+    plane[3] = as.f32(@as(f64, plane[3]) + sign * @abs(@as(f64, dot(&v1, &v2))));
 }

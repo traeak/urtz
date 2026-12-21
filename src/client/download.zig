@@ -14,6 +14,7 @@
 //!  - The file's handle is forgotten once closed: after an error the
 //!    disconnect closed it a second time.
 const std = @import("std");
+const as = @import("as");
 const c = @import("client_c");
 const http = @import("http.zig");
 const milliseconds = @import("syscall.zig").milliseconds;
@@ -65,7 +66,7 @@ export fn CL_HTTP_BeginDownload(localName: [*:0]const u8, remoteURL: [*:0]const 
     c.Cvar_Set("cl_downloadName", localName);
     c.Cvar_Set("cl_downloadSize", "0");
     c.Cvar_Set("cl_downloadCount", "0");
-    c.Cvar_SetValue("cl_downloadTime", @floatFromInt(c.cls.realtime));
+    c.Cvar_SetValue("cl_downloadTime", as.f32(c.cls.realtime));
     clc.downloadBlock = 0;
     clc.downloadCount = 0;
     clc.downloadSize = 0;
@@ -119,17 +120,17 @@ export fn CL_HTTP_PerformDownload() void {
         if (c.FS_Write(bytes.ptr, toInt(bytes.len), clc.download) < toInt(bytes.len)) fail("couldn't write the file", 0);
         t.drop(bytes.len);
         got = true;
-        if (state == .running and 8 << 20 < t.taken.load(.monotonic) - @as(usize, @intCast(clc.downloadCount))) break; // the frame must end
+        if (state == .running and 8 << 20 < t.taken.load(.monotonic) - as.usize(clc.downloadCount)) break; // the frame must end
     }
     const size = toInt(@max(0, t.size.load(.monotonic)));
     if (size != clc.downloadSize) {
         clc.downloadSize = size;
-        c.Cvar_SetValue("cl_downloadSize", @floatFromInt(size));
+        c.Cvar_SetValue("cl_downloadSize", as.f32(size));
     }
     if (got) {
         heard = now;
         clc.downloadCount = toInt(t.taken.load(.monotonic));
-        c.Cvar_SetValue("cl_downloadCount", @floatFromInt(clc.downloadCount));
+        c.Cvar_SetValue("cl_downloadCount", as.f32(clc.downloadCount));
     }
 
     switch (state) {

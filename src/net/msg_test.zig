@@ -5,6 +5,7 @@
 //! it writes past the end the damage is visible.  MSG_BENCH=1 also times
 //! both.
 const std = @import("std");
+const as = @import("as");
 const msg = @import("msg.zig");
 const Msg = msg.Msg;
 const Usercmd = msg.Usercmd;
@@ -77,9 +78,9 @@ const Pair = struct {
         msg.initCodec();
         p.ours = std.mem.zeroes(Msg);
         p.ours.data = p.ours_buf.ptr;
-        p.ours.maxsize = @intCast(size);
+        p.ours.maxsize = as.c_int(size);
         p.ours.oob = @intFromBool(oob);
-        if (oob) ref_MSG_InitOOB(&p.ref, p.ref_buf.ptr, @intCast(size)) else ref_MSG_Init(&p.ref, p.ref_buf.ptr, @intCast(size));
+        if (oob) ref_MSG_InitOOB(&p.ref, p.ref_buf.ptr, as.c_int(size)) else ref_MSG_Init(&p.ref, p.ref_buf.ptr, as.c_int(size));
         return p;
     }
 
@@ -92,8 +93,8 @@ const Pair = struct {
     fn fill(p: *Pair, bytes: []const u8) void {
         @memcpy(p.ours_buf[0..bytes.len], bytes);
         @memcpy(p.ref_buf[0..bytes.len], bytes);
-        p.ours.cursize = @intCast(bytes.len);
-        p.ref.cursize = @intCast(bytes.len);
+        p.ours.cursize = as.c_int(bytes.len);
+        p.ref.cursize = as.c_int(bytes.len);
     }
 
     fn beginReading(p: *Pair, oob: bool) void {
@@ -141,8 +142,8 @@ fn randFloat(r: std.Random) f32 {
         1 => -0.0,
         2 => std.math.nan(f32),
         3 => if (r.boolean()) std.math.inf(f32) else -std.math.inf(f32),
-        4 => @floatFromInt(r.intRangeAtMost(i32, -4100, 4100)),
-        5 => @floatFromInt(r.int(i32)),
+        4 => as.f32(r.intRangeAtMost(i32, -4100, 4100)),
+        5 => as.f32(r.int(i32)),
         6 => (r.float(f32) - 0.5) * 1e10,
         7 => @bitCast(r.int(u32)),
         8 => -4096.0,
@@ -160,15 +161,15 @@ test "structures and field tables match msg.c" {
         @offsetOf(PlayerState, "powerups"), @offsetOf(PlayerState, "ammo"), 4 * @sizeOf(usize) + 4 * 4, // cvar_t.integer
         msg.entity_fields.len,              msg.player_fields.len,
     };
-    for (want, ref_layout) |w, r| try testing.expectEqual(@as(usize, @intCast(r)), w);
+    for (want, ref_layout) |w, r| try testing.expectEqual(as.usize(r), w);
     for (msg.entity_fields, ref_entityStateFields) |f, r| {
         try testing.expectEqualStrings(std.mem.span(r.name), f.name);
-        try testing.expectEqual(@as(usize, @intCast(r.offset)), f.word * 4);
+        try testing.expectEqual(as.usize(r.offset), f.word * 4);
         try testing.expectEqual(r.bits, f.bits);
     }
     for (msg.player_fields, ref_playerStateFields) |f, r| {
         try testing.expectEqualStrings(std.mem.span(r.name), f.name);
-        try testing.expectEqual(@as(usize, @intCast(r.offset)), f.word * 4);
+        try testing.expectEqual(as.usize(r.offset), f.word * 4);
         try testing.expectEqual(r.bits, f.bits);
     }
 }
@@ -183,14 +184,14 @@ test "every byte codes as in msg.c" {
             m.cursize = 0;
             m.bit = 0;
         }
-        try msg.writeBits(&p.ours, @intCast(b), 8);
-        try testing.expectEqual(0, ref_try_WriteBits(&p.ref, @intCast(b), 8));
+        try msg.writeBits(&p.ours, as.i32(b), 8);
+        try testing.expectEqual(0, ref_try_WriteBits(&p.ref, as.c_int(b), 8));
         try p.expectSame();
         // and decodes back
         p.beginReading(false);
         var got: c_int = 0;
         try testing.expectEqual(0, ref_try_ReadBits(&p.ref, 8, &got));
-        try testing.expectEqual(@as(i32, @intCast(b)), got);
+        try testing.expectEqual(as.i32(b), got);
         try testing.expectEqual(got, try msg.readBits(&p.ours, 8));
     }
 }
@@ -263,13 +264,13 @@ test "reads of any bytes match msg.c" {
         defer p.deinit();
         // Fill all of the buffer, but say less of it is the message.
         p.fill(bytes[0..size]);
-        const cursize: c_int = @intCast(r.intRangeAtMost(usize, 0, size));
+        const cursize: c_int = as.c_int(r.intRangeAtMost(usize, 0, size));
         p.ours.cursize = cursize;
         p.ref.cursize = cursize;
         p.beginReading(oob);
         for (0..r.intRangeAtMost(usize, 1, 200)) |_| {
             // Stay well inside the reference's slack.
-            if ((@as(c_int, @intCast(size)) + slack / 2) * 8 < p.ref.bit) break;
+            if ((as.c_int(size) + slack / 2) * 8 < p.ref.bit) break;
             switch (r.uintLessThan(u8, 8)) {
                 0 => try testing.expectEqual(ref_MSG_ReadChar(&p.ref), try msg.readChar(&p.ours)),
                 1 => try testing.expectEqual(ref_MSG_ReadByte(&p.ref), try msg.readByte(&p.ours)),
@@ -536,7 +537,7 @@ test "entity deltas match msg.c" {
 
         const garbage = round % garbage_rounds == 0;
         if (garbage) {
-            r.bytes(p.ours_buf[0..@intCast(p.ours.cursize)]);
+            r.bytes(p.ours_buf[0..as.usize(p.ours.cursize)]);
             @memcpy(p.ref_buf[0..p.ours_buf.len], p.ours_buf);
         }
         p.beginReading(false);
@@ -575,7 +576,7 @@ test "entity deltas match msg.c" {
             try expectMsg(&p.ours, &p.ref);
             if (p.ours.cursize + 64 < p.ours.readcount) break;
         }
-        if (shownet != 0) try expectLog(log.buffered(), ref_log[0..@intCast(ref_log_len)]);
+        if (shownet != 0) try expectLog(log.buffered(), ref_log[0..as.usize(ref_log_len)]);
     }
     try testing.expect(0 < refused);
     try testing.expect(0 < bad_numbers);
@@ -627,7 +628,7 @@ test "player state deltas match msg.c" {
 
         const garbage = round % garbage_rounds == 0;
         if (garbage) {
-            r.bytes(p.ours_buf[0..@intCast(p.ours.cursize)]);
+            r.bytes(p.ours_buf[0..as.usize(p.ours.cursize)]);
             @memcpy(p.ref_buf[0..p.ours_buf.len], p.ours_buf);
         }
         p.beginReading(false);
@@ -655,7 +656,7 @@ test "player state deltas match msg.c" {
             try expectMsg(&p.ours, &p.ref);
             if (p.ours.cursize + 64 < p.ours.readcount) break;
         }
-        if (shownet != 0) try expectLog(log.buffered(), ref_log[0..@intCast(ref_log_len)]);
+        if (shownet != 0) try expectLog(log.buffered(), ref_log[0..as.usize(ref_log_len)]);
     }
     try testing.expect(0 < refused);
 }
@@ -697,11 +698,11 @@ test "Huff_Compress and Huff_Decompress match huffman.c" {
         @memcpy(p.ref_buf[0..offset], p.ours_buf[0..offset]);
         @memcpy(p.ours_buf[offset..][0..len], data[0..len]);
         @memcpy(p.ref_buf[offset..][0..len], data[0..len]);
-        p.ours.cursize = @intCast(offset + len);
+        p.ours.cursize = as.c_int(offset + len);
         p.ref.cursize = p.ours.cursize;
 
-        const bits = msg.compress(&p.ours, @intCast(offset));
-        ref_Huff_Compress(&p.ref, @intCast(offset));
+        const bits = msg.compress(&p.ours, as.i32(offset));
+        ref_Huff_Compress(&p.ref, as.c_int(offset));
         try testing.expectEqual(p.ref.cursize, p.ours.cursize);
         // The last byte is padding msg.c left uninitialised.
         const n = offset + (bits + 7) / 8;
@@ -709,22 +710,22 @@ test "Huff_Compress and Huff_Decompress match huffman.c" {
         @memcpy(p.ref_buf[0..p.ours_buf.len], p.ours_buf);
 
         if (round % 4 == 3) { // damage it
-            const cl: usize = @intCast(p.ours.cursize);
+            const cl: usize = as.usize(p.ours.cursize);
             for (0..r.intRangeAtMost(usize, 1, 4)) |_| {
                 if (cl <= offset) break;
                 const at = r.intRangeLessThan(usize, offset, cl);
                 p.ours_buf[at] = r.int(u8);
             }
-            if (r.boolean()) p.ours.cursize = @intCast(r.intRangeAtMost(usize, offset, cl));
+            if (r.boolean()) p.ours.cursize = as.c_int(r.intRangeAtMost(usize, offset, cl));
             p.ref.cursize = p.ours.cursize;
             @memcpy(p.ref_buf[0..p.ours_buf.len], p.ours_buf);
         }
-        const decoded = msg.decompress(&p.ours, @intCast(offset));
-        ref_Huff_Decompress(&p.ref, @intCast(offset));
+        const decoded = msg.decompress(&p.ours, as.i32(offset));
+        ref_Huff_Decompress(&p.ref, as.c_int(offset));
         try testing.expectEqual(p.ref.cursize, p.ours.cursize);
         // Past what was decoded, msg.c copied uninitialised stack.
         try testing.expectEqualSlices(u8, p.ref_buf[0 .. offset + decoded], p.ours_buf[0 .. offset + decoded]);
-        try testing.expect(std.mem.allEqual(u8, p.ours_buf[offset + decoded .. @intCast(p.ours.cursize)], 0));
+        try testing.expect(std.mem.allEqual(u8, p.ours_buf[offset + decoded .. as.usize(p.ours.cursize)], 0));
         if (round % 4 != 3) {
             try testing.expectEqual(len, decoded);
             try testing.expectEqualSlices(u8, data[0..len], p.ours_buf[offset..][0..len]);
@@ -742,7 +743,7 @@ test "speed (MSG_BENCH=1)" {
     var ents: [64][2]EntityState = undefined;
     for (&ents, 0..) |*e, i| {
         var a = std.mem.zeroes(EntityState);
-        a.number = @intCast(i);
+        a.number = as.i32(i);
         mutate(r, EntityState, &a, &msg.entity_fields, 20);
         e.* = .{ a, randEntity(r, &a) };
     }
@@ -766,7 +767,7 @@ test "speed (MSG_BENCH=1)" {
             }
             if (side == 0) try msg.writeDeltaPlayerstate(m, &ps[0], &ps[1]) else ref_MSG_WriteDeltaPlayerstate(m, &ps[0], &ps[1]);
         }
-        times[side][0] = @intCast(t0.durationTo(std.Io.Timestamp.now(io, .awake)).nanoseconds);
+        times[side][0] = as.u64(t0.durationTo(std.Io.Timestamp.now(io, .awake)).nanoseconds);
         t0 = std.Io.Timestamp.now(io, .awake);
         var out: EntityState = undefined;
         var pout: PlayerState = undefined;
@@ -780,14 +781,14 @@ test "speed (MSG_BENCH=1)" {
             }
             if (side == 0) try msg.readDeltaPlayerstate(m, &ps[0], &pout, 0, null) else _ = ref_try_ReadDeltaPlayerstate(m, &ps[0], &pout);
         }
-        times[side][1] = @intCast(t0.durationTo(std.Io.Timestamp.now(io, .awake)).nanoseconds);
+        times[side][1] = as.u64(t0.durationTo(std.Io.Timestamp.now(io, .awake)).nanoseconds);
     }
-    try testing.expectEqualSlices(u8, p.ref_buf[0..@intCast(p.ref.cursize)], p.ours_buf[0..@intCast(p.ours.cursize)]);
+    try testing.expectEqualSlices(u8, p.ref_buf[0..as.usize(p.ref.cursize)], p.ours_buf[0..as.usize(p.ours.cursize)]);
 
     var t0 = std.Io.Timestamp.now(io, .awake);
     msg.codec_ready = false;
     msg.initCodec(); // as MSG_initHuffman, which built two trees
-    const build: u64 = @intCast(t0.durationTo(std.Io.Timestamp.now(io, .awake)).nanoseconds);
+    const build: u64 = as.u64(t0.durationTo(std.Io.Timestamp.now(io, .awake)).nanoseconds);
     std.debug.print(
         \\msg speed, {d} snapshots of {d} bytes:
         \\  write  msg.zig {d:>6} ms   msg.c {d:>6} ms

@@ -18,6 +18,7 @@
 //! BOT_AI_CONLY=1 only the C (for AddressSanitizer), BOT_AI_DUMP=dir both
 //! logs of a difference, BOT_AI_ECHO=1 the log as it goes.
 const std = @import("std");
+const as = @import("as");
 const c = @import("botlib_c");
 comptime {
     _ = @import("script.zig");
@@ -218,7 +219,7 @@ const Text = struct {
         t.len += n;
     }
     fn file(t: *Text, name: []const u8) void {
-        u_file_add(cz(name), &t.buf, @intCast(t.len));
+        u_file_add(cz(name), &t.buf, as.c_int(t.len));
         t.len = 0;
     }
     /// the file, now and then cut short
@@ -375,7 +376,7 @@ fn dumpSeps(fs: ?*c.fuzzyseperator_t, depth: u32) void {
 
 fn dumpConfig(wc: *WC) void {
     log("config {s}: {d} weights", .{ std.mem.sliceTo(&wc.filename, 0), wc.numweights });
-    for (wc.weights[0..@intCast(wc.numweights)]) |w| {
+    for (wc.weights[0..as.usize(wc.numweights)]) |w| {
         log("weight {s}", .{std.mem.span(w.name)});
         dumpSeps(w.firstseperator, 0);
     }
@@ -714,7 +715,7 @@ fn genBody(comptime S: type, r: Rng) void {
                 0 => -1,
                 1 => 0,
                 2, 3 => r.float(f32) * 10,
-                4 => @floatFromInt(r.uintLessThan(u32, 20)),
+                4 => as.f32(r.uintLessThan(u32, 20)),
                 5 => -r.float(f32),
                 6 => 1e30,
                 7 => std.math.inf(f32),
@@ -889,7 +890,7 @@ fn corpusBody(comptime S: type, r: Rng) void {
         log("{s} {x}: {d}", .{ bot, bits(skill), h });
         if (h == 0) continue;
         for (0..81) |i| {
-            const index: c_int = @intCast(i);
+            const index: c_int = as.c_int(i);
             @memset(&buf, 0);
             S.cString(h, index, &buf, buf.len);
             log("{d}: {x} {d} {s}", .{ i, bits(S.cFloat(h, index)), S.cInteger(h, index), std.mem.sliceTo(&buf, 0) });
@@ -911,8 +912,8 @@ fn corpusBody(comptime S: type, r: Rng) void {
         dumpConfig(wc);
         for (0..10) |_| {
             for (&inv) |*v| v.* = if (r.boolean()) 0 else r.intRangeAtMost(c_int, 0, 300);
-            for (0..@intCast(wc.numweights)) |k| {
-                const wn: c_int = @intCast(k);
+            for (0..as.usize(wc.numweights)) |k| {
+                const wn: c_int = as.c_int(k);
                 log("{d}: {x} {x}", .{ k, bits(S.fuzzyWeight(&inv, wc, wn)), bits(S.fuzzyWeightUndecided(&inv, wc, wn)) });
             }
         }

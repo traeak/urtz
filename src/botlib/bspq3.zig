@@ -4,6 +4,7 @@
 //! the reachability and goal code to look up.
 
 const std = @import("std");
+const as = @import("as");
 const c = @import("botlib_c");
 
 extern fn sscanf(s: [*c]const u8, fmt: [*c]const u8, ...) c_int;
@@ -103,12 +104,12 @@ export fn AAS_BSPEntityInRange(ent: c_int) c_int {
 export fn AAS_ValueForBSPEpairKey(ent: c_int, key: [*c]const u8, value: [*c]u8, size: c_int) c_int {
     value[0] = 0;
     if (AAS_BSPEntityInRange(ent) == 0) return c.qfalse;
-    var epair = bspworld.entities[@intCast(ent)];
+    var epair = bspworld.entities[as.usize(ent)];
     while (epair) |e| : (epair = e.next) {
         if (!std.mem.eql(u8, std.mem.span(e.key), std.mem.span(key))) continue;
         if (size <= 0) return c.qtrue;
         // strncpy to size - 1 (the rest zeros), then the end
-        const room: usize = @intCast(size - 1);
+        const room: usize = as.usize(size - 1);
         const v = std.mem.span(e.value);
         const n = @min(v.len, room);
         @memcpy(value[0..n], v[0..n]);
@@ -129,9 +130,9 @@ export fn AAS_VectorForBSPEpairKey(ent: c_int, key: [*c]const u8, v: [*c]f32) c_
     var v2: f64 = 0;
     var v3: f64 = 0;
     _ = sscanf(&buf, "%lf %lf %lf", &v1, &v2, &v3);
-    v[0] = @floatCast(v1);
-    v[1] = @floatCast(v2);
-    v[2] = @floatCast(v3);
+    v[0] = as.f32(v1);
+    v[1] = as.f32(v2);
+    v[2] = as.f32(v3);
     return c.qtrue;
 }
 
@@ -139,7 +140,7 @@ export fn AAS_FloatForBSPEpairKey(ent: c_int, key: [*c]const u8, value: *f32) c_
     var buf: [c.MAX_EPAIRKEY]u8 = undefined;
     value.* = 0;
     if (AAS_ValueForBSPEpairKey(ent, key, &buf, c.MAX_EPAIRKEY) == 0) return c.qfalse;
-    value.* = @floatCast(atof(&buf));
+    value.* = as.f32(atof(&buf));
     return c.qtrue;
 }
 
@@ -154,7 +155,7 @@ export fn AAS_IntForBSPEpairKey(ent: c_int, key: [*c]const u8, value: *c_int) c_
 export fn AAS_FreeBSPEntities() void {
     var i: c_int = 1;
     while (i < bspworld.numentities) : (i += 1) {
-        var epair = bspworld.entities[@intCast(i)];
+        var epair = bspworld.entities[as.usize(i)];
         while (epair) |e| {
             epair = e.next;
             if (e.key != null) c.FreeMemory(e.key);
@@ -169,7 +170,7 @@ export fn AAS_FreeBSPEntities() void {
 fn tokenCopy(token: *c.token_t) [*c]u8 {
     c.StripDoubleQuotes(&token.string);
     const s = std.mem.sliceTo(&token.string, 0);
-    const copy: [*]u8 = @ptrCast(c.GetHunkMemory(@intCast(s.len + 1)));
+    const copy: [*]u8 = @ptrCast(c.GetHunkMemory(as.c_ulong(s.len + 1)));
     @memcpy(copy[0..s.len], s);
     copy[s.len] = 0;
     return copy;
@@ -198,7 +199,7 @@ export fn AAS_ParseBSPEntities() void {
             c.botimport.Print.?(c.PRT_MESSAGE, str("too many entities in BSP file\n"));
             break;
         }
-        const ent = &bspworld.entities[@intCast(bspworld.numentities)];
+        const ent = &bspworld.entities[as.usize(bspworld.numentities)];
         bspworld.numentities += 1;
         ent.* = null;
         while (c.PS_ReadToken(script, &token) != 0) {
@@ -242,8 +243,8 @@ export fn AAS_LoadBSPFile() c_int {
     AAS_DumpBSPData();
     const data = c.botimport.BSPEntityData.?();
     const len = std.mem.len(data) + 1;
-    bspworld.entdatasize = @intCast(len);
-    const d: [*]u8 = @ptrCast(c.GetClearedHunkMemory(@intCast(len)));
+    bspworld.entdatasize = as.c_int(len);
+    const d: [*]u8 = @ptrCast(c.GetClearedHunkMemory(as.c_ulong(len)));
     @memcpy(d[0..len], c.botimport.BSPEntityData.?()[0..len]);
     bspworld.dentdata = d;
     AAS_ParseBSPEntities();

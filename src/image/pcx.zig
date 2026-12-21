@@ -6,6 +6,7 @@
 //! a file shorter than its palette or header is read as if zero-padded
 //! instead of from memory before or after it.
 const std = @import("std");
+const as = @import("as");
 const common = @import("common.zig");
 const Report = common.Report;
 
@@ -41,11 +42,11 @@ pub fn load(gpa: std.mem.Allocator, scratch: std.mem.Allocator, data: []const u8
     if (data.len < in.pos) return rep.fail(.print_developer, "PCX file {s} was malformed", .{rep.name});
 
     const out = try gpa.alloc(u8, w * h * 4);
-    const palette = @as(i64, @intCast(data.len)) - 768;
+    const palette = as.i64(data.len) - 768;
     for (indices, 0..) |p, i| {
         for (0..3) |c| {
-            const at = palette + @as(i64, p) * 3 + @as(i64, @intCast(c));
-            out[i * 4 + c] = if (0 <= at) data[@intCast(at)] else 0;
+            const at = palette + @as(i64, p) * 3 + as.i64(c);
+            out[i * 4 + c] = if (0 <= at) data[as.usize(at)] else 0;
         }
         out[i * 4 + 3] = 0xff;
     }

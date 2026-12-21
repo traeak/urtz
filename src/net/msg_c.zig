@@ -2,6 +2,7 @@
 //! of code/qcommon/qcommon.h, and Huff_Compress / Huff_Decompress.  Errors
 //! become Com_Error calls with the C code's messages.
 const std = @import("std");
+const as = @import("as");
 const msg = @import("msg.zig");
 const Msg = msg.Msg;
 
@@ -105,7 +106,7 @@ export fn MSG_Copy(buf: *Msg, data: [*]u8, length: c_int, src: *const Msg) void 
     buf.* = src.*;
     buf.data = data;
     buf.maxsize = @min(src.maxsize, length);
-    const n: usize = @intCast(src.cursize);
+    const n: usize = as.usize(src.cursize);
     @memcpy(data[0..n], src.data[0..n]);
 }
 
@@ -139,7 +140,7 @@ export fn MSG_WriteData(m: *Msg, data: ?*const anyopaque, length: c_int) void {
     if (length <= 0) return;
     const p: [*]const u8 = @ptrCast(data.?);
     msg.initCodec();
-    msg.writeData(m, p[0..@intCast(length)]) catch |e| fail(e);
+    msg.writeData(m, p[0..as.usize(length)]) catch |e| fail(e);
 }
 
 export fn MSG_WriteString(m: *Msg, s: ?[*:0]const u8) void {
@@ -190,7 +191,7 @@ export fn MSG_ReadData(m: *Msg, data: ?*anyopaque, len: c_int) void {
     if (len <= 0) return;
     const p: [*]u8 = @ptrCast(data.?);
     msg.initCodec();
-    msg.readData(m, p[0..@intCast(len)]) catch |e| fail(e);
+    msg.readData(m, p[0..as.usize(len)]) catch |e| fail(e);
 }
 
 // Each returns its own static buffer, as in msg.c.

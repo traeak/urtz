@@ -14,6 +14,7 @@
 //! names each scenario and prints errors, CODEC_VERBOSE=2 each operation
 //! and what it printed.
 const std = @import("std");
+const as = @import("as");
 const codec = @import("codec.zig");
 
 comptime {
@@ -61,7 +62,7 @@ fn addCorpus(gpa: std.mem.Allocator, io: std.Io, dir_path: []const u8) !usize {
         if (95 < entry.path.len) continue;
         const data = try entry.dir.readFileAlloc(io, entry.basename, gpa, .limited(64 << 20));
         defer gpa.free(data);
-        codec_add_file(entry.path.ptr, data.ptr, @intCast(data.len), @intCast(count & 1));
+        codec_add_file(entry.path.ptr, data.ptr, as.c_int(data.len), as.c_int(count & 1));
         count += 1;
         if (900 <= count) break;
     }
@@ -87,13 +88,13 @@ test "the codecs match snd_codec.c, snd_codec_wav.c and snd_codec_ogg.c" {
     var loaded: usize = 0;
     var prints: usize = 0;
     for (first..runs) |run| {
-        const seed: u32 = @intCast(run * 7919 + 3);
+        const seed: u32 = as.u32(run * 7919 + 3);
         if (std.c.getenv("CODEC_VERBOSE") != null) std.debug.print("run {d} seed {d}\n", .{ run, seed });
         const n = codec_run(0, seed, NOPS, ref.ptr);
         const m = codec_run(1, seed, NOPS, zig.ptr);
         try std.testing.expectEqual(n, m);
         try std.testing.expect(0 <= n);
-        for (ref[0..@intCast(n)], zig[0..@intCast(m)]) |a, b| {
+        for (ref[0..as.usize(n)], zig[0..as.usize(m)]) |a, b| {
             if (!std.meta.eql(a, b)) {
                 std.debug.print("seed {d}, op {d}: C {any}\n                Zig {any}\n", .{ seed, a.op, a, b });
                 return error.TestExpectedEqual;
@@ -105,7 +106,7 @@ test "the codecs match snd_codec.c, snd_codec_wav.c and snd_codec_ogg.c" {
             if (a.ret == 1) loaded += 1;
             if (a.prints != 0) prints += 1;
         }
-        ops += @intCast(n);
+        ops += as.usize(n);
     }
     try std.testing.expectEqual(@as(c_int, 0), codec_fatal_count());
     std.debug.print("codecs: {d} scenarios, {d} operations the same ({d} loaded or opened, {d} printed; {d} corpus files)\n", .{ runs - first, ops, loaded, prints, corpus });

@@ -16,6 +16,7 @@
 //!   * R_DeleteTextures also empties the table of names, which pointed to
 //!     images that were gone until R_InitImages cleared it.
 const std = @import("std");
+const as = @import("as");
 const c = @import("renderer_c");
 
 const Pixel = [4]u8;
@@ -42,7 +43,7 @@ fn hashOf(name: [*:0]const u8) usize {
     for (std.mem.span(name), 0..) |ch, i| {
         if (ch == '.') break; // without the extension
         const letter: i8 = @bitCast(if (ch == '\\') '/' else std.ascii.toLower(ch));
-        hash +%= @as(i64, letter) *% @as(i64, @intCast(i + 119));
+        hash +%= @as(i64, letter) *% as.i64(i + 119);
     }
     return @as(u10, @truncate(@as(u64, @bitCast(hash))));
 }
@@ -55,7 +56,7 @@ fn toInt(x: f64) c_int {
 // ---- the list of images ----------------------------------------------------
 
 fn images() []const [*c]c.image_t {
-    return c.tr.images[0..@intCast(c.tr.numImages)];
+    return c.tr.images[0..as.usize(c.tr.numImages)];
 }
 
 export fn R_TextureMode(string: [*:0]const u8) void {
@@ -104,7 +105,7 @@ export fn R_ImageList_f() void {
     for (images(), 0..) |image, i| {
         const m = image.*;
         texels +%= m.uploadWidth *% m.uploadHeight;
-        print(c.PRINT_ALL, "%4i: %4i %4i  %s   %d   ", @as(c_int, @intCast(i)), m.uploadWidth, m.uploadHeight, @as([*:0]const u8, if (m.mipmap != 0) "yes" else "no "), m.TMU);
+        print(c.PRINT_ALL, "%4i: %4i %4i  %s   %d   ", as.c_int(i), m.uploadWidth, m.uploadHeight, @as([*:0]const u8, if (m.mipmap != 0) "yes" else "no "), m.TMU);
         print(c.PRINT_ALL, @as([*:0]const u8, switch (m.internalFormat) {
             1 => "I    ",
             2 => "IA   ",
@@ -141,9 +142,9 @@ fn resample(in: [*]const Pixel, in_width: usize, in_height: usize, out: [*]Pixel
     }
     var left: [max_width]u32 = undefined;
     var right: [max_width]u32 = undefined;
-    const step: u32 = @intCast(in_width * 0x10000 / out_width);
+    const step: u32 = as.u32(in_width * 0x10000 / out_width);
     for (left[0..out_width], right[0..out_width], 0..) |*l, *r, i| {
-        const at = @as(u32, @intCast(i)) *% step;
+        const at = as.u32(i) *% step;
         l.* = ((step >> 2) +% at) >> 16;
         r.* = (3 * (step >> 2) +% at) >> 16;
     }
@@ -151,13 +152,13 @@ fn resample(in: [*]const Pixel, in_width: usize, in_height: usize, out: [*]Pixel
         const row1 = in + in_width * sourceRow(y, 0.25, in_height, out_height);
         const row2 = in + in_width * sourceRow(y, 0.75, in_height, out_height);
         for (out[y * out_width ..][0..out_width], left[0..out_width], right[0..out_width]) |*o, l, r| {
-            for (0..4) |k| o[k] = @intCast((@as(u32, row1[l][k]) + row1[r][k] + row2[l][k] + row2[r][k]) >> 2);
+            for (0..4) |k| o[k] = as.u8((@as(u32, row1[l][k]) + row1[r][k] + row2[l][k] + row2[r][k]) >> 2);
         }
     }
 }
 
 fn sourceRow(y: usize, offset: f64, in_height: usize, out_height: usize) usize {
-    return @intFromFloat((@as(f64, @floatFromInt(y)) + offset) * @as(f64, @floatFromInt(in_height)) / @as(f64, @floatFromInt(out_height)));
+    return as.usize((as.f64(y) + offset) * as.f64(in_height) / as.f64(out_height));
 }
 
 /// Brightens a texture by r_intensity, and by r_gamma if the card has no
@@ -179,7 +180,7 @@ fn mipMapFiltered(in: [*]Pixel, width: usize, height: usize) void {
     const out_width = width >> 1;
     const out_height = height >> 1;
     const size = out_width * out_height;
-    const temp: [*]Pixel = @ptrCast(c.ri.Hunk_AllocateTempMemory.?(@intCast(size * 4)).?);
+    const temp: [*]Pixel = @ptrCast(c.ri.Hunk_AllocateTempMemory.?(as.c_int(size * 4)).?);
     const weights = [4]u32{ 1, 2, 2, 1 };
     for (0..out_height) |y| {
         for (0..out_width) |x| {
@@ -191,7 +192,7 @@ fn mipMapFiltered(in: [*]Pixel, width: usize, height: usize) void {
                     for (&total, p) |*t, v| t.* += wy * wx * v;
                 }
             }
-            for (&temp[y * out_width + x], total) |*o, t| o.* = @intCast(t / 36);
+            for (&temp[y * out_width + x], total) |*o, t| o.* = as.u8(t / 36);
         }
     }
     @memcpy(in[0..size], temp[0..size]);
@@ -209,7 +210,7 @@ fn mipMap(in: [*]Pixel, width: usize, height: usize) void {
         for (0..w + h) |i| {
             const a = in[2 * i];
             const b = in[2 * i + 1];
-            for (&in[i], a, b) |*o, p, q| o.* = @intCast((@as(u32, p) + q) >> 1);
+            for (&in[i], a, b) |*o, p, q| o.* = as.u8((@as(u32, p) + q) >> 1);
         }
         return;
     }
@@ -218,7 +219,7 @@ fn mipMap(in: [*]Pixel, width: usize, height: usize) void {
         const row2 = row1 + width;
         for (0..w) |x| {
             const p: [4]Pixel = .{ row1[2 * x], row1[2 * x + 1], row2[2 * x], row2[2 * x + 1] };
-            for (&in[y * w + x], 0..) |*o, k| o.* = @intCast((@as(u32, p[0][k]) + p[1][k] + p[2][k] + p[3][k]) >> 2);
+            for (&in[y * w + x], 0..) |*o, k| o.* = as.u8((@as(u32, p[0][k]) + p[1][k] + p[2][k] + p[3][k]) >> 2);
         }
     }
 }
@@ -227,7 +228,7 @@ fn mipMap(in: [*]Pixel, width: usize, height: usize) void {
 fn blendOver(pixels: []Pixel, blend: Pixel) void {
     const inverse: u32 = 255 - @as(u32, blend[3]);
     for (pixels) |*p| {
-        for (p[0..3], blend[0..3]) |*v, b| v.* = @intCast((v.* * inverse + @as(u32, b) * blend[3]) >> 9);
+        for (p[0..3], blend[0..3]) |*v, b| v.* = as.u8((v.* * inverse + @as(u32, b) * blend[3]) >> 9);
     }
 }
 
@@ -274,14 +275,14 @@ fn internalFormat(pixels: []const Pixel) c_int {
 fn upload(image: *c.image_t, pic: [*]Pixel, lightmap: bool) void {
     const mipmap = image.mipmap != 0;
     var data = pic;
-    var width: usize = @intCast(image.width);
-    var height: usize = @intCast(image.height);
+    var width: usize = as.usize(image.width);
+    var height: usize = as.usize(image.height);
     var w = powerOfTwo(width);
     var h = powerOfTwo(height);
 
     var resampled: ?[*]Pixel = null;
     if (w != width or h != height) {
-        resampled = @ptrCast(c.ri.Hunk_AllocateTempMemory.?(@intCast(w * h * 4)).?);
+        resampled = @ptrCast(c.ri.Hunk_AllocateTempMemory.?(as.c_int(w * h * 4)).?);
         resample(data, width, height, resampled.?, w, h);
         data = resampled.?;
         width = w;
@@ -296,16 +297,16 @@ fn upload(image: *c.image_t, pic: [*]Pixel, lightmap: bool) void {
     w = @max(w, 1);
     h = @max(h, 1);
     // both at once, so that there is no half mip to resample
-    const limit: usize = @intCast(c.glConfig.maxTextureSize);
+    const limit: usize = as.usize(c.glConfig.maxTextureSize);
     while (limit < w or limit < h) {
         w = @max(w >> 1, 1);
         h = @max(h >> 1, 1);
     }
 
-    const scaled: [*]Pixel = @ptrCast(c.ri.Hunk_AllocateTempMemory.?(@intCast(w * h * 4)).?);
+    const scaled: [*]Pixel = @ptrCast(c.ri.Hunk_AllocateTempMemory.?(as.c_int(w * h * 4)).?);
     image.internalFormat = if (lightmap) 3 else internalFormat(data[0 .. width * height]);
-    image.uploadWidth = @intCast(w);
-    image.uploadHeight = @intCast(h);
+    image.uploadWidth = as.c_int(w);
+    image.uploadHeight = as.c_int(h);
 
     if (w == width and h == height and !mipmap) {
         sendLevel(image, 0, w, h, data);
@@ -344,7 +345,7 @@ fn upload(image: *c.image_t, pic: [*]Pixel, lightmap: bool) void {
 }
 
 fn sendLevel(image: *c.image_t, level: usize, w: usize, h: usize, pixels: [*]const Pixel) void {
-    c.rhi.ImageLevel.?(image, @intCast(level), image.internalFormat, @intCast(w), @intCast(h), @ptrCast(pixels));
+    c.rhi.ImageLevel.?(image, as.c_int(level), image.internalFormat, as.c_int(w), as.c_int(h), @ptrCast(pixels));
 }
 
 /// The only way images are made.  `pic` is RGBA, and may be changed (upload).
@@ -361,8 +362,8 @@ export fn R_CreateImage(name: [*:0]const u8, pic: [*]const u8, width: c_int, hei
     }
 
     const image: *c.image_t = @ptrCast(@alignCast(c.ri.Hunk_Alloc.?(@sizeOf(c.image_t), c.h_low).?));
-    c.tr.images[@intCast(c.tr.numImages)] = image;
-    image.texnum = @intCast(1024 + c.tr.numImages);
+    c.tr.images[as.usize(c.tr.numImages)] = image;
+    image.texnum = as.c_uint(1024 + c.tr.numImages);
     c.tr.numImages += 1;
 
     image.mipmap = mipmap;
@@ -456,7 +457,7 @@ fn loadJpeg(name: [*:0]const u8) ?Picture {
         c.ri.Error.?(c.ERR_DROP, "LoadJPG: %s has an invalid image size: %dx%d*4=%u\n", name, width, height, pixels *% 4);
         unreachable;
     }
-    const out: [*]u8 = @ptrCast(c.ri.Malloc.?(@intCast(pixels * 4)).?);
+    const out: [*]u8 = @ptrCast(c.ri.Malloc.?(as.c_int(pixels * 4)).?);
     const failed = JPG_Decode(@ptrCast(file), len, out);
     c.ri.FS_FreeFile.?(file);
     if (failed) |err| {
@@ -547,10 +548,10 @@ fn createDlightImage() void {
     var data: [size][size]Pixel = undefined;
     for (&data, 0..) |*row, y| {
         for (row, 0..) |*p, x| {
-            const dx = size / 2 - 0.5 - @as(f32, @floatFromInt(x));
-            const dy = size / 2 - 0.5 - @as(f32, @floatFromInt(y));
-            const b: i32 = @intFromFloat(4000 / (dx * dx + dy * dy));
-            const v: u8 = if (b < 75) 0 else @intCast(@min(b, 255));
+            const dx = size / 2 - 0.5 - as.f32(x);
+            const dy = size / 2 - 0.5 - as.f32(y);
+            const b: i32 = as.i32(4000 / (dx * dx + dy * dy));
+            const v: u8 = if (b < 75) 0 else as.u8(@min(b, 255));
             p.* = .{ v, v, v, 255 };
         }
     }
@@ -559,20 +560,20 @@ fn createDlightImage() void {
 
 export fn R_InitFogTable() void {
     for (&c.tr.fogTable, 0..) |*d, i| {
-        d.* = @floatCast(pow(@as(f32, @floatFromInt(i)) / (c.FOG_TABLE_SIZE - 1), 0.5));
+        d.* = as.f32(pow(as.f32(i) / (c.FOG_TABLE_SIZE - 1), 0.5));
     }
 }
 
 /// How dense fog is, 0 to 1: `s` is the distance, `t` the depth.  For the
 /// texels of the fog image, and for the vertexes of transparent shaders.
 export fn R_FogFactor(distance: f32, t: f32) f32 {
-    var s: f32 = @floatCast(@as(f64, distance) - 1.0 / 512.0);
+    var s: f32 = as.f32(@as(f64, distance) - 1.0 / 512.0);
     if (!(0 <= s)) return 0; // NaN too
     if (t < 1.0 / 32.0) return 0;
     if (t < 31.0 / 32.0) s *= (t - 1.0 / 32.0) / (30.0 / 32.0);
     s *= 8; // leaves a lot of clamp range
     if (!(s <= 1)) s = 1;
-    return c.tr.fogTable[@intFromFloat(s * (c.FOG_TABLE_SIZE - 1))];
+    return c.tr.fogTable[as.usize(s * (c.FOG_TABLE_SIZE - 1))];
 }
 
 fn createFogImage() void {
@@ -581,8 +582,8 @@ fn createFogImage() void {
     const data: *[height][width]Pixel = @ptrCast(c.ri.Hunk_AllocateTempMemory.?(width * height * 4).?);
     for (data, 0..) |*row, y| {
         for (row, 0..) |*p, x| {
-            const d = R_FogFactor((@as(f32, @floatFromInt(x)) + 0.5) / width, (@as(f32, @floatFromInt(y)) + 0.5) / height);
-            p.* = .{ 255, 255, 255, @intFromFloat(255 * d) };
+            const d = R_FogFactor((as.f32(x) + 0.5) / width, (as.f32(y) + 0.5) / height);
+            p.* = .{ 255, 255, 255, as.u8(255 * d) };
         }
     }
     c.tr.fogImage = R_CreateImage("*fog", @ptrCast(data), width, height, c.qfalse, c.qfalse, c.GL_CLAMP);
@@ -633,7 +634,7 @@ fn createBuiltinImages() void {
 
 export fn R_GammaCorrect(buffer: [*]u8, size: c_int) void {
     if (size <= 0) return;
-    for (buffer[0..@intCast(size)]) |*v| v.* = gamma_table[v.*];
+    for (buffer[0..as.usize(size)]) |*v| v.* = gamma_table[v.*];
 }
 
 /// From r_overBrightBits, r_intensity and r_gamma
@@ -642,8 +643,8 @@ export fn R_SetColorMappings() void {
     const most: c_int = if (c.glConfig.deviceSupportsGamma == 0) 0 else if (16 < c.glConfig.colorBits) 2 else 1;
     const shift = @max(@min(c.r_overBrightBits.*.integer, most), 0);
     c.tr.overbrightBits = shift;
-    c.tr.identityLight = 1.0 / @as(f32, @floatFromInt(@as(c_int, 1) << @intCast(shift)));
-    c.tr.identityLightByte = @intFromFloat(255 * c.tr.identityLight);
+    c.tr.identityLight = 1.0 / as.f32(@as(c_int, 1) << @intCast(shift));
+    c.tr.identityLightByte = as.c_int(255 * c.tr.identityLight);
 
     if (c.r_intensity.*.value <= 1) c.ri.Cvar_Set.?("r_intensity", "1");
     if (c.r_gamma.*.value < 0.5) {
@@ -654,12 +655,12 @@ export fn R_SetColorMappings() void {
 
     const gamma = c.r_gamma.*.value;
     for (&gamma_table, 0..) |*v, i| {
-        const x: f32 = @floatFromInt(i);
-        const y: c_int = if (gamma == 1) @intCast(i) else toInt(255 * pow(x / 255, 1 / gamma) + 0.5);
-        v.* = @intCast(@min(@max(@min(y, 255), 0) << @intCast(shift), 255));
+        const x: f32 = as.f32(i);
+        const y: c_int = if (gamma == 1) as.c_int(i) else toInt(255 * pow(x / 255, 1 / gamma) + 0.5);
+        v.* = as.u8(@min(@max(@min(y, 255), 0) << @intCast(shift), 255));
     }
     for (&intensity_table, 0..) |*v, i| {
-        v.* = @intCast(@max(@min(toInt(@as(f32, @floatFromInt(i)) * c.r_intensity.*.value), 255), 0));
+        v.* = as.u8(@max(@min(toInt(as.f32(i) * c.r_intensity.*.value), 255), 0));
     }
 
     if (c.glConfig.deviceSupportsGamma != 0) c.GLimp_SetGamma(&gamma_table, &gamma_table, &gamma_table);

@@ -3,6 +3,7 @@
 //! added to the scene both ways and what each asks of the renderer is
 //! compared. MESH_CASES=n sets the number of cases (4,000).
 const std = @import("std");
+const as = @import("as");
 const testing = std.testing;
 const md3 = @import("md3.zig");
 const mesh = @import("mesh.zig");
@@ -74,11 +75,11 @@ fn makeLevel(r: std.Random, whole: bool, frames: usize, num_shaders_total: c_int
     var h = std.mem.zeroes(md3.Md3Header);
     h.ident = ('3' << 24) + ('P' << 16) + ('D' << 8) + 'I';
     h.version = 15;
-    h.numFrames = @intCast(frames);
-    h.numSurfaces = @intCast(surfaces);
-    h.ofsFrames = @intCast(ofs_frames);
-    h.ofsSurfaces = @intCast(ofs_surfaces);
-    h.ofsEnd = @intCast(size);
+    h.numFrames = as.i32(frames);
+    h.numSurfaces = as.i32(surfaces);
+    h.ofsFrames = as.i32(ofs_frames);
+    h.ofsSurfaces = as.i32(ofs_surfaces);
+    h.ofsEnd = as.i32(size);
     put(md3.Md3Header, buf, 0, h);
 
     for (0..frames) |f| {
@@ -98,10 +99,10 @@ fn makeLevel(r: std.Random, whole: bool, frames: usize, num_shaders_total: c_int
         var sf = std.mem.zeroes(md3.Md3Surface);
         sf.ident = md3.SF_MD3;
         @memcpy(sf.name[0..surface_names[names[s]].len], surface_names[names[s]]);
-        sf.numFrames = @intCast(frames);
-        sf.numShaders = @intCast(shader_counts[s]);
-        sf.ofsShaders = @intCast(shader_offs[s]);
-        sf.ofsEnd = @intCast(ends[s]);
+        sf.numFrames = as.i32(frames);
+        sf.numShaders = as.i32(shader_counts[s]);
+        sf.ofsShaders = as.i32(shader_offs[s]);
+        sf.ofsEnd = as.i32(ends[s]);
         put(md3.Md3Surface, buf, surf_offs[s], sf);
         for (0..shader_counts[s]) |k| {
             var sh = std.mem.zeroes(md3.Md3Shader);
@@ -176,14 +177,14 @@ fn makeScene(r: std.Random, wild: bool) !Scene {
         }
         var name_buf: [16]u8 = undefined;
         const name = try std.fmt.bufPrintSentinel(&name_buf, "skin{d}", .{h}, 0);
-        x_skin(h, name.ptr, @intCast(n), &names, &shaders);
+        x_skin(h, name.ptr, as.c_int(n), &names, &shaders);
     }
 
     // the model: every level has at least lod 0's frames, as the loader
     // makes sure
     sc.num_lods = r.intRangeAtMost(usize, 1, md3.MD3_MAX_LODS);
     const frames = r.intRangeAtMost(usize, 1, 6);
-    sc.frames = @intCast(frames);
+    sc.frames = as.c_int(frames);
     var ptrs: [md3.MD3_MAX_LODS]*md3.Md3Header = undefined;
     for (0..sc.num_lods) |k| {
         const surfaces = r.uintAtMost(usize, 5);
@@ -198,7 +199,7 @@ fn makeScene(r: std.Random, wild: bool) !Scene {
         sc.num_lods = k + 1;
         ptrs[k] = @ptrCast(sc.levels[k].ptr);
     }
-    x_model_("models/test.md3", @intCast(sc.num_lods), &ptrs);
+    x_model_("models/test.md3", as.c_int(sc.num_lods), &ptrs);
 
     // the view: a perspective projection as R_SetupProjection makes, its
     // depth row giving w = the distance in front
@@ -397,7 +398,7 @@ test "levels of detail as tr_mesh.c picks them, near and far" {
             for (0..3) |j| e.origin[j] = sc.eye[j] + axis[j] * d + num(r, false, 20);
             const lod = x_lod(1, &e);
             try testing.expectEqual(lod, x_lod(0, &e));
-            by_lod[@intCast(lod)] += 1;
+            by_lod[as.usize(lod)] += 1;
         }
     }
     std.debug.print("mesh lods: {any}\n", .{by_lod});

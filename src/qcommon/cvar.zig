@@ -18,6 +18,7 @@
 //!  - The hash of a name with bytes from 128 up went through tolower() with
 //!    a negative value.
 const std = @import("std");
+const as = @import("as");
 const c = @import("server_c");
 const cmd = @import("cmd.zig");
 
@@ -93,7 +94,7 @@ export fn Cvar_CommandCompletion(callback: ?*const fn ([*c]const u8) callconv(.c
 }
 
 fn number(v: *Cvar) void {
-    v.value = @floatCast(c.atof(v.string));
+    v.value = as.f32(c.atof(v.string));
     v.integer = c.atoi(v.string);
 }
 
@@ -139,7 +140,7 @@ export fn Cvar_Get(var_name_in: [*c]const u8, var_value: [*c]const u8, flags: c_
     }
 
     if (max_cvars <= cvar_numIndexes) Com_Error(c.ERR_FATAL, "MAX_CVARS");
-    const v = &cvar_indexes[@intCast(cvar_numIndexes)];
+    const v = &cvar_indexes[as.usize(cvar_numIndexes)];
     cvar_numIndexes += 1;
     v.name = c.CopyString(var_name);
     v.string = c.CopyString(var_value);
@@ -245,7 +246,7 @@ export fn Cvar_SetLatched(var_name: [*c]const u8, value: [*c]const u8) void {
 export fn Cvar_SetValue(var_name: [*c]const u8, value: f32) void {
     var val: [32]u8 = undefined;
     if (-2147483648.0 <= value and value < 2147483648.0 and value == @trunc(value)) {
-        c.Com_sprintf(&val, val.len, "%i", @as(c_int, @intFromFloat(value)));
+        c.Com_sprintf(&val, val.len, "%i", as.c_int(value));
     } else {
         c.Com_sprintf(&val, val.len, "%f", @as(f64, value));
     }
@@ -378,7 +379,7 @@ export fn Cvar_WriteVariables(f: c.fileHandle_t) void {
             continue;
         }
         c.Com_sprintf(&buffer, buffer.len, "seta %s \"%s\"\n", v.*.name, value);
-        _ = c.FS_Write(&buffer, @intCast(std.mem.len(@as([*:0]u8, @ptrCast(&buffer)))), f);
+        _ = c.FS_Write(&buffer, as.c_int(std.mem.len(@as([*:0]u8, @ptrCast(&buffer)))), f);
     }
 }
 
@@ -471,7 +472,7 @@ export fn Cvar_InfoStringBuffer(bit: c_int, buff: [*c]u8, buffsize: c_int) void 
 export fn Cvar_Register(vmCvar: ?*align(1) c.vmCvar_t, varName: [*c]const u8, defaultValue: [*c]const u8, flags: c_int) void {
     const cv = Cvar_Get(varName, defaultValue, flags);
     const vc = vmCvar orelse return;
-    vc.handle = @intCast(cv - @as([*c]Cvar, &cvar_indexes));
+    vc.handle = as.c_int(cv - @as([*c]Cvar, &cvar_indexes));
     vc.modificationCount = -1;
     Cvar_Update(vc);
 }
@@ -481,14 +482,14 @@ export fn Cvar_Update(vmCvar: *align(1) c.vmCvar_t) void {
     if (@as(c_uint, @bitCast(cvar_numIndexes)) <= @as(c_uint, @bitCast(vmCvar.handle))) {
         Com_Error(c.ERR_DROP, "Cvar_Update: handle out of range");
     }
-    const cv = &cvar_indexes[@intCast(vmCvar.handle)];
+    const cv = &cvar_indexes[as.usize(vmCvar.handle)];
     if (cv.modificationCount == vmCvar.modificationCount) return;
     if (cv.string == null) return; // cleared by a cvar_restart
 
     vmCvar.modificationCount = cv.modificationCount;
     const len = std.mem.len(cv.string);
     if (c.MAX_CVAR_VALUE_STRING < len + 1) {
-        Com_Error(c.ERR_DROP, "Cvar_Update: src %s length %d exceeds MAX_CVAR_VALUE_STRING", cv.string, @as(c_int, @intCast(len)));
+        Com_Error(c.ERR_DROP, "Cvar_Update: src %s length %d exceeds MAX_CVAR_VALUE_STRING", cv.string, as.c_int(len));
     }
     c.Q_strncpyz(&vmCvar.string, cv.string, c.MAX_CVAR_VALUE_STRING);
     vmCvar.value = cv.value;

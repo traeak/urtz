@@ -8,6 +8,7 @@
 //! first scenario) and SW_VERBOSE (1: the stats, 2: each operation, 3: each
 //! call) are read from the environment.
 const std = @import("std");
+const as = @import("as");
 
 comptime {
     _ = @import("windows.zig");
@@ -34,7 +35,7 @@ test "sys/windows: Zig and C do the same" {
     const verbose = envInt("SW_VERBOSE", 0);
     var why: [512]u8 = @splat(0);
     for (first..runs) |run| {
-        const seed: u32 = @intCast(run * 7919 + 1);
+        const seed: u32 = as.u32(run * 7919 + 1);
         if (0 < verbose) std.debug.print("scenario {d}\n", .{run});
         // the trace of the last scenario only (2 and up)
         const v = if (run + 1 == runs or verbose < 2) verbose else 0;

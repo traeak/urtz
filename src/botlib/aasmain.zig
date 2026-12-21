@@ -11,6 +11,7 @@
 //!    calling it again for ever: the map's AAS is unloaded instead.
 
 const std = @import("std");
+const as = @import("as");
 const c = @import("botlib_c");
 
 export var aasworld: c.aas_t = std.mem.zeroes(c.aas_t);
@@ -26,7 +27,7 @@ fn str(comptime s: []const u8) [*c]u8 {
 
 /// (int) of a float as x86's cvttss2si: past an int (or NaN) it is INT_MIN
 fn toInt(f: f32) c_int {
-    if (-2147483648.0 <= f and f < 2147483648.0) return @intFromFloat(f);
+    if (-2147483648.0 <= f and f < 2147483648.0) return as.c_int(f);
     return std.math.minInt(c_int);
 }
 
@@ -39,7 +40,7 @@ export fn AAS_StringFromIndex(indexname: [*c]u8, stringindex: [*c][*c]u8, numind
         c.botimport.Print.?(c.PRT_ERROR, str("%s: index %d out of range\n"), indexname, index);
         return str("");
     }
-    const s = stringindex[@intCast(index)];
+    const s = stringindex[as.usize(index)];
     if (s == null) {
         if (index != 0) c.botimport.Print.?(c.PRT_ERROR, str("%s: reference to unused index %d\n"), indexname, index);
         return str("");
@@ -54,7 +55,7 @@ export fn AAS_IndexFromString(indexname: [*c]u8, stringindex: [*c][*c]u8, numind
     }
     var i: c_int = 0;
     while (i < numindexes) : (i += 1) {
-        const s = stringindex[@intCast(i)];
+        const s = stringindex[as.usize(i)];
         if (s == null) continue;
         if (c.Q_stricmp(s, string) == 0) return i;
     }
@@ -72,12 +73,12 @@ export fn AAS_IndexFromModel(modelname: [*c]u8) c_int {
 export fn AAS_UpdateStringIndexes(numconfigstrings: c_int, configstrings: [*c][*c]u8) void {
     var i: c_int = 0;
     while (i < numconfigstrings) : (i += 1) {
-        const s = configstrings[@intCast(i)];
+        const s = configstrings[as.usize(i)];
         if (s == null) continue;
         const len = std.mem.len(s);
-        const copy: [*]u8 = @ptrCast(c.GetMemory(@intCast(len + 1)));
+        const copy: [*]u8 = @ptrCast(c.GetMemory(as.c_ulong(len + 1)));
         @memcpy(copy[0 .. len + 1], s[0 .. len + 1]);
-        w().configstrings[@intCast(i)] = copy;
+        w().configstrings[as.usize(i)] = copy;
     }
     w().indexessetup = c.qtrue;
 }

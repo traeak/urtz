@@ -5,6 +5,7 @@
 //! (from SV_FIRST) of SV_OPS operations; SV_VERBOSE=1 prints what was tested, 2
 //! every operation, 3 every call.
 const std = @import("std");
+const as = @import("as");
 
 comptime {
     _ = @import("bot.zig");
@@ -27,7 +28,7 @@ test "sv_bot: Zig and C do the same" {
     var why: [512]u8 = @splat(0);
     for (first..runs) |run| {
         if (0 < verbose) std.debug.print("scenario {d}\n", .{run});
-        const r = bot_run(@intCast(run * 7919 + 1), @intCast(nops), @intCast(verbose), &why, why.len);
+        const r = bot_run(as.c_uint(run * 7919 + 1), as.c_int(nops), as.c_int(verbose), &why, why.len);
         if (r != 0) {
             std.debug.print("scenario {d}, operation {d}: {s}\n", .{ run, r - 1, std.mem.sliceTo(&why, 0) });
             return error.Differs;
@@ -35,7 +36,7 @@ test "sv_bot: Zig and C do the same" {
     }
     const full = 60 <= runs - first and 1500 <= nops;
     var i: usize = 0;
-    while (bot_stat_name(@intCast(i))) |name| : (i += 1) {
+    while (bot_stat_name(as.c_int(i))) |name| : (i += 1) {
         if (0 < verbose) std.debug.print("{s}: {d}\n", .{ name, bot_stats[i] });
         if (full and bot_stats[i] == 0) {
             std.debug.print("never tested: {s}\n", .{name});

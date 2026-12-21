@@ -28,6 +28,7 @@
 //!  - AAS_NearestHideArea used the update fields, sized for the largest
 //!    cluster, by area number, and kept a buffer sized for the first map.
 const std = @import("std");
+const as = @import("as");
 const c = @import("botlib_c");
 
 const Cache = c.aas_routingcache_t;
@@ -65,7 +66,7 @@ var areaupdates: usize = 0;
 // ---- aasworld's arrays, with their lengths ------------------------------
 
 fn idx(i: anytype) usize {
-    return @intCast(i);
+    return as.usize(i);
 }
 
 fn w() *c.aas_t {
@@ -143,7 +144,7 @@ fn reachabilities(cache: *Cache) []u8 {
 }
 
 fn getCleared(comptime T: type, n: usize) [*c]T {
-    return @ptrCast(@alignCast(c.GetClearedMemory(@intCast(n * @sizeOf(T)))));
+    return @ptrCast(@alignCast(c.GetClearedMemory(as.c_ulong(n * @sizeOf(T)))));
 }
 
 fn free(p: anytype) void {
@@ -158,7 +159,7 @@ fn print(kind: c_int, comptime fmt: []const u8, args: anytype) void {
 
 /// (int) of a float as x86's cvttss2si: past an int (or NaN) it is INT_MIN
 fn toInt(f: f32) c_int {
-    if (-2147483648.0 <= f and f < 2147483648.0) return @intFromFloat(f);
+    if (-2147483648.0 <= f and f < 2147483648.0) return as.c_int(f);
     return std.math.minInt(c_int);
 }
 
@@ -175,7 +176,7 @@ fn short(i: c_int) u16 {
 /// q_shared.h's VectorLength (a float's sum, sqrt in double)
 fn length(v: [3]f32) f32 {
     const sum = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-    return @floatCast(@sqrt(@as(f64, sum)));
+    return as.f32(@sqrt(@as(f64, sum)));
 }
 
 fn sub(a: Vec, b: Vec) [3]f32 {
@@ -357,7 +358,7 @@ export fn AAS_CreateReversedReachability() void {
     if (w().reversedreachability != null) free(w().reversedreachability);
     const numareas = idx(w().numareas);
     const nlinks = idx(w().reachabilitysize);
-    const ptr: [*]u8 = @ptrCast(c.GetClearedMemory(@intCast(numareas * @sizeOf(c.aas_reversedreachability_t) +
+    const ptr: [*]u8 = @ptrCast(c.GetClearedMemory(as.c_ulong(numareas * @sizeOf(c.aas_reversedreachability_t) +
         nlinks * @sizeOf(c.aas_reversedlink_t))));
     w().reversedreachability = @ptrCast(@alignCast(ptr));
     // the links after the areas
@@ -407,7 +408,7 @@ export fn AAS_CalculateAreaTravelTimes() void {
         size += n * @sizeOf([*c]u16);
         size += n * pad(reversed(i).numlinks) * @sizeOf(u16);
     }
-    var ptr: [*]u8 = @ptrCast(c.GetClearedMemory(@intCast(size)));
+    var ptr: [*]u8 = @ptrCast(c.GetClearedMemory(as.c_ulong(size)));
     w().areatraveltimes = @ptrCast(@alignCast(ptr));
     ptr += numareas * @sizeOf([*c][*c]u16);
     i = 0;
@@ -489,7 +490,7 @@ export fn AAS_FreeOldestCache() c_int {
 
 export fn AAS_AllocRoutingCache(numtraveltimes: c_int) CacheP {
     const n = idx(numtraveltimes);
-    const size: c_int = @intCast(@sizeOf(Cache) + n * @sizeOf(u16) + n * @sizeOf(u8));
+    const size: c_int = as.c_int(@sizeOf(Cache) + n * @sizeOf(u16) + n * @sizeOf(u8));
     routingcachesize += size;
     const cache = getCleared(u8, idx(size));
     const p: CacheP = @ptrCast(@alignCast(cache));
@@ -514,7 +515,7 @@ export fn AAS_InitClusterAreaCache() void {
     while (i < w().numclusters) : (i += 1) size += idx(cluster(i).numareas);
     // for every cluster a list for each of its areas
     const numclusters = idx(w().numclusters);
-    var ptr: [*]u8 = @ptrCast(c.GetClearedMemory(@intCast(numclusters * @sizeOf([*c][*c]Cache) + size * @sizeOf([*c]Cache))));
+    var ptr: [*]u8 = @ptrCast(c.GetClearedMemory(as.c_ulong(numclusters * @sizeOf([*c][*c]Cache) + size * @sizeOf([*c]Cache))));
     w().clusterareacache = @ptrCast(@alignCast(ptr));
     ptr += numclusters * @sizeOf([*c][*c]Cache);
     i = 0;
@@ -567,11 +568,11 @@ fn routeCacheName(name: *[c.MAX_QPATH]u8) void {
 }
 
 fn areaCrc() c_int {
-    return c.CRC_ProcessString(@ptrCast(w().areas), @intCast(@sizeOf(c.aas_area_t) * idx(w().numareas)));
+    return c.CRC_ProcessString(@ptrCast(w().areas), as.c_int(@sizeOf(c.aas_area_t) * idx(w().numareas)));
 }
 
 fn clusterCrc() c_int {
-    return c.CRC_ProcessString(@ptrCast(w().clusters), @intCast(@sizeOf(c.aas_cluster_t) * idx(w().numclusters)));
+    return c.CRC_ProcessString(@ptrCast(w().clusters), as.c_int(@sizeOf(c.aas_cluster_t) * idx(w().numclusters)));
 }
 
 export fn AAS_WriteRouteCache() void {
@@ -640,7 +641,7 @@ fn readCache(fp: c.fileHandle_t, most: c_int) CacheP {
     const size = std.mem.bytesToValue(c_int, head[@offsetOf(Cache, "size")..]);
     if (size < @sizeOf(Cache) or @rem(size - @sizeOf(Cache), 3) != 0) return null;
     if (most < @divTrunc(size - @sizeOf(Cache), 3)) return null;
-    const bytes: [*]u8 = @ptrCast(c.GetMemory(@intCast(size)));
+    const bytes: [*]u8 = @ptrCast(c.GetMemory(as.c_ulong(size)));
     const cache: CacheP = @ptrCast(@alignCast(bytes));
     @memcpy(bytes[0..head_len], &head);
     const rest = size - head_len;
@@ -668,7 +669,7 @@ fn portalCacheOk(cache: *Cache) bool {
     if (numTravelTimes(cache) != idx(w().numportals)) return false;
     for (reachabilities(cache), 0..) |exit, p| {
         if (p == 0) continue;
-        if (!exitOk(portal(@intCast(p)).areanum, exit)) return false;
+        if (!exitOk(portal(as.c_int(p)).areanum, exit)) return false;
     }
     return true;
 }
@@ -702,7 +703,7 @@ fn clusterAreas() [*c][*c]c_int {
     var i: c_int = 0;
     while (i < w().numclusters) : (i += 1) size += idx(cluster(i).numareas);
     const numclusters = idx(w().numclusters);
-    var ptr: [*]u8 = @ptrCast(c.GetClearedMemory(@intCast(numclusters * @sizeOf([*c]c_int) + size * @sizeOf(c_int))));
+    var ptr: [*]u8 = @ptrCast(c.GetClearedMemory(as.c_ulong(numclusters * @sizeOf([*c]c_int) + size * @sizeOf(c_int))));
     const areas: [*c][*c]c_int = @ptrCast(@alignCast(ptr));
     ptr += numclusters * @sizeOf([*c]c_int);
     i = 0;
@@ -1318,13 +1319,13 @@ export fn AAS_NextModelReachability(num_in: c_int, modelnum: c_int) c_int {
 
 /// q_shared.h's random()
 fn random() f32 {
-    return @as(f32, @floatFromInt(c.rand() & 0x7fff)) / @as(f32, 0x7fff);
+    return as.f32(c.rand() & 0x7fff) / @as(f32, 0x7fff);
 }
 
 export fn AAS_RandomGoalArea(areanum: c_int, travelflags: c_int, goalareanum: *c_int, goalorigin: Vec) c_int {
     // no reachabilities
     if (c.AAS_AreaReachability(areanum) == 0) return c.qfalse;
-    var n = toInt(@as(f32, @floatFromInt(w().numareas)) * random());
+    var n = toInt(as.f32(w().numareas) * random());
     var i: c_int = 0;
     while (i < w().numareas) : (i += 1) {
         if (n <= 0) n = 1;
@@ -1419,7 +1420,7 @@ export fn AAS_NearestHideArea(srcnum: c_int, origin: Vec, areanum: c_int, enemyn
             // never through the enemy
             if (dist2 < 40) continue;
             const dist1 = length(sub(enemyorigin, &cur.start));
-            if (dist2 < dist1) t = toShort(@as(f32, @floatFromInt(t)) + (dist1 - dist2) * 10);
+            if (dist2 < dist1) t = toShort(as.f32(t) + (dist1 - dist2) * 10);
             // not seen at the start: don't move into the enemy's view
             if (!startVisible and AAS_AreaVisible(enemyareanum, nextareanum) != 0) continue;
             if (besttraveltime != 0 and besttraveltime <= t) continue;

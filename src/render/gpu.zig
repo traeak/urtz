@@ -16,6 +16,7 @@
 //! (origin bottom-left) and are flipped here.  Clears are viewport-limited
 //! like GL's scissored clears, so they are drawn as far-plane triangles.
 const std = @import("std");
+const as = @import("as");
 const c = @import("c");
 const eng = @import("../platform/engine.zig");
 
@@ -222,8 +223,8 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
     var pw: c_int = 0;
     var ph: c_int = 0;
     _ = c.SDL_GetWindowSizeInPixels(win, &pw, &ph);
-    scene_w = @intCast(@max(pw, 1));
-    scene_h = @intCast(@max(ph, 1));
+    scene_w = as.u32(@max(pw, 1));
+    scene_h = as.u32(@max(ph, 1));
     scene = createTexture(scene_format, scene_w, scene_h, 1, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
     depth = createTarget(depth_format, c.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
     if (samples != c.SDL_GPU_SAMPLECOUNT_1) scene_ms = createTarget(scene_format, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
@@ -252,7 +253,7 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
     const px = [4]u8{ 255, 255, 255, 255 };
     uploadTexture(white.?, 0, 1, 1, &px, false);
     var ident: [256]u8 = undefined;
-    for (&ident, 0..) |*v, i| v.* = @intCast(i);
+    for (&ident, 0..) |*v, i| v.* = as.u8(i);
     setGamma(&ident, &ident, &ident);
 
     eng.print("GPU renderer: {s}, {d}x{d}, depth {s}, {d} sample{s}\n", .{
@@ -504,7 +505,7 @@ fn sampler(t: *const Tex) ?*c.SDL_GPUSampler {
     const uses_mips = 0x2700 <= min and min <= 0x2703 and 1 < t.levels;
     const mip_linear = min == 0x2702 or min == 0x2703;
     const mag_linear = t.mag_filter != 0x2600;
-    const aniso: u32 = @intCast(std.math.clamp(t.aniso, 0, 16));
+    const aniso: u32 = as.u32(std.math.clamp(t.aniso, 0, 16));
     const key: u32 = @as(u32, @intFromBool(min_linear)) | @as(u32, @intFromBool(uses_mips)) << 1 |
         @as(u32, @intFromBool(mip_linear)) << 2 | @as(u32, @intFromBool(mag_linear)) << 3 |
         @as(u32, @intFromBool(t.clamp)) << 4 | aniso << 5;
@@ -522,7 +523,7 @@ fn sampler(t: *const Tex) ?*c.SDL_GPUSampler {
     info.max_lod = if (uses_mips) 1000 else 0;
     if (1 < aniso and uses_mips) {
         info.enable_anisotropy = true;
-        info.max_anisotropy = @floatFromInt(aniso);
+        info.max_anisotropy = as.f32(aniso);
     }
     const s = c.SDL_CreateGPUSampler(device, &info) orelse return null;
     samplers.put(gpa, key, s) catch {};
@@ -695,13 +696,13 @@ fn pipeline(key: Key) ?*c.SDL_GPUGraphicsPipeline {
 
 fn currentViewport() struct { v: c.SDL_GPUViewport, s: c.SDL_Rect } {
     // GL window coords have the origin at the bottom left
-    const y_top: i32 = @as(i32, @intCast(scene_h)) - (vp[1] + vp[3]);
+    const y_top: i32 = as.i32(scene_h) - (vp[1] + vp[3]);
     return .{
         .v = .{
-            .x = @floatFromInt(vp[0]),
-            .y = @floatFromInt(y_top),
-            .w = @floatFromInt(vp[2]),
-            .h = @floatFromInt(vp[3]),
+            .x = as.f32(vp[0]),
+            .y = as.f32(y_top),
+            .w = as.f32(vp[2]),
+            .h = as.f32(vp[3]),
             .min_depth = depth_range[0],
             .max_depth = depth_range[1],
         },
@@ -711,8 +712,8 @@ fn currentViewport() struct { v: c.SDL_GPUViewport, s: c.SDL_Rect } {
 
 /// GL clips the scissor box to the framebuffer; Vulkan requires it inside.
 fn clampRect(x: i32, y: i32, w: i32, h: i32) c.SDL_Rect {
-    const sw: i32 = @intCast(scene_w);
-    const sh: i32 = @intCast(scene_h);
+    const sw: i32 = as.i32(scene_w);
+    const sh: i32 = as.i32(scene_h);
     const x0 = std.math.clamp(x, 0, sw);
     const y0 = std.math.clamp(y, 0, sh);
     const x1 = std.math.clamp(x + w, 0, sw);
@@ -771,8 +772,8 @@ fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture) void {
     }
     if (cmds.items.len == 0) return;
 
-    const vbytes: u32 = @intCast(vertices.items.len * @sizeOf(Vertex));
-    const ibytes: u32 = @intCast(indices.items.len * 4);
+    const vbytes: u32 = as.u32(vertices.items.len * @sizeOf(Vertex));
+    const ibytes: u32 = as.u32(indices.items.len * 4);
     if (!ensureBuffer(&vbuf, &vbuf_cap, vbytes, c.SDL_GPU_BUFFERUSAGE_VERTEX) or
         !ensureBuffer(&ibuf, &ibuf_cap, ibytes, c.SDL_GPU_BUFFERUSAGE_INDEX) or
         !ensureTransfer(vbytes + ibytes)) return;
@@ -921,7 +922,7 @@ export fn UrtGpu_SetClipPlane(plane: ?[*]const f64) void {
     // p'[j] = sum_i p[i] * M^T[i][j] = sum_i p[i] * M[j][i]  (M column-major: M[col*4+row])
     for (0..4) |j| {
         var s: f32 = 0;
-        for (0..4) |i| s += @as(f32, @floatCast(p[i])) * flip[i * 4 + j];
+        for (0..4) |i| s += as.f32(p[i]) * flip[i * 4 + j];
         out[j] = s;
     }
     clip_plane = out;
@@ -930,8 +931,8 @@ export fn UrtGpu_SetClipPlane(plane: ?[*]const f64) void {
 
 export fn UrtGpu_Clear(bits: c_int, color: ?[*]const f32) void {
     if (device == null) return;
-    const base: u32 = @intCast(vertices.items.len);
-    const first: u32 = @intCast(indices.items.len);
+    const base: u32 = as.u32(vertices.items.len);
+    const first: u32 = as.u32(indices.items.len);
     const tri = [_][2]f32{ .{ -1, -1 }, .{ 3, -1 }, .{ -1, 3 } };
     for (tri) |p| vertices.append(gpa, .{ .pos = .{ p[0], p[1], 0 }, .color = .{ 0, 0, 0, 0 }, .st0 = .{ 0, 0 }, .st1 = .{ 0, 0 } }) catch return;
     indices.appendSlice(gpa, &.{ 0, 1, 2 }) catch return;
@@ -944,7 +945,7 @@ export fn UrtGpu_Clear(bits: c_int, color: ?[*]const f32) void {
     var view = currentViewport();
     view.v.min_depth = 0; // clears ignore glDepthRange
     view.v.max_depth = 1;
-    const view_index: u32 = @intCast(views.items.len);
+    const view_index: u32 = as.u32(views.items.len);
     views.append(gpa, .{ .viewport = view.v, .scissor = view.s, .vs = undefined }) catch return;
     var cmd: Cmd = undefined;
     cmd.clear = true;
@@ -952,24 +953,24 @@ export fn UrtGpu_Clear(bits: c_int, color: ?[*]const f32) void {
     cmd.view = view_index;
     cmd.first_index = first;
     cmd.num_indices = 3;
-    cmd.vertex_offset = @intCast(base);
+    cmd.vertex_offset = as.i32(base);
     cmd.clear_color = if (color) |col| .{ col[0], col[1], col[2], col[3] } else .{ 0, 0, 0, 1 };
     cmds.append(gpa, cmd) catch return;
 }
 
 fn floatToByte(f: f32) u8 {
-    return @intFromFloat(@round(std.math.clamp(f, 0, 1) * 255.0));
+    return as.u8(@round(std.math.clamp(f, 0, 1) * 255.0));
 }
 
 export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
     if (device == null or d.numIndexes <= 0 or d.numVertexes <= 0) return;
-    const n: usize = @intCast(d.numVertexes);
-    const base: u32 = @intCast(vertices.items.len);
-    const first: u32 = @intCast(indices.items.len);
+    const n: usize = as.usize(d.numVertexes);
+    const base: u32 = as.u32(vertices.items.len);
+    const first: u32 = as.u32(indices.items.len);
 
     const out = vertices.addManyAsSlice(gpa, n) catch return;
     const xyz: [*]const u8 = @ptrCast(d.xyz);
-    const xyz_stride: usize = @intCast(d.xyzStride);
+    const xyz_stride: usize = as.usize(d.xyzStride);
     const const_color = [4]u8{ floatToByte(d.color[0]), floatToByte(d.color[1]), floatToByte(d.color[2]), floatToByte(d.color[3]) };
     for (out, 0..) |*v, i| {
         const p: *align(1) const [3]f32 = @ptrCast(xyz + i * xyz_stride);
@@ -978,7 +979,7 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
         v.st0 = texcoord(d.st[0], d.stStride[0], i);
         v.st1 = texcoord(d.st[1], d.stStride[1], i);
     }
-    indices.appendSlice(gpa, d.indexes[0..@intCast(d.numIndexes)]) catch return;
+    indices.appendSlice(gpa, d.indexes[0..as.usize(d.numIndexes)]) catch return;
 
     const key: Key = .{
         .src = @intCast(d.srcBlend),
@@ -998,7 +999,7 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
     };
     const view_index = cur_view orelse new: {
         const view = currentViewport();
-        const index: u32 = @intCast(views.items.len);
+        const index: u32 = as.u32(views.items.len);
         views.append(gpa, .{
             .viewport = view.v,
             .scissor = view.s,
@@ -1012,8 +1013,8 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
     cmd.pipe_key = @bitCast(key);
     cmd.view = view_index;
     cmd.first_index = first;
-    cmd.num_indices = @intCast(d.numIndexes);
-    cmd.vertex_offset = @intCast(base);
+    cmd.num_indices = as.u32(d.numIndexes);
+    cmd.vertex_offset = as.i32(base);
     cmd.tex = .{ d.tex[0], d.tex[1] };
     cmd.fs = .{ d.texEnv, d.alphaTest, @intFromBool(key.alpha_coverage), 0 };
     cmds.append(gpa, cmd) catch return;
@@ -1023,7 +1024,7 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
 /// can't be downloaded portably, so this draws one white pixel per point at
 /// that depth into a texture of its own and downloads those pixels.
 export fn UrtGpu_TestDepth(count: c_int, points: [*]const c.gpuDepthTest_t, visible: [*]c_int) void {
-    const n: usize = @intCast(@max(count, 0));
+    const n: usize = as.usize(@max(count, 0));
     @memset(visible[0..n], 0);
     const dev = device orelse return;
     if (n == 0) return;
@@ -1036,22 +1037,22 @@ export fn UrtGpu_TestDepth(count: c_int, points: [*]const c.gpuDepthTest_t, visi
 
     var tinfo = std.mem.zeroes(c.SDL_GPUTransferBufferCreateInfo);
     tinfo.usage = c.SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
-    tinfo.size = @intCast(n * 4);
+    tinfo.size = as.u32(n * 4);
     const tb = c.SDL_CreateGPUTransferBuffer(dev, &tinfo) orelse return;
     defer c.SDL_ReleaseGPUTransferBuffer(dev, tb);
 
     const key: Key = .{ .depth_test = true };
     for (points[0..n]) |pt| {
         const s = probeRect(pt) orelse continue;
-        const base: u32 = @intCast(vertices.items.len);
-        const first: u32 = @intCast(indices.items.len);
+        const base: u32 = as.u32(vertices.items.len);
+        const first: u32 = as.u32(indices.items.len);
         const z = pt.depth * 2 - 1; // the shader maps it back to 0..1
         for ([_][2]f32{ .{ -1, -1 }, .{ 3, -1 }, .{ -1, 3 } }) |p|
             vertices.append(gpa, .{ .pos = .{ p[0], p[1], z }, .color = .{ 255, 255, 255, 255 }, .st0 = .{ 0, 0 }, .st1 = .{ 0, 0 } }) catch return;
         indices.appendSlice(gpa, &.{ 0, 1, 2 }) catch return;
-        const view: u32 = @intCast(views.items.len);
+        const view: u32 = as.u32(views.items.len);
         views.append(gpa, .{
-            .viewport = .{ .x = 0, .y = 0, .w = @floatFromInt(scene_w), .h = @floatFromInt(scene_h), .min_depth = 0, .max_depth = 1 },
+            .viewport = .{ .x = 0, .y = 0, .w = as.f32(scene_w), .h = as.f32(scene_h), .min_depth = 0, .max_depth = 1 },
             .scissor = s,
             .vs = .{ .proj = identity, .modelview = identity, .clip_plane = .{ 0, 0, 0, 0 }, .flags = .{ 0, 0, 0, 0 } },
         }) catch return;
@@ -1061,7 +1062,7 @@ export fn UrtGpu_TestDepth(count: c_int, points: [*]const c.gpuDepthTest_t, visi
             .view = view,
             .first_index = first,
             .num_indices = 3,
-            .vertex_offset = @intCast(base),
+            .vertex_offset = as.i32(base),
             .tex = .{ -1, -1 },
             .fs = .{ 0, 0, 0, 0 },
             .clear_color = .{ 0, 0, 0, 0 },
@@ -1076,12 +1077,12 @@ export fn UrtGpu_TestDepth(count: c_int, points: [*]const c.gpuDepthTest_t, visi
         const s = probeRect(pt) orelse continue;
         var src = std.mem.zeroes(c.SDL_GPUTextureRegion);
         src.texture = target;
-        src.x = @intCast(s.x);
-        src.y = @intCast(s.y);
+        src.x = as.u32(s.x);
+        src.y = as.u32(s.y);
         src.w = 1;
         src.h = 1;
         src.d = 1;
-        c.SDL_DownloadFromGPUTexture(copy, &src, &.{ .transfer_buffer = tb, .offset = @intCast(i * 4) });
+        c.SDL_DownloadFromGPUTexture(copy, &src, &.{ .transfer_buffer = tb, .offset = as.u32(i * 4) });
     }
     c.SDL_EndGPUCopyPass(copy);
     const fence = c.SDL_SubmitGPUCommandBufferAndAcquireFence(cb) orelse return;
@@ -1097,8 +1098,8 @@ export fn UrtGpu_TestDepth(count: c_int, points: [*]const c.gpuDepthTest_t, visi
 
 /// The pixel of a point (GL counts rows from the bottom); null when outside.
 fn probeRect(pt: c.gpuDepthTest_t) ?c.SDL_Rect {
-    const sw: i32 = @intCast(scene_w);
-    const sh: i32 = @intCast(scene_h);
+    const sw: i32 = as.i32(scene_w);
+    const sh: i32 = as.i32(scene_h);
     if (pt.x < 0 or pt.y < 0 or sw <= pt.x or sh <= pt.y) return null;
     return .{ .x = pt.x, .y = sh - 1 - pt.y, .w = 1, .h = 1 };
 }
@@ -1106,7 +1107,7 @@ fn probeRect(pt: c.gpuDepthTest_t) ?c.SDL_Rect {
 fn texcoord(st: [*c]const f32, stride: c_int, i: usize) [2]f32 {
     if (st == null) return .{ 0, 0 };
     const base: [*]const u8 = @ptrCast(st);
-    const p: *align(1) const [2]f32 = @ptrCast(base + i * @as(usize, @intCast(stride)));
+    const p: *align(1) const [2]f32 = @ptrCast(base + i * as.usize(stride));
     return p.*;
 }
 
@@ -1115,9 +1116,9 @@ export fn UrtGpu_ReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, components: 
     const dev = device orelse return;
     if (w <= 0 or h <= 0) return;
     flush();
-    const uw: u32 = @intCast(w);
-    const uh: u32 = @intCast(h);
-    const y_top: u32 = @intCast(@as(i32, @intCast(scene_h)) - (y + h));
+    const uw: u32 = as.u32(w);
+    const uh: u32 = as.u32(h);
+    const y_top: u32 = as.u32(as.i32(scene_h) - (y + h));
 
     var tinfo = std.mem.zeroes(c.SDL_GPUTransferBufferCreateInfo);
     tinfo.usage = c.SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
@@ -1129,7 +1130,7 @@ export fn UrtGpu_ReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, components: 
     const copy = c.SDL_BeginGPUCopyPass(cb);
     var src = std.mem.zeroes(c.SDL_GPUTextureRegion);
     src.texture = scene;
-    src.x = @intCast(x);
+    src.x = as.u32(x);
     src.y = y_top;
     src.w = uw;
     src.h = uh;
@@ -1157,8 +1158,8 @@ export fn UrtGpu_ReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, components: 
 
 export fn UrtGpu_ImageLevel(texnum: c_int, mipmapped: c_int, level: c_int, rgb_only: c_int, w: c_int, h: c_int, rgba: [*]const u8) void {
     if (device == null or w <= 0 or h <= 0) return;
-    const uw: u32 = @intCast(w);
-    const uh: u32 = @intCast(h);
+    const uw: u32 = as.u32(w);
+    const uh: u32 = as.u32(h);
     if (level == 0) {
         const levels: u32 = if (mipmapped != 0) mipLevels(uw, uh) else 1;
         const gop = textures.getOrPut(gpa, texnum) catch return;
@@ -1184,14 +1185,14 @@ export fn UrtGpu_ImageLevel(texnum: c_int, mipmapped: c_int, level: c_int, rgb_o
         return;
     }
     const t = textures.getPtr(texnum) orelse return;
-    if (t.levels <= @as(u32, @intCast(level))) return;
-    uploadTexture(t.tex, @intCast(level), uw, uh, rgba, rgb_only != 0);
+    if (t.levels <= as.u32(level)) return;
+    uploadTexture(t.tex, as.u32(level), uw, uh, rgba, rgb_only != 0);
 }
 
 export fn UrtGpu_ImageSubLevel(texnum: c_int, rgb_only: c_int, w: c_int, h: c_int, rgba: [*]const u8) void {
     const t = textures.getPtr(texnum) orelse return;
-    if (w <= 0 or h <= 0 or t.w < @as(u32, @intCast(w)) or t.h < @as(u32, @intCast(h))) return;
-    uploadTexture(t.tex, 0, @intCast(w), @intCast(h), rgba, rgb_only != 0);
+    if (w <= 0 or h <= 0 or t.w < as.u32(w) or t.h < as.u32(h)) return;
+    uploadTexture(t.tex, 0, as.u32(w), as.u32(h), rgba, rgb_only != 0);
 }
 
 export fn UrtGpu_ImageFilter(texnum: c_int, min_filter: c_int, mag_filter: c_int, aniso: c_int) void {

@@ -9,6 +9,7 @@
 //! tr_bsp.c, the tests' reference): a grid read after it was freed, and
 //! the LoD error of a backwards stitch taken from the wrong side.
 const std = @import("std");
+const as = @import("as");
 const curve = @import("curve.zig");
 const bsp = @import("bsp.zig");
 
@@ -25,7 +26,7 @@ fn world() *bsp.World {
 
 fn surfaces() []bsp.Surface {
     const w = world();
-    return w.surfaces.?[0..@intCast(w.numsurfaces)];
+    return w.surfaces.?[0..as.usize(w.numsurfaces)];
 }
 
 /// Surface i's grid, if it is one.
@@ -64,14 +65,14 @@ const Edge = struct {
     len: usize,
 
     fn widthEdge(g: *GridMesh, last: bool) Edge {
-        const w: usize = @intCast(g.width);
-        const h: usize = @intCast(g.height);
+        const w: usize = as.usize(g.width);
+        const h: usize = as.usize(g.height);
         return .{ .grid = g, .offset = if (last) (h - 1) * w else 0, .stride = 1, .len = w };
     }
 
     fn heightEdge(g: *GridMesh, last: bool) Edge {
-        const w: usize = @intCast(g.width);
-        const h: usize = @intCast(g.height);
+        const w: usize = as.usize(g.width);
+        const h: usize = as.usize(g.height);
         return .{ .grid = g, .offset = if (last) w - 1 else 0, .stride = w, .len = h };
     }
 
@@ -196,7 +197,7 @@ fn stitchInto(grid2num: usize, a: *const [3]f32, b: *const [3]f32, mid: *const [
             if (same(e2.at(l), e2.at(l + 1))) continue;
             // insert column into grid2 right after after column l
             const row: c_int = if (m) grid2.height - 1 else 0;
-            grid2 = curve.R_GridInsertColumn(grid2, @intCast(l + 1), row, mid, lod).?;
+            grid2 = curve.R_GridInsertColumn(grid2, as.c_int(l + 1), row, mid, lod).?;
             grid2.lodStitched = 0;
             surfaces()[grid2num].data = &grid2.surfaceType;
             return true;
@@ -212,7 +213,7 @@ fn stitchInto(grid2num: usize, a: *const [3]f32, b: *const [3]f32, mid: *const [
             if (same(e2.at(l), e2.at(l + 1))) continue;
             // insert row into grid2 right after after row l
             const column: c_int = if (m) grid2.width - 1 else 0;
-            grid2 = curve.R_GridInsertRow(grid2, @intCast(l + 1), column, mid, lod).?;
+            grid2 = curve.R_GridInsertRow(grid2, as.c_int(l + 1), column, mid, lod).?;
             grid2.lodStitched = 0;
             surfaces()[grid2num].data = &grid2.surfaceType;
             return true;
@@ -283,14 +284,14 @@ pub fn stitchAllPatches() void {
 }
 
 fn hunk(n: usize) [*]u8 {
-    return @ptrCast(R_BspAlloc(@intCast(n)).?);
+    return @ptrCast(R_BspAlloc(as.c_int(n)).?);
 }
 
 pub fn movePatchSurfacesToHunk() void {
     for (0..surfaces().len) |i| {
         const grid = gridOf(i) orelse continue;
-        const w: usize = @intCast(grid.width);
-        const h: usize = @intCast(grid.height);
+        const w: usize = as.usize(grid.width);
+        const h: usize = as.usize(grid.height);
         const n = GridMesh.size(grid.width, grid.height);
         const mem = hunk(n);
         @memcpy(mem[0..n], @as([*]const u8, @ptrCast(grid))[0..n]);

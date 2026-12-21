@@ -15,6 +15,7 @@
 //!
 //! SV_FUZZ, SV_OPS, SV_FIRST and SV_VERBOSE as in server_test.zig.
 const std = @import("std");
+const as = @import("as");
 const c = @import("server_c");
 
 comptime {
@@ -38,9 +39,9 @@ test "sv_client: Zig and C do the same" {
     const verbose = envInt("SV_VERBOSE", 0);
     var why: [512]u8 = @splat(0);
     for (first..runs) |run| {
-        const seed: u32 = @intCast(run * 7919 + 1);
+        const seed: u32 = as.u32(run * 7919 + 1);
         if (0 < verbose) std.debug.print("scenario {d}\n", .{run});
-        const r = client_run(seed, @intCast(nops), @intCast(verbose), @intFromBool(0 < first), &why, why.len);
+        const r = client_run(seed, as.c_int(nops), as.c_int(verbose), @intFromBool(0 < first), &why, why.len);
         if (r != 0) {
             std.debug.print("scenario {d}, operation {d}: {s}\n", .{ run, r - 1, std.mem.sliceTo(&why, 0) });
             return error.Differs;
@@ -48,7 +49,7 @@ test "sv_client: Zig and C do the same" {
     }
     const full = 60 <= runs - first and 1000 <= nops;
     for (client_stats, 0..) |n, i| {
-        const name = client_stat_name(@intCast(i)) orelse continue;
+        const name = client_stat_name(as.c_int(i)) orelse continue;
         if (full and n == 0) {
             std.debug.print("never tested: {s}\n", .{name});
             return error.NotCovered;

@@ -10,6 +10,7 @@
 //! Server line:
 //!   ticks      server frames run; interval mean/sd/max in ms (wall clock)
 const std = @import("std");
+const as = @import("as");
 const netsim = @import("netsim.zig");
 
 extern fn Com_Printf(fmt: [*:0]const u8, ...) void;
@@ -31,12 +32,12 @@ const Running = struct {
         self.max = @max(self.max, x);
     }
     fn mean(self: Running) f64 {
-        return if (self.n == 0) 0 else self.sum / @as(f64, @floatFromInt(self.n));
+        return if (self.n == 0) 0 else self.sum / as.f64(self.n);
     }
     fn sd(self: Running) f64 {
         if (self.n < 2) return 0;
         const m = self.mean();
-        const v = self.sumsq / @as(f64, @floatFromInt(self.n)) - m * m;
+        const v = self.sumsq / as.f64(self.n) - m * m;
         return @sqrt(@max(v, 0));
     }
 };
@@ -63,13 +64,13 @@ var cl: Client = .{};
 /// A new snapshot was parsed (called from CL_SetCGameTime when newSnapshots).
 export fn NetStats_ClientSnapshot() void {
     const now = netsim.nowMicros();
-    if (cl.last_snap_us != 0) cl.interval.add(@as(f64, @floatFromInt(now - cl.last_snap_us)) / 1000.0);
+    if (cl.last_snap_us != 0) cl.interval.add(as.f64(now - cl.last_snap_us) / 1000.0);
     cl.last_snap_us = now;
 }
 
 /// kind: 0 reset, 1 fast, 2 slow +1, 3 slow -2 (extrapolation nudge), 5 smooth.
 export fn NetStats_ClientSync(kind: c_int) void {
-    if (0 <= kind and kind < 6) cl.sync[@intCast(kind)] += 1;
+    if (0 <= kind and kind < 6) cl.sync[as.usize(kind)] += 1;
 }
 
 /// Once per client frame after cl.serverTime is set.
@@ -85,10 +86,10 @@ export fn NetStats_ClientFrame(snap_server_time: c_int, server_time: c_int, extr
     // Count frames rendered past the newest snapshot (true extrapolation),
     // not the engine's within-5ms flag.
     if (snap_server_time - server_time < 0) cl.extrap += 1;
-    cl.margin.add(@floatFromInt(snap_server_time - server_time));
+    cl.margin.add(as.f64(snap_server_time - server_time));
 
     if (report_us <= now - cl.window_start_us) {
-        const pct = if (cl.frames == 0) 0 else 100.0 * @as(f64, @floatFromInt(cl.extrap)) / @as(f64, @floatFromInt(cl.frames));
+        const pct = if (cl.frames == 0) 0 else 100.0 * as.f64(cl.extrap) / as.f64(cl.frames);
         emit("netstats cl: snaps {d} interval {d:.1}/{d:.1}/{d:.1} margin {d:.1}/{d:.1}/{d:.0} extrap {d:.1}% sync {d}/{d}/{d}/{d}/{d}\n", .{
             cl.interval.n + 1, cl.interval.mean(), cl.interval.sd(),                           if (cl.interval.n == 0) 0 else cl.interval.max,
             cl.margin.mean(),  cl.margin.sd(),     if (cl.margin.n == 0) 0 else cl.margin.min, pct,
@@ -117,7 +118,7 @@ export fn NetStats_ServerTick(enabled: c_int) void {
     }
     const now = netsim.nowMicros();
     if (sv.window_start_us == 0) sv.window_start_us = now;
-    if (sv.last_tick_us != 0) sv.interval.add(@as(f64, @floatFromInt(now - sv.last_tick_us)) / 1000.0);
+    if (sv.last_tick_us != 0) sv.interval.add(as.f64(now - sv.last_tick_us) / 1000.0);
     sv.last_tick_us = now;
     if (report_us <= now - sv.window_start_us) {
         emit("netstats sv: ticks {d} interval {d:.2}/{d:.2}/{d:.2}\n", .{

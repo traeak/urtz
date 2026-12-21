@@ -5,6 +5,7 @@
 //!
 //! R_WORLD_FUZZ=n: n random maps (20000).  R_WORLD_BENCH=1 times both.
 const std = @import("std");
+const as = @import("as");
 const c = @import("renderer_c");
 const world_zig = @import("world.zig");
 const light = @import("light.zig");
@@ -81,14 +82,14 @@ const State = struct {
     map: Map,
 
     fn save(s: *State) void {
-        map.show_modified = @intCast(c.r_showcluster.*.modified);
+        map.show_modified = as.c_int(c.r_showcluster.*.modified);
         s.tr = trHead().*;
         s.map = map;
     }
     fn restore(s: *const State) void {
         trHead().* = s.tr;
         map = s.map;
-        c.r_showcluster.*.modified = @intCast(map.show_modified);
+        c.r_showcluster.*.modified = as.c_uint(map.show_modified);
     }
 };
 var before: State = undefined;
@@ -219,7 +220,7 @@ fn newPlane(r: std.Random, dist: f32) c.cplane_t {
     p.dist = dist;
     p.type = 3;
     for (p.normal, 0..) |x, i| if (x == 1) {
-        p.type = @intCast(i);
+        p.type = as.u8(i);
     };
     c.SetPlaneSignbits(&p);
     return p;
@@ -255,27 +256,27 @@ fn setup(r: std.Random) void {
     c.r_showcluster.*.modified = @intFromBool(chance(r, 10));
     for (&shaders, 0..) |*s, i| {
         s.* = std.mem.zeroes(c.shader_t);
-        s.cullType = @intCast(i);
+        s.cullType = as.c_uint(i);
     }
 
     const w = &map.world;
     tr.world = w;
     tr.viewCount = 7;
     tr.visCount = 3;
-    tr.smpFrame = @intCast(pick(r, c.SMP_FRAMES));
+    tr.smpFrame = as.c_int(pick(r, c.SMP_FRAMES));
     tr.identityLight = ([_]f32{ 1, 0.5, 0.25 })[pick(r, 3)];
-    tr.identityLightByte = @intFromFloat(tr.identityLight * 255);
+    tr.identityLightByte = as.c_int(tr.identityLight * 255);
     tr.sunDirection = direction(r);
     tr.currentEntity = &map.entity;
-    tr.currentEntityNum = if (r.boolean()) c.ENTITYNUM_WORLD else @intCast(pick(r, 100));
-    tr.viewCluster = @as(c_int, @intCast(pick(r, 6))) - 2;
+    tr.currentEntityNum = if (r.boolean()) c.ENTITYNUM_WORLD else as.c_int(pick(r, 100));
+    tr.viewCluster = as.c_int(pick(r, 6)) - 2;
 
     // a tree, the nodes that decide first
     const inner = pick(r, 64);
-    w.numnodes = @intCast(inner * 2 + 1);
-    w.numDecisionNodes = @intCast(inner);
+    w.numnodes = as.c_int(inner * 2 + 1);
+    w.numDecisionNodes = as.c_int(inner);
     w.nodes = &map.nodes;
-    w.numClusters = @intCast(1 + pick(r, max_clusters));
+    w.numClusters = as.c_int(1 + pick(r, max_clusters));
     w.clusterBytes = @divTrunc(w.numClusters + 7, 8);
     r.bytes(&map.vis);
     @memset(&map.novis, 0xff);
@@ -288,7 +289,7 @@ fn setup(r: std.Random) void {
         const b = box(r, size_of_map * 1.5);
         n.mins = b[0];
         n.maxs = b[1];
-        n.visframe = @intCast(pick(r, 5));
+        n.visframe = as.c_int(pick(r, 5));
         n.parent = if (i == 0) null else &map.nodes[(i - 1) / 2];
         if (i < inner) {
             n.contents = c.CONTENTS_NODE;
@@ -297,17 +298,17 @@ fn setup(r: std.Random) void {
             n.children = .{ &map.nodes[i * 2 + 1], &map.nodes[i * 2 + 2] };
         } else {
             n.contents = ([_]c_int{ 0, 0, 0, c.CONTENTS_SOLID, 32 })[pick(r, 5)];
-            n.cluster = if (chance(r, 6)) -1 else @intCast(pick(r, @as(usize, @intCast(w.numClusters)) + @intFromBool(chance(r, 20))));
-            n.area = @as(c_int, @intCast(pick(r, 21))) - 1;
+            n.cluster = if (chance(r, 6)) -1 else as.c_int(pick(r, as.usize(w.numClusters) + @intFromBool(chance(r, 20))));
+            n.area = as.c_int(pick(r, 21)) - 1;
             const first = pick(r, max_marks - 20);
             n.firstmarksurface = &map.marks[first];
-            n.nummarksurfaces = @intCast(pick(r, 20));
+            n.nummarksurfaces = as.c_int(pick(r, 20));
         }
     }
     for (&map.surfs, 0..) |*s, i| {
-        s.viewCount = @intCast(pick(r, 8));
+        s.viewCount = as.c_int(pick(r, 8));
         s.shader = &shaders[pick(r, shaders.len)];
-        s.fogIndex = @intCast(pick(r, 4));
+        s.fogIndex = as.c_int(pick(r, 4));
         const bits: [c.SMP_FRAMES]c_int = @splat(@bitCast(r.int(u32)));
         map.faces[i].surfaceType = c.SF_FACE;
         map.faces[i].plane = newPlane(r, num(r, size_of_map));
@@ -330,13 +331,13 @@ fn setup(r: std.Random) void {
         };
     }
     const first = pick(r, max_surfs);
-    map.bmodel = .{ .bounds = box(r, 600), .firstSurface = &map.surfs[first], .numSurfaces = @intCast(pick(r, max_surfs - first + 1)) };
+    map.bmodel = .{ .bounds = box(r, 600), .firstSurface = &map.surfs[first], .numSurfaces = as.c_int(pick(r, max_surfs - first + 1)) };
     u_model = std.mem.zeroes(c.model_t);
     u_model.bmodel = &map.bmodel;
 
     const refdef = &tr.refdef;
     refdef.dlights = &map.dlights;
-    refdef.num_dlights = @intCast(switch (pick(r, 4)) {
+    refdef.num_dlights = as.c_int(switch (pick(r, 4)) {
         0 => 0,
         1 => c.MAX_DLIGHTS,
         2 => pick(r, c.MAX_DLIGHTS + 1),
@@ -365,7 +366,7 @@ fn setup(r: std.Random) void {
     const points = map.light_grid[0..grid_bytes];
     for (0..grid_bytes / 8) |i| if (chance(r, 5)) @memset(points[i * 8 ..][0..3], 0);
     w.lightGridData = if (chance(r, 25)) null else &map.light_grid;
-    w.lightGridBounds = .{ @intCast(1 + pick(r, grid_side)), @intCast(1 + pick(r, grid_side)), @intCast(1 + pick(r, grid_side)) };
+    w.lightGridBounds = .{ as.c_int(1 + pick(r, grid_side)), as.c_int(1 + pick(r, grid_side)), as.c_int(1 + pick(r, grid_side)) };
     w.lightGridSize = .{ 64, 64, 128 };
     w.lightGridInverseSize = .{ 1.0 / 64.0, 1.0 / 64.0, 1.0 / 128.0 };
     w.lightGridOrigin = .{ -192, -128, -256 };
@@ -373,7 +374,7 @@ fn setup(r: std.Random) void {
     const e = &map.entity;
     e.e.origin = wildVec(r, 400);
     e.e.lightingOrigin = wildVec(r, 400);
-    e.e.renderfx = @intCast(([_]usize{ 0, c.RF_LIGHTING_ORIGIN, c.RF_FIRST_PERSON, c.RF_LIGHTING_ORIGIN | c.RF_FIRST_PERSON })[pick(r, 4)]);
+    e.e.renderfx = as.c_int(([_]usize{ 0, c.RF_LIGHTING_ORIGIN, c.RF_FIRST_PERSON, c.RF_LIGHTING_ORIGIN | c.RF_FIRST_PERSON })[pick(r, 4)]);
     e.e.axis = o.axis;
     e.lightingCalculated = @intFromBool(chance(r, 20));
     if (chance(r, 10)) map.dlights[0].origin = e.e.origin;
@@ -422,14 +423,14 @@ test "every number of lights reaches the map, all 32 too" {
     const r = prng.random();
     for (0..c.MAX_DLIGHTS + 1) |n| {
         plain(r);
-        tr.refdef.num_dlights = @intCast(n);
+        tr.refdef.num_dlights = as.c_int(n);
         for (&map.dlights) |*l| {
             l.origin = .{ 0, 0, 10 };
             l.radius = 100;
         }
         const log = try both(.world);
         try has(log, if (n == 0) "light 0" else "light 1");
-        if (n != 0) try testing.expectEqual(n, @popCount(@as(u32, @bitCast(map.faces[0].dlightBits[@intCast(tr.smpFrame)]))));
+        if (n != 0) try testing.expectEqual(n, @popCount(@as(u32, @bitCast(map.faces[0].dlightBits[as.usize(tr.smpFrame)]))));
     }
 }
 
@@ -474,14 +475,14 @@ test "nothing past the light grid is read" {
         setup(r);
         map.world.lightGridData = &map.light_grid;
         const n = map.world.lightGridBounds;
-        const used: usize = @intCast(n[0] * n[1] * n[2] * 8);
+        const used: usize = as.usize(n[0] * n[1] * n[2] * 8);
         const at = wildVec(r, 500);
         _ = try both(.{ .point = at });
         const was = map.result;
         for (map.light_grid[used..]) |*b| b.* = ~b.*;
         _ = try both(.{ .point = at });
         try sameBytes("light", std.mem.asBytes(&was), std.mem.asBytes(&map.result));
-        if (@as(f32, @floatFromInt(n[2] - 1)) * 128 - 256 < at[2]) edges += 1;
+        if (as.f32(n[2] - 1) * 128 - 256 < at[2]) edges += 1;
     }
     try testing.expect(2000 < edges);
 }
@@ -521,20 +522,20 @@ test "random maps" {
         const log = try both(.world);
         lit += std.mem.count(u8, log, "light 1");
         unlit += std.mem.count(u8, log, "light 0");
-        leaves += @intCast(tr.pc.c_leafs);
+        leaves += as.usize(tr.pc.c_leafs);
         // again, with what that left
         tr.viewCount += 1;
         tr.refdef.areamaskModified = 0;
         if (chance(r, 3)) tr.viewParms.pvsOrigin = vec(r, size_of_map);
         _ = try both(.world);
         tr.viewCount += 1;
-        tr.currentEntityNum = @intCast(pick(r, 100));
+        tr.currentEntityNum = as.c_int(pick(r, 100));
         brush_lit += std.mem.count(u8, try both(.brush), "light 1");
         _ = try both(.transform);
         _ = try both(.lighting);
         _ = try both(.{ .point = wildVec(r, 400) });
         _ = try both(.{ .pvs = .{ vec(r, size_of_map), vec(r, size_of_map) } });
-        seen += @intCast(map.answer);
+        seen += as.usize(map.answer);
     }
     if (env("R_WORLD_FUZZ") != null) std.debug.print("{d} maps: {d} leaves, {d} surfaces lit, {d} not, {d} of moving parts lit, {d} points seen\n", .{ times, leaves, lit, unlit, brush_lit, seen });
     for ([_]usize{ lit, unlit, leaves, brush_lit, seen }) |n| try testing.expect(times / 20 < n);
@@ -543,7 +544,7 @@ test "random maps" {
 fn now() u64 {
     var t: std.c.timespec = undefined;
     _ = std.c.clock_gettime(.MONOTONIC, &t);
-    return @as(u64, @intCast(t.sec)) * 1_000_000_000 + @as(u64, @intCast(t.nsec));
+    return as.u64(t.sec) * 1_000_000_000 + as.u64(t.nsec);
 }
 
 test "speed" {
@@ -583,8 +584,8 @@ test "speed" {
             best[ref] = @min(best[ref], spent);
         };
         std.debug.print("{s:<10} C {d:>8.1} ns   Zig {d:>8.1} ns   {d:.2}\n", .{
-            @tagName(kind),                          @as(f64, @floatFromInt(best[1])) / 8000,
-            @as(f64, @floatFromInt(best[0])) / 8000, @as(f64, @floatFromInt(best[0])) / @as(f64, @floatFromInt(best[1])),
+            @tagName(kind),         as.f64(best[1]) / 8000,
+            as.f64(best[0]) / 8000, as.f64(best[0]) / as.f64(best[1]),
         });
     }
 }

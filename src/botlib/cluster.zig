@@ -15,6 +15,7 @@
 //!  - its memory/CPU figure overflowed an int on a big map (it wraps now).
 
 const std = @import("std");
+const as = @import("as");
 const c = @import("botlib_c");
 
 const AAS_MAX_PORTALS = 65536;
@@ -42,7 +43,7 @@ fn str(comptime s: []const u8) [*c]u8 {
 }
 
 fn at(i: c_int) usize {
-    return @intCast(i);
+    return as.usize(i);
 }
 
 /// abs() of an int as x86 has it: INT_MIN stays INT_MIN
@@ -467,7 +468,7 @@ export fn AAS_SetViewPortalsAsClusterPortals() void {
 }
 
 fn toInt(f: f32) c_int {
-    if (-2147483648.0 <= f and f < 2147483648.0) return @intFromFloat(f);
+    if (-2147483648.0 <= f and f < 2147483648.0) return as.c_int(f);
     return std.math.minInt(c_int);
 }
 

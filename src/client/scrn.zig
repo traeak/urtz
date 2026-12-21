@@ -19,6 +19,7 @@
 //! to 1 on the way in); and a float past an int's range becomes what x86
 //! makes it, INT_MIN.
 const std = @import("std");
+const as = @import("as");
 const c = @import("client_c");
 
 extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
@@ -44,11 +45,11 @@ export var cl_drawSpree: [*c]c.cvar_t = null;
 fn cvtt(f: f32) c_int {
     if (std.math.isNan(f)) return std.math.minInt(c_int);
     if (2147483648.0 <= f or f < -2147483648.0) return std.math.minInt(c_int);
-    return @intFromFloat(f);
+    return as.c_int(f);
 }
 
 fn float(i: c_int) f32 {
-    return @floatFromInt(i);
+    return as.f32(i);
 }
 
 fn stretch(x: f32, y: f32, w: f32, h: f32, s1: f32, t1: f32, s2: f32, t2: f32, shader: c.qhandle_t) void {
@@ -72,8 +73,8 @@ export fn SCR_DrawNamedPic(x_in: f32, y_in: f32, width_in: f32, height_in: f32, 
 
 /// SCR_AdjustFrom640: from the 640x480 screen to the real one
 export fn SCR_AdjustFrom640(x: ?*f32, y: ?*f32, w: ?*f32, h: ?*f32) void {
-    const xscale: f32 = @floatCast(@as(f64, @floatFromInt(c.cls.glconfig.vidWidth)) / 640.0);
-    const yscale: f32 = @floatCast(@as(f64, @floatFromInt(c.cls.glconfig.vidHeight)) / 480.0);
+    const xscale: f32 = as.f32(as.f64(c.cls.glconfig.vidWidth) / 640.0);
+    const yscale: f32 = as.f32(as.f64(c.cls.glconfig.vidHeight) / 480.0);
     if (x) |p| p.* *= xscale;
     if (y) |p| p.* *= yscale;
     if (w) |p| p.* *= xscale;
@@ -107,7 +108,7 @@ const Cell = struct { s: f32, t: f32 };
 fn cell(ch: c_int) Cell {
     const row = ch >> 4;
     const col = ch & 15;
-    return .{ .s = @floatCast(@as(f64, @floatFromInt(col)) * 0.0625), .t = @floatCast(@as(f64, @floatFromInt(row)) * 0.0625) };
+    return .{ .s = as.f32(as.f64(col) * 0.0625), .t = as.f32(as.f64(row) * 0.0625) };
 }
 
 /// SCR_DrawChar: a char of the size, at 640x480
@@ -151,7 +152,7 @@ fn drawColoured(x: c_int, y: c_int, dx: c_int, size: f32, string: [*c]const u8, 
     while (s[0] != 0) {
         if (isColorString(s)) {
             if (forceColor == 0) {
-                var color: [4]f32 = c.g_color_table[@intCast(@rem(@as(c_int, s[1]) - '0', 10))];
+                var color: [4]f32 = c.g_color_table[as.usize(@rem(@as(c_int, s[1]) - '0', 10))];
                 color[3] = setColor[3];
                 c.re.SetColor.?(&color);
             }
@@ -284,7 +285,7 @@ pub var current: c_int = 0;
 pub var values: [1024]GraphSample = std.mem.zeroes([1024]GraphSample);
 
 export fn SCR_DebugGraph(value: f32, color: c_int) void {
-    values[@intCast(current & 1023)] = .{ .value = value, .color = color };
+    values[as.usize(current & 1023)] = .{ .value = value, .color = color };
     current +%= 1;
 }
 
@@ -301,7 +302,7 @@ export fn SCR_DrawDebugGraph() void {
     var a: c_int = 0;
     while (a < w) : (a += 1) {
         const i = (current -% 1 -% a +% 1024) & 1023;
-        var v = values[@intCast(i)].value;
+        var v = values[as.usize(i)].value;
         v = v * float(cl_graphscale.*.integer) + float(cl_graphshift.*.integer);
         if (v < 0) v += float(height *% (1 +% cvtt(-v / float(height))));
         const h = @rem(cvtt(v), height);

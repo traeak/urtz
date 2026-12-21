@@ -5,6 +5,7 @@
 //! A fault of the C fixed here and in it (the reference of route_test.zig):
 //! with room for no goals it wrote one.
 const std = @import("std");
+const as = @import("as");
 const c = @import("botlib_c");
 const route = @import("route.zig");
 
@@ -19,7 +20,7 @@ var clusterareas: [*c]c_int = null;
 var numclusterareas: c_int = 0;
 
 fn idx(i: anytype) usize {
-    return @intCast(i);
+    return as.usize(i);
 }
 
 fn w() *c.aas_t {
@@ -77,11 +78,11 @@ export fn AAS_AlternativeRouteGoals(start: [*c]f32, startareanum: c_int, goal: [
         const starttime = route.AAS_AreaTravelTimeToGoalArea(startareanum, start, i, travelflags);
         if (starttime == 0) continue;
         // further than the shortest route to the goal
-        if (@as(f32, 1.1) * @as(f32, @floatFromInt(goaltraveltime)) < @as(f32, @floatFromInt(starttime))) continue;
+        if (@as(f32, 1.1) * as.f32(goaltraveltime) < as.f32(starttime)) continue;
         // from the area to the goal area
         const goaltime = route.AAS_AreaTravelTimeToGoalArea(i, null, goalareanum, travelflags);
         if (goaltime == 0) continue;
-        if (@as(f32, 0.8) * @as(f32, @floatFromInt(goaltraveltime)) < @as(f32, @floatFromInt(goaltime))) continue;
+        if (@as(f32, 0.8) * as.f32(goaltraveltime) < as.f32(goaltime)) continue;
         // a mid range area
         const m = &midrange()[idx(i)];
         m.valid = c.qtrue;
@@ -104,8 +105,8 @@ export fn AAS_AlternativeRouteGoals(start: [*c]f32, startareanum: c_int, goal: [
         for (areas) |a| {
             for (&mid, area(a).center) |*m, v| m.* += v;
         }
-        const scale = 1.0 / @as(f64, @floatFromInt(numclusterareas));
-        for (&mid) |*m| m.* = @floatCast(@as(f64, m.*) * scale);
+        const scale = 1.0 / as.f64(numclusterareas);
+        for (&mid) |*m| m.* = as.f32(@as(f64, m.*) * scale);
         // the area closest to it
         var bestdist: f32 = 999999;
         var bestareanum: c_int = 0;
@@ -113,7 +114,7 @@ export fn AAS_AlternativeRouteGoals(start: [*c]f32, startareanum: c_int, goal: [
             const cen = area(a).center;
             const dir: [3]f32 = .{ mid[0] - cen[0], mid[1] - cen[1], mid[2] - cen[2] };
             const sum = dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2];
-            const dist: f32 = @floatCast(@sqrt(@as(f64, sum)));
+            const dist: f32 = as.f32(@sqrt(@as(f64, sum)));
             if (dist < bestdist) {
                 bestdist = dist;
                 bestareanum = a;
@@ -135,9 +136,9 @@ export fn AAS_AlternativeRouteGoals(start: [*c]f32, startareanum: c_int, goal: [
 export fn AAS_InitAlternativeRouting() void {
     const numareas = idx(w().numareas);
     if (midrangeareas != null) c.FreeMemory(midrangeareas);
-    midrangeareas = @ptrCast(@alignCast(c.GetMemory(@intCast(numareas * @sizeOf(MidRangeArea)))));
+    midrangeareas = @ptrCast(@alignCast(c.GetMemory(as.c_ulong(numareas * @sizeOf(MidRangeArea)))));
     if (clusterareas != null) c.FreeMemory(clusterareas);
-    clusterareas = @ptrCast(@alignCast(c.GetMemory(@intCast(numareas * @sizeOf(c_int)))));
+    clusterareas = @ptrCast(@alignCast(c.GetMemory(as.c_ulong(numareas * @sizeOf(c_int)))));
 }
 
 export fn AAS_ShutdownAlternativeRouting() void {

@@ -7,6 +7,7 @@
 //! static buffer, or "" when the file is missing or empty.  The reading
 //! keeps the C's quirk: a read shorter than the 2048-byte buffer ends it.
 const std = @import("std");
+const as = @import("as");
 
 extern fn FS_SV_FOpenFileRead(filename: [*:0]const u8, fp: *c_int) c_int;
 extern fn FS_Read2(buffer: ?*anyopaque, len: c_int, f: c_int) c_int;
@@ -26,7 +27,7 @@ pub export fn Com_MD5File(fn_: [*:0]const u8, length_in: c_int, prefix: ?[*]cons
     const length = if (filelen < length_in or length_in == 0) filelen else length_in;
 
     var md5 = std.crypto.hash.Md5.init(.{});
-    if (prefix_len != 0 and prefix.?[0] != 0) md5.update(prefix.?[0..@intCast(prefix_len)]);
+    if (prefix_len != 0 and prefix.?[0] != 0) md5.update(prefix.?[0..as.usize(prefix_len)]);
 
     var buffer: [2048]u8 = undefined;
     var total: c_int = 0;
@@ -35,7 +36,7 @@ pub export fn Com_MD5File(fn_: [*:0]const u8, length_in: c_int, prefix: ?[*]cons
         if (r < 1) break;
         if (length < r + total) r = length - total;
         total += r;
-        md5.update(buffer[0..@intCast(r)]);
+        md5.update(buffer[0..as.usize(r)]);
         if (r < buffer.len or length <= total) break;
     }
     FS_FCloseFile(f);
@@ -89,7 +90,7 @@ test "same as md5.c for lengths, prefixes, short reads and missing files" {
             1 => "a prefix",
             else => "\x00skipped",
         };
-        const plen: c_int = if (iter % 7 == 0) 0 else @intCast(prefix.len);
+        const plen: c_int = if (iter % 7 == 0) 0 else as.c_int(prefix.len);
         const p: ?[*]const u8 = if (plen == 0 and iter % 2 == 0) null else prefix.ptr;
 
         md5_ref_set_file(&data, len, chunk);

@@ -17,6 +17,7 @@
 //!
 //! BSP_CORPUS=dir also loads every .bsp in dir/*.pk3 both ways.
 const std = @import("std");
+const as = @import("as");
 const bsp = @import("bsp");
 const pk3 = @import("pk3");
 const r = @import("bsp.zig");
@@ -66,7 +67,7 @@ test "layout of tr_local.h" {
     try testing.expectEqual(@as(c_int, want.len + consts.len), r_layout_len);
     for (want, r_layout[0..want.len], 0..) |a, c, i| {
         errdefer std.debug.print("layout entry {d}\n", .{i});
-        try testing.expectEqual(a, @as(usize, @intCast(c)));
+        try testing.expectEqual(a, as.usize(c));
     }
     for (consts, r_layout[want.len..], 0..) |a, c, i| {
         errdefer std.debug.print("constant {d}\n", .{i});
@@ -104,11 +105,11 @@ const Gen = struct {
 
     fn plane(g: *Gen, normal: [3]f32, dist: f32) !i32 {
         try g.planes.append(gpa, .{ .normal = normal, .dist = dist });
-        return @intCast(g.planes.items.len - 1);
+        return as.i32(g.planes.items.len - 1);
     }
 
     fn shader(g: *Gen) i32 {
-        return g.r.intRangeLessThan(i32, 0, @intCast(g.shaders.items.len));
+        return g.r.intRangeLessThan(i32, 0, as.i32(g.shaders.items.len));
     }
 
     fn vert(g: *Gen, xyz: [3]f32) bsp.DrawVert {
@@ -131,7 +132,7 @@ const Gen = struct {
         var s = std.mem.zeroes(bsp.Surface);
         s.surface_type = t;
         s.shader_num = g.shader();
-        s.fog_num = rr.intRangeLessThan(i32, -1, @intCast(g.fogs.items.len));
+        s.fog_num = rr.intRangeLessThan(i32, -1, as.i32(g.fogs.items.len));
         s.lightmap_num = rr.intRangeAtMost(i32, -3, g.num_lightmaps + 1);
         s.lightmap_origin = g.point();
         for (&s.lightmap_vecs) |*v| v.* = .{ rr.float(f32) - 0.5, rr.float(f32) - 0.5, rr.float(f32) - 0.5 };
@@ -142,18 +143,18 @@ const Gen = struct {
     /// A convex face of n points, a fan of triangles.
     fn face(g: *Gen, n: usize) !void {
         var s = g.surfaceBase(.planar);
-        s.first_vert = @intCast(g.verts.items.len);
-        s.num_verts = @intCast(n);
+        s.first_vert = as.i32(g.verts.items.len);
+        s.num_verts = as.i32(n);
         const c = g.point();
         for (0..n) |k| {
-            const a = @as(f32, @floatFromInt(k)) / @as(f32, @floatFromInt(n)) * 6.2831855;
+            const a = as.f32(k) / as.f32(n) * 6.2831855;
             try g.verts.append(gpa, g.vert(.{ c[0] + @cos(a) * 64, c[1] + @sin(a) * 64, c[2] }));
         }
-        s.first_index = @intCast(g.indexes.items.len);
+        s.first_index = as.i32(g.indexes.items.len);
         // (indexes only among the first 64 points: tr_bsp.c keeps 64)
         const used = @min(n, 64);
-        for (1..used - 1) |k| try g.indexes.appendSlice(gpa, &.{ 0, @intCast(k), @intCast(k + 1) });
-        s.num_indexes = @as(i32, @intCast(g.indexes.items.len)) - s.first_index;
+        for (1..used - 1) |k| try g.indexes.appendSlice(gpa, &.{ 0, as.i32(k), as.i32(k + 1) });
+        s.num_indexes = as.i32(g.indexes.items.len) - s.first_index;
         try g.surfaces.append(gpa, s);
     }
 
@@ -175,8 +176,8 @@ const Gen = struct {
             const pts = try gpa.alloc(bsp.DrawVert, wdt * h);
             const bump = rr.float(f32) * 200;
             for (0..h) |y| for (0..wdt) |x| {
-                const fx: f32 = @floatFromInt(x);
-                const fy: f32 = @floatFromInt(y);
+                const fx: f32 = as.f32(x);
+                const fy: f32 = as.f32(y);
                 const z = origin[2] + if (x % 2 == 1 or y % 2 == 1) bump * rr.float(f32) else 0;
                 pts[y * wdt + x] = g.vert(.{ x0 + fx * 32, origin[1] + fy * 32, z });
             };
@@ -186,15 +187,15 @@ const Gen = struct {
                 for (0..h) |y| pts[y * wdt] = p[y * pw + pw - 1];
             }
             var s = g.surfaceBase(.patch);
-            s.first_vert = @intCast(g.verts.items.len);
-            s.num_verts = @intCast(wdt * h);
-            s.patch_width = @intCast(wdt);
-            s.patch_height = @intCast(h);
+            s.first_vert = as.i32(g.verts.items.len);
+            s.num_verts = as.i32(wdt * h);
+            s.patch_width = as.i32(wdt);
+            s.patch_height = as.i32(h);
             s.lightmap_vecs[0] = lod[0];
             s.lightmap_vecs[1] = lod[1];
             try g.verts.appendSlice(gpa, pts);
             try g.surfaces.append(gpa, s);
-            x0 += @as(f32, @floatFromInt(wdt - 1)) * 32;
+            x0 += as.f32(wdt - 1) * 32;
             if (prev) |p| gpa.free(p);
             prev = pts;
         }
@@ -258,10 +259,10 @@ const Gen = struct {
                 const pw = if (turn) h else cwid;
                 const ph = if (turn) cwid else h;
                 var s = g.surfaceBase(.patch);
-                s.first_vert = @intCast(g.verts.items.len);
-                s.num_verts = @intCast(pw * ph);
-                s.patch_width = @intCast(pw);
-                s.patch_height = @intCast(ph);
+                s.first_vert = as.i32(g.verts.items.len);
+                s.num_verts = as.i32(pw * ph);
+                s.patch_width = as.i32(pw);
+                s.patch_height = as.i32(ph);
                 s.lightmap_vecs[0] = lod[0];
                 s.lightmap_vecs[1] = lod[1];
                 // another group: another origin, or the same origin and
@@ -298,7 +299,7 @@ const Gen = struct {
         const xs = [3]f32{ 0, 0.005, 0.01 };
         for (0..2) |n| {
             var s = g.surfaceBase(.patch);
-            s.first_vert = @intCast(g.verts.items.len);
+            s.first_vert = as.i32(g.verts.items.len);
             s.num_verts = 9;
             s.patch_width = 3;
             s.patch_height = 3;
@@ -306,7 +307,7 @@ const Gen = struct {
             s.lightmap_vecs[1] = .{ 100, 100, 100 };
             for (0..3) |y| for (0..3) |x| {
                 const z: f32 = if (n == 1 and x == 1 and y == 1) 4 else 0;
-                try g.verts.append(gpa, g.vert(.{ xs[x], @as(f32, @floatFromInt(y)) * 16, z }));
+                try g.verts.append(gpa, g.vert(.{ xs[x], as.f32(y) * 16, z }));
             };
             try g.surfaces.append(gpa, s);
         }
@@ -316,19 +317,19 @@ const Gen = struct {
         const rr = g.r;
         var s = g.surfaceBase(.triangle_soup);
         const n = rr.intRangeAtMost(usize, 3, 20);
-        s.first_vert = @intCast(g.verts.items.len);
-        s.num_verts = @intCast(n);
+        s.first_vert = as.i32(g.verts.items.len);
+        s.num_verts = as.i32(n);
         for (0..n) |_| try g.verts.append(gpa, g.vert(g.point()));
-        s.first_index = @intCast(g.indexes.items.len);
-        for (0..3 * rr.intRangeAtMost(usize, 1, 10)) |_| try g.indexes.append(gpa, rr.intRangeLessThan(i32, 0, @intCast(n)));
-        s.num_indexes = @as(i32, @intCast(g.indexes.items.len)) - s.first_index;
+        s.first_index = as.i32(g.indexes.items.len);
+        for (0..3 * rr.intRangeAtMost(usize, 1, 10)) |_| try g.indexes.append(gpa, rr.intRangeLessThan(i32, 0, as.i32(n)));
+        s.num_indexes = as.i32(g.indexes.items.len) - s.first_index;
         try g.surfaces.append(gpa, s);
     }
 
     /// An axial box brush for a fog, its sides in -x, +x, -y, +y, -z, +z order.
     fn fogBrush(g: *Gen) !i32 {
         const c = g.point();
-        const first: i32 = @intCast(g.sides.items.len);
+        const first: i32 = as.i32(g.sides.items.len);
         for (0..3) |axis| {
             var n: [3]f32 = .{ 0, 0, 0 };
             n[axis] = -1;
@@ -337,7 +338,7 @@ const Gen = struct {
             try g.sides.append(gpa, .{ .plane_num = try g.plane(n, c[axis] + 100), .shader_num = 0 });
         }
         try g.brushes.append(gpa, .{ .first_side = first, .num_sides = 6, .shader_num = 0 });
-        return @intCast(g.brushes.items.len - 1);
+        return as.i32(g.brushes.items.len - 1);
     }
 
     /// The node tree: node or -1 - leaf.
@@ -345,17 +346,17 @@ const Gen = struct {
         const rr = g.r;
         if (depth == 0 or rr.uintLessThan(u8, 5) == 0) {
             var leaf = std.mem.zeroes(bsp.Leaf);
-            leaf.cluster = if (rr.uintLessThan(u8, 8) == 0) -1 else @intCast(g.leafs.items.len);
+            leaf.cluster = if (rr.uintLessThan(u8, 8) == 0) -1 else as.i32(g.leafs.items.len);
             leaf.area = if (leaf.cluster == -1) -1 else rr.intRangeLessThan(i32, 0, 4);
             for (0..3) |j| {
                 leaf.mins[j] = rr.intRangeAtMost(i32, -1024, 0);
                 leaf.maxs[j] = rr.intRangeAtMost(i32, 0, 1024);
             }
-            leaf.first_leaf_surface = @intCast(g.leaf_surfaces.items.len);
-            for (0..g.surfaces.items.len) |i| if (rr.uintLessThan(u8, 3) == 0) try g.leaf_surfaces.append(gpa, @intCast(i));
-            leaf.num_leaf_surfaces = @as(i32, @intCast(g.leaf_surfaces.items.len)) - leaf.first_leaf_surface;
+            leaf.first_leaf_surface = as.i32(g.leaf_surfaces.items.len);
+            for (0..g.surfaces.items.len) |i| if (rr.uintLessThan(u8, 3) == 0) try g.leaf_surfaces.append(gpa, as.i32(i));
+            leaf.num_leaf_surfaces = as.i32(g.leaf_surfaces.items.len) - leaf.first_leaf_surface;
             try g.leafs.append(gpa, leaf);
-            return -@as(i32, @intCast(g.leafs.items.len));
+            return -as.i32(g.leafs.items.len);
         }
         const at = g.nodes.items.len;
         try g.nodes.append(gpa, std.mem.zeroes(bsp.Node));
@@ -369,7 +370,7 @@ const Gen = struct {
         const c0 = try g.tree(depth - 1);
         const c1 = try g.tree(depth - 1);
         g.nodes.items[at].children = .{ c0, c1 };
-        return @intCast(at);
+        return as.i32(at);
     }
 
     fn generate(g: *Gen) !void {
@@ -390,7 +391,7 @@ const Gen = struct {
         }
         // (in a third of the maps: they are most of the work)
         g.num_lightmaps = if (rr.uintLessThan(u8, 3) == 0) rr.intRangeAtMost(i32, 1, 3) else 0;
-        for (0..@intCast(g.num_lightmaps * 128 * 128 * 3)) |_| try g.lightmaps.append(gpa, rr.int(u8));
+        for (0..as.usize(g.num_lightmaps * 128 * 128 * 3)) |_| try g.lightmaps.append(gpa, rr.int(u8));
 
         for (0..rr.uintLessThan(usize, 4)) |i| {
             var f = std.mem.zeroes(bsp.Fog);
@@ -423,7 +424,7 @@ const Gen = struct {
         }
 
         // The world model and some inline models, over the surfaces.
-        const ns: i32 = @intCast(g.surfaces.items.len);
+        const ns: i32 = as.i32(g.surfaces.items.len);
         const world_surfaces = rr.intRangeAtMost(i32, 0, ns);
         for (0..3) |j| {
             g.world[0][j] = @round(-(rr.float(f32) * 900 + 100));
@@ -448,14 +449,14 @@ const Gen = struct {
             std.mem.writeInt(i32, head[0..4], clusters, .little);
             std.mem.writeInt(i32, head[4..8], row, .little);
             try g.vis.appendSlice(gpa, &head);
-            for (0..@intCast(clusters * row)) |_| try g.vis.append(gpa, rr.int(u8));
+            for (0..as.usize(clusters * row)) |_| try g.vis.append(gpa, rr.int(u8));
         }
 
         // The worldspawn's keys, then another entity.
         var size: [3]f32 = .{ 64, 64, 128 };
         try g.entities.appendSlice(gpa, "{\n\"classname\" \"worldspawn\"\n");
         if (rr.boolean()) {
-            size = .{ @floatFromInt(rr.intRangeAtMost(i32, 32, 256)), @floatFromInt(rr.intRangeAtMost(i32, 32, 256)), @floatFromInt(rr.intRangeAtMost(i32, 32, 256)) };
+            size = .{ as.f32(rr.intRangeAtMost(i32, 32, 256)), as.f32(rr.intRangeAtMost(i32, 32, 256)), as.f32(rr.intRangeAtMost(i32, 32, 256)) };
             try g.entities.print(gpa, "\"gridsize\" \"{d} {d} {d}\"\n", .{ size[0], size[1], size[2] });
         }
         if (rr.boolean()) try g.entities.appendSlice(gpa, "\"remapshader\" \"textures/t/0;textures/t/9\"\n");
@@ -470,10 +471,10 @@ const Gen = struct {
         for (0..3) |j| {
             const origin = size[j] * @ceil(g.world[0][j] / size[j]);
             const maxs = size[j] * @floor(g.world[1][j] / size[j]);
-            points *= @intFromFloat((maxs - origin) / size[j] + 1);
+            points *= as.i64((maxs - origin) / size[j] + 1);
         }
         if (rr.uintLessThan(u8, 6) != 0) {
-            const len: usize = @intCast(points * 8 + if (rr.uintLessThan(u8, 8) == 0) @as(i64, 8) else 0);
+            const len: usize = as.usize(points * 8 + if (rr.uintLessThan(u8, 8) == 0) @as(i64, 8) else 0);
             for (0..len) |_| try g.grid.append(gpa, rr.int(u8));
         }
     }
@@ -505,7 +506,7 @@ const Gen = struct {
         };
         inline for (lumps) |l| {
             while (out.items.len % 4 != 0) try out.append(gpa, 0);
-            header.lumps[@backingInt(l[0])] = .{ .fileofs = @intCast(out.items.len), .filelen = @intCast(l[1].len) };
+            header.lumps[@backingInt(l[0])] = .{ .fileofs = as.i32(out.items.len), .filelen = as.i32(l[1].len) };
             try out.appendSlice(gpa, l[1]);
         }
         // tr_bsp.c makes a second lightmap from the 49,152 bytes after a
@@ -559,7 +560,7 @@ fn compareLoad(data: ?[]const u8, name: [*:0]const u8) !Outcome {
     r_reset();
     r_hunk_reset();
     const ptr = if (data) |d| d.ptr else null;
-    const len: c_int = if (data) |d| @intCast(d.len) else 0;
+    const len: c_int = if (data) |d| as.c_int(d.len) else 0;
     const rz = r_try_load(0, name, ptr, len);
     const err_z = try gpa.dupe(u8, std.mem.span(r_error()));
     defer gpa.free(err_z);
@@ -654,11 +655,11 @@ const Edit = struct {
 
     fn record(e: Edit, comptime T: type, l: bsp.Lump, i: usize) *align(1) T {
         const d = e.lumpDesc(l);
-        return std.mem.bytesAsValue(T, e.map[@as(usize, @intCast(d.fileofs)) + i * @sizeOf(T) ..][0..@sizeOf(T)]);
+        return std.mem.bytesAsValue(T, e.map[as.usize(d.fileofs) + i * @sizeOf(T) ..][0..@sizeOf(T)]);
     }
 
     fn count(e: Edit, comptime T: type, l: bsp.Lump) usize {
-        return @as(usize, @intCast(e.lumpDesc(l).filelen)) / @sizeOf(T);
+        return as.usize(e.lumpDesc(l).filelen) / @sizeOf(T);
     }
 
     /// The first surface of the type, if any.
@@ -762,7 +763,7 @@ test "refusals, with tr_bsp.c's messages" {
             fn f(e: Edit) bool {
                 if (e.count(bsp.Fog, .fogs) == 0) return false;
                 const b = e.record(bsp.Fog, .fogs, 0).brush_num;
-                e.record(bsp.Brush, .brushes, @intCast(b)).first_side = @intCast(e.count(bsp.BrushSide, .brush_sides) - 5);
+                e.record(bsp.Brush, .brushes, as.usize(b)).first_side = as.i32(e.count(bsp.BrushSide, .brush_sides) - 5);
                 return true;
             }
         }.f },
@@ -774,14 +775,14 @@ test "refusals, with tr_bsp.c's messages" {
         }.f },
         .{ "Bad surfaceType", struct {
             fn f(e: Edit) bool {
-                e.record(bsp.Surface, .surfaces, 0).surface_type = @fromBackingInt(@intCast(7));
+                e.record(bsp.Surface, .surfaces, 0).surface_type = @fromBackingInt(as.i32(7));
                 return true;
             }
         }.f },
         .{ "Bad index in triangle surface", struct {
             fn f(e: Edit) bool {
                 const s = e.surface(.triangle_soup) orelse return false;
-                e.record(i32, .draw_indexes, @intCast(s.first_index)).* = s.num_verts;
+                e.record(i32, .draw_indexes, as.usize(s.first_index)).* = s.num_verts;
                 return true;
             }
         }.f },
@@ -809,7 +810,7 @@ test "inline models past the renderer's table: refused, not a crash" {
     r_settings(0, 0, 0, 0, 0, 0, 4, 0);
     r_reset();
     r_hunk_reset();
-    try testing.expectEqual(@as(c_int, -1), r_try_load(0, "maps/test.bsp", map.ptr, @intCast(map.len)));
+    try testing.expectEqual(@as(c_int, -1), r_try_load(0, "maps/test.bsp", map.ptr, as.c_int(map.len)));
     try testing.expectEqualStrings("R_LoadSubmodels: too many models", std.mem.span(r_error()));
     try testing.expectEqual(@as(c_int, 0), r_files_out());
 }
@@ -827,18 +828,18 @@ test "patch sides below 3 or even: refused, as collision loading does" {
             const e: Edit = .{ .map = m };
             const sf = e.surface(.patch) orelse continue;
             // a patch that is drawn (nodraw ones are not subdivided)
-            const sh = e.record(bsp.Shader, .shaders, @intCast(sf.shader_num));
+            const sh = e.record(bsp.Shader, .shaders, as.usize(sf.shader_num));
             if (sh.surface_flags & 0x80 != 0) continue;
             r_reset();
             r_hunk_reset();
-            if (r_try_load(0, "maps/test.bsp", m.ptr, @intCast(m.len)) != 0) continue;
+            if (r_try_load(0, "maps/test.bsp", m.ptr, as.c_int(m.len)) != 0) continue;
             done = true;
             errdefer std.debug.print("{d} x {d}, seed {d}\n", .{ wh[0], wh[1], seed });
             sf.patch_width = wh[0];
             sf.patch_height = wh[1];
             r_reset();
             r_hunk_reset();
-            try testing.expectEqual(@as(c_int, -1), r_try_load(0, "maps/test.bsp", m.ptr, @intCast(m.len)));
+            try testing.expectEqual(@as(c_int, -1), r_try_load(0, "maps/test.bsp", m.ptr, as.c_int(m.len)));
             try testing.expect(std.mem.indexOf(u8, std.mem.span(r_error()), "has a bad patch size") != null);
         }
         try testing.expect(done);
@@ -856,7 +857,7 @@ fn index(comptime T: type, base: ?[*]T, p: anytype) usize {
 /// fogs, data and their vertexes and indexes; inline model surfaces; PVS
 /// rows; the light grid; the entity string.
 fn checkInvariants() !void {
-    const nn: usize = @intCast(w.numnodes);
+    const nn: usize = as.usize(w.numnodes);
     const nodes = w.nodes.?;
     try testing.expect(0 < nn);
     try testing.expect(nodes[0].parent == null);
@@ -882,20 +883,20 @@ fn checkInvariants() !void {
     }
     for (nodes[0..nn], 0..) |*n, i| {
         if (n.contents == r.CONTENTS_NODE) {
-            try testing.expect(i < @as(usize, @intCast(w.numDecisionNodes)));
-            try testing.expect(index(r.Plane, w.planes, n.plane.?) < @as(usize, @intCast(w.numplanes)));
+            try testing.expect(i < as.usize(w.numDecisionNodes));
+            try testing.expect(index(r.Plane, w.planes, n.plane.?) < as.usize(w.numplanes));
             for (n.children) |c| try testing.expect(index(r.Node, w.nodes, c.?) < nn);
         } else {
             try testing.expect(-1 <= n.area and n.area < 256);
             try testing.expect(0 <= n.nummarksurfaces);
             if (0 < n.nummarksurfaces) {
                 const first = index(?*r.Surface, w.marksurfaces, n.firstmarksurface.?);
-                try testing.expect(first + @as(usize, @intCast(n.nummarksurfaces)) <= @as(usize, @intCast(w.nummarksurfaces)));
+                try testing.expect(first + as.usize(n.nummarksurfaces) <= as.usize(w.nummarksurfaces));
             }
         }
     }
-    for (w.marksurfaces.?[0..@intCast(w.nummarksurfaces)]) |s| try testing.expect(index(r.Surface, w.surfaces, s.?) < @as(usize, @intCast(w.numsurfaces)));
-    for (w.surfaces.?[0..@intCast(w.numsurfaces)]) |s| {
+    for (w.marksurfaces.?[0..as.usize(w.nummarksurfaces)]) |s| try testing.expect(index(r.Surface, w.surfaces, s.?) < as.usize(w.numsurfaces));
+    for (w.surfaces.?[0..as.usize(w.numsurfaces)]) |s| {
         try testing.expect(0 <= s.fogIndex and s.fogIndex < w.numfogs);
         try testing.expect(s.shader != null);
         const t = s.data.?.*;
@@ -904,8 +905,8 @@ fn checkInvariants() !void {
             r.SF.face => {
                 const f: *const r.SurfaceFace = @ptrCast(@alignCast(s.data.?));
                 try testing.expect(0 <= f.numPoints and f.numPoints <= 64 and 0 <= f.numIndices);
-                const idx: [*]const c_int = @ptrCast(@alignCast(@as([*]const u8, @ptrCast(f)) + @as(usize, @intCast(f.ofsIndices))));
-                for (idx[0..@intCast(f.numIndices)]) |x| try testing.expect(0 <= x and x < f.numPoints);
+                const idx: [*]const c_int = @ptrCast(@alignCast(@as([*]const u8, @ptrCast(f)) + as.usize(f.ofsIndices)));
+                for (idx[0..as.usize(f.numIndices)]) |x| try testing.expect(0 <= x and x < f.numPoints);
             },
             r.SF.grid => {
                 const g: *const r.GridMesh = @ptrCast(@alignCast(s.data.?));
@@ -913,13 +914,13 @@ fn checkInvariants() !void {
             },
             r.SF.triangles => {
                 const tri: *const r.Triangles = @ptrCast(@alignCast(s.data.?));
-                for (tri.indexes.?[0..@intCast(tri.numIndexes)]) |x| try testing.expect(0 <= x and x < tri.numVerts);
+                for (tri.indexes.?[0..as.usize(tri.numIndexes)]) |x| try testing.expect(0 <= x and x < tri.numVerts);
             },
             r.SF.flare => {},
             else => return error.BadSurfaceType,
         }
     }
-    for (w.fogs.?[1..@intCast(w.numfogs)]) |f| _ = f;
+    for (w.fogs.?[1..as.usize(w.numfogs)]) |f| _ = f;
     if (w.vis != null) {
         try testing.expect(0 <= w.numClusters and @divFloor(w.numClusters + 7, 8) <= w.clusterBytes);
     }
@@ -933,7 +934,7 @@ fn checkInvariants() !void {
 fn loadDamaged(m: []const u8) !?[]const u8 {
     r_reset();
     r_hunk_reset();
-    if (r_try_load(0, "maps/test.bsp", m.ptr, @intCast(m.len)) != 0) {
+    if (r_try_load(0, "maps/test.bsp", m.ptr, as.c_int(m.len)) != 0) {
         try testing.expectEqual(@as(c_int, 0), r_files_out());
         return std.mem.span(r_error());
     }
@@ -970,7 +971,7 @@ test "damaged maps: refused, or safe to render" {
         switch (rr.uintLessThan(u8, 5)) {
             0 => {
                 const d = &e.header().lumps[rr.uintLessThan(usize, 17)];
-                const v = ([_]i32{ -1, -8, 0, 4, 1 << 30, std.math.maxInt(i32), @intCast(map.len), rr.int(i32) })[rr.uintLessThan(usize, 8)];
+                const v = ([_]i32{ -1, -8, 0, 4, 1 << 30, std.math.maxInt(i32), as.i32(map.len), rr.int(i32) })[rr.uintLessThan(usize, 8)];
                 if (rr.boolean()) d.fileofs = v else d.filelen = v;
             },
             1 => m = map[0..rr.uintLessThan(usize, map.len)],
@@ -1021,7 +1022,7 @@ test "damaged maps: every word of a map set to each boundary value" {
     defer values.deinit(gpa);
     try values.appendSlice(gpa, &.{ std.math.minInt(i32), -65536, -5, -2, -1, 0, 1, 2, 63, 64, 65, 1 << 20, std.math.maxInt(i32) });
     inline for (.{ .{ bsp.Shader, .shaders }, .{ bsp.Plane, .planes }, .{ bsp.Node, .nodes }, .{ bsp.Leaf, .leafs }, .{ i32, .leaf_surfaces }, .{ bsp.Model, .models }, .{ bsp.Brush, .brushes }, .{ bsp.BrushSide, .brush_sides }, .{ bsp.DrawVert, .draw_verts }, .{ i32, .draw_indexes }, .{ bsp.Fog, .fogs }, .{ bsp.Surface, .surfaces } }) |t| {
-        const n: i32 = @intCast(e.count(t[0], t[1]));
+        const n: i32 = as.i32(e.count(t[0], t[1]));
         try values.appendSlice(gpa, &.{ n - 1, n, n + 1 });
     }
     // Every word but the lightmaps' pixels (any value is a pixel).
@@ -1031,7 +1032,7 @@ test "damaged maps: every word of a map set to each boundary value" {
     var words: usize = 0;
     var at: usize = @sizeOf(bsp.Header);
     while (at + 4 <= map.len) : (at += 4) {
-        if (lm.fileofs <= at and at < @as(usize, @intCast(lm.fileofs + lm.filelen))) continue;
+        if (lm.fileofs <= at and at < as.usize(lm.fileofs + lm.filelen)) continue;
         words += 1;
         const old = std.mem.readInt(i32, map[at..][0..4], .little);
         for (values.items) |v| {

@@ -32,6 +32,7 @@
 //!     one followed offsets from the file and the entity's frame unchecked;
 //!   * R_LerpTag takes a frame below 0 as frame 0 (it read before the tags).
 const std = @import("std");
+const as = @import("as");
 
 const MAX_QPATH = 64;
 pub const MD3_MAX_LODS = md3.MD3_MAX_LODS;
@@ -114,7 +115,7 @@ fn cstr(s: []const u8) []const u8 {
 
 /// A struct at a byte offset of data that may not be aligned for it.
 fn at(comptime T: type, base: [*]u8, off: i64) *align(1) T {
-    return @ptrCast(base + @as(usize, @intCast(off)));
+    return @ptrCast(base + as.usize(off));
 }
 
 /// Whether n items of size bytes at off lie in [0, end).
@@ -170,7 +171,7 @@ fn count() c_int {
 export fn R_GetModelByHandle(index: c_int) callconv(.c) ?*Model {
     // out of range gets the default model
     if (index < 1 or count() <= index) return table()[0];
-    return table()[@intCast(index)];
+    return table()[as.usize(index)];
 }
 
 export fn R_AllocModel() callconv(.c) ?*Model {
@@ -178,7 +179,7 @@ export fn R_AllocModel() callconv(.c) ?*Model {
     if (n.* == MAX_MOD_KNOWN) return null;
     const mod: *Model = @ptrCast(@alignCast(R_ModelAlloc(@sizeOf(Model)).?));
     mod.index = n.*;
-    table()[@intCast(n.*)] = mod;
+    table()[as.usize(n.*)] = mod;
     n.* += 1;
     return mod;
 }
@@ -210,7 +211,7 @@ export fn RE_RegisterModel(name_c: ?[*:0]const u8) callconv(.c) c_int {
     // search the currently loaded models
     var h: c_int = 1;
     while (h < count()) : (h += 1) {
-        const mod = table()[@intCast(h)].?;
+        const mod = table()[as.usize(h)].?;
         if (std.mem.eql(u8, cstr(&mod.name), name)) {
             if (mod.type == ModType.bad) return 0;
             return h;
@@ -244,12 +245,12 @@ export fn RE_RegisterModel(name_c: ?[*:0]const u8) callconv(.c) c_int {
         var buf: ?[*]u8 = null;
         const len = R_ModelReadFile(path.ptr, &buf);
         const data = buf orelse continue;
-        const file = data[0..@intCast(@max(len, 0))];
+        const file = data[0..as.usize(@max(len, 0))];
 
         const ident: i32 = if (file.len < 4) 0 else std.mem.readInt(i32, file[0..4], .little);
         file_buffer = data;
         const loaded = if (ident == MD3_IDENT)
-            loadMd3(mod, @intCast(lod), file, name)
+            loadMd3(mod, as.usize(lod), file, name)
         else if (ident == MD4_IDENT) blk: {
             warn("RE_RegisterModel: {s} is an MD4 model, which is not supported\n", .{name});
             break :blk false;
@@ -264,7 +265,7 @@ export fn RE_RegisterModel(name_c: ?[*:0]const u8) callconv(.c) c_int {
 
         if (!loaded) {
             // (a level that did not load keeps nothing)
-            mod.md3[@intCast(lod)] = null;
+            mod.md3[as.usize(lod)] = null;
             if (lod == 0) return failed(mod);
             break;
         }
@@ -294,7 +295,7 @@ export fn RE_RegisterModel(name_c: ?[*:0]const u8) callconv(.c) c_int {
             mod.md3[l] = mod.md3[l - 1];
         }
     }
-    mod.numLods = @intCast(top + 1);
+    mod.numLods = as.c_int(top + 1);
     return mod.index;
 }
 
@@ -334,7 +335,7 @@ fn checkLayout(mem: [*]const u8, hdr: *const Md3Header, size: i64, name: []const
     n += 3;
 
     var off: i64 = hdr.ofsSurfaces;
-    for (0..@intCast(hdr.numSurfaces)) |_| {
+    for (0..as.usize(hdr.numSurfaces)) |_| {
         if (!fits(off, 1, @sizeOf(Md3Surface), size)) {
             warn("R_LoadMD3: {s} has a surface outside the file\n", .{name});
             return false;
@@ -343,7 +344,7 @@ fn checkLayout(mem: [*]const u8, hdr: *const Md3Header, size: i64, name: []const
         n += 1;
         const field = struct {
             fn get(p: [*]const u8, o: i64, comptime f: []const u8) i32 {
-                return std.mem.readInt(i32, (p + @as(usize, @intCast(o)) + @offsetOf(Md3Surface, f))[0..4], .little);
+                return std.mem.readInt(i32, (p + as.usize(o) + @offsetOf(Md3Surface, f))[0..4], .little);
             }
         }.get;
         const verts = field(mem, off, "numVerts");
@@ -410,7 +411,7 @@ fn loadMd3(mod: *Model, lod: usize, file: []u8, name: []const u8) bool {
     }
     mod.dataSize +%= size;
     const mem: [*]u8 = @ptrCast(R_ModelAlloc(size).?);
-    @memcpy(mem[0..@intCast(size)], file[0..@intCast(size)]);
+    @memcpy(mem[0..as.usize(size)], file[0..as.usize(size)]);
     const hdr: *Md3Header = @ptrCast(@alignCast(mem));
     mod.md3[lod] = hdr;
 
@@ -436,7 +437,7 @@ fn loadMd3(mod: *Model, lod: usize, file: []u8, name: []const u8) bool {
 
     // swap all the frames
     if (swapped) for (0..@intCast(hdr.numFrames)) |i| {
-        const frame = at(Md3Frame, mem, hdr.ofsFrames + @as(i64, @intCast(i)) * @sizeOf(Md3Frame));
+        const frame = at(Md3Frame, mem, hdr.ofsFrames + as.i64(i) * @sizeOf(Md3Frame));
         leF(&frame.radius);
         leF3(&frame.bounds[0]);
         leF3(&frame.bounds[1]);
@@ -444,8 +445,8 @@ fn loadMd3(mod: *Model, lod: usize, file: []u8, name: []const u8) bool {
     };
 
     // swap all the tags
-    for (0..@intCast(@as(i64, hdr.numTags) * hdr.numFrames)) |i| {
-        const tag = at(Md3Tag, mem, hdr.ofsTags + @as(i64, @intCast(i)) * @sizeOf(Md3Tag));
+    for (0..as.usize(@as(i64, hdr.numTags) * hdr.numFrames)) |i| {
+        const tag = at(Md3Tag, mem, hdr.ofsTags + as.i64(i) * @sizeOf(Md3Tag));
         if (swapped) {
             leF3(&tag.origin);
             for (&tag.axis) |*a| leF3(a);
@@ -455,7 +456,7 @@ fn loadMd3(mod: *Model, lod: usize, file: []u8, name: []const u8) bool {
 
     // swap all the surfaces
     var off: i64 = hdr.ofsSurfaces;
-    for (0..@intCast(hdr.numSurfaces)) |_| {
+    for (0..as.usize(hdr.numSurfaces)) |_| {
         if (!fits(off, 1, @sizeOf(Md3Surface), size)) {
             warn("R_LoadMD3: {s} has a surface outside the file\n", .{name});
             return false;
@@ -498,16 +499,16 @@ fn loadMd3(mod: *Model, lod: usize, file: []u8, name: []const u8) bool {
         if (2 < j and surf.name[j - 2] == '_') surf.name[j - 2] = 0;
 
         // register the shaders
-        const sbase = mem + @as(usize, @intCast(off));
-        for (0..@intCast(surf.numShaders)) |s| {
-            const sh = at(Md3Shader, sbase, surf.ofsShaders + @as(i64, @intCast(s)) * @sizeOf(Md3Shader));
+        const sbase = mem + as.usize(off);
+        for (0..as.usize(surf.numShaders)) |s| {
+            const sh = at(Md3Shader, sbase, surf.ofsShaders + as.i64(s) * @sizeOf(Md3Shader));
             terminate(&sh.name);
             sh.shaderIndex = R_ModelShaderIndex(@ptrCast(&sh.name));
         }
 
         // swap all the triangles
-        for (0..@intCast(@as(i64, surf.numTriangles) * 3)) |i| {
-            const index = at(i32, sbase, surf.ofsTriangles + @as(i64, @intCast(i)) * 4);
+        for (0..as.usize(@as(i64, surf.numTriangles) * 3)) |i| {
+            const index = at(i32, sbase, surf.ofsTriangles + as.i64(i) * 4);
             le32(index);
             if (index.* < 0 or surf.numVerts <= index.*) {
                 warn("R_LoadMD3: {s} has a triangle with a vertex out of range ({d})\n", .{ name, index.* });
@@ -517,12 +518,12 @@ fn loadMd3(mod: *Model, lod: usize, file: []u8, name: []const u8) bool {
 
         // swap all the ST
         if (swapped) for (0..@intCast(@as(i64, surf.numVerts) * 2)) |i| {
-            leF(at(f32, sbase, surf.ofsSt + @as(i64, @intCast(i)) * 4));
+            leF(at(f32, sbase, surf.ofsSt + as.i64(i) * 4));
         };
 
         // swap all the XyzNormals
         if (swapped) for (0..@intCast(@as(i64, surf.numVerts) * surf.numFrames * 4)) |i| {
-            le16(at(i16, sbase, surf.ofsXyzNormals + @as(i64, @intCast(i)) * 2));
+            le16(at(i16, sbase, surf.ofsXyzNormals + as.i64(i) * 2));
         };
 
         // find the next surface
@@ -537,7 +538,7 @@ export fn R_Modellist_f() callconv(.c) void {
     var total: c_int = 0;
     var i: c_int = 1;
     while (i < count()) : (i += 1) {
-        const mod = table()[@intCast(i)].?;
+        const mod = table()[as.usize(i)].?;
         var lods: c_int = 1;
         for (1..MD3_MAX_LODS) |j| {
             if (mod.md3[j] != null and mod.md3[j] != mod.md3[j - 1]) lods += 1;
@@ -558,8 +559,8 @@ fn getTag(hdr: *Md3Header, frame_in: c_int, tag_name: []const u8) ?*align(1) Md3
     if (hdr.numFrames <= frame) frame = hdr.numFrames - 1;
     if (frame < 0) frame = 0;
     const mem: [*]u8 = @ptrCast(hdr);
-    for (0..@intCast(hdr.numTags)) |i| {
-        const tag = at(Md3Tag, mem, hdr.ofsTags + (@as(i64, frame) * hdr.numTags + @as(i64, @intCast(i))) * @sizeOf(Md3Tag));
+    for (0..as.usize(hdr.numTags)) |i| {
+        const tag = at(Md3Tag, mem, hdr.ofsTags + (@as(i64, frame) * hdr.numTags + as.i64(i)) * @sizeOf(Md3Tag));
         if (std.mem.eql(u8, cstr(&tag.name), tag_name)) return tag;
     }
     return null;

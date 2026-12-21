@@ -19,6 +19,7 @@
 //!   * Huff_Decompress / Huff_Compress pad with zeros where the C code
 //!     copied uninitialised stack bytes into the message.
 const std = @import("std");
+const as = @import("as");
 
 pub const max_string_chars = 1024;
 pub const big_info_string = 8192;
@@ -410,7 +411,7 @@ const SeqReader = struct {
 };
 
 fn clampLen(v: i64) usize {
-    return @intCast(std.math.clamp(v, 0, std.math.maxInt(i32)));
+    return as.usize(std.math.clamp(v, 0, std.math.maxInt(i32)));
 }
 
 /// Huff_Compress: replaces data[offset..cursize] by its adaptive Huffman
@@ -420,21 +421,21 @@ fn clampLen(v: i64) usize {
 pub fn compress(m: *Msg, offset: i32) u32 {
     const size = @as(i64, m.cursize) - offset;
     if (size <= 0) return 0;
-    const in = m.data + @as(usize, @intCast(offset));
+    const in = m.data + as.usize(offset);
     const h = &scratch.huff;
     h.init();
     const seq = &scratch.seq;
     seq.* = @splat(0);
-    seq[0] = @truncate(@as(u64, @intCast(size)) >> 8);
-    seq[1] = @truncate(@as(u64, @intCast(size)));
+    seq[0] = @truncate(as.u64(size) >> 8);
+    seq[1] = @truncate(as.u64(size));
     var w: SeqWriter = .{ .buf = seq, .bloc = 16 };
-    for (in[0..@intCast(size)]) |ch| {
+    for (in[0..as.usize(size)]) |ch| {
         h.transmit(ch, &w);
         h.addRef(ch);
     }
     const bits = w.bloc;
     const len = @min((bits + 8) >> 3, seq.len);
-    m.cursize = @intCast(len + @as(usize, @intCast(offset)));
+    m.cursize = as.c_int(len + as.usize(offset));
     @memcpy(in[0..len], seq[0..len]);
     return bits;
 }
@@ -447,7 +448,7 @@ pub fn decompress(m: *Msg, offset: i32) usize {
     const size = @as(i64, m.cursize) - offset;
     if (size <= 0) return 0;
     const room = @as(i64, m.maxsize) - offset;
-    const off: usize = @intCast(offset);
+    const off: usize = as.usize(offset);
     const buf = m.data + off;
     var in: SeqReader = .{ .data = buf, .limit = clampLen(room), .bloc = 0 };
     const b0: i64 = if (0 < in.limit) buf[0] else 0;
@@ -473,7 +474,7 @@ pub fn decompress(m: *Msg, offset: i32) usize {
         seq[j] = @truncate(ch);
         h.addRef(@truncate(ch));
     }
-    m.cursize = @intCast(@as(i64, @intCast(out_len)) + offset);
+    m.cursize = as.c_int(as.i64(out_len) + offset);
     @memcpy(buf[0..out_len], seq[0..out_len]);
     return j;
 }
@@ -529,7 +530,7 @@ pub fn initCodec() void {
     const h = &scratch.huff;
     h.init();
     for (msg_hdata, 0..) |count, sym| {
-        for (0..count) |_| h.addRef(@intCast(sym));
+        for (0..count) |_| h.addRef(as.u8(sym));
     }
     std.debug.assert(h.num_nodes == 513);
 
@@ -541,13 +542,13 @@ pub fn initCodec() void {
         for (bits, 0..) |b, i| c |= @as(u32, b) << @intCast(i);
         if (sym < 256) {
             codec.code[sym] = c;
-            codec.len[sym] = @intCast(bits.len);
+            codec.len[sym] = as.u8(bits.len);
         }
         // Every table index that starts with this code.
         const step = @as(usize, 1) << @intCast(bits.len);
         var idx: usize = c;
         while (idx < codec.lut.len) : (idx += step) {
-            codec.lut[idx] = .{ .symbol = @intCast(sym), .len = @intCast(bits.len) };
+            codec.lut[idx] = .{ .symbol = as.u16(sym), .len = as.u8(bits.len) };
         }
     }
     codec_ready = true;
@@ -557,7 +558,7 @@ pub fn initCodec() void {
 // Bit stream
 
 fn limitOf(m: *const Msg) u64 {
-    return @intCast(@max(m.maxsize, 0));
+    return as.u64(@max(m.maxsize, 0));
 }
 
 fn getBit(m: *const Msg, pos: u32) u32 {
@@ -572,7 +573,7 @@ fn peekBits(m: *const Msg, pos: u32, comptime n: u5) u32 {
     const limit = limitOf(m);
     var w: u32 = 0;
     inline for (0..4) |k| {
-        if (i + k < limit) w |= @as(u32, m.data[@intCast(i + k)]) << (8 * k);
+        if (i + k < limit) w |= @as(u32, m.data[as.usize(i + k)]) << (8 * k);
     }
     return (w >> @truncate(pos & 7)) & ((1 << n) - 1);
 }
@@ -602,7 +603,7 @@ fn putBits(m: *Msg, v: u32, n: u32) void {
 }
 
 fn shl(a: u32, n: anytype) u32 {
-    return a << @truncate(@as(u32, @intCast(n)) & 31);
+    return a << @truncate(as.u32(n) & 31);
 }
 
 pub fn writeBits(m: *Msg, value_in: i32, bits_in: i32) Error!void {
@@ -620,15 +621,15 @@ pub fn writeBits(m: *Msg, value_in: i32, bits_in: i32) Error!void {
             m.overflowed = 1;
             return;
         }
-        const at = m.data + @as(usize, @intCast(m.cursize));
+        const at = m.data + as.usize(m.cursize);
         switch (bits) {
             8 => at[0] = @truncate(value),
             16 => std.mem.writeInt(u16, at[0..2], @truncate(value), .little),
             32 => std.mem.writeInt(u32, at[0..4], value, .little),
-            else => return fail(error.BadOobBits, @intCast(bits)),
+            else => return fail(error.BadOobBits, as.i32(bits)),
         }
-        m.cursize += @intCast(bits / 8);
-        m.bit +%= @intCast(bits);
+        m.cursize += as.c_int(bits / 8);
+        m.bit +%= as.c_int(bits);
         return;
     }
 
@@ -638,7 +639,7 @@ pub fn writeBits(m: *Msg, value_in: i32, bits_in: i32) Error!void {
     // Room for all of it, and for cursize = (bit >> 3) + 1 after it?
     var need: u64 = nbits;
     for (0..nbytes) |k| need += codec.len[(value >> @intCast(nbits + 8 * k)) & 0xff];
-    if (m.bit < 0 or limitOf(m) <= (@as(u64, @intCast(m.bit)) + need) >> 3) {
+    if (m.bit < 0 or limitOf(m) <= (as.u64(m.bit) + need) >> 3) {
         m.overflowed = 1;
         return;
     }
@@ -659,19 +660,19 @@ pub fn readBits(m: *Msg, bits_in: i32) Error!i32 {
 
     if (m.oob != 0) {
         const limit = limitOf(m);
-        const at: u64 = @intCast(@max(m.readcount, 0));
+        const at: u64 = as.u64(@max(m.readcount, 0));
         var b: [4]u8 = @splat(0);
         for (&b, 0..) |*x, k| {
-            if (0 <= m.readcount and at + k < limit) x.* = m.data[@intCast(at + k)];
+            if (0 <= m.readcount and at + k < limit) x.* = m.data[as.usize(at + k)];
         }
         switch (bits) {
             8 => value = b[0],
             16 => value = std.mem.readInt(u16, b[0..2], .little),
             32 => value = std.mem.readInt(u32, &b, .little),
-            else => return fail(error.BadOobBits, @intCast(bits)),
+            else => return fail(error.BadOobBits, as.i32(bits)),
         }
-        m.readcount +%= @intCast(bits / 8);
-        m.bit +%= @intCast(bits);
+        m.readcount +%= as.c_int(bits / 8);
+        m.bit +%= as.c_int(bits);
     } else {
         var nbits: u32 = 0;
         if (bits & 7 != 0) {
@@ -736,7 +737,7 @@ pub fn writeString(m: *Msg, s: ?[*:0]const u8, limit: usize) Error!bool {
 /// undefined; arm64 builds saturated.)
 fn truncToInt(f: f32) i32 {
     if (!(-2147483904.0 < f and f < 2147483648.0)) return std.math.minInt(i32);
-    return @intFromFloat(f);
+    return as.i32(f);
 }
 
 pub fn writeAngle(m: *Msg, f: f32) Error!void {
@@ -772,8 +773,8 @@ pub fn readFloat(m: *Msg) Error!f32 {
     return if (pastEnd(m)) -1 else @bitCast(c);
 }
 pub fn readAngle16(m: *Msg) Error!f32 {
-    const s: f64 = @floatFromInt(try readShort(m));
-    return @floatCast(s * (360.0 / 65536.0));
+    const s: f64 = as.f64(try readShort(m));
+    return as.f32(s * (360.0 / 65536.0));
 }
 pub fn readData(m: *Msg, out: []u8) Error!void {
     for (out) |*b| b.* = @truncate(@as(u32, @bitCast(try readByte(m))));
@@ -787,7 +788,7 @@ pub fn readString(m: *Msg, out: []u8, line: bool) Error![:0]u8 {
     while (true) {
         const c = try readByte(m);
         if (c == -1 or c == 0 or (line and c == '\n')) break;
-        out[l] = if (c == '%' or 127 < c) '.' else @intCast(c);
+        out[l] = if (c == '%' or 127 < c) '.' else as.u8(c);
         l += 1;
         if (out.len - 1 <= l) break;
     }
@@ -1028,7 +1029,7 @@ const float_int_bias = 1 << (float_int_bits - 1);
 
 /// The integer a float is sent as, if it is one in range.  (-0.0 is 0.)
 fn smallInt(f: f32) ?i32 {
-    if (-float_int_bias <= f and f < float_int_bias and @trunc(f) == f) return @intFromFloat(f);
+    if (-float_int_bias <= f and f < float_int_bias and @trunc(f) == f) return as.i32(f);
     return null;
 }
 
@@ -1092,7 +1093,7 @@ pub fn writeDeltaEntity(m: *Msg, from_in: ?*const EntityState, to_in: ?*const En
     try writeBits(m, to.number, gentitynum_bits);
     try writeBits(m, 0, 1); // not removed
     try writeBits(m, 1, 1); // we have a delta
-    try writeByte(m, @intCast(lc));
+    try writeByte(m, as.i32(lc));
 
     for (entity_fields[0..lc]) |field| {
         const v = t[field.word];
@@ -1145,7 +1146,7 @@ pub fn readDeltaEntity(m: *Msg, from: *const EntityState, to: *EntityState, numb
     }
     const lc_in = try readByte(m);
     if (lc_in < 0 or entity_fields.len < lc_in) return fail(error.BadEntityFieldCount, lc_in);
-    const lc: usize = @intCast(lc_in);
+    const lc: usize = as.usize(lc_in);
     if (verbose) print(log, "{f}: #{f} ", .{ Pad{ .v = m.readcount, .width = 3 }, Pad{ .v = number, .width = -3 } });
     to.number = number;
 
@@ -1159,7 +1160,7 @@ pub fn readDeltaEntity(m: *Msg, from: *const EntityState, to: *EntityState, numb
                 t[field.word] = @bitCast(@as(f32, 0));
             } else if (try readBits(m, 1) == 0) {
                 const trunc = try readBits(m, float_int_bits) - float_int_bias;
-                t[field.word] = @bitCast(@as(f32, @floatFromInt(trunc)));
+                t[field.word] = @bitCast(as.f32(trunc));
                 if (verbose) print(log, "{s}:{d} ", .{ field.name, trunc });
             } else {
                 t[field.word] = @bitCast(try readBits(m, 32));
@@ -1195,7 +1196,7 @@ pub fn writeDeltaPlayerstate(m: *Msg, from_in: ?*const PlayerState, to: *const P
     for (player_fields, 1..) |field, i| {
         if (f[field.word] != t[field.word]) lc = i;
     }
-    try writeByte(m, @intCast(lc));
+    try writeByte(m, as.i32(lc));
     for (player_fields[0..lc]) |field| {
         const v = t[field.word];
         if (f[field.word] == v) {
@@ -1233,7 +1234,7 @@ pub fn writeDeltaPlayerstate(m: *Msg, from_in: ?*const PlayerState, to: *const P
             continue;
         }
         try writeBits(m, 1, 1);
-        try writeBits(m, bits, @intCast(a.t.len));
+        try writeBits(m, bits, as.i32(a.t.len));
         for (a.t, 0..) |v, i| {
             if (bits & (@as(i32, 1) << @intCast(i)) == 0) continue;
             if (a.long) try writeLong(m, v) else try writeShort(m, v);
@@ -1251,7 +1252,7 @@ pub fn readDeltaPlayerstate(m: *Msg, from_in: ?*const PlayerState, to: *PlayerSt
 
     const lc_in = try readByte(m);
     if (lc_in < 0 or player_fields.len < lc_in) return fail(error.BadPlayerFieldCount, lc_in);
-    const lc: usize = @intCast(lc_in);
+    const lc: usize = as.usize(lc_in);
     const f = words(from);
     const t = words(to);
     for (player_fields[0..lc]) |field| {
@@ -1260,7 +1261,7 @@ pub fn readDeltaPlayerstate(m: *Msg, from_in: ?*const PlayerState, to: *PlayerSt
         } else if (field.bits == 0) {
             if (try readBits(m, 1) == 0) {
                 const trunc = try readBits(m, float_int_bits) - float_int_bias;
-                t[field.word] = @bitCast(@as(f32, @floatFromInt(trunc)));
+                t[field.word] = @bitCast(as.f32(trunc));
                 if (verbose) print(log, "{s}:{d} ", .{ field.name, trunc });
             } else {
                 t[field.word] = @bitCast(try readBits(m, 32));
@@ -1283,7 +1284,7 @@ pub fn readDeltaPlayerstate(m: *Msg, from_in: ?*const PlayerState, to: *PlayerSt
         for (arrays) |a| {
             if (try readBits(m, 1) == 0) continue;
             if (shownet == 4) print(log, "{s} ", .{a.name});
-            const bits = try readBits(m, @intCast(a.a.len));
+            const bits = try readBits(m, as.i32(a.a.len));
             for (a.a, 0..) |*v, i| {
                 if (bits & (@as(i32, 1) << @intCast(i)) == 0) continue;
                 v.* = if (a.long) try readLong(m) else try readShort(m);

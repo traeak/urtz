@@ -12,6 +12,7 @@
 //! And one difference: Sys_RandomBytes asks RtlGenRandom (SystemFunction036),
 //! not CryptGenRandom through a context of its own.
 const std = @import("std");
+const as = @import("as");
 const c = @import("server_c");
 const shared = @import("shared.zig");
 const win32 = @import("win32.zig");
@@ -43,7 +44,7 @@ export var Sys_Milliseconds: *const fn () callconv(.c) c_int = &milliseconds;
 
 /// Sys_RandomBytes
 export fn Sys_RandomBytes(bytes: [*]u8, len: c_int) c.qboolean {
-    return @intFromBool(win32.SystemFunction036(bytes, @intCast(len)) != 0);
+    return @intFromBool(win32.SystemFunction036(bytes, as.u32(len)) != 0);
 }
 
 /// Sys_GetCurrentUser

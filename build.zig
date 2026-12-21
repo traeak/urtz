@@ -127,6 +127,18 @@ const unix_client_src = [_][]const u8{
     "code/unix/plat_glue.c",
 };
 
+/// as.zig, the numeric conversions (as.c_int(x) for @intCast(x) and the
+/// like): one module, which takes the target of what imports it.
+var as_module: ?*std.Build.Module = null;
+
+/// A module of src/, with as.zig to import as "as".
+fn zmod(b: *std.Build, options: std.Build.Module.CreateOptions) *std.Build.Module {
+    const m = b.createModule(options);
+    if (as_module == null) as_module = b.createModule(.{ .root_source_file = b.path("src/as.zig") });
+    m.addImport("as", as_module.?);
+    return m;
+}
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -169,7 +181,7 @@ pub fn build(b: *std.Build) void {
     // play with.  ReleaseSafe keeps every safety check.
     const vm_opts = b.addOptions();
     vm_opts.addOption(bool, "qvm_jit", qvm_jit);
-    const vm_mod = b.createModule(.{
+    const vm_mod = zmod(b, .{
         .root_source_file = b.path("src/vm/root.zig"),
         .target = target,
         .optimize = if (optimize == .debug) .safe else optimize,
@@ -179,14 +191,14 @@ pub fn build(b: *std.Build) void {
     // Image decoders (src/image: JPEG, TGA, BMP, PCX, PNG), likewise
     // optimised in a Debug build: texture loading would crawl otherwise.
     // Client only.
-    const image_mod = b.createModule(.{
+    const image_mod = zmod(b, .{
         .root_source_file = b.path("src/image/root.zig"),
         .target = target,
         .optimize = if (optimize == .debug) .safe else optimize,
         .link_libc = true,
     });
     // pk3 (zip) reading (src/fs), likewise: inflate is most of map loading.
-    const pk3_mod = b.createModule(.{
+    const pk3_mod = zmod(b, .{
         .root_source_file = b.path("src/fs/pk3.zig"),
         .target = target,
         .optimize = if (optimize == .debug) .safe else optimize,
@@ -194,7 +206,7 @@ pub fn build(b: *std.Build) void {
     });
     // Network messages (src/net/msg.zig), likewise: the server encodes every
     // snapshot with it.
-    const msg_mod = b.createModule(.{
+    const msg_mod = zmod(b, .{
         .root_source_file = b.path("src/net/msg_c.zig"),
         .target = target,
         .optimize = if (optimize == .debug) .safe else optimize,
@@ -202,14 +214,14 @@ pub fn build(b: *std.Build) void {
     });
     // The pure Zig message types (PlayerState, EntityState) without the C ABI
     // wrapper — the native game module mirrors the engine structs directly.
-    const msg_core_mod = b.createModule(.{
+    const msg_core_mod = zmod(b, .{
         .root_source_file = b.path("src/net/msg.zig"),
         .target = target,
         .optimize = optimize,
     });
     // BSP files (src/bsp/bsp.zig): the collision map (src/cm) and, later,
     // the renderer read maps through it.
-    const bsp_mod = b.createModule(.{
+    const bsp_mod = zmod(b, .{
         .root_source_file = b.path("src/bsp/bsp.zig"),
         .target = target,
         .optimize = optimize,
@@ -236,7 +248,7 @@ pub fn build(b: *std.Build) void {
     botlib_c.defineCMacro("BOTLIB", "1");
     const zig_lib = b.addLibrary(.{
         .name = "urt_zig",
-        .root_module = b.createModule(.{
+        .root_module = zmod(b, .{
             .root_source_file = b.path("src/engine.zig"),
             .target = target,
             .optimize = optimize,
@@ -253,7 +265,7 @@ pub fn build(b: *std.Build) void {
     });
 
     // `zig build test`: differential tests of Zig ports vs. the original C.
-    const test_mod = b.createModule(.{
+    const test_mod = zmod(b, .{
         .root_source_file = b.path("src/md4.zig"),
         .target = target,
         .optimize = optimize,
@@ -327,6 +339,13 @@ pub fn build(b: *std.Build) void {
     qvmtables_step.dependOn(&qvmtables_run.step);
 
     const test_step = b.step("test", "Run Zig-vs-C differential tests");
+    // as.zig's own tests (the conversions every module imports as "as")
+    const as_test = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/as.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    test_step.dependOn(&b.addRunArtifact(as_test).step);
     test_step.dependOn(&run_tests.step);
 
     // Trap name table (phase 0 of the recorder harness).
@@ -337,7 +356,7 @@ pub fn build(b: *std.Build) void {
     });
 
     // pmove core math (src/game/pmove.zig) — self-contained golden-value tests.
-    const pmove_test_mod = b.createModule(.{
+    const pmove_test_mod = zmod(b, .{
         .root_source_file = b.path("src/game/pmove.zig"),
         .target = target,
         .optimize = optimize,
@@ -348,7 +367,7 @@ pub fn build(b: *std.Build) void {
     // native qagame module, the QVM shim, src/game/worldtrace.zig): the
     // engine's own src/cm ports, cm.host for the engine services they call,
     // and q_math.c for the vector math they share with the C.
-    const cm_mod = b.createModule(.{
+    const cm_mod = zmod(b, .{
         .root_source_file = b.path("src/cm/cm.zig"),
         .target = target,
         .optimize = optimize,
@@ -364,12 +383,12 @@ pub fn build(b: *std.Build) void {
     // Shared game modules as named modules so the shim and the native qagame
     // module reference the SAME instance (a file imported by two roots that
     // are later linked together otherwise trips "file exists in modules").
-    const pmove_mod = b.createModule(.{
+    const pmove_mod = zmod(b, .{
         .root_source_file = b.path("src/game/pmove.zig"),
         .target = target,
         .optimize = optimize,
     });
-    const worldtrace_mod = b.createModule(.{
+    const worldtrace_mod = zmod(b, .{
         .root_source_file = b.path("src/game/worldtrace.zig"),
         .target = target,
         .optimize = optimize,
@@ -382,12 +401,12 @@ pub fn build(b: *std.Build) void {
 
     // Grey-box engine shim (phase 1): runs the real qagame QVM under a
     // recorder.  Tests use a synthetic VM data segment.
-    const vm_harness_mod = b.createModule(.{
+    const vm_harness_mod = zmod(b, .{
         .root_source_file = b.path("src/vm/harness.zig"),
         .target = target,
         .optimize = optimize,
     });
-    const qvm_engine_mod = b.createModule(.{
+    const qvm_engine_mod = zmod(b, .{
         .root_source_file = b.path("src/game/qvm_engine.zig"),
         .target = target,
         .optimize = optimize,
@@ -408,7 +427,7 @@ pub fn build(b: *std.Build) void {
     // / Com_Printf are left for the *consumer* to supply.  qvmdiff uses this
     // so the native module's own exports satisfy the shim's externs without
     // colliding with stubs.c.
-    const qvm_engine_nostub_mod = b.createModule(.{
+    const qvm_engine_nostub_mod = zmod(b, .{
         .root_source_file = b.path("src/game/qvm_engine.zig"),
         .target = target,
         .optimize = optimize,
@@ -454,7 +473,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    const qagame_native_mod = b.createModule(.{
+    const qagame_native_mod = zmod(b, .{
         .root_source_file = b.path("src/game/qagame_native.zig"),
         .target = target,
         .optimize = optimize,
@@ -501,7 +520,7 @@ pub fn build(b: *std.Build) void {
     qvmdiff_step.dependOn(&b.addInstallArtifact(qvmdiff_exe, .{}).step);
     // pmove against hand-built worlds (src/game/worldtrace.zig); the
     // recorder's stubs give it Com_Error, Com_Printf and a hunk.
-    const worldtrace_test_mod = b.createModule(.{
+    const worldtrace_test_mod = zmod(b, .{
         .root_source_file = b.path("src/game/worldtrace.zig"),
         .target = target,
         .optimize = optimize,
@@ -513,7 +532,7 @@ pub fn build(b: *std.Build) void {
 
     // Real-map end-to-end (src/game/realload_test.zig): load a UrT BSP via
     // cm.load, generate patch collides natively, run pmove on real geometry.
-    const realload_test_mod = b.createModule(.{
+    const realload_test_mod = zmod(b, .{
         .root_source_file = b.path("src/game/realload_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -531,7 +550,7 @@ pub fn build(b: *std.Build) void {
     // interpreter, on random programs; plus the JIT's arm64 encodings and
     // error handling.  Cross targets run too: -Dtarget=aarch64-linux-musl
     // -fqemu, -Dtarget=x86_64-windows-gnu -fwine.
-    const vm_test_mod = b.createModule(.{
+    const vm_test_mod = zmod(b, .{
         .root_source_file = b.path("src/vm/vm_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -548,7 +567,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = vm_test_mod })).step);
 
     // JPEG decoder and encoder (src/image/jpeg.zig) vs. jpeg-6.
-    const jpeg_test_mod = b.createModule(.{
+    const jpeg_test_mod = zmod(b, .{
         .root_source_file = b.path("src/image/jpeg_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -568,7 +587,7 @@ pub fn build(b: *std.Build) void {
     // TGA, BMP, PCX and PNG loading (src/image) vs. the C loaders they
     // replaced (test/image_ref_loaders.c, inflating with code/qcommon/puff.c).
     // IMAGE_CORPUS=dir also loads every image in dir/*.pk3 both ways.
-    const image_test_mod = b.createModule(.{
+    const image_test_mod = zmod(b, .{
         .root_source_file = b.path("src/image/image_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -626,7 +645,7 @@ pub fn build(b: *std.Build) void {
     // (zig 0.17 caches the configuration, so a build.zig env read would go
     // stale), and a passing run is cached: change them alone and nothing
     // reruns, so run the test's binary in .zig-cache/o directly.
-    const r_image_test_mod = b.createModule(.{
+    const r_image_test_mod = zmod(b, .{
         .root_source_file = b.path("src/render/image_test.zig"),
         .target = target,
         // pixels are most of the time: safe, but optimized
@@ -652,7 +671,7 @@ pub fn build(b: *std.Build) void {
     // (test/r_shade_ref.c).  R_SHADE_FUZZ=n draws n random batches and
     // R_SHADE_BENCH=1 times both (with -Doptimize=fast); as with
     // R_IMAGE_FUZZ, run the test's binary in .zig-cache/o directly.
-    const r_shade_test_mod = b.createModule(.{
+    const r_shade_test_mod = zmod(b, .{
         .root_source_file = b.path("src/render/shade_test.zig"),
         .target = target,
         .optimize = if (optimize == .debug) .safe else optimize,
@@ -671,7 +690,7 @@ pub fn build(b: *std.Build) void {
     // Surfaces into the batch (src/render/surface.zig) vs. tr_surface.c,
     // which stays in the tree as the reference (test/r_surface_ref.c).
     // R_SURFACE_FUZZ=n and R_SURFACE_BENCH=1 as with the shaders' above.
-    const r_surface_test_mod = b.createModule(.{
+    const r_surface_test_mod = zmod(b, .{
         .root_source_file = b.path("src/render/surface_test.zig"),
         .target = target,
         .optimize = if (optimize == .debug) .safe else optimize,
@@ -690,7 +709,7 @@ pub fn build(b: *std.Build) void {
     // The views of a frame (src/render/main.zig) vs. tr_main.c, which stays
     // in the tree as the reference (test/r_main_ref.c).  R_MAIN_FUZZ=n and
     // R_MAIN_BENCH=1 as with the shaders' above.
-    const r_main_test_mod = b.createModule(.{
+    const r_main_test_mod = zmod(b, .{
         .root_source_file = b.path("src/render/main_test.zig"),
         .target = target,
         .optimize = if (optimize == .debug) .safe else optimize,
@@ -710,7 +729,7 @@ pub fn build(b: *std.Build) void {
     // tr_world.c and tr_light.c, which stay in the tree as the reference
     // (test/r_world_ref.c).  R_WORLD_FUZZ=n and R_WORLD_BENCH=1 as with the
     // shaders' above.
-    const r_world_test_mod = b.createModule(.{
+    const r_world_test_mod = zmod(b, .{
         .root_source_file = b.path("src/render/world_test.zig"),
         .target = target,
         .optimize = if (optimize == .debug) .safe else optimize,
@@ -730,7 +749,7 @@ pub fn build(b: *std.Build) void {
     // vs. tr_scene.c and tr_cmds.c, which stay in the tree as the reference
     // (test/r_scene_ref.c).  R_SCENE_FUZZ=n and R_SCENE_BENCH=1 as with the
     // shaders' above.
-    const r_scene_test_mod = b.createModule(.{
+    const r_scene_test_mod = zmod(b, .{
         .root_source_file = b.path("src/render/scene_test.zig"),
         .target = target,
         .optimize = if (optimize == .debug) .safe else optimize,
@@ -750,7 +769,7 @@ pub fn build(b: *std.Build) void {
     // rhi.zig) vs. tr_backend.c and tr_rhi_gpu.c, which stay in the tree as the
     // reference (test/r_backend_ref.c).  R_BACKEND_FUZZ=n and
     // R_BACKEND_BENCH=1 as with the shaders' above.
-    const r_backend_test_mod = b.createModule(.{
+    const r_backend_test_mod = zmod(b, .{
         .root_source_file = b.path("src/render/backend_test.zig"),
         .target = target,
         .optimize = if (optimize == .debug) .safe else optimize,
@@ -770,7 +789,7 @@ pub fn build(b: *std.Build) void {
     // shadows.zig) vs. tr_sky.c, tr_flares.c and tr_shadows.c, which stay in the
     // tree as the reference (test/r_sky_ref.c).  R_SKY_FUZZ=n and R_SKY_BENCH=1
     // as with the shaders' above.
-    const r_sky_test_mod = b.createModule(.{
+    const r_sky_test_mod = zmod(b, .{
         .root_source_file = b.path("src/render/sky_test.zig"),
         .target = target,
         .optimize = if (optimize == .debug) .safe else optimize,
@@ -790,7 +809,7 @@ pub fn build(b: *std.Build) void {
     // vs. l_script.c and l_precomp.c, which stay in the tree as the
     // reference (test/botparse_ref.c).  BOT_PARSE_FUZZ=n, BOT_CORPUS=dir with
     // BOT_CORPUS_LIST=file, BOT_PARSE_BENCH=1: see the test.
-    const botparse_test_mod = b.createModule(.{
+    const botparse_test_mod = zmod(b, .{
         .root_source_file = b.path("src/botlib/parse_test.zig"),
         .target = target,
         .optimize = if (optimize == .debug) .safe else optimize,
@@ -810,7 +829,7 @@ pub fn build(b: *std.Build) void {
     // be_aas_route.c and be_aas_routealt.c, which stay in the tree as the
     // reference (test/botroute_ref.c), on the AAS files of real maps:
     // BOT_ROUTE_MAPS=dir and the other BOT_ROUTE_* in the test.
-    const botroute_test_mod = b.createModule(.{
+    const botroute_test_mod = zmod(b, .{
         .root_source_file = b.path("src/botlib/route_test.zig"),
         .target = target,
         .optimize = if (optimize == .debug) .safe else optimize,
@@ -840,7 +859,7 @@ pub fn build(b: *std.Build) void {
     // The bot library's sampling and movement (src/botlib/sample.zig,
     // move.zig) vs. be_aas_sample.c and be_aas_move.c, the reference
     // (test/botmove_ref.c): made-up worlds, or BOT_MOVE_MAPS=dir of AAS files.
-    const botmove_test_mod = b.createModule(.{
+    const botmove_test_mod = zmod(b, .{
         .root_source_file = b.path("src/botlib/move_test.zig"),
         .target = target,
         .optimize = if (optimize == .debug) .safe else optimize,
@@ -870,7 +889,7 @@ pub fn build(b: *std.Build) void {
     // be_aas_reach.c renamed ref_* (test/botreach_ref_reach.c), both on the
     // one sampling and movement: made-up worlds, or BOT_REACH_MAPS=dir of
     // unoptimized AAS files (BOT_REACH_BSP=dir: their BSPs' entities).
-    const botreach_test_mod = b.createModule(.{
+    const botreach_test_mod = zmod(b, .{
         .root_source_file = b.path("src/botlib/reach_test.zig"),
         .target = target,
         .optimize = if (optimize == .debug) .safe else optimize,
@@ -900,7 +919,7 @@ pub fn build(b: *std.Build) void {
     // renamed ref_* (test/botaas_ref_*.c), taking turns on the one aasworld:
     // made-up worlds, or BOT_AAS_MAPS=dir[:dir] of AAS files (BOT_AAS_BSP=dir:
     // their BSPs' entities).
-    const botaas_test_mod = b.createModule(.{
+    const botaas_test_mod = zmod(b, .{
         .root_source_file = b.path("src/botlib/aas_test.zig"),
         .target = target,
         .optimize = if (optimize == .debug) .safe else optimize,
@@ -929,7 +948,7 @@ pub fn build(b: *std.Build) void {
     b.step("botlib-aas-test-bin", "Build the bot AAS layer's test as a program").dependOn(&b.addInstallArtifact(botaas_test, .{}).step);
     // The bot library's helpers (src/botlib/crc.zig, memory.zig, libvar.zig,
     // log.zig, lstruct.zig) vs. the C renamed ref_* (test/botutil_ref_*.c).
-    const botutil_test_mod = b.createModule(.{
+    const botutil_test_mod = zmod(b, .{
         .root_source_file = b.path("src/botlib/util_test.zig"),
         .target = target,
         .optimize = if (optimize == .debug) .safe else optimize,
@@ -960,7 +979,7 @@ pub fn build(b: *std.Build) void {
     // (src/botlib/weight.zig, weap.zig, gen.zig, character.zig) vs. the C
     // renamed ref_* (test/botai_ref_*.c).  BOT_AI_CORPUS=dir: the shipped
     // bots in dir/botfiles as well.
-    const botai_test_mod = b.createModule(.{
+    const botai_test_mod = zmod(b, .{
         .root_source_file = b.path("src/botlib/ai_test.zig"),
         .target = target,
         .optimize = if (optimize == .debug) .safe else optimize,
@@ -993,7 +1012,7 @@ pub fn build(b: *std.Build) void {
     // SND_FUZZ=n runs n scenarios; the test reads it itself (zig 0.17
     // caches the configuration, so a build.zig env read would go stale),
     // and a passing run is cached: change SND_FUZZ alone and nothing reruns.
-    const snd_test_mod = b.createModule(.{
+    const snd_test_mod = zmod(b, .{
         .root_source_file = b.path("src/sound/mixer_test.zig"),
         .target = target,
         // mixing is most of the time: safe, but optimized
@@ -1014,7 +1033,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&snd_test_run.step);
 
     // S_Init and the S_* calls (src/sound/main.zig) vs. snd_main.c.
-    const sndmain_test_mod = b.createModule(.{
+    const sndmain_test_mod = zmod(b, .{
         .root_source_file = b.path("src/sound/main_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1026,7 +1045,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&sndmain_test_run.step);
 
     // The RoQ cinematics (src/client/cinematic.zig) vs. cl_cin.c.
-    const cin_test_mod = b.createModule(.{
+    const cin_test_mod = zmod(b, .{
         .root_source_file = b.path("src/client/cinematic_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1041,7 +1060,7 @@ pub fn build(b: *std.Build) void {
     // The sound codecs (src/sound/codec.zig) vs. snd_codec*.c.  Needs
     // libvorbis; CODEC_FUZZ=n and SND_CORPUS=dir are read by the test.
     if (use_vorbis) {
-        const codec_test_mod = b.createModule(.{
+        const codec_test_mod = zmod(b, .{
             .root_source_file = b.path("src/sound/codec_test.zig"),
             .target = target,
             .optimize = optimize,
@@ -1068,7 +1087,7 @@ pub fn build(b: *std.Build) void {
     }
 
     // Com_MD5File (src/md5.zig) vs. md5.c, which stays as the reference.
-    const md5_test_mod = b.createModule(.{
+    const md5_test_mod = zmod(b, .{
         .root_source_file = b.path("src/md5.zig"),
         .target = target,
         .optimize = optimize,
@@ -1080,7 +1099,7 @@ pub fn build(b: *std.Build) void {
 
     // pk3 reading (src/fs/pk3.zig) vs. unzip.c, which stays in the tree
     // as the reference.  PK3_CORPUS=dir also compares dir/*.pk3.
-    const pk3_test_mod = b.createModule(.{
+    const pk3_test_mod = zmod(b, .{
         .root_source_file = b.path("src/fs/pk3_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1097,7 +1116,7 @@ pub fn build(b: *std.Build) void {
 
     // Network messages (src/net/msg.zig) vs. msg.c and huffman.c, which stay
     // in the tree as the reference.  MSG_BENCH=1 also times both.
-    const msg_test_mod = b.createModule(.{
+    const msg_test_mod = zmod(b, .{
         .root_source_file = b.path("src/net/msg_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1117,7 +1136,7 @@ pub fn build(b: *std.Build) void {
     // cm_load.c, cm_test.c, cm_trace.c, cm_patch.c and cm_polylib.c, which
     // stay in the tree as the reference (test/cm_ref.c builds them).
     // BSP_CORPUS=dir also loads every map in dir/*.pk3 both ways.
-    const cm_test_mod = b.createModule(.{
+    const cm_test_mod = zmod(b, .{
         .root_source_file = b.path("src/cm/load_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1157,7 +1176,7 @@ pub fn build(b: *std.Build) void {
     // as the reference (test/r_bsp_ref.c, over stubs of the rest of the
     // renderer).  BSP_CORPUS=dir also loads every map
     // in dir/*.pk3 both ways; R_FUZZ=n runs n damaged maps (2,000).
-    const r_bsp_test_mod = b.createModule(.{
+    const r_bsp_test_mod = zmod(b, .{
         .root_source_file = b.path("src/render/bsp_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1188,7 +1207,7 @@ pub fn build(b: *std.Build) void {
     // tr_shader.c, which stays in the tree as the reference
     // (test/r_shader_ref.c).  BSP_CORPUS=dir also loads the shader files of
     // dir/*.pk3 both ways; SHADER_FUZZ=n runs n damaged texts (1,500).
-    const r_shader_test_mod = b.createModule(.{
+    const r_shader_test_mod = zmod(b, .{
         .root_source_file = b.path("src/render/shader_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1214,7 +1233,7 @@ pub fn build(b: *std.Build) void {
     // tr_model.c, which stays in the tree as the reference
     // (test/r_model_ref.c).  BSP_CORPUS=dir also registers every model of
     // dir/*.pk3 both ways; MODEL_FUZZ=n runs n damaged cases (3,000).
-    const r_model_test_mod = b.createModule(.{
+    const r_model_test_mod = zmod(b, .{
         .root_source_file = b.path("src/render/model_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1236,7 +1255,7 @@ pub fn build(b: *std.Build) void {
     // Curved surfaces (src/render/curve.zig with tr_curve_glue.c) vs.
     // tr_curve.c, which stays in the tree as the reference, renamed ref_*
     // (test/r_curve_ref.c).  CURVE_CASES=n sets the number of patches.
-    const r_curve_test_mod = b.createModule(.{
+    const r_curve_test_mod = zmod(b, .{
         .root_source_file = b.path("src/render/curve_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1259,7 +1278,7 @@ pub fn build(b: *std.Build) void {
     // Skins (code/renderer/tr_skin.c) over stubs that catch writes past an
     // allocation and reads past a file (test/r_skin_ref.c).
     // BSP_CORPUS=dir also loads every .skin of dir/*.pk3.
-    const r_skin_test_mod = b.createModule(.{
+    const r_skin_test_mod = zmod(b, .{
         .root_source_file = b.path("src/render/skin_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1281,7 +1300,7 @@ pub fn build(b: *std.Build) void {
     // MD3 drawing (src/render/mesh.zig with tr_mesh_glue.c) vs. tr_mesh.c,
     // which stays in the tree as the reference (test/r_mesh_ref.c).
     // MESH_CASES=n sets the number of entities (4,000).
-    const r_mesh_test_mod = b.createModule(.{
+    const r_mesh_test_mod = zmod(b, .{
         .root_source_file = b.path("src/render/mesh_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1299,7 +1318,7 @@ pub fn build(b: *std.Build) void {
     }
     test_step.dependOn(&r_mesh_test_run.step);
 
-    const ts_mod = b.createModule(.{
+    const ts_mod = zmod(b, .{
         .root_source_file = b.path("src/net/timesync.zig"),
         .target = target,
         .optimize = optimize,
@@ -1312,7 +1331,7 @@ pub fn build(b: *std.Build) void {
     // sv_net_chan.c, sv_snapshot.c and sv_world.c, which stay in the tree as
     // the reference (test/server_ref.c renames them).  SV_FUZZ=n, SV_OPS=n,
     // SV_FIRST=k and SV_VERBOSE=1|2|3 are read by the test itself.
-    const server_test_mod = b.createModule(.{
+    const server_test_mod = zmod(b, .{
         .root_source_file = b.path("src/server/server_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1344,7 +1363,7 @@ pub fn build(b: *std.Build) void {
     // The server's clients (src/server/client.zig) vs. sv_client.c, which
     // stays in the tree as the reference (test/server_client_ref.c renames
     // it).  It reads the same SV_* variables.
-    const server_client_mod = b.createModule(.{
+    const server_client_mod = zmod(b, .{
         .root_source_file = b.path("src/server/client_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1376,7 +1395,7 @@ pub fn build(b: *std.Build) void {
     // as in the client's binary and in the dedicated server's.  It reads the
     // same SV_* variables.
     for ([_][]const u8{ "server-init", "server-init-ded" }) |name| {
-        const mod = b.createModule(.{
+        const mod = zmod(b, .{
             .root_source_file = b.path("src/server/init_test.zig"),
             .target = target,
             .optimize = optimize,
@@ -1408,7 +1427,7 @@ pub fn build(b: *std.Build) void {
     // The game's side of the server (src/server/game.zig) vs. sv_game.c, which
     // stays in the tree as the reference (test/server_game_ref.c renames it).
     // It reads the same SV_* variables.
-    const server_game_mod = b.createModule(.{
+    const server_game_mod = zmod(b, .{
         .root_source_file = b.path("src/server/game_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1436,7 +1455,7 @@ pub fn build(b: *std.Build) void {
     // stays in the tree as the reference (test/server_bot_ref.c renames it).
     // BotImport_Print (sv_varargs.c) is the game's own.  It reads the same SV_*
     // variables.
-    const server_bot_mod = b.createModule(.{
+    const server_bot_mod = zmod(b, .{
         .root_source_file = b.path("src/server/bot_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1464,7 +1483,7 @@ pub fn build(b: *std.Build) void {
     // ccmds.zig) vs. sv_main.c and sv_ccmds.c, which stay in the tree as the
     // reference (test/server_main_ref.c and server_ccmds_ref.c rename them).
     // The C that formats for the Zig (sv_varargs.c) is the game's own.
-    const server_main_mod = b.createModule(.{
+    const server_main_mod = zmod(b, .{
         .root_source_file = b.path("src/server/main_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1495,7 +1514,7 @@ pub fn build(b: *std.Build) void {
     // The command buffer and the cvars (src/qcommon/cmd.zig, cvar.zig) vs.
     // cmd.c and cvar.c, which stay in the tree as the reference
     // (test/qcommon_cmd_ref.c and qcommon_cvar_ref.c rename them).
-    const qcommon_cmd_mod = b.createModule(.{
+    const qcommon_cmd_mod = zmod(b, .{
         .root_source_file = b.path("src/qcommon/cmd_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1523,7 +1542,7 @@ pub fn build(b: *std.Build) void {
     // The network channel (src/qcommon/net_chan.zig) vs. net_chan.c, which
     // stays in the tree as the reference (test/qcommon_net_chan_ref.c renames
     // it).  NC_FUZZ, NC_OPS, NC_FIRST and NC_VERBOSE are read by the test.
-    const qcommon_nc_mod = b.createModule(.{
+    const qcommon_nc_mod = zmod(b, .{
         .root_source_file = b.path("src/qcommon/net_chan_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1556,7 +1575,7 @@ pub fn build(b: *std.Build) void {
     // the reference, and for the tests of the rest.  QM_* and QT_* (FUZZ, OPS,
     // FIRST, VERBOSE) are read by the tests.
     for ([_][]const u8{ "q_math", "q_shared" }, [_][]const u8{ "QM", "QT" }) |name, prefix| {
-        const mod = b.createModule(.{
+        const mod = zmod(b, .{
             .root_source_file = b.path(b.fmt("src/qcommon/{s}_test.zig", .{name})),
             .target = target,
             .optimize = optimize,
@@ -1587,7 +1606,7 @@ pub fn build(b: *std.Build) void {
     // (test/qcommon_common_ref.c renames it), as either binary has it.  CQ_*
     // (FUZZ, OPS, FIRST, VERBOSE) are read by the test.
     for ([_][]const u8{ "common-client", "common-ded" }) |name| {
-        const mod = b.createModule(.{
+        const mod = zmod(b, .{
             .root_source_file = b.path("src/qcommon/common_test.zig"),
             .target = target,
             .optimize = optimize,
@@ -1621,14 +1640,14 @@ pub fn build(b: *std.Build) void {
     // tree as the reference (test/qcommon_files_ref.c renames it), on real
     // files.  FQ_* (FUZZ, OPS, FIRST, VERBOSE) are read by the test.
     if (os != .windows) {
-        const mod = b.createModule(.{
+        const mod = zmod(b, .{
             .root_source_file = b.path("src/qcommon/files_test.zig"),
             .target = target,
             .optimize = optimize,
             .link_libc = true,
             .imports = &.{
                 .{ .name = "server_c", .module = server_c.createModule() },
-                .{ .name = "pk3", .module = b.createModule(.{
+                .{ .name = "pk3", .module = zmod(b, .{
                     .root_source_file = b.path("src/fs/pk3.zig"),
                     .target = target,
                     .optimize = optimize,
@@ -1659,7 +1678,7 @@ pub fn build(b: *std.Build) void {
     // (test/sys_unix_ref.c renames them), on real directories.  SU_* (FUZZ, OPS,
     // FIRST, VERBOSE) are read by the test.
     if (os == .linux) {
-        const mod = b.createModule(.{
+        const mod = zmod(b, .{
             .root_source_file = b.path("src/sys/unix_test.zig"),
             .target = target,
             .optimize = optimize,
@@ -1696,7 +1715,7 @@ pub fn build(b: *std.Build) void {
             dlls.addOptionPath(d[0], lib.getEmittedBin());
         }
         for ([_][]const u8{ "sys-main-client", "sys-main-ded" }) |name| {
-            const mod = b.createModule(.{
+            const mod = zmod(b, .{
                 .root_source_file = b.path("src/sys/unix_main_test.zig"),
                 .target = target,
                 .optimize = optimize,
@@ -1743,7 +1762,7 @@ pub fn build(b: *std.Build) void {
             dlls.addOptionPath(d[0], lib.getEmittedBin());
         }
         for ([_][]const u8{ "sys-win-client", "sys-win-ded" }) |name| {
-            const mod = b.createModule(.{
+            const mod = zmod(b, .{
                 .root_source_file = b.path("src/sys/windows_test.zig"),
                 .target = target,
                 .optimize = optimize,
@@ -1778,7 +1797,7 @@ pub fn build(b: *std.Build) void {
     // as the reference (test/qcommon_net_ip_ref.c renames it), on a network
     // that the test makes up.  NI_* (FUZZ, OPS, FIRST, VERBOSE) are read by it.
     if (os == .linux) {
-        const mod = b.createModule(.{
+        const mod = zmod(b, .{
             .root_source_file = b.path("src/qcommon/net_ip_test.zig"),
             .target = target,
             .optimize = optimize,
@@ -1827,7 +1846,7 @@ pub fn build(b: *std.Build) void {
     // cl_net_chan.c, which stay in the tree as the reference
     // (test/parse_ref.c renames them).  PARSE_FUZZ=n, PARSE_OPS=n,
     // PARSE_FIRST=k and PARSE_VERBOSE=1|2 are read by the test.
-    const parse_test_mod = b.createModule(.{
+    const parse_test_mod = zmod(b, .{
         .root_source_file = b.path("src/client/parse_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1861,7 +1880,7 @@ pub fn build(b: *std.Build) void {
     // 0.17 caches the configuration, so a build.zig env read would go
     // stale), and a passing run is cached: change them alone and nothing
     // reruns.
-    const cgame_test_mod = b.createModule(.{
+    const cgame_test_mod = zmod(b, .{
         .root_source_file = b.path("src/client/cgame_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1881,7 +1900,7 @@ pub fn build(b: *std.Build) void {
     // cl_ui.c, which stays in the tree as the reference (test/ui_ref.c
     // renames it).  UI_FUZZ=n, UI_OPS=n, UI_FIRST=k and UI_VERBOSE=1|2 are
     // read by the test itself, as the cgame's are.
-    const ui_test_mod = b.createModule(.{
+    const ui_test_mod = zmod(b, .{
         .root_source_file = b.path("src/client/ui_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1901,7 +1920,7 @@ pub fn build(b: *std.Build) void {
     // INPUT_FIRST=k and INPUT_VERBOSE=1|2 are read by the test itself, as
     // the cgame's are.  The reference is built without float contraction,
     // as Zig's is.
-    const input_test_mod = b.createModule(.{
+    const input_test_mod = zmod(b, .{
         .root_source_file = b.path("src/client/input_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1927,7 +1946,7 @@ pub fn build(b: *std.Build) void {
     // KEYS_FUZZ=n, KEYS_OPS=n, KEYS_FIRST=k and KEYS_VERBOSE=1|2 are read by
     // the test itself.  The reference is built without float contraction,
     // as Zig's is.
-    const keys_test_mod = b.createModule(.{
+    const keys_test_mod = zmod(b, .{
         .root_source_file = b.path("src/client/keys_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1946,7 +1965,7 @@ pub fn build(b: *std.Build) void {
     // cl_scrn.c, which stays in the tree as the reference (test/scrn_ref.c
     // renames it).  SCRN_FUZZ=n, SCRN_OPS=n, SCRN_FIRST=k and
     // SCRN_VERBOSE=1|2|3 are read by the test itself.
-    const scrn_test_mod = b.createModule(.{
+    const scrn_test_mod = zmod(b, .{
         .root_source_file = b.path("src/client/scrn_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1965,7 +1984,7 @@ pub fn build(b: *std.Build) void {
     // tree as the reference (test/avi_ref.c renames it).  AVI_FUZZ=n,
     // AVI_OPS=n, AVI_FIRST=k and AVI_VERBOSE=1|2|3 are read by the test
     // itself.
-    const avi_test_mod = b.createModule(.{
+    const avi_test_mod = zmod(b, .{
         .root_source_file = b.path("src/client/avi_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -1984,7 +2003,7 @@ pub fn build(b: *std.Build) void {
     // stays in the tree as the reference (test/servers_ref.c renames it).
     // SRV_FUZZ=n, SRV_OPS=n, SRV_FIRST=k and SRV_VERBOSE=1|2|3 are read by
     // the test itself.
-    const servers_test_mod = b.createModule(.{
+    const servers_test_mod = zmod(b, .{
         .root_source_file = b.path("src/client/servers_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -2001,7 +2020,7 @@ pub fn build(b: *std.Build) void {
     // Demos (src/client/demo.zig) vs. cl_demo.c, which stays in the tree as
     // the reference (test/demo_ref.c renames it).  DEMO_FUZZ=n, DEMO_OPS=n,
     // DEMO_FIRST=k and DEMO_VERBOSE=1|2|3 are read by the test itself.
-    const demo_test_mod = b.createModule(.{
+    const demo_test_mod = zmod(b, .{
         .root_source_file = b.path("src/client/demo_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -2017,7 +2036,7 @@ pub fn build(b: *std.Build) void {
     // the tree as the reference (test/connect_ref.c renames it).  CONN_FUZZ=n,
     // CONN_OPS=n, CONN_FIRST=k and CONN_VERBOSE=1|2|3 are read by the test
     // itself.
-    const connect_test_mod = b.createModule(.{
+    const connect_test_mod = zmod(b, .{
         .root_source_file = b.path("src/client/connect_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -2033,7 +2052,7 @@ pub fn build(b: *std.Build) void {
     // which stays in the tree as the reference (test/main_ref.c renames it).
     // MAIN_FUZZ=n, MAIN_OPS=n, MAIN_FIRST=k and MAIN_VERBOSE=1|2|3 are read
     // by the test itself.
-    const main_test_mod = b.createModule(.{
+    const main_test_mod = zmod(b, .{
         .root_source_file = b.path("src/client/main_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -2047,7 +2066,7 @@ pub fn build(b: *std.Build) void {
 
     // Downloading maps (src/client/download.zig, http.zig) from a web server
     // of the test's own; DOWNLOAD_URL=https://... is fetched as well.
-    const download_test_mod = b.createModule(.{
+    const download_test_mod = zmod(b, .{
         .root_source_file = b.path("src/client/download_test.zig"),
         .target = target,
         .optimize = optimize,
@@ -2068,7 +2087,7 @@ pub fn build(b: *std.Build) void {
     gpu_opts.addOption(bool, "have_dxil", have_dxil);
     const platform_lib = b.addLibrary(.{
         .name = "urt_platform",
-        .root_module = b.createModule(.{
+        .root_module = zmod(b, .{
             .root_source_file = b.path("src/client.zig"),
             .target = target,
             .optimize = optimize,

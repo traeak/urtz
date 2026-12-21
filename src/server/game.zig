@@ -22,6 +22,7 @@
 //! VM_ArgBlock hands 0 back as NULL; and a buffer length below 1 where
 //! Q_strncpyz copies is its ERR_FATAL.
 const std = @import("std");
+const as = @import("as");
 const c = @import("server_c");
 const slots = @import("slots.zig");
 
@@ -132,12 +133,12 @@ export fn SV_GameClientNum(num: c_int) [*c]c.playerState_t {
 /// SV_SvEntityForGentity: what the server keeps about an entity
 export fn SV_SvEntityForGentity(ent: [*c]c.sharedEntity_t) *c.svEntity_t {
     if (ent == null or ent.*.s.number < 0 or c.MAX_GENTITIES <= ent.*.s.number) Com_Error(ERR_DROP, "SV_SvEntityForGentity: bad gEnt");
-    return &c.sv.svEntities[@intCast(ent.*.s.number)];
+    return &c.sv.svEntities[as.usize(ent.*.s.number)];
 }
 
 /// SV_GEntityForSvEntity
 export fn SV_GEntityForSvEntity(sv_ent: *c.svEntity_t) [*c]c.sharedEntity_t {
-    return SV_GentityNum(@intCast((@intFromPtr(sv_ent) - @intFromPtr(&c.sv.svEntities)) / @sizeOf(c.svEntity_t)));
+    return SV_GentityNum(as.c_int((@intFromPtr(sv_ent) - @intFromPtr(&c.sv.svEntities)) / @sizeOf(c.svEntity_t)));
 }
 
 /// A client by the number the game gave, or null
@@ -146,7 +147,7 @@ fn clientNum(num: c_int) ?*c.client_t {
 }
 
 fn slotOf(client: *const c.client_t) c_int {
-    return @intCast((@intFromPtr(client) - @intFromPtr(c.svs.clients)) / @sizeOf(c.client_t));
+    return as.c_int((@intFromPtr(client) - @intFromPtr(c.svs.clients)) / @sizeOf(c.client_t));
 }
 
 // ---- what the game asks of the server --------------------------------------------
@@ -164,7 +165,7 @@ fn noteCaptain(text: [*c]const u8) void {
     // nobody else in the team is it
     for (slots.all(), 0..) |*cl, i| {
         if (cl.state != c.CS_ACTIVE) continue;
-        if (c.SV_GetClientTeam(slotOf(captain)) != c.SV_GetClientTeam(@intCast(i))) continue;
+        if (c.SV_GetClientTeam(slotOf(captain)) != c.SV_GetClientTeam(as.c_int(i))) continue;
         cl.captain = c.qfalse;
     }
     if (what == c.MATCH_CAP) captain.captain = c.qtrue;
@@ -219,7 +220,7 @@ fn setBrushModel(ent: [*c]c.sharedEntity_t, name: [*c]const u8) void {
 fn visible(mask: [*c]const u8, cluster: c_int) bool {
     if (mask == null) return true;
     if (cluster < 0) return false;
-    const n: usize = @intCast(cluster);
+    const n: usize = as.usize(cluster);
     return mask[n >> 3] & @as(u8, 1) << @intCast(n & 7) != 0;
 }
 
@@ -296,7 +297,7 @@ fn sourceFileAndLine(a: Args) isize {
     var name: [1024]u8 = undefined;
     var line: c_int = undefined;
     if (botlib_export.?.PC_SourceFileAndLine.?(int(a, 1), &name, &line) == 0) return 0;
-    _ = c.strcpy(chars(a, 2, @intCast(c.strlen(&name) + 1)), &name);
+    _ = c.strcpy(chars(a, 2, as.isize(c.strlen(&name) + 1)), &name);
     typed(c_int, a, 3).* = line;
     return 1;
 }
@@ -400,9 +401,9 @@ export fn SV_GameSystemCalls(a: Args) callconv(.c) isize {
             _ = c.strncpy(chars(a, 1, a[3]), c.VM_ArgStringN(a[0], a[2], a[3]), @bitCast(a[3]));
             return a[1];
         },
-        c.TRAP_SIN => return floatAsInt(@floatCast(sin(flt(a, 1)))),
-        c.TRAP_COS => return floatAsInt(@floatCast(cos(flt(a, 1)))),
-        c.TRAP_ATAN2 => return floatAsInt(@floatCast(atan2(flt(a, 1), flt(a, 2)))),
+        c.TRAP_SIN => return floatAsInt(as.f32(sin(flt(a, 1)))),
+        c.TRAP_COS => return floatAsInt(as.f32(cos(flt(a, 1)))),
+        c.TRAP_ATAN2 => return floatAsInt(as.f32(atan2(flt(a, 1), flt(a, 2)))),
         c.TRAP_SQRT => return floatAsInt(@sqrt(flt(a, 1))),
         c.TRAP_FLOOR => return floatAsInt(@floor(flt(a, 1))),
         c.TRAP_CEIL => return floatAsInt(@ceil(flt(a, 1))),
@@ -614,7 +615,7 @@ export fn SV_RestartGameProgs() void {
 /// cvttss2si, NaN and out of range giving 0.
 fn toUint(f: f32) c_uint {
     if (f != f or !(-9223372036854775808.0 <= f and f < 9223372036854775808.0)) return 0;
-    const v: i64 = @intFromFloat(f);
+    const v: i64 = as.i64(f);
     return @truncate(@as(u64, @bitCast(v)));
 }
 

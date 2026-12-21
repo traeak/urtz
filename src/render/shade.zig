@@ -5,6 +5,7 @@
 //! which stays in the tree as the reference of shade_test.zig
 //! (test/r_shade_ref.c); what is done to the vertexes is in shade_calc.zig.
 const std = @import("std");
+const as = @import("as");
 const c = @import("renderer_c");
 const calc = @import("shade_calc.zig");
 
@@ -15,7 +16,7 @@ pub export var tess: c.shaderCommands_t = std.mem.zeroes(c.shaderCommands_t);
 var base: c.rhiDraw_t = std.mem.zeroes(c.rhiDraw_t);
 
 fn initDraw(polygon_offset: c.qboolean) void {
-    var cull: c_int = @intCast(tess.shader.*.cullType);
+    var cull: c_int = as.c_int(tess.shader.*.cullType);
     if (c.backEnd.currentEntity.*.e.renderfx & c.RF_SWAPCULL != 0 and cull < c.CT_TWO_SIDED) {
         cull = if (cull == c.CT_FRONT_SIDED) c.CT_BACK_SIDED else c.CT_FRONT_SIDED;
     }
@@ -48,7 +49,7 @@ fn animatedImage(bundle: *const c.textureBundle_t) [*c]c.image_t {
     if (bundle.isVideoMap != 0) {
         _ = c.ri.CIN_RunCinematic.?(bundle.videoMapHandle);
         c.ri.CIN_UploadCinematic.?(bundle.videoMapHandle);
-        return c.tr.scratchImage[@intCast(bundle.videoMapHandle)];
+        return c.tr.scratchImage[as.usize(bundle.videoMapHandle)];
     }
     if (bundle.numImageAnimations <= 1) return bundle.image[0];
 
@@ -56,7 +57,7 @@ fn animatedImage(bundle: *const c.textureBundle_t) [*c]c.image_t {
     // waves of the same frequency
     const index = calc.toInt(tess.shaderTime * bundle.imageAnimationSpeed * c.FUNCTABLE_SIZE) >> c.FUNCTABLE_SIZE2;
     // below 0 with a shader's time offset
-    return bundle.image[@intCast(@rem(@max(index, 0), bundle.numImageAnimations))];
+    return bundle.image[as.usize(@rem(@max(index, 0), bundle.numImageAnimations))];
 }
 
 export fn RB_BeginSurface(shader: *c.shader_t, fogNum: c_int) void {
@@ -77,7 +78,7 @@ export fn RB_BeginSurface(shader: *c.shader_t, fogNum: c_int) void {
 // ---- the stages ------------------------------------------------------------
 
 fn fogColor() calc.Color {
-    return @bitCast(c.tr.world.*.fogs[@intCast(tess.fogNum)].colorInt);
+    return @bitCast(c.tr.world.*.fogs[as.usize(tess.fogNum)].colorInt);
 }
 
 fn computeColors(stage: *const c.shaderStage_t) void {
@@ -167,7 +168,7 @@ fn computeTexCoords(stage: *const c.shaderStage_t) void {
         }
 
         if (bundle.numTexMods <= 0) continue;
-        for (bundle.texMods[0..@intCast(bundle.numTexMods)]) |*mod| {
+        for (bundle.texMods[0..as.usize(bundle.numTexMods)]) |*mod| {
             switch (mod.type) {
                 c.TMOD_NONE => break,
                 c.TMOD_TURBULENT => calc.turbulent(&mod.wave, st),
@@ -235,7 +236,7 @@ fn drawDlights() void {
     var modulate: f32 = 0;
     const backs = c.r_dlightBacks.*.integer != 0;
 
-    const num_lights: usize = @intCast(@max(c.backEnd.refdef.num_dlights, 0));
+    const num_lights: usize = as.usize(@max(c.backEnd.refdef.num_dlights, 0));
     for (0..num_lights) |l| {
         if (tess.dlightBits & @as(c_int, 1) << @truncate(l) == 0) continue;
         const dl = &c.backEnd.refdef.dlights[l];
@@ -285,7 +286,7 @@ fn drawDlights() void {
 
         var d = base;
         d.source = c.RHI_SRC_DLIGHT;
-        d.numIndexes = @intCast(num);
+        d.numIndexes = as.c_int(num);
         d.indexes = &hit;
         d.colors = &colors[0];
         setTexture(&d, 0, c.tr.dlightImage, &st[0], @sizeOf([2]f32));
@@ -409,7 +410,7 @@ export fn RB_EndSurface() void {
 
     // for debugging of sort order issues, stop rendering after a given sort value
     const last_sort = c.r_debugSort.*.integer;
-    if (last_sort != 0 and @as(f32, @floatFromInt(last_sort)) < tess.shader.*.sort) return;
+    if (last_sort != 0 and as.f32(last_sort) < tess.shader.*.sort) return;
 
     const pc = &c.backEnd.pc;
     pc.c_shaders +%= 1;

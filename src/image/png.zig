@@ -26,6 +26,7 @@
 //! inflate to exactly the image's size.  The data is inflated, and checked,
 //! before the image is allocated.
 const std = @import("std");
+const as = @import("as");
 const flate = std.compress.flate;
 const common = @import("common.zig");
 const Report = common.Report;
@@ -55,7 +56,7 @@ const Chunk = struct {
 /// The chunk at `pos`, if its header is there.
 fn chunkAt(file: []const u8, pos: u64) ?Chunk {
     if (file.len < pos + 8) return null;
-    const p: usize = @intCast(pos);
+    const p: usize = as.usize(pos);
     return .{
         .len = std.mem.readInt(u32, file[p..][0..4], .big),
         .type = std.mem.readInt(u32, file[p + 4 ..][0..4], .big),
@@ -237,8 +238,8 @@ fn inflate(scratch: std.mem.Allocator, deflated: []const u8, size: u64) common.E
     errdefer out.deinit(scratch);
     while (true) {
         const want = @min(size + 1 - out.items.len, 1 << 16);
-        try out.ensureUnusedCapacity(scratch, @intCast(want));
-        const n = dec.reader.readSliceShort(out.unusedCapacitySlice()[0..@intCast(want)]) catch return error.Failed;
+        try out.ensureUnusedCapacity(scratch, as.usize(want));
+        const n = dec.reader.readSliceShort(out.unusedCapacitySlice()[0..as.usize(want)]) catch return error.Failed;
         out.items.len += n;
         if (n < want) break; // end of stream
         if (size < out.items.len) return error.Failed;
@@ -264,7 +265,7 @@ fn decode(h: Header, raw: []u8, out: []u8, palette: *const [256][4]u8, trans: Tr
         const pw = passSize(h.width, p.x0, p.dx);
         const ph = passSize(h.height, p.y0, p.dy);
         if (pw == 0) continue;
-        const len: usize = @intCast(scanline(h, pw));
+        const len: usize = as.usize(scanline(h, pw));
         var prev: ?[]const u8 = null;
         for (0..ph) |y| {
             const filter = raw[at];
@@ -282,7 +283,7 @@ fn decode(h: Header, raw: []u8, out: []u8, palette: *const [256][4]u8, trans: Tr
                 3 => for (line, 0..) |*x, i| {
                     const left: u16 = if (bpp <= i) line[i - bpp] else 0;
                     const up: u16 = if (prev) |u| u[i] else 0;
-                    x.* +%= @intCast((left + up) / 2);
+                    x.* +%= as.u8((left + up) / 2);
                 },
                 4 => for (line, 0..) |*x, i| {
                     const left = if (bpp <= i) line[i - bpp] else 0;
@@ -300,7 +301,7 @@ fn decode(h: Header, raw: []u8, out: []u8, palette: *const [256][4]u8, trans: Tr
                 const px = out[(oy * h.width + ox) * 4 ..][0..4];
                 if (1 < h.ppb) {
                     const shift: u3 = @intCast((h.ppb - 1 - x % h.ppb) * h.depth);
-                    const mask: u8 = @intCast((@as(u16, 1) << @intCast(h.depth)) - 1);
+                    const mask: u8 = as.u8((@as(u16, 1) << @intCast(h.depth)) - 1);
                     const v = (line[x / h.ppb] >> shift) & mask;
                     if (h.colour == 3) {
                         px.* = palette[v];

@@ -39,6 +39,7 @@
 //!   claims, which a damaged last page can make up (fatal past what the
 //!   zone has), and left the part it couldn't decode as silence.
 const std = @import("std");
+const as = @import("as");
 const builtin = @import("builtin");
 const options = @import("sound_options");
 const vorbis = if (options.have_vorbis) @import("vorbis") else struct {};
@@ -114,7 +115,7 @@ fn defaultExtension(buf: *[MAX_QPATH:0]u8, len: usize, ext: [:0]const u8) [:0]u8
         if (buf[i] == '.') return buf[0..len :0];
     }
     if (MAX_QPATH <= len + ext.len)
-        Com_Printf("Com_sprintf: Output length %d too short, require %d bytes.\n", @as(c_int, MAX_QPATH), @as(c_int, @intCast(len + ext.len + 1)));
+        Com_Printf("Com_sprintf: Output length %d too short, require %d bytes.\n", @as(c_int, MAX_QPATH), as.c_int(len + ext.len + 1));
     const n = @min(ext.len, MAX_QPATH - 1 - len);
     @memcpy(buf[len..][0..n], ext[0..n]);
     buf[len + n] = 0;
@@ -239,7 +240,7 @@ fn findRIFFChunk(f: c_int, chunk: *const [4]u8) c_int {
 
 fn byteSwapRawSamples(samples: c_int, width: c_int, channels: c_int, data: [*]u8) void {
     if (width != 2 or builtin.cpu.arch.endian() == .little) return;
-    const n: usize = @intCast(@max(0, if (channels == 2) samples << 1 else samples));
+    const n: usize = as.usize(@max(0, if (channels == 2) samples << 1 else samples));
     const s: [*]align(1) i16 = @ptrCast(data);
     for (0..n) |i| s[i] = @byteSwap(s[i]);
 }
@@ -350,9 +351,9 @@ const ogg = if (options.have_vorbis) struct {
         if (size == 0 or nmemb == 0) return 0;
         const stream = streamOf(datasource) orelse return 0;
         const want = std.math.mul(usize, size, nmemb) catch std.math.maxInt(c_int);
-        const got = FS_Read(p, @intCast(@min(want, std.math.maxInt(c_int))), stream.file);
+        const got = FS_Read(p, as.c_int(@min(want, std.math.maxInt(c_int))), stream.file);
         stream.pos +%= got;
-        const n: usize = @intCast(@max(0, got));
+        const n: usize = as.usize(@max(0, got));
         // a member read in part counts as read
         return n / size + @intFromBool(n % size != 0);
     }
@@ -367,7 +368,7 @@ const ogg = if (options.have_vorbis) struct {
         };
         const target = std.math.add(i64, base, offset) catch return -1;
         if (target < 0) return -1;
-        const pos: c_int = @intCast(@min(target, @max(0, stream.length)));
+        const pos: c_int = as.c_int(@min(target, @max(0, stream.length)));
         if (FS_Seek(stream.file, pos, FS_SEEK_SET) < 0) return -1;
         stream.pos = pos;
         return 0;
@@ -411,8 +412,8 @@ const ogg = if (options.have_vorbis) struct {
             .rate = std.math.cast(c_int, vi.rate) orelse return fail(stream, vf, true),
             .width = SAMPLEWIDTH,
             .channels = vi.channels,
-            .samples = @intCast(samples),
-            .size = @intCast(size),
+            .samples = as.c_int(samples),
+            .size = as.c_int(size),
             .dataofs = 0,
         };
         stream.pos = 0; // from here, the position in the compressed file
@@ -437,10 +438,10 @@ const ogg = if (options.have_vorbis) struct {
         while (0 < left) {
             const c = vorbis.ov_read(vf, @ptrCast(out), left, big, SAMPLEWIDTH, 1, &bitstream);
             if (c <= 0) break;
-            const n: c_int = @intCast(c);
+            const n: c_int = as.c_int(c);
             done += n;
             left -= n;
-            out += @intCast(n);
+            out += as.usize(n);
         }
         return done;
     }
@@ -456,14 +457,14 @@ const ogg = if (options.have_vorbis) struct {
         var pcm: std.ArrayList(u8) = .empty;
         defer pcm.deinit(gpa);
         var chunk: [LOAD_CHUNK]u8 = undefined;
-        while (pcm.items.len < @as(usize, @intCast(info.size))) {
-            const want: c_int = @intCast(@min(LOAD_CHUNK, @as(usize, @intCast(info.size)) - pcm.items.len));
+        while (pcm.items.len < as.usize(info.size)) {
+            const want: c_int = as.c_int(@min(LOAD_CHUNK, as.usize(info.size) - pcm.items.len));
             const got = read(stream, want, &chunk);
             if (got <= 0) break;
-            pcm.appendSlice(gpa, chunk[0..@intCast(got)]) catch return null;
+            pcm.appendSlice(gpa, chunk[0..as.usize(got)]) catch return null;
         }
         if (pcm.items.len == 0) return null;
-        info.size = @intCast(pcm.items.len);
+        info.size = as.c_int(pcm.items.len);
         info.samples = @divTrunc(info.size, info.channels * SAMPLEWIDTH);
         const buffer = Z_Malloc(info.size) orelse return null;
         @memcpy(@as([*]u8, @ptrCast(buffer))[0..pcm.items.len], pcm.items);

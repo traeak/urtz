@@ -30,6 +30,7 @@
 //! entities a client for four snapshots, so with more than that in one
 //! snapshot the first are overwritten; a client takes no more than 256.
 const std = @import("std");
+const as = @import("as");
 const c = @import("server_c");
 const slots = @import("slots.zig");
 const toInt = @import("num.zig").toInt;
@@ -50,7 +51,7 @@ fn snapshotEntity(i: c_int) *c.entityState_t {
 
 /// The snapshot going out with the client's next message.
 fn nextFrame(client: *c.client_t) *c.clientSnapshot_t {
-    return &client.frames[@intCast(client.netchan.outgoingSequence & c.PACKET_MASK)];
+    return &client.frames[as.usize(client.netchan.outgoingSequence & c.PACKET_MASK)];
 }
 
 // ---------------------------------------------------------------------------
@@ -73,7 +74,7 @@ fn writeEntities(from: ?*c.clientSnapshot_t, to: *c.clientSnapshot_t, msg: *c.ms
             new_index += 1;
         } else if (new_num < old_num) {
             // a new entity, from the baseline
-            c.MSG_WriteDeltaEntity(msg, &c.sv.svEntities[@intCast(new_num)].baseline, new, c.qtrue);
+            c.MSG_WriteDeltaEntity(msg, &c.sv.svEntities[as.usize(new_num)].baseline, new, c.qtrue);
             new_index += 1;
         } else {
             c.MSG_WriteDeltaEntity(msg, old, null, c.qtrue); // gone
@@ -106,7 +107,7 @@ fn deltaFrame(client: *c.client_t) ?*c.clientSnapshot_t {
         Com_DPrintf("Counted a delta frame for %s\n", &client.name);
         client.demo_deltas -= 1;
     }
-    const old = &client.frames[@intCast(client.deltaMessage & c.PACKET_MASK)];
+    const old = &client.frames[as.usize(client.deltaMessage & c.PACKET_MASK)];
     if (old.first_entity <= c.svs.nextSnapshotEntities -% c.svs.numSnapshotEntities) {
         // its entities have rolled off the ring
         Com_DPrintf("%s: Delta request from out of date entities.\n", &client.name);
@@ -153,9 +154,9 @@ fn writeCommands(client: *c.client_t, msg: *c.msg_t, what_fits: bool) void {
     var count = @min(client.reliableSequence -% client.reliableAcknowledge, c.MAX_RELIABLE_COMMANDS);
     while (0 < count) : (count -= 1) {
         const i = client.reliableSequence -% count +% 1;
-        const cmd = &client.reliableCommands[@intCast(i & (c.MAX_RELIABLE_COMMANDS - 1))];
+        const cmd = &client.reliableCommands[as.usize(i & (c.MAX_RELIABLE_COMMANDS - 1))];
         // no byte takes more than two
-        const size: c_int = @intCast(2 * (c.strlen(cmd) + 6) + room_for_end);
+        const size: c_int = as.c_int(2 * (c.strlen(cmd) + 6) + room_for_end);
         if (what_fits and msg.maxsize - msg.cursize < size) break;
         c.MSG_WriteByte(msg, c.svc_serverCommand);
         c.MSG_WriteLong(msg, i);
@@ -202,8 +203,8 @@ fn hidden(ent: *const c.sharedEntity_t, client_num: c_int) bool {
 /// Whether one of the entity's clusters is in the PVS.
 fn inPvs(ent: *const c.svEntity_t, pvs: [*c]const u8) bool {
     if (ent.numClusters == 0) return false;
-    for (ent.clusternums[0..@intCast(ent.numClusters)]) |cluster| {
-        if (pvs[@intCast(cluster >> 3)] & @as(u8, 1) << @intCast(cluster & 7) != 0) return true;
+    for (ent.clusternums[0..as.usize(ent.numClusters)]) |cluster| {
+        if (pvs[as.usize(cluster >> 3)] & @as(u8, 1) << @intCast(cluster & 7) != 0) return true;
     }
     // there are more than fit, of which only the last is known
     return ent.lastCluster != 0;
@@ -245,7 +246,7 @@ fn addVisibleFrom(origin: [*c]const f32, frame: *c.clientSnapshot_t, seen: *Seen
         // a portal shows what its camera sees
         if (ent.r.svFlags & c.SVF_PORTAL != 0) {
             if (ent.s.generic1 != 0) {
-                const reach: f32 = @floatFromInt(ent.s.generic1);
+                const reach: f32 = as.f32(ent.s.generic1);
                 var distance: f32 = 0;
                 for (0..3) |i| {
                     const d = ent.s.origin[i] - origin[i];
@@ -267,16 +268,16 @@ fn buildSnapshot(client: *c.client_t) void {
     frame.num_entities = 0; // https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=62
     if (client.gentity == null or client.state == c.CS_ZOMBIE) return;
 
-    const ps: *c.playerState_t = c.SV_GameClientNum(@intCast(client - c.svs.clients));
+    const ps: *c.playerState_t = c.SV_GameClientNum(as.c_int(client - c.svs.clients));
     frame.ps = ps.*;
 
     // not the client's own entity: it makes that from the playerstate
     const client_num = frame.ps.clientNum;
     if (client_num < 0 or c.MAX_GENTITIES <= client_num) Com_Error(c.ERR_DROP, "SV_SvEntityForGentity: bad gEnt");
-    c.sv.svEntities[@intCast(client_num)].snapshotCounter = c.sv.snapshotCounter;
+    c.sv.svEntities[as.usize(client_num)].snapshotCounter = c.sv.snapshotCounter;
 
     var eye = ps.origin;
-    eye[2] += @floatFromInt(ps.viewheight);
+    eye[2] += as.f32(ps.viewheight);
     var seen: Seen = .{};
     addVisibleFrom(&eye, frame, &seen);
 
@@ -313,7 +314,7 @@ fn rateMsec(client: *const c.client_t, message_size: c_int) c_int {
         if (c.sv_minRate.*.integer < 1000) c.Cvar_Set("sv_minRate", "1000");
         rate = @max(rate, c.sv_minRate.*.integer);
     }
-    const scaled = @max(toInt(@as(f32, @floatFromInt(rate)) * c.com_timescale.*.value), 1);
+    const scaled = @max(toInt(as.f32(rate) * c.com_timescale.*.value), 1);
     return @divTrunc((size + header) * 1000, scaled);
 }
 
@@ -336,17 +337,17 @@ export fn SV_SendMessageToClient(msg: *c.msg_t, client: *c.client_t) void {
     if (client.netchan.remoteAddress.type == c.NA_LOOPBACK or
         (c.sv_lanForceRate.*.integer != 0 and c.Sys_IsLANAddress(client.netchan.remoteAddress) != 0))
     {
-        const fps: f64 = @floatFromInt(c.sv_fps.*.integer);
+        const fps: f64 = as.f64(c.sv_fps.*.integer);
         client.nextSnapshotTime = c.svs.time +% toInt(1000.0 / fps * timescale);
         return;
     }
 
     var msec = rateMsec(client, msg.cursize);
-    const wanted = @as(f32, @floatFromInt(client.snapshotMsec)) * timescale;
-    const delayed = !(@as(f32, @floatFromInt(msec)) < wanted);
+    const wanted = as.f32(client.snapshotMsec) * timescale;
+    const delayed = !(as.f32(msec) < wanted);
     if (!delayed) msec = toInt(wanted); // never more often than this, whatever the rate
     client.rateDelayed = @intFromBool(delayed);
-    client.nextSnapshotTime = c.svs.time +% toInt(@as(f32, @floatFromInt(msec)) * timescale);
+    client.nextSnapshotTime = c.svs.time +% toInt(as.f32(msec) * timescale);
 
     // don't pile up empty snapshots while connecting, but for a download; a
     // gigantic message may already take longer

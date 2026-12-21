@@ -5,6 +5,7 @@
 //! reference of scene_test.zig (test/r_scene_ref.c).  Without what that does
 //! for three graphics chips of the nineties: nothing reports them any more.
 const std = @import("std");
+const as = @import("as");
 const c = @import("renderer_c");
 const commands = @import("commands.zig");
 
@@ -21,7 +22,7 @@ var used_verts: c_int = 0;
 var first: Used = .{};
 
 inline fn at(n: c_int) usize {
-    return @intCast(n);
+    return as.usize(n);
 }
 
 fn data() *c.backEndData_t {
@@ -69,7 +70,7 @@ fn fogOf(verts: []const c.polyVert_t) c_int {
     for (world.*.fogs[1..at(world.*.numfogs)], 1..) |*fog, i| {
         for (mins, maxs, fog.bounds[0], fog.bounds[1]) |lo, hi, fog_lo, fog_hi| {
             if (!(fog_lo <= hi and lo <= fog_hi)) break;
-        } else return @intCast(i);
+        } else return as.c_int(i);
     }
     return 0;
 }
@@ -158,7 +159,7 @@ pub export fn RE_RenderScene(fd: *const c.refdef_t) void {
     to.vieworg = fd.vieworg;
     to.viewaxis = fd.viewaxis;
     to.time = fd.time;
-    to.floatTime = @as(f32, @floatFromInt(fd.time)) * 0.001;
+    to.floatTime = as.f32(fd.time) * 0.001;
     to.rdflags = fd.rdflags;
 
     // a door opened or closed: other leaves are visible, also from here

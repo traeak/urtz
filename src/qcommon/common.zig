@@ -39,6 +39,7 @@
 //! that minds the case need.  (One that doesn't gave toupper negative numbers,
 //! which only some libraries bear: now it has them unsigned, as glibc did.)
 const std = @import("std");
+const as = @import("as");
 const builtin = @import("builtin");
 const c = @import("server_c");
 const memory = @import("memory.zig");
@@ -141,7 +142,7 @@ export fn Com_EndRedirect() void {
 export fn Com_PrintMessage(msg: [*:0]u8) void {
     const len = std.mem.len(msg);
     if (redirect) |r| {
-        if (r.size - 1 < @as(c_int, @intCast(len + std.mem.len(r.buffer)))) {
+        if (r.size - 1 < as.c_int(len + std.mem.len(r.buffer))) {
             r.flush(r.buffer);
             r.buffer[0] = 0;
         }
@@ -154,7 +155,7 @@ export fn Com_PrintMessage(msg: [*:0]u8) void {
 
     if (com_logfile == null or com_logfile.*.integer == 0) return;
     if (logfile == 0 and c.FS_Initialized() != 0 and !opening_log) openLog();
-    if (logfile != 0 and c.FS_Initialized() != 0) _ = c.FS_Write(msg, @intCast(len), logfile);
+    if (logfile != 0 and c.FS_Initialized() != 0) _ = c.FS_Write(msg, as.c_int(len), logfile);
 }
 
 fn openLog() void {
@@ -444,8 +445,8 @@ export fn Com_FilterPath(filter: [*:0]const u8, name: [*:0]const u8, casesensiti
 export fn Com_HashKey(string: [*]const u8, maxlen: c_int) c_int {
     var hash: i32 = 0;
     var i: i32 = 0;
-    while (i < maxlen and string[@intCast(i)] != 0) : (i += 1) {
-        hash +%= @as(i32, @as(i8, @bitCast(string[@intCast(i)]))) *% (119 +% i);
+    while (i < maxlen and string[as.usize(i)] != 0) : (i += 1) {
+        hash +%= @as(i32, @as(i8, @bitCast(string[as.usize(i)]))) *% (119 +% i);
     }
     return hash ^ (hash >> 10) ^ (hash >> 20);
 }
@@ -468,8 +469,8 @@ extern fn acos(x: f64) f64;
 
 /// Never past pi.  (The game's modules have it from here too.)
 export fn Q_acos(x: f32) f32 {
-    const angle: f32 = @floatCast(acos(x));
-    if (std.math.pi < @as(f64, angle) or @as(f64, angle) < -std.math.pi) return @floatCast(@as(f64, std.math.pi));
+    const angle: f32 = as.f32(acos(x));
+    if (std.math.pi < @as(f64, angle) or @as(f64, angle) < -std.math.pi) return as.f32(@as(f64, std.math.pi));
     return angle;
 }
 
@@ -479,7 +480,7 @@ export fn Com_RandomBytes(string: [*]u8, len: c_int) void {
     Com_Printf("Com_RandomBytes: using weak randomization\n");
     c.srand(@truncate(@as(u64, @bitCast(@as(i64, c.time(null))))));
     var i: usize = 0;
-    while (i < len) : (i += 1) string[i] = @intCast(@rem(c.rand(), 255));
+    while (i < len) : (i += 1) string[i] = as.u8(@rem(c.rand(), 255));
 }
 
 // ---- events and their journal ----------------------------------------------
@@ -637,7 +638,7 @@ fn packet(ev: *const c.sysEvent_t, from: *c.netadr_t, buf: *c.msg_t) bool {
         }
         const bytes: [*]const u8 = @ptrCast(ev.evPtr);
         @memcpy(std.mem.asBytes(from), bytes[0..@sizeOf(c.netadr_t)]);
-        const len: usize = @intCast(buf.cursize);
+        const len: usize = as.usize(buf.cursize);
         @memcpy(buf.data[0..len], bytes[@sizeOf(c.netadr_t)..][0..len]);
         break :take true;
     };
@@ -667,9 +668,9 @@ fn Com_Freeze_f() callconv(.c) void {
         Com_Printf("freeze <seconds>\n");
         return;
     }
-    const s: f32 = @floatCast(c.atof(c.Cmd_Argv(1)));
+    const s: f32 = as.f32(c.atof(c.Cmd_Argv(1)));
     const start = Com_Milliseconds();
-    while (@as(f64, @floatFromInt(Com_Milliseconds() -% start)) * 0.001 <= s) {}
+    while (as.f64(Com_Milliseconds() -% start) * 0.001 <= s) {}
 }
 
 fn Com_Crash_f() callconv(.c) void {
@@ -905,7 +906,7 @@ export fn Com_InitBody(command_line: [*:0]u8) void {
 
 /// Truncated; INT_MIN for what no int holds and NaN, as x86 does
 fn toInt(f: f32) c_int {
-    if (-2147483648.0 <= f and f < 2147483648.0) return @intFromFloat(f);
+    if (-2147483648.0 <= f and f < 2147483648.0) return as.c_int(f);
     return std.math.minInt(c_int);
 }
 
@@ -915,7 +916,7 @@ fn modifyMsec(msec_in: c_int) c_int {
     if (fixedtime.*.integer != 0) {
         msec = fixedtime.*.integer;
     } else if (com_timescale.*.value != 0) {
-        msec = toInt(@as(f32, @floatFromInt(msec)) * com_timescale.*.value);
+        msec = toInt(as.f32(msec) * com_timescale.*.value);
     } else if (com_cameraMode.*.integer != 0) {
         msec = 0;
     }

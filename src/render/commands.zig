@@ -6,6 +6,7 @@
 //! be unaligned.  The back end, the screenshots (tr_init.c) and
 //! R_ShaderFixCommands step through them by their C sizes.
 const std = @import("std");
+const as = @import("as");
 const c = @import("renderer_c");
 const scene = @import("scene.zig");
 
@@ -22,12 +23,12 @@ const end_size = @sizeOf(c_int);
 const swap_size = @sizeOf(c.swapBuffersCommand_t);
 
 fn current() *List {
-    return &c.backEndData[@intCast(c.tr.smpFrame)].*.commands;
+    return &c.backEndData[as.usize(c.tr.smpFrame)].*.commands;
 }
 
 /// The list ends here for now: R_ShaderFixCommands reads it before it is sent
 pub fn endList(list: *List) void {
-    std.mem.writeInt(c_int, list.cmds[@intCast(list.used)..][0..end_size], c.RC_END_OF_LIST, .native);
+    std.mem.writeInt(c_int, list.cmds[as.usize(list.used)..][0..end_size], c.RC_END_OF_LIST, .native);
 }
 
 fn room(bytes: c_int, reserved: c_int) ?[*]u8 {
@@ -39,7 +40,7 @@ fn room(bytes: c_int, reserved: c_int) ?[*]u8 {
         }
         return null;
     }
-    const start = list.cmds[@intCast(list.used)..];
+    const start = list.cmds[as.usize(list.used)..];
     list.used += bytes;
     endList(list);
     return start.ptr;
@@ -109,7 +110,7 @@ fn performanceCounters() void {
     const back = &c.backEnd.pc;
     const printf = c.ri.Printf.?;
     switch (c.r_speeds.*.integer) {
-        1 => printf(c.PRINT_ALL, "%i/%i shaders/surfs %i leafs %i verts %i/%i tris %.2f mtex\n", back.c_shaders, back.c_surfaces, front.c_leafs, back.c_vertexes, @divTrunc(back.c_indexes, 3), @divTrunc(back.c_totalIndexes, 3), @as(f64, @as(f32, @floatFromInt(c.R_SumOfUsedImages())) / 1000000.0)),
+        1 => printf(c.PRINT_ALL, "%i/%i shaders/surfs %i leafs %i verts %i/%i tris %.2f mtex\n", back.c_shaders, back.c_surfaces, front.c_leafs, back.c_vertexes, @divTrunc(back.c_indexes, 3), @divTrunc(back.c_totalIndexes, 3), @as(f64, as.f32(c.R_SumOfUsedImages()) / 1000000.0)),
         2 => {
             printf(c.PRINT_ALL, "(patch) %i sin %i sclip  %i sout %i bin %i bclip %i bout\n", front.c_sphere_cull_patch_in, front.c_sphere_cull_patch_clip, front.c_sphere_cull_patch_out, front.c_box_cull_patch_in, front.c_box_cull_patch_clip, front.c_box_cull_patch_out);
             printf(c.PRINT_ALL, "(md3) %i sin %i sclip  %i sout %i bin %i bclip %i bout\n", front.c_sphere_cull_md3_in, front.c_sphere_cull_md3_clip, front.c_sphere_cull_md3_out, front.c_box_cull_md3_in, front.c_box_cull_md3_clip, front.c_box_cull_md3_out);

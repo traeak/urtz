@@ -18,6 +18,7 @@
 //! detail is there and has at least lod 0's frames, and surfaces, frames
 //! and shader indexes lie inside the model.
 const std = @import("std");
+const as = @import("as");
 const md3 = @import("md3.zig");
 
 const MAX_QPATH = 64;
@@ -128,7 +129,7 @@ fn bytes(h: *md3.Md3Header) [*]u8 {
 }
 
 fn frameOf(h: *md3.Md3Header, n: c_int) *align(1) md3.Md3Frame {
-    const off: usize = @intCast(@as(i64, h.ofsFrames) + @as(i64, n) * @sizeOf(md3.Md3Frame));
+    const off: usize = as.usize(@as(i64, h.ofsFrames) + @as(i64, n) * @sizeOf(md3.Md3Frame));
     return @ptrCast(bytes(h) + off);
 }
 
@@ -157,7 +158,7 @@ fn ftol(f: f32) i64 {
     if (std.math.isNan(f)) return 0;
     if (f <= -2147483648.0) return std.math.minInt(c_int);
     if (2147483647.0 <= f) return std.math.maxInt(c_int);
-    return @intFromFloat(f);
+    return as.i64(f);
 }
 
 fn computeLod(v: *const MeshView, model: *md3.Model, ent: *const RefEntity) c_int {
@@ -177,13 +178,13 @@ fn computeLod(v: *const MeshView, model: *md3.Model, ent: *const RefEntity) c_in
             if (20 < lodscale) lodscale = 20;
             flod = 1.0 - projected * lodscale;
         }
-        flod *= @floatFromInt(model.numLods);
+        flod *= as.f32(model.numLods);
         lod = std.math.clamp(ftol(flod), 0, n - 1);
     }
     lod += v.lodbias;
     if (n <= lod) lod = n - 1;
     if (lod < 0) lod = 0;
-    return @intCast(lod);
+    return as.c_int(lod);
 }
 
 /// tr_mesh.c's R_ComputeLOD (exported for the test: nothing else calls it
@@ -288,7 +289,7 @@ fn surfaceShader(v: *const MeshView, ent: *const RefEntity, surface: *align(1) m
 
         // match the surface name to something in the skin file
         var shader = default;
-        const n: usize = @intCast(std.math.clamp(skin.numSurfaces, 0, MD3_MAX_SURFACES));
+        const n: usize = as.usize(std.math.clamp(skin.numSurfaces, 0, MD3_MAX_SURFACES));
         const name = cstr(&surface.name);
         for (skin.surfaces[0..n]) |s| {
             // the names have both been lowercased
@@ -309,7 +310,7 @@ fn surfaceShader(v: *const MeshView, ent: *const RefEntity, surface: *align(1) m
 
     const base: [*]u8 = @ptrCast(surface);
     const k = @mod(ent.skinNum, surface.numShaders);
-    const off: usize = @intCast(@as(i64, surface.ofsShaders) + @as(i64, k) * @sizeOf(md3.Md3Shader));
+    const off: usize = as.usize(@as(i64, surface.ofsShaders) + @as(i64, k) * @sizeOf(md3.Md3Shader));
     const md3_shader: *align(1) md3.Md3Shader = @ptrCast(base + off);
     return R_MeshModelShader(md3_shader.shaderIndex);
 }
@@ -340,7 +341,7 @@ export fn R_AddMD3Surfaces(ent: *RefEntity) callconv(.c) void {
     }
 
     const lod = computeLod(&v, model, e);
-    const header = model.md3[@intCast(lod)].?;
+    const header = model.md3[as.usize(lod)].?;
 
     // cull the entire model if merged bounding box of both frames
     // is outside the view frustum.
@@ -353,8 +354,8 @@ export fn R_AddMD3Surfaces(ent: *RefEntity) callconv(.c) void {
     const fog_num = computeFogNum(&v, header, e);
 
     // draw all surfaces
-    var off: usize = @intCast(header.ofsSurfaces);
-    for (0..@intCast(header.numSurfaces)) |_| {
+    var off: usize = as.usize(header.ofsSurfaces);
+    for (0..as.usize(header.numSurfaces)) |_| {
         const surface: *align(1) md3.Md3Surface = @ptrCast(bytes(header) + off);
         const shader = surfaceShader(&v, e, surface);
         const opaque_ = R_MeshShaderOpaque(shader) != 0;
@@ -374,6 +375,6 @@ export fn R_AddMD3Surfaces(ent: *RefEntity) callconv(.c) void {
         // don't add third_person objects if not viewing through a portal
         if (!personal) R_AddDrawSurf(@ptrCast(surface), shader, fog_num, 0);
 
-        off += @intCast(surface.ofsEnd);
+        off += as.usize(surface.ofsEnd);
     }
 }

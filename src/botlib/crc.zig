@@ -6,6 +6,7 @@
 //!    of 0x80 or more read before the table.  (Nothing calls it.)
 
 const std = @import("std");
+const as = @import("as");
 
 const CRC_INIT_VALUE = 0xffff;
 const CRC_XOR_VALUE = 0x0000;
@@ -65,11 +66,11 @@ export fn CRC_Value(crcvalue: c_ushort) c_ushort {
 export fn CRC_ProcessString(data: [*c]const u8, length: c_int) c_ushort {
     var crc: u16 = CRC_INIT_VALUE;
     var i: c_int = 0;
-    while (i < length) : (i += 1) crc = step(crc, data[@intCast(i)]);
+    while (i < length) : (i += 1) crc = step(crc, data[as.usize(i)]);
     return CRC_Value(crc);
 }
 
 export fn CRC_ContinueProcessString(crc: *c_ushort, data: [*c]const u8, length: c_int) void {
     var i: c_int = 0;
-    while (i < length) : (i += 1) crc.* = step(crc.*, data[@intCast(i)]);
+    while (i < length) : (i += 1) crc.* = step(crc.*, data[as.usize(i)]);
 }

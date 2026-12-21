@@ -7,6 +7,7 @@
 //! R_SCENE_FUZZ=n: n random games of some frames (4000).  R_SCENE_BENCH=1
 //! times both.
 const std = @import("std");
+const as = @import("as");
 const c = @import("renderer_c");
 const scene = @import("scene.zig");
 const commands = @import("commands.zig");
@@ -96,10 +97,10 @@ const P = 700;
 
 fn newRefdef(r: std.Random) void {
     r.bytes(std.mem.asBytes(&refdef.text));
-    refdef.x = @intCast(pick(r, 100));
-    refdef.y = if (chance(r, 50)) std.math.maxInt(c_int) else @intCast(pick(r, 100));
-    refdef.width = @intCast(pick(r, 900));
-    refdef.height = @intCast(pick(r, 700));
+    refdef.x = as.c_int(pick(r, 100));
+    refdef.y = if (chance(r, 50)) std.math.maxInt(c_int) else as.c_int(pick(r, 100));
+    refdef.width = as.c_int(pick(r, 900));
+    refdef.height = as.c_int(pick(r, 700));
     refdef.fov_x = num(r, 120);
     refdef.fov_y = num(r, 120);
     refdef.vieworg = vec(r, 1000);
@@ -119,15 +120,15 @@ const Game = struct {
         u_thread_active(0);
         for (std.enums.values(Cvar)) |v| set(v, 0, false);
         set(.dynamiclight, @intFromBool(!chance(r, 8)), false);
-        set(.vertex_light, @intCast(pick(r, 12)), false);
+        set(.vertex_light, as.c_int(pick(r, 12)), false);
         set(.smp, @intFromBool(chance(r, 3)), false);
         u_spawn = @intFromBool(chance(r, 3));
         c.glConfig.vidWidth = 800;
         c.glConfig.vidHeight = 600;
-        c.max_polys = @intCast(if (chance(r, 3)) 1 + pick(r, 20) else P);
-        c.max_polyverts = @intCast(if (chance(r, 3)) 1 + pick(r, 200) else V);
+        c.max_polys = as.c_int(if (chance(r, 3)) 1 + pick(r, 20) else P);
+        c.max_polyverts = as.c_int(if (chance(r, 3)) 1 + pick(r, 200) else V);
         world = std.mem.zeroes(c.world_t);
-        world.numfogs = @intCast(1 + pick(r, fogs.len));
+        world.numfogs = as.c_int(1 + pick(r, fogs.len));
         world.fogs = &fogs;
         for (&fogs) |*f| {
             f.* = std.mem.zeroes(c.fog_t);
@@ -147,8 +148,8 @@ const Game = struct {
         S.init();
         const full = chance(r, 6); // frames that don't fit
         for (0..1 + pick(r, 5)) |frame| {
-            u_note("frame", @intCast(frame));
-            if (chance(r, 6)) set(.speeds, @intCast(pick(r, 8)), false);
+            u_note("frame", as.c_int(frame));
+            if (chance(r, 6)) set(.speeds, as.c_int(pick(r, 8)), false);
             if (chance(r, 10)) set(.texture_mode, 0, true);
             if (chance(r, 10)) set(.gamma, 0, true);
             set(.skip_back_end, @intFromBool(chance(r, 12)), false);
@@ -173,10 +174,10 @@ const Game = struct {
     fn part(comptime S: type, r: std.Random, full: bool) void {
         if (chance(r, 5)) S.clear();
         for (0..if (chance(r, 60)) 1100 else pick(r, 6)) |_| {
-            entity.reType = @intCast(pick(r, c.RT_MAX_REF_ENTITY_TYPE));
+            entity.reType = as.c_uint(pick(r, c.RT_MAX_REF_ENTITY_TYPE));
             if (chance(r, 3000)) entity.reType = 8 + @as(c_uint, @truncate(r.int(u32))) / 2;
             entity.origin = vec(r, 1000);
-            entity.hModel = @intCast(pick(r, 90));
+            entity.hModel = as.c_int(pick(r, 90));
             entity.shaderTime = num(r, 10);
             entity.rotation = num(r, 10);
             S.entity(&entity);
@@ -189,16 +190,16 @@ const Game = struct {
             const n: usize = if (chance(r, 40)) V - 5 + pick(r, 10) else 1 + pick(r, 9);
             const polys: usize = if (n < 10) pick(r, 12) else 1;
             for (poly_verts[0..@max(@min(n, 90) * polys, 1)]) |*v| v.* = .{ .xyz = vec(r, 700), .st = .{ num(r, 1), num(r, 1) }, .modulate = .{ r.int(u8), 2, 3, 4 } };
-            S.poly(if (chance(r, 20)) 0 else @intCast(1 + pick(r, 7)), if (chance(r, 60)) -@as(c_int, @intCast(n)) else @intCast(n), &poly_verts, @intCast(polys));
+            S.poly(if (chance(r, 20)) 0 else as.c_int(1 + pick(r, 7)), if (chance(r, 60)) -as.c_int(n) else as.c_int(n), &poly_verts, as.c_int(polys));
         }
         const color = [4]f32{ num(r, 1), num(r, 1), num(r, 1), num(r, 1) };
         for (0..if (full) 2000 + pick(r, 2000) else pick(r, 30)) |_| {
             if (chance(r, 3)) S.color(if (chance(r, 3)) null else &color);
-            S.pic(num(r, 640), 1, num(r, 64), 2, 0, num(r, 1), 1, 3, @intCast(pick(r, 8)));
+            S.pic(num(r, 640), 1, num(r, 64), 2, 0, num(r, 1), 1, 3, as.c_int(pick(r, 8)));
         }
         if (chance(r, 40)) {
             const size = 4 * (1 + pick(r, 4));
-            if (S.buffer(@intCast(size))) |p| @memset(@as([*]u8, @ptrCast(p))[0..size], @intCast(c.RC_END_OF_LIST));
+            if (S.buffer(as.c_int(size))) |p| @memset(@as([*]u8, @ptrCast(p))[0..size], as.u8(c.RC_END_OF_LIST));
         }
         newRefdef(r);
         if (tr.world == null and !chance(r, 9)) refdef.rdflags = c.RDF_NOWORLDMODEL;
@@ -366,7 +367,7 @@ test "polygons without corners, or with too many, are left out" {
 fn now() u64 {
     var t: std.c.timespec = undefined;
     _ = std.c.clock_gettime(.MONOTONIC, &t);
-    return @as(u64, @intCast(t.sec)) * 1_000_000_000 + @as(u64, @intCast(t.nsec));
+    return as.u64(t.sec) * 1_000_000_000 + as.u64(t.nsec);
 }
 
 test "speed" {
@@ -400,8 +401,8 @@ test "speed" {
             best[k] = @min(best[k], now() - from);
         };
         std.debug.print("{s:<10} C {d:>8.2} ns   Zig {d:>8.2} ns   {d:.2}\n", .{
-            @tagName(kind),                              @as(f64, @floatFromInt(best[0])) / (50 * n),
-            @as(f64, @floatFromInt(best[1])) / (50 * n), @as(f64, @floatFromInt(best[1])) / @as(f64, @floatFromInt(best[0])),
+            @tagName(kind),             as.f64(best[0]) / (50 * n),
+            as.f64(best[1]) / (50 * n), as.f64(best[1]) / as.f64(best[0]),
         });
     }
 }

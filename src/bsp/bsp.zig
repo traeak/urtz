@@ -3,6 +3,7 @@
 //! the file once.  Records are read unaligned and little-endian (every
 //! target the engine builds for is little-endian).
 const std = @import("std");
+const as = @import("as");
 
 comptime {
     std.debug.assert(@import("builtin").cpu.arch.endian() == .little);
@@ -164,8 +165,8 @@ pub const File = struct {
         // offsets for them, and nothing ever reads them).
         if (d.filelen == 0) return &.{};
         if (d.fileofs < 0 or d.filelen < 0) return null;
-        const ofs: usize = @intCast(d.fileofs);
-        const len: usize = @intCast(d.filelen);
+        const ofs: usize = as.usize(d.fileofs);
+        const len: usize = as.usize(d.filelen);
         if (f.data.len < ofs or f.data.len - ofs < len) return null;
         return f.data[ofs..][0..len];
     }
@@ -206,14 +207,14 @@ pub fn checkTree(n: usize, ctx: anytype, comptime children: fn (@TypeOf(ctx), us
         const c = children(ctx, top.node)[top.child];
         top.child += 1;
         if (c < 0) continue;
-        switch (state[@intCast(c)]) {
+        switch (state[as.usize(c)]) {
             1 => return .loops,
             2 => return .two_parents,
             else => {},
         }
         if (max_tree_depth <= stack.items.len) return .too_deep;
-        state[@intCast(c)] = 1;
-        stack.append(gpa, .{ .node = @intCast(c), .child = 0 }) catch return .out_of_memory;
+        state[as.usize(c)] = 1;
+        stack.append(gpa, .{ .node = as.u32(c), .child = 0 }) catch return .out_of_memory;
     }
     return null;
 }

@@ -20,6 +20,7 @@
 //! pass a check of everything the renderer reads.  BSP_CORPUS=dir also
 //! registers every model of dir/*.pk3 both ways.
 const std = @import("std");
+const as = @import("as");
 const pk3 = @import("pk3");
 const m = @import("model.zig");
 
@@ -57,7 +58,7 @@ test "layout of tr_local.h and qfiles.h" {
     try testing.expectEqual(@as(c_int, want.len + consts.len), m_layout_len);
     for (want, m_layout[0..want.len], 0..) |a, c, i| {
         errdefer std.debug.print("layout entry {d}\n", .{i});
-        try testing.expectEqual(a, @as(usize, @intCast(c)));
+        try testing.expectEqual(a, as.usize(c));
     }
     for (consts, m_layout[want.len..], 0..) |a, c, i| {
         errdefer std.debug.print("constant {d}\n", .{i});
@@ -91,11 +92,11 @@ const Files = struct {
         try f.data_bufs.append(gpa, data);
         try f.names.append(gpa, n.ptr);
         try f.data.append(gpa, data.ptr);
-        try f.lens.append(gpa, @intCast(data.len));
+        try f.lens.append(gpa, as.c_int(data.len));
     }
 
     fn apply(f: *const Files) void {
-        m_files(@intCast(f.names.items.len), f.names.items.ptr, f.data.items.ptr, f.lens.items.ptr);
+        m_files(as.c_int(f.names.items.len), f.names.items.ptr, f.data.items.ptr, f.lens.items.ptr);
     }
 };
 
@@ -162,9 +163,9 @@ const Gen = struct {
         try g.word(i32, version);
         try g.name(64, "models/gen");
         try g.word(i32, g.r.int(i32)); // flags
-        try g.word(i32, @intCast(shape.frames));
-        try g.word(i32, @intCast(shape.tags));
-        try g.word(i32, @intCast(nsurf));
+        try g.word(i32, as.i32(shape.frames));
+        try g.word(i32, as.i32(shape.tags));
+        try g.word(i32, as.i32(nsurf));
         try g.word(i32, g.r.int(i32)); // skins
         try g.out.appendNTimes(gpa, 0, 16); // offsets, below
         std.debug.assert(g.out.items.len == 108);
@@ -174,7 +175,7 @@ const Gen = struct {
         g.r.shuffle(u8, &order);
         for (order) |part| {
             try g.pad();
-            const start: i32 = @intCast(g.out.items.len);
+            const start: i32 = as.i32(g.out.items.len);
             switch (part) {
                 0 => {
                     g.put(92, i32, start);
@@ -196,7 +197,7 @@ const Gen = struct {
                 },
             }
         }
-        const end: i32 = @intCast(g.out.items.len);
+        const end: i32 = as.i32(g.out.items.len);
         g.put(104, i32, end);
         // other bytes after the end
         if (g.chance(5)) try g.out.appendNTimes(gpa, 0xee, g.r.uintLessThan(usize, 40));
@@ -213,16 +214,16 @@ const Gen = struct {
         try g.word(i32, g.r.int(i32)); // ident
         try g.name(64, surf_names[g.r.uintLessThan(usize, surf_names.len)]);
         try g.word(i32, g.r.int(i32)); // flags
-        try g.word(i32, @intCast(frames));
-        try g.word(i32, @intCast(shaders));
-        try g.word(i32, @intCast(verts));
-        try g.word(i32, @intCast(tris));
+        try g.word(i32, as.i32(frames));
+        try g.word(i32, as.i32(shaders));
+        try g.word(i32, as.i32(verts));
+        try g.word(i32, as.i32(tris));
         try g.out.appendNTimes(gpa, 0, 20); // offsets, below
         var order = [_]u8{ 0, 1, 2, 3 };
         g.r.shuffle(u8, &order);
         for (order) |part| {
             try g.pad();
-            const ofs: i32 = @intCast(g.out.items.len - base);
+            const ofs: i32 = as.i32(g.out.items.len - base);
             switch (part) {
                 0 => {
                     g.put(base + 92, i32, ofs);
@@ -233,7 +234,7 @@ const Gen = struct {
                 },
                 1 => {
                     g.put(base + 88, i32, ofs);
-                    for (0..tris * 3) |_| try g.word(i32, @intCast(g.r.uintLessThan(u32, verts)));
+                    for (0..tris * 3) |_| try g.word(i32, as.i32(g.r.uintLessThan(u32, verts)));
                 },
                 2 => {
                     g.put(base + 96, i32, ofs);
@@ -246,7 +247,7 @@ const Gen = struct {
             }
         }
         try g.pad();
-        g.put(base + 104, i32, @intCast(g.out.items.len - base));
+        g.put(base + 104, i32, as.i32(g.out.items.len - base));
     }
 };
 
@@ -261,7 +262,7 @@ fn refuse(g: *Gen, data: []u8, how: Refusal) void {
         .too_many_verts, .too_many_tris => {
             // the first surface (if any)
             if (std.mem.readInt(i32, data[84..88], .little) == 0) return;
-            const s: usize = @intCast(std.mem.readInt(i32, data[100..104], .little));
+            const s: usize = as.usize(std.mem.readInt(i32, data[100..104], .little));
             if (how == .too_many_verts) {
                 std.mem.writeInt(i32, data[s + 80 ..][0..4], g.r.intRangeAtMost(i32, 1001, 1 << 30), .little);
             } else {
@@ -414,15 +415,15 @@ fn checkMd3(h: *m.Md3Header, frames0: i32) !void {
     try testing.expect(1 <= h.numFrames and frames0 <= h.numFrames);
     try testing.expect(inBlock(h.ofsFrames, h.numFrames, 56, end));
     try testing.expect(0 <= h.numTags and inBlock(h.ofsTags, @as(i64, h.numTags) * h.numFrames, 112, end));
-    for (0..@intCast(@as(i64, h.numTags) * h.numFrames)) |t| {
-        const off: usize = @intCast(h.ofsTags + @as(i64, @intCast(t)) * 112);
+    for (0..as.usize(@as(i64, h.numTags) * h.numFrames)) |t| {
+        const off: usize = as.usize(h.ofsTags + as.i64(t) * 112);
         try testing.expect(std.mem.indexOfScalar(u8, mem[off..][0..64], 0) != null);
     }
     try testing.expect(0 <= h.numSurfaces);
     var off: i64 = h.ofsSurfaces;
-    for (0..@intCast(h.numSurfaces)) |_| {
+    for (0..as.usize(h.numSurfaces)) |_| {
         try testing.expect(inBlock(off, 1, 108, end));
-        const s: *align(1) m.Md3Surface = @ptrCast(mem + @as(usize, @intCast(off)));
+        const s: *align(1) m.Md3Surface = @ptrCast(mem + as.usize(off));
         const se = end - off;
         try testing.expectEqual(m.SF_MD3, s.ident);
         try testing.expect(std.mem.indexOfScalar(u8, &s.name, 0) != null);
@@ -432,13 +433,13 @@ fn checkMd3(h: *m.Md3Header, frames0: i32) !void {
         try testing.expect(inBlock(s.ofsTriangles, s.numTriangles, 12, se));
         try testing.expect(inBlock(s.ofsSt, s.numVerts, 8, se));
         try testing.expect(inBlock(s.ofsXyzNormals, @as(i64, s.numVerts) * h.numFrames, 8, se));
-        const sb = mem + @as(usize, @intCast(off));
-        for (0..@intCast(s.numShaders)) |k| {
-            const p: usize = @intCast(s.ofsShaders + @as(i64, @intCast(k)) * 68);
+        const sb = mem + as.usize(off);
+        for (0..as.usize(s.numShaders)) |k| {
+            const p: usize = as.usize(s.ofsShaders + as.i64(k) * 68);
             try testing.expect(std.mem.indexOfScalar(u8, sb[p..][0..64], 0) != null);
         }
-        for (0..@intCast(s.numTriangles * 3)) |k| {
-            const p: usize = @intCast(s.ofsTriangles + @as(i64, @intCast(k)) * 4);
+        for (0..as.usize(s.numTriangles * 3)) |k| {
+            const p: usize = as.usize(s.ofsTriangles + as.i64(k) * 4);
             const idx = std.mem.readInt(i32, sb[p..][0..4], .little);
             try testing.expect(0 <= idx and idx < s.numVerts);
         }
@@ -524,7 +525,7 @@ fn genCase(r: std.Random, files: *Files, calls: *std.ArrayList(Call), names: *st
                 .i = -1001 - @as(c_int, r.uintLessThan(u8, 6)), // a recent register's handle
                 .j = r.intRangeAtMost(c_int, 0, 6),
                 .k = r.intRangeAtMost(c_int, 0, 6),
-                .f = if (r.boolean()) r.float(f32) else @as(f32, @floatFromInt(r.intRangeAtMost(i8, -1, 2))),
+                .f = if (r.boolean()) r.float(f32) else as.f32(r.intRangeAtMost(i8, -1, 2)),
             },
             8, 9 => .{ .op = .bounds, .i = if (r.boolean()) -1001 - @as(c_int, r.uintLessThan(u8, 6)) else (&[_]c_int{ -5, 0, 1024, 5000 })[r.uintLessThan(usize, 4)] },
             10 => .{ .op = .list },
@@ -573,7 +574,7 @@ fn bindHandles(files: *const Files, calls: []Call, ref: bool) !void {
     defer got.deinit(gpa);
     for (calls) |*c| {
         if (c.i < -1000 and (c.op == .lerp or c.op == .bounds)) {
-            const back: usize = @intCast(-1000 - c.i);
+            const back: usize = as.usize(-1000 - c.i);
             c.i = if (back <= got.items.len) got.items[got.items.len - back] else 0;
         }
         const ret = m_call(@intFromBool(ref), @backingInt(c.op), if (c.a) |x| x.ptr else null, c.i, c.j, c.k, c.f);
@@ -758,8 +759,8 @@ test "corpus (BSP_CORPUS=dir of pk3s)" {
         try calls.append(gpa, .{ .op = .register, .a = name });
         models += 1;
         const frames: c_int = if (108 <= data.len) std.mem.readInt(i32, data[76..80], .little) else 1;
-        const ntags: usize = if (108 <= data.len) @intCast(@max(0, std.mem.readInt(i32, data[80..84], .little))) else 0;
-        const ofs_tags: usize = if (108 <= data.len) @intCast(@max(0, std.mem.readInt(i32, data[96..100], .little))) else 0;
+        const ntags: usize = if (108 <= data.len) as.usize(@max(0, std.mem.readInt(i32, data[80..84], .little))) else 0;
+        const ofs_tags: usize = if (108 <= data.len) as.usize(@max(0, std.mem.readInt(i32, data[96..100], .little))) else 0;
         for (0..ntags) |t| {
             const z = try gpa.dupeSentinel(u8, std.mem.sliceTo(data[ofs_tags + t * 112 ..][0..64], 0), 0);
             try tag_bufs.append(gpa, z);

@@ -2,6 +2,7 @@
 //! BMP, PCX and PNG behind IMG_Load, which replaced LoadTGA, LoadBMP,
 //! LoadPCX32 and LoadPNG in code/renderer/tr_image.c.
 const std = @import("std");
+const as = @import("as");
 const common = @import("common.zig");
 
 comptime {
@@ -43,7 +44,7 @@ const CAlloc = struct {
     fn alloc(ctx: *anyopaque, len: usize, _: std.mem.Alignment, _: usize) ?[*]u8 {
         const a: *const CAlloc = @ptrCast(@alignCast(ctx));
         if (std.math.maxInt(c_int) < len) return null;
-        return @ptrCast(a.malloc_fn(@intCast(len)));
+        return @ptrCast(a.malloc_fn(as.c_int(len)));
     }
 
     fn free(ctx: *anyopaque, memory: []u8, _: std.mem.Alignment, _: usize) void {
@@ -75,7 +76,7 @@ export fn IMG_Load(
     S.rep = .{ .name = std.mem.span(name) };
     pic.* = null;
     msg.* = "";
-    const img = load(format, ca.allocator(), std.heap.c_allocator, data[0..@intCast(@max(len, 0))], &S.rep) catch |e| {
+    const img = load(format, ca.allocator(), std.heap.c_allocator, data[0..as.usize(@max(len, 0))], &S.rep) catch |e| {
         if (e == error.OutOfMemory) {
             msg.* = "out of memory";
             return @backingInt(common.Failure.silent);
@@ -84,7 +85,7 @@ export fn IMG_Load(
         return @backingInt(S.rep.failure);
     };
     pic.* = img.pixels.ptr;
-    width.* = @intCast(img.width);
-    height.* = @intCast(img.height);
+    width.* = as.c_int(img.width);
+    height.* = as.c_int(img.height);
     return @bitCast(S.rep.flags);
 }

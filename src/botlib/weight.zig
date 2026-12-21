@@ -20,6 +20,7 @@
 //! takes the decided weight of the next case's switch.
 
 const std = @import("std");
+const as = @import("as");
 const c = @import("botlib_c");
 
 const MAX_INVENTORYVALUE = 999999;
@@ -40,7 +41,7 @@ fn eql(a: [*c]const u8, b: [*c]const u8) bool {
 
 /// random() of q_shared.h: [0, 1] in a float
 pub fn random() f32 {
-    return @as(f32, @floatFromInt(c.rand() & 0x7fff)) / @as(f32, 0x7fff);
+    return as.f32(c.rand() & 0x7fff) / @as(f32, 0x7fff);
 }
 
 /// crandom() of q_shared.h: a double
@@ -63,7 +64,7 @@ fn readValue(source: *c.source_t, value: *f32) bool {
         c.SourceError(source, str("invalid return value %s\n"), &token.string);
         return false;
     }
-    value.* = @floatCast(token.floatvalue);
+    value.* = as.f32(token.floatvalue);
     return true;
 }
 
@@ -94,7 +95,7 @@ fn freeSeps(fs: ?*Sep) void {
 }
 
 fn freeConfig2(config: *Config) void {
-    for (config.weights[0..@intCast(config.numweights)]) |w| {
+    for (config.weights[0..as.usize(config.numweights)]) |w| {
         freeSeps(w.firstseperator);
         if (w.name != null) c.FreeMemory(w.name);
     }
@@ -260,9 +261,9 @@ export fn ReadWeightConfig(filename: [*c]u8) ?*Config {
         }
         if (c.PC_ExpectTokenType(source, c.TT_STRING, 0, &token) == 0) return failed(config, source, false);
         c.StripDoubleQuotes(&token.string);
-        const w = &config.weights[@intCast(config.numweights)];
+        const w = &config.weights[as.usize(config.numweights)];
         const len = std.mem.len(@as([*c]u8, &token.string));
-        w.name = @ptrCast(c.GetClearedMemory(@intCast(len + 1)));
+        w.name = @ptrCast(c.GetClearedMemory(as.c_ulong(len + 1)));
         @memcpy(w.name[0 .. len + 1], token.string[0 .. len + 1]);
         if (c.PC_ExpectAnyToken(source, &token) == 0) return failed(config, source, true);
         var newindent = false;
@@ -300,22 +301,22 @@ export fn ReadWeightConfig(filename: [*c]u8) ?*Config {
 }
 
 export fn FindFuzzyWeight(wc: *Config, name: [*c]u8) c_int {
-    for (wc.weights[0..@intCast(wc.numweights)], 0..) |w, i| {
-        if (eql(w.name, name)) return @intCast(i);
+    for (wc.weights[0..as.usize(wc.numweights)], 0..) |w, i| {
+        if (eql(w.name, name)) return as.c_int(i);
     }
     return -1;
 }
 
 fn between(inventory: [*c]c_int, fs: *Sep) f32 {
-    const v = inventory[@intCast(fs.index)];
+    const v = inventory[as.usize(fs.index)];
     // (an int over an int, as a float; the C is built with -fwrapv)
-    const num: f32 = @floatFromInt(v -% fs.value);
-    const den: f32 = @floatFromInt(fs.next.*.value -% fs.value);
+    const num: f32 = as.f32(v -% fs.value);
+    const den: f32 = as.f32(fs.next.*.value -% fs.value);
     return num / den;
 }
 
 fn fuzzyWeight(inventory: [*c]c_int, fs: *Sep) f32 {
-    const v = inventory[@intCast(fs.index)];
+    const v = inventory[as.usize(fs.index)];
     if (v < fs.value) {
         if (fs.child != null) return fuzzyWeight(inventory, fs.child);
         return fs.weight;
@@ -338,7 +339,7 @@ fn undecided(fs: *Sep) f32 {
 }
 
 fn fuzzyWeightUndecided(inventory: [*c]c_int, fs: *Sep) f32 {
-    const v = inventory[@intCast(fs.index)];
+    const v = inventory[as.usize(fs.index)];
     if (v < fs.value) {
         if (fs.child != null) return fuzzyWeightUndecided(inventory, fs.child);
         return undecided(fs);
@@ -362,7 +363,7 @@ fn fuzzyWeightUndecided(inventory: [*c]c_int, fs: *Sep) f32 {
 fn first(wc: ?*Config, weightnum: c_int) ?*Sep {
     const w = wc orelse return null;
     if (weightnum < 0 or w.numweights <= weightnum) return null;
-    return w.weights[@intCast(weightnum)].firstseperator;
+    return w.weights[as.usize(weightnum)].firstseperator;
 }
 
 export fn FuzzyWeight(inventory: [*c]c_int, wc: ?*Config, weightnum: c_int) f32 {
@@ -381,9 +382,9 @@ fn evolve(fs: *Sep) void {
         const range: f64 = fs.maxweight - fs.minweight;
         const weight: f64 = fs.weight;
         if (@as(f64, random()) < 0.01) {
-            fs.weight = @floatCast(weight + crandom() * range);
+            fs.weight = as.f32(weight + crandom() * range);
         } else {
-            fs.weight = @floatCast(weight + crandom() * range * 0.5);
+            fs.weight = as.f32(weight + crandom() * range * 0.5);
         }
         if (fs.weight < fs.minweight) {
             fs.minweight = fs.weight;
@@ -395,7 +396,7 @@ fn evolve(fs: *Sep) void {
 }
 
 export fn EvolveWeightConfig(config: *Config) void {
-    for (config.weights[0..@intCast(config.numweights)]) |w| evolve(w.firstseperator);
+    for (config.weights[0..as.usize(config.numweights)]) |w| evolve(w.firstseperator);
 }
 
 fn scaleSep(fs: *Sep, scale: f32) void {
@@ -419,7 +420,7 @@ export fn ScaleWeight(config: *Config, name: [*c]u8, scale_in: f32) void {
     } else if (1 < scale) {
         scale = 1;
     }
-    for (config.weights[0..@intCast(config.numweights)]) |w| {
+    for (config.weights[0..as.usize(config.numweights)]) |w| {
         if (eql(name, w.name)) {
             scaleSep(w.firstseperator, scale);
             break;
@@ -431,7 +432,7 @@ fn scaleRange(fs: *Sep, scale: f32) void {
     if (fs.child != null) {
         scaleRange(fs.child, scale);
     } else if (fs.type == c.WT_BALANCE) {
-        const mid: f32 = @floatCast(@as(f64, fs.minweight + fs.maxweight) * 0.5);
+        const mid: f32 = as.f32(@as(f64, fs.minweight + fs.maxweight) * 0.5);
         fs.maxweight = mid + (fs.maxweight - mid) * scale;
         fs.minweight = mid + (fs.minweight - mid) * scale;
         if (fs.maxweight < fs.minweight) fs.maxweight = fs.minweight;
@@ -446,7 +447,7 @@ export fn ScaleFuzzyBalanceRange(config: *Config, scale_in: f32) void {
     } else if (100 < scale) {
         scale = 100;
     }
-    for (config.weights[0..@intCast(config.numweights)]) |w| scaleRange(w.firstseperator, scale);
+    for (config.weights[0..as.usize(config.numweights)]) |w| scaleRange(w.firstseperator, scale);
 }
 
 fn interbreed(fs1: *Sep, fs2: *Sep, fsout: *Sep) bool {
@@ -482,7 +483,7 @@ export fn InterbreedWeightConfigs(config1: *Config, config2: *Config, configout:
         c.botimport.Print.?(c.PRT_ERROR, str("cannot interbreed weight configs, unequal numweights\n"));
         return;
     }
-    for (0..@intCast(config1.numweights)) |i| {
+    for (0..as.usize(config1.numweights)) |i| {
         _ = interbreed(config1.weights[i].firstseperator, config2.weights[i].firstseperator, configout.weights[i].firstseperator);
     }
 }

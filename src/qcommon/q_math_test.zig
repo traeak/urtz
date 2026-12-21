@@ -9,6 +9,7 @@
 //! scenario) and QM_VERBOSE (1: the stats, 2: each operation, 3: each result)
 //! are read from the environment.
 const std = @import("std");
+const as = @import("as");
 
 comptime {
     _ = @import("q_math.zig");
@@ -36,7 +37,7 @@ test "q_math: Zig and C do the same" {
     for (first..runs) |run| {
         // the trace of the last scenario only (2 and up)
         const v = if (run + 1 == runs or verbose < 2) verbose else 0;
-        const r = qm_run(@intCast(run * 7919 + 1), @intCast(nops), @intCast(v), &why, why.len);
+        const r = qm_run(as.u32(run * 7919 + 1), as.c_int(nops), as.c_int(v), &why, why.len);
         if (r != 0) {
             std.debug.print("scenario {d}, operation {d}: {s}\n", .{ run, r - 1, std.mem.sliceTo(&why, 0) });
             return error.Differs;
@@ -45,7 +46,7 @@ test "q_math: Zig and C do the same" {
     const full = 60 <= runs - first and 20000 <= nops;
     var missing = false;
     for (qm_real, 0..) |n, i| {
-        const name = qm_name(@intCast(i)) orelse continue;
+        const name = qm_name(as.c_int(i)) orelse continue;
         if (full and n == 0) {
             std.debug.print("never tested: {s}\n", .{name});
             missing = true;
@@ -53,7 +54,7 @@ test "q_math: Zig and C do the same" {
         if (0 < verbose) std.debug.print("{s}: {d}\n", .{ name, n });
     }
     for (qm_special, 0..) |n, i| {
-        const name = qm_special_name(@intCast(i)) orelse continue;
+        const name = qm_special_name(as.c_int(i)) orelse continue;
         if (full and n == 0) {
             std.debug.print("never tested: {s}\n", .{name});
             missing = true;

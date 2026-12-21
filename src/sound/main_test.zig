@@ -7,6 +7,7 @@
 //! what reached the mixer, the cvars, the commands and the codecs, what
 //! was printed, the errors and the cvars each side holds must be the same.
 const std = @import("std");
+const as = @import("as");
 const main = @import("main.zig");
 
 comptime {
@@ -26,7 +27,7 @@ test "the sound entry points match snd_main.c" {
     var calls: usize = 0;
     const runs = 200;
     for (0..runs) |run| {
-        const seed: u32 = @intCast(run * 104729 + 11);
+        const seed: u32 = as.u32(run * 104729 + 11);
         _ = sndmain_run(0, seed, NOPS, &ref);
         _ = sndmain_run(1, seed, NOPS, &zig);
         for (ref, zig) |a, b| {

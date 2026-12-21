@@ -14,6 +14,7 @@
 //! file name goes to the log without a line end.
 
 const std = @import("std");
+const as = @import("as");
 const c = @import("botlib_c");
 const toInt = @import("weap.zig").toInt;
 
@@ -56,7 +57,7 @@ fn fromHandle(handle: c_int) ?*Character {
         c.botimport.Print.?(c.PRT_FATAL, str("character handle %d out of range\n"), handle);
         return null;
     }
-    return botcharacters[@intCast(handle)] orelse {
+    return botcharacters[as.usize(handle)] orelse {
         c.botimport.Print.?(c.PRT_FATAL, str("invalid character %d\n"), handle);
         return null;
     };
@@ -68,7 +69,7 @@ fn dump(ch: *Character) void {
     c.Log_Write(str("skill %d\n"), toInt(ch.skill));
     c.Log_Write(str("{\n"));
     for (ch.c[0..MAX_CHARACTERISTICS], 0..) |x, i| {
-        const n: c_int = @intCast(i);
+        const n: c_int = as.c_int(i);
         switch (x.type) {
             CT_INTEGER => c.Log_Write(str(" %4d %d\n"), n, x.value.integer),
             CT_FLOAT => c.Log_Write(str(" %4d %f\n"), n, @as(f64, x.value._float)),
@@ -90,13 +91,13 @@ fn free2(handle: c_int) void {
         c.botimport.Print.?(c.PRT_FATAL, str("character handle %d out of range\n"), handle);
         return;
     }
-    const ch = botcharacters[@intCast(handle)] orelse {
+    const ch = botcharacters[as.usize(handle)] orelse {
         c.botimport.Print.?(c.PRT_FATAL, str("invalid character %d\n"), handle);
         return;
     };
     freeStrings(ch);
     c.FreeMemory(ch);
-    botcharacters[@intCast(handle)] = null;
+    botcharacters[as.usize(handle)] = null;
 }
 
 export fn BotFreeCharacter(handle: c_int) void {
@@ -106,7 +107,7 @@ export fn BotFreeCharacter(handle: c_int) void {
 
 fn copy(s: [*c]const u8) [*c]u8 {
     const len = std.mem.len(s);
-    const p: [*c]u8 = @ptrCast(c.GetMemory(@intCast(len + 1)));
+    const p: [*c]u8 = @ptrCast(c.GetMemory(as.c_ulong(len + 1)));
     @memcpy(p[0 .. len + 1], s[0 .. len + 1]);
     return p;
 }
@@ -152,9 +153,9 @@ fn loadFromFile(charfile: [*c]u8, skill: c_int) ?*Character {
         if (c.PC_ExpectTokenType(source, c.TT_NUMBER, 0, &token) == 0) return discard(source, ch);
         if (c.PC_ExpectTokenString(source, str("{")) == 0) return discard(source, ch);
         // (the C compares as unsigned longs)
-        if (skill < 0 or token.intvalue == @as(c_ulong, @intCast(skill))) {
+        if (skill < 0 or token.intvalue == as.c_ulong(skill)) {
             foundcharacter = true;
-            ch.skill = @floatFromInt(token.intvalue);
+            ch.skill = as.f32(token.intvalue);
             while (c.PC_ExpectAnyToken(source, &token) != 0) {
                 if (eql(&token.string, "}")) break;
                 if (token.type != c.TT_NUMBER or token.subtype & c.TT_INTEGER == 0) {
@@ -167,7 +168,7 @@ fn loadFromFile(charfile: [*c]u8, skill: c_int) ?*Character {
                     c.SourceError(source, str("characteristic index out of range [0, %d]\n"), @as(c_int, MAX_CHARACTERISTICS));
                     return discard(source, ch);
                 }
-                const x = &ch.c[@intCast(index)];
+                const x = &ch.c[as.usize(index)];
                 if (x.type != 0) {
                     c.SourceError(source, str("characteristic %d already initialized\n"), index);
                     return discard(source, ch);
@@ -175,7 +176,7 @@ fn loadFromFile(charfile: [*c]u8, skill: c_int) ?*Character {
                 if (c.PC_ExpectAnyToken(source, &token) == 0) return discard(source, ch);
                 if (token.type == c.TT_NUMBER) {
                     if (token.subtype & c.TT_FLOAT != 0) {
-                        x.value = .{ ._float = @floatCast(token.floatvalue) };
+                        x.value = .{ ._float = as.f32(token.floatvalue) };
                         x.type = CT_FLOAT;
                     } else {
                         x.value = .{ .integer = @bitCast(@as(u32, @truncate(token.intvalue))) };
@@ -215,7 +216,7 @@ fn loadFromFile(charfile: [*c]u8, skill: c_int) ?*Character {
 fn findCached(charfile: [*c]const u8, skill: f32) c_int {
     for (1..c.MAX_CLIENTS + 1) |handle| {
         const ch = botcharacters[handle] orelse continue;
-        if (eql(&ch.filename, charfile) and (skill < 0 or @abs(@as(f64, ch.skill - skill)) < 0.01)) return @intCast(handle);
+        if (eql(&ch.filename, charfile) and (skill < 0 or @abs(@as(f64, ch.skill - skill)) < 0.01)) return as.c_int(handle);
     }
     return 0;
 }
@@ -235,11 +236,11 @@ fn loadCached(charfile: [*c]u8, skill: f32, reload: bool) c_int {
             return cachedhandle;
         }
     }
-    const intskill: c_int = @intFromFloat(dskill + 0.5);
+    const intskill: c_int = as.c_int(dskill + 0.5);
     if (loadFromFile(charfile, intskill)) |ch| {
         botcharacters[handle] = ch;
         print(c.PRT_MESSAGE, str("loaded skill %d from %s\n"), intskill, charfile);
-        return @intCast(handle);
+        return as.c_int(handle);
     }
     print(c.PRT_WARNING, str("couldn't find skill %d in %s\n"), intskill, charfile);
     if (!reload) {
@@ -252,31 +253,31 @@ fn loadCached(charfile: [*c]u8, skill: f32, reload: bool) c_int {
     if (loadFromFile(str(DEFAULT_CHARACTER), intskill)) |ch| {
         botcharacters[handle] = ch;
         print(c.PRT_MESSAGE, str("loaded default skill %d from %s\n"), intskill, charfile);
-        return @intCast(handle);
+        return as.c_int(handle);
     }
     if (!reload) {
         const cachedhandle = findCached(charfile, -1);
         if (cachedhandle != 0) {
-            print(c.PRT_MESSAGE, str("loaded cached skill %f from %s\n"), @as(f64, botcharacters[@intCast(cachedhandle)].?.skill), charfile);
+            print(c.PRT_MESSAGE, str("loaded cached skill %f from %s\n"), @as(f64, botcharacters[as.usize(cachedhandle)].?.skill), charfile);
             return cachedhandle;
         }
     }
     if (loadFromFile(charfile, -1)) |ch| {
         botcharacters[handle] = ch;
         print(c.PRT_MESSAGE, str("loaded skill %f from %s\n"), @as(f64, ch.skill), charfile);
-        return @intCast(handle);
+        return as.c_int(handle);
     }
     if (!reload) {
         const cachedhandle = findCached(DEFAULT_CHARACTER, -1);
         if (cachedhandle != 0) {
-            print(c.PRT_MESSAGE, str("loaded cached default skill %f from %s\n"), @as(f64, botcharacters[@intCast(cachedhandle)].?.skill), charfile);
+            print(c.PRT_MESSAGE, str("loaded cached default skill %f from %s\n"), @as(f64, botcharacters[as.usize(cachedhandle)].?.skill), charfile);
             return cachedhandle;
         }
     }
     if (loadFromFile(str(DEFAULT_CHARACTER), -1)) |ch| {
         botcharacters[handle] = ch;
         print(c.PRT_MESSAGE, str("loaded default skill %f from %s\n"), @as(f64, ch.skill), charfile);
-        return @intCast(handle);
+        return as.c_int(handle);
     }
     print(c.PRT_WARNING, str("couldn't load any skill from %s\n"), charfile);
     return 0;
@@ -285,7 +286,7 @@ fn loadCached(charfile: [*c]u8, skill: f32, reload: bool) c_int {
 fn loadSkill(charfile: [*c]u8, skill: f32) c_int {
     const defaultch = loadCached(str(DEFAULT_CHARACTER), skill, false);
     const ch = loadCached(charfile, skill, toInt(c.LibVarGetValue(str("bot_reloadcharacters"))) != 0);
-    if (defaultch != 0 and ch != 0) defaults(botcharacters[@intCast(ch)].?, botcharacters[@intCast(defaultch)].?);
+    if (defaultch != 0 and ch != 0) defaults(botcharacters[as.usize(ch)].?, botcharacters[as.usize(defaultch)].?);
     return ch;
 }
 
@@ -315,7 +316,7 @@ fn interpolate(handle1: c_int, handle2: c_int, desiredskill: f32) c_int {
             x.* = .{ .type = CT_STRING, .value = .{ .string = copy(p.value.string) } };
         }
     }
-    return @intCast(handle);
+    return as.c_int(handle);
 }
 
 export fn BotLoadCharacter(charfile: [*c]u8, skill_in: f32) c_int {
@@ -339,7 +340,7 @@ export fn BotLoadCharacter(charfile: [*c]u8, skill_in: f32) c_int {
     if (secondskill == 0) return firstskill;
     handle = interpolate(firstskill, secondskill, skill);
     if (handle == 0) return 0;
-    dump(botcharacters[@intCast(handle)].?);
+    dump(botcharacters[as.usize(handle)].?);
     return handle;
 }
 
@@ -349,7 +350,7 @@ fn checkIndex(character: c_int, index: c_int) ?*Characteristic {
         c.botimport.Print.?(c.PRT_ERROR, str("characteristic %d does not exist\n"), index);
         return null;
     }
-    const x = &ch.c[@intCast(index)];
+    const x = &ch.c[as.usize(index)];
     if (x.type == 0) {
         c.botimport.Print.?(c.PRT_ERROR, str("characteristic %d is not initialized\n"), index);
         return null;
@@ -361,7 +362,7 @@ export fn Characteristic_Float(character: c_int, index: c_int) f32 {
     _ = fromHandle(character) orelse return 0;
     const x = checkIndex(character, index) orelse return 0;
     return switch (x.type) {
-        CT_INTEGER => @floatFromInt(x.value.integer),
+        CT_INTEGER => as.f32(x.value.integer),
         CT_FLOAT => x.value._float,
         else => {
             c.botimport.Print.?(c.PRT_ERROR, str("characteristic %d is not a float\n"), index);
@@ -416,13 +417,13 @@ export fn Characteristic_String(character: c_int, index: c_int, buf: [*c]u8, siz
     }
     // (the C copied without bound into a buffer of no size)
     if (size <= 0) return;
-    const n: usize = @intCast(size - 1);
+    const n: usize = as.usize(size - 1);
     _ = c.strncpy(buf, x.value.string, n);
     buf[n] = 0;
 }
 
 export fn BotShutdownCharacters() void {
     for (1..c.MAX_CLIENTS + 1) |handle| {
-        if (botcharacters[handle] != null) free2(@intCast(handle));
+        if (botcharacters[handle] != null) free2(as.c_int(handle));
     }
 }

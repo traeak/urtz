@@ -10,6 +10,7 @@
 //! first scenario) and FQ_VERBOSE (1: the stats, 2: each operation, 3: each
 //! call) are read from the environment.
 const std = @import("std");
+const as = @import("as");
 
 comptime {
     _ = @import("files.zig");
@@ -32,11 +33,11 @@ test "files: Zig and C do the same" {
     const verbose = envInt("FQ_VERBOSE", 0);
     var why: [512]u8 = @splat(0);
     for (first..runs) |run| {
-        const seed: u32 = @intCast(run * 7919 + 1);
+        const seed: u32 = as.u32(run * 7919 + 1);
         if (0 < verbose) std.debug.print("scenario {d}\n", .{run});
         // the trace of the last scenario only (2 and up)
         const v = if (run + 1 == runs or verbose < 2) verbose else 0;
-        const r = fq_run(seed, @intCast(nops), @intCast(v), &why, why.len);
+        const r = fq_run(seed, as.c_int(nops), as.c_int(v), &why, why.len);
         if (r != 0) {
             std.debug.print("scenario {d}, operation {d}: {s}\n", .{ run, r - 1, std.mem.sliceTo(&why, 0) });
             return error.Differs;
@@ -45,7 +46,7 @@ test "files: Zig and C do the same" {
     const full = 100 <= runs - first and 600 <= nops;
     var missing = false;
     for (fq_stats, 0..) |n, i| {
-        const name = fq_stat_name(@intCast(i)) orelse continue;
+        const name = fq_stat_name(as.c_int(i)) orelse continue;
         if (full and n == 0) {
             std.debug.print("never tested: {s}\n", .{name});
             missing = true;

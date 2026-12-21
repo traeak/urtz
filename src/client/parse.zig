@@ -36,6 +36,7 @@
 //!   but the base it is given is a real one (the C pointed past
 //!   entityBaselines, unread).
 const std = @import("std");
+const as = @import("as");
 const c = @import("client_c");
 
 extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
@@ -43,10 +44,10 @@ const Com_Printf = c.Com_Printf;
 const Com_DPrintf = c.Com_DPrintf;
 
 const ERR_DROP = c.ERR_DROP;
-const max_parse_entities: usize = @intCast(c.MAX_PARSE_ENTITIES);
+const max_parse_entities: usize = as.usize(c.MAX_PARSE_ENTITIES);
 const max_gentities: c_int = c.MAX_GENTITIES;
 const packet_backup: c_int = c.PACKET_BACKUP;
-const max_reliable: usize = @intCast(c.MAX_RELIABLE_COMMANDS);
+const max_reliable: usize = as.usize(c.MAX_RELIABLE_COMMANDS);
 const none_yet: c_int = 99999;
 
 /// Read by cl_cgame.c, cl_ui.c and cl_main.c.
@@ -74,7 +75,7 @@ fn showNet(msg: *c.msg_t, s: [*:0]const u8) void {
 
 /// x & mask for an int that may be negative, as C's two's complement &.
 fn wrap(x: c_int, n: usize) usize {
-    return @as(u32, @bitCast(x)) & @as(u32, @intCast(n - 1));
+    return @as(u32, @bitCast(x)) & as.u32(n - 1);
 }
 
 fn parseEntity(i: c_int) *c.entityState_t {
@@ -151,7 +152,7 @@ fn parsePacketEntities(msg: *c.msg_t, oldframe: ?*c.clSnapshot_t, newframe: *c.c
             if (shownet() == 3) Com_Printf("%3i:  baseline: %i\n", msg.readcount, newnum);
             // the Huffman code can give 1024..1027 (the NYT symbol is 256);
             // MSG_ReadDeltaEntity refuses those before reading the base
-            const base = if (newnum < max_gentities) &c.cl.entityBaselines[@intCast(newnum)] else &c.cl.entityBaselines[0];
+            const base = if (newnum < max_gentities) &c.cl.entityBaselines[as.usize(newnum)] else &c.cl.entityBaselines[0];
             deltaEntity(msg, newframe, newnum, base, false);
             continue;
         }
@@ -188,7 +189,7 @@ fn parseSnapshot(msg: *c.msg_t) void {
         new.valid = 1; // uncompressed frame
         c.clc.demowaiting = 0; // recording can start now
     } else {
-        const o = &c.cl.snapshots[wrap(new.deltaNum, @intCast(packet_backup))];
+        const o = &c.cl.snapshots[wrap(new.deltaNum, as.usize(packet_backup))];
         old = o;
         if (o.valid == 0) {
             Com_Printf("Delta from invalid frame (not supposed to happen!).\n");
@@ -220,8 +221,8 @@ fn parseSnapshot(msg: *c.msg_t) void {
     if (old_num < new.messageNum) {
         const n: u32 = @bitCast(new.messageNum -% old_num);
         var k: u32 = 0;
-        while (k < @min(n, @as(u32, @intCast(packet_backup)))) : (k += 1) {
-            c.cl.snapshots[wrap(old_num +% @as(c_int, @bitCast(k)), @intCast(packet_backup))].valid = 0;
+        while (k < @min(n, as.u32(packet_backup))) : (k += 1) {
+            c.cl.snapshots[wrap(old_num +% @as(c_int, @bitCast(k)), as.usize(packet_backup))].valid = 0;
         }
     }
 
@@ -230,14 +231,14 @@ fn parseSnapshot(msg: *c.msg_t) void {
     // ping: the time since the oldest packet the server had seen
     var i: c_int = 0;
     while (i < packet_backup) : (i += 1) {
-        const p = &c.cl.outPackets[wrap(c.clc.netchan.outgoingSequence -% 1 -% i, @intCast(packet_backup))];
+        const p = &c.cl.outPackets[wrap(c.clc.netchan.outgoingSequence -% 1 -% i, as.usize(packet_backup))];
         if (p.p_serverTime <= c.cl.snap.ps.commandTime) {
             c.cl.snap.ping = c.cls.realtime -% p.p_realtime;
             break;
         }
     }
     // kept for later deltas
-    c.cl.snapshots[wrap(c.cl.snap.messageNum, @intCast(packet_backup))] = c.cl.snap;
+    c.cl.snapshots[wrap(c.cl.snap.messageNum, as.usize(packet_backup))] = c.cl.snap;
 
     if (shownet() == 3) Com_Printf("   snapshot:%i  delta:%i  ping:%i\n", c.cl.snap.messageNum, c.cl.snap.deltaNum, c.cl.snap.ping);
 
@@ -253,14 +254,14 @@ const val2char = "\x00 !#%&'()+,-.0123456789;=@[]^_\x60abcdefghijklmnopqrstuvwxy
 /// character, with four codes for common pieces of names.  `out` is
 /// always terminated.
 fn textDecode6Bit(in: []const u8, out: []u8) void {
-    const olen: i32 = @intCast(out.len);
+    const olen: i32 = as.i32(out.len);
     var op: i32 = -1; // the encoder added a space at the start
     const pieces = [4][]const u8{ " ut4_", " ut_", "_beta", "jumps" };
     for (in) |b| {
         if (64 <= b) Com_Error(ERR_DROP, "TextDecode6Bit: Character value out of range (%d)\n", @as(c_int, b));
         if (b < 60) {
             const v = val2char[b];
-            if (0 <= op) out[@intCast(op)] = v;
+            if (0 <= op) out[as.usize(op)] = v;
             op += 1;
             if (v == 0) {
                 if (op <= 0) out[0] = 0;
@@ -268,24 +269,24 @@ fn textDecode6Bit(in: []const u8, out: []u8) void {
             }
         } else {
             const piece = pieces[b - 60];
-            const n: i32 = @intCast(piece.len);
+            const n: i32 = as.i32(piece.len);
             if (olen < op + n) {
-                out[@intCast(@max(op, 0))] = 0;
+                out[as.usize(@max(op, 0))] = 0;
                 Com_Printf("TextDecode6Bit: target buffer overflow!\n");
                 return;
             }
             for (piece, 0..) |ch, k| {
-                const at = op + @as(i32, @intCast(k));
-                if (0 <= at) out[@intCast(at)] = ch;
+                const at = op + as.i32(k);
+                if (0 <= at) out[as.usize(at)] = ch;
             }
             op += n;
         }
         if (op == olen) break;
     }
-    out[@intCast(std.math.clamp(op, 0, olen - 1))] = 0;
+    out[as.usize(std.math.clamp(op, 0, olen - 1))] = 0;
 }
 
-var pure_buf: [@intCast(c.PURE_COMPRESS_BUFFER)]u8 = @splat(0);
+var pure_buf: [as.usize(c.PURE_COMPRESS_BUFFER)]u8 = @splat(0);
 var pure_sums: [16384]u8 = @splat(0);
 var pure_names: [c.BIG_INFO_STRING * 4]u8 = @splat(0);
 
@@ -301,8 +302,8 @@ fn parseCompressedPureList() void {
     var bl: usize = 0;
     var i: c_int = 0;
     while (i < c.PURE_COMPRESS_NUMCS and bl < buf.len) : (i += 1) {
-        const off = c.cl.gameState.stringOffsets[@intCast(c.MAX_CONFIGSTRINGS - c.PURE_COMPRESS_NUMCS + i)];
-        var s: [*:0]const u8 = @ptrCast(&c.cl.gameState.stringData[@intCast(off)]);
+        const off = c.cl.gameState.stringOffsets[as.usize(c.MAX_CONFIGSTRINGS - c.PURE_COMPRESS_NUMCS + i)];
+        var s: [*:0]const u8 = @ptrCast(&c.cl.gameState.stringData[as.usize(off)]);
         while (s[0] != 0 and bl < buf.len) {
             var v: u32 = s[0];
             s += 1;
@@ -323,19 +324,19 @@ fn parseCompressedPureList() void {
         }
     }
 
-    Com_Printf("Pure filelist compressed size: %d\n", @as(c_int, @intCast(bl)));
-    if (bl < 2 + 4 + 1) Com_Error(ERR_DROP, "CL_ParseCompressedPureList: CS data too short to be valid (%d bytes)\n", @as(c_int, @intCast(bl)));
+    Com_Printf("Pure filelist compressed size: %d\n", as.c_int(bl));
+    if (bl < 2 + 4 + 1) Com_Error(ERR_DROP, "CL_ParseCompressedPureList: CS data too short to be valid (%d bytes)\n", as.c_int(bl));
 
     // Huffman-coded names after the checksums
     var msg = std.mem.zeroes(c.msg_t);
     msg.maxsize = buf.len;
-    msg.cursize = @intCast(bl);
+    msg.cursize = as.c_int(bl);
     msg.data = buf;
     const l: usize = (@as(usize, buf[0]) | @as(usize, buf[1]) << 8) * 4;
     if (bl < 2 + l or l < 4) Com_Error(ERR_DROP, "Malformed compressed pure filelist size");
-    c.Huff_Decompress(&msg, @intCast(2 + l));
+    c.Huff_Decompress(&msg, as.c_int(2 + l));
 
-    Com_Printf("Pure filelist (%d files) decompressed size: %d\n", @as(c_int, @intCast(l / 4)), @as(c_int, @intCast(bl)));
+    Com_Printf("Pure filelist (%d files) decompressed size: %d\n", as.c_int(l / 4), as.c_int(bl));
 
     // the checksums as text
     var n: usize = 0;
@@ -353,13 +354,13 @@ fn parseCompressedPureList() void {
     if (n != 0 and pure_sums[n - 1] == ' ') pure_sums[n - 1] = 0; // the last space
 
     const names_at = 2 + l;
-    const names_len: usize = if (names_at < @as(usize, @intCast(msg.cursize))) @as(usize, @intCast(msg.cursize)) - names_at else 0;
+    const names_len: usize = if (names_at < as.usize(msg.cursize)) as.usize(msg.cursize) - names_at else 0;
     textDecode6Bit(buf[names_at..][0..names_len], &pure_names);
 
     // as many names as checksums, or near enough
     const names = std.mem.sliceTo(&pure_names, 0);
-    const fnames: c_int = @intCast(1 + std.mem.count(u8, names, " "));
-    const sums: c_int = @intCast(l / 4);
+    const fnames: c_int = as.c_int(1 + std.mem.count(u8, names, " "));
+    const sums: c_int = as.c_int(l / 4);
     Com_DPrintf("FNAMES: %d  CHSUMS: %d\n", fnames, sums);
     if (2 < @abs(fnames - sums)) Com_Printf("WARNING: Compressed purelist inconsistency!! (FN:%d/CH:%d)\n", fnames, sums);
 
@@ -374,7 +375,7 @@ fn parseCompressedPureList() void {
 // Gamestate
 
 fn configString(i: c_int) [*:0]const u8 {
-    return @ptrCast(&c.cl.gameState.stringData[@intCast(c.cl.gameState.stringOffsets[@intCast(i)])]);
+    return @ptrCast(&c.cl.gameState.stringData[as.usize(c.cl.gameState.stringOffsets[as.usize(i)])]);
 }
 
 /// CL_SystemInfoChanged: the systeminfo configstring changed (at every
@@ -439,7 +440,7 @@ export fn CL_SystemInfoChanged() void {
 /// float to int as x86-64 converts (out of range: INT_MIN).
 fn toInt(f: f32) c_int {
     if (f != f or !(-2147483648.0 <= f and f < 2147483648.0)) return std.math.minInt(c_int);
-    return @intFromFloat(f);
+    return as.c_int(f);
 }
 
 /// CL_ParseServerInfo
@@ -448,8 +449,8 @@ fn parseServerInfo() void {
     c.clc.g_gametype = c.atoi(c.Info_ValueForKey(info, "g_gametype"));
     c.clc.g_walljumps = c.atoi(c.Info_ValueForKey(info, "g_walljumps"));
     c.clc.sv_allowDownload = c.atoi(c.Info_ValueForKey(info, "sv_allowDownload"));
-    c.Q_strncpyz(&c.clc.sv_dlURL, c.Info_ValueForKey(info, "sv_dlURL"), @intCast(c.clc.sv_dlURL.len));
-    c.Q_strncpyz(&c.clc.mapname, c.Info_ValueForKey(info, "mapname"), @intCast(c.clc.mapname.len));
+    c.Q_strncpyz(&c.clc.sv_dlURL, c.Info_ValueForKey(info, "sv_dlURL"), as.c_int(c.clc.sv_dlURL.len));
+    c.Q_strncpyz(&c.clc.mapname, c.Info_ValueForKey(info, "mapname"), as.c_int(c.clc.mapname.len));
 }
 
 /// CL_ParseGamestate: a new level (or a reconnect): the configstrings and
@@ -471,16 +472,16 @@ fn parseGamestate(msg: *c.msg_t) void {
             const i = c.MSG_ReadShort(msg);
             if (i < 0 or c.MAX_CONFIGSTRINGS <= i) Com_Error(ERR_DROP, "configstring > MAX_CONFIGSTRINGS");
             const s = std.mem.span(c.MSG_ReadBigString(msg));
-            const len: c_int = @intCast(s.len);
+            const len: c_int = as.c_int(s.len);
             if (c.MAX_GAMESTATE_CHARS < len + 1 + gs.dataCount) Com_Error(ERR_DROP, "MAX_GAMESTATE_CHARS exceeded");
-            gs.stringOffsets[@intCast(i)] = gs.dataCount;
-            @memcpy(gs.stringData[@intCast(gs.dataCount)..][0 .. s.len + 1], s.ptr[0 .. s.len + 1]);
+            gs.stringOffsets[as.usize(i)] = gs.dataCount;
+            @memcpy(gs.stringData[as.usize(gs.dataCount)..][0 .. s.len + 1], s.ptr[0 .. s.len + 1]);
             gs.dataCount += len + 1;
         } else if (cmd == c.svc_baseline) {
             const newnum = c.MSG_ReadBits(msg, c.GENTITYNUM_BITS);
             if (newnum < 0 or max_gentities <= newnum) Com_Error(ERR_DROP, "Baseline number out of range: %i", newnum);
             var nullstate = std.mem.zeroes(c.entityState_t);
-            c.MSG_ReadDeltaEntity(msg, &nullstate, &c.cl.entityBaselines[@intCast(newnum)], newnum);
+            c.MSG_ReadDeltaEntity(msg, &nullstate, &c.cl.entityBaselines[as.usize(newnum)], newnum);
         } else {
             Com_Error(ERR_DROP, "CL_ParseGamestate: bad command byte");
         }
@@ -520,7 +521,7 @@ fn parseDownload(msg: *c.msg_t) void {
     if (block == 0 and c.clc.downloadBlock == 0) {
         // block zero also holds the file size
         c.clc.downloadSize = c.MSG_ReadLong(msg);
-        c.Cvar_SetValue("cl_downloadSize", @floatFromInt(c.clc.downloadSize));
+        c.Cvar_SetValue("cl_downloadSize", as.f32(c.clc.downloadSize));
         if (c.clc.downloadSize < 0) Com_Error(ERR_DROP, "%s", c.MSG_ReadString(msg));
     }
 
@@ -551,7 +552,7 @@ fn parseDownload(msg: *c.msg_t) void {
     c.CL_AddReliableCommand((std.fmt.bufPrintSentinel(&cmd, "nextdl {d}", .{c.clc.downloadBlock}, 0) catch unreachable).ptr);
     c.clc.downloadBlock +%= 1;
     c.clc.downloadCount +%= size;
-    c.Cvar_SetValue("cl_downloadCount", @floatFromInt(c.clc.downloadCount)); // for the UI
+    c.Cvar_SetValue("cl_downloadCount", as.f32(c.clc.downloadCount)); // for the UI
 
     if (size == 0) { // a block of 0 bytes ends the file
         if (c.clc.download != 0) {
@@ -579,7 +580,7 @@ fn parseCommandString(msg: *c.msg_t) void {
     if (seq <= c.clc.serverCommandSequence) return; // already have it
     c.clc.serverCommandSequence = seq;
     const cmd = &c.clc.serverCommands[wrap(seq, max_reliable)];
-    c.Q_strncpyz(cmd, s, @intCast(cmd.len));
+    c.Q_strncpyz(cmd, s, as.c_int(cmd.len));
 }
 
 /// CL_ParseServerMessage
@@ -608,7 +609,7 @@ export fn CL_ParseServerMessage(msg: *c.msg_t) void {
         }
         if (2 <= shownet()) {
             if (0 <= cmd and cmd < svc_strings.len) {
-                showNet(msg, svc_strings[@intCast(cmd)]);
+                showNet(msg, svc_strings[as.usize(cmd)]);
             } else {
                 Com_Printf("%3i:BAD CMD %i\n", msg.readcount - 1, cmd);
             }
@@ -664,7 +665,7 @@ fn encode(msg: *c.msg_t) void {
 
     const s = &c.clc.serverCommands[wrap(reliable_ack, max_reliable)];
     const key: u8 = @truncate(@as(u32, @bitCast(c.clc.challenge ^ server_id ^ message_ack)));
-    xorWith(msg.data, @intCast(c.CL_ENCODE_START), @intCast(msg.cursize), key, s);
+    xorWith(msg.data, as.usize(c.CL_ENCODE_START), as.usize(msg.cursize), key, s);
 }
 
 /// CL_Netchan_Decode: the server's packets, keyed by the challenge, the
@@ -684,7 +685,7 @@ fn decode(msg: *c.msg_t) void {
     const key: u8 = @truncate(@as(u32, @bitCast(c.clc.challenge)) ^ seq);
     const from = @as(i64, msg.readcount) + c.CL_DECODE_START;
     if (msg.cursize <= from) return;
-    xorWith(msg.data, @intCast(from), @intCast(msg.cursize), key, s);
+    xorWith(msg.data, as.usize(from), as.usize(msg.cursize), key, s);
 }
 
 export fn CL_Netchan_TransmitNextFragment(chan: *c.netchan_t) void {

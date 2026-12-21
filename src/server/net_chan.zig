@@ -11,6 +11,7 @@
 //!    to wait was written there.
 //!  - One message in eight ended with a byte of whatever was on the stack.
 const c = @import("server_c");
+const as = @import("as");
 
 extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
 extern fn Com_DPrintf(fmt: [*:0]const u8, ...) void;
@@ -26,7 +27,7 @@ fn xorWith(data: [*c]u8, from: c_int, to: c_int, key0: c_int, s: [*]const u8) vo
         const ch = if (127 < s[index] or s[index] == '%') '.' else s[index];
         key ^= if (i & 1 != 0) ch << 1 else ch;
         index += 1;
-        data[@intCast(i)] ^= key;
+        data[as.usize(i)] ^= key;
     }
 }
 
@@ -44,7 +45,7 @@ fn decode(client: *c.client_t, msg: *c.msg_t) void {
     msg.bit = start.bit;
     msg.readcount = start.readcount;
 
-    const command = &client.reliableCommands[@intCast(reliable_ack & (c.MAX_RELIABLE_COMMANDS - 1))];
+    const command = &client.reliableCommands[as.usize(reliable_ack & (c.MAX_RELIABLE_COMMANDS - 1))];
     xorWith(msg.data, msg.readcount + c.SV_DECODE_START, msg.cursize, client.challenge ^ server_id ^ message_ack, @ptrCast(command));
 }
 
@@ -79,7 +80,7 @@ pub export fn SV_Netchan_Transmit(client: *c.client_t, msg: *c.msg_t) void {
     c.MSG_WriteByte(msg, c.svc_EOF);
     // a message that ends with a byte still counts the next one, which
     // nobody has written
-    if (0 < msg.cursize and msg.bit & 7 == 0) msg.data[@intCast(msg.cursize - 1)] = 0;
+    if (0 < msg.cursize and msg.bit & 7 == 0) msg.data[as.usize(msg.cursize - 1)] = 0;
     if (client.netchan.unsentFragments == 0) {
         encode(client, msg);
         c.Netchan_Transmit(&client.netchan, msg.cursize, msg.data);

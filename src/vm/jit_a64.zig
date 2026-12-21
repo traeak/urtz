@@ -10,6 +10,7 @@
 //! own return address pushed around it (sp stays 16-byte aligned, so C
 //! calls need no realigning); OP_LEAVE is `ret`.
 const std = @import("std");
+const as = @import("as");
 const jit = @import("jit.zig");
 const Op = @import("types.zig").Op;
 
@@ -45,7 +46,7 @@ const Asm = struct {
         try a.buf.appendSlice(a.gpa, &std.mem.toBytes(std.mem.nativeToLittle(u32, v)));
     }
     fn pos(a: *Asm) u32 {
-        return @intCast(a.buf.items.len);
+        return as.u32(a.buf.items.len);
     }
     fn label(a: *Asm, l: Label) u32 {
         return a.count + @backingInt(l);
@@ -66,13 +67,13 @@ const Asm = struct {
         try a.ins(0xD2800000 | @as(u32, @truncate(v & 0xffff)) << 5 | rd); // movz
         for (1..4) |hw| {
             const part: u32 = @as(u16, @truncate(v >> @intCast(16 * hw)));
-            if (part != 0) try a.ins(0xF2800000 | @as(u32, @intCast(hw)) << 21 | part << 5 | rd); // movk
+            if (part != 0) try a.ins(0xF2800000 | as.u32(hw) << 21 | part << 5 | rd); // movk
         }
     }
     /// rd = rn + v (32-bit), w15 as scratch for large values.
     fn addImm(a: *Asm, rd: u5, rn: u5, v: i32) !void {
-        if (0 <= v and v < 4096) return a.ins(0x11000000 | @as(u32, @intCast(v)) << 10 | @as(u32, rn) << 5 | rd);
-        if (v < 0 and -4096 < v) return a.ins(0x51000000 | @as(u32, @intCast(-v)) << 10 | @as(u32, rn) << 5 | rd);
+        if (0 <= v and v < 4096) return a.ins(0x11000000 | as.u32(v) << 10 | @as(u32, rn) << 5 | rd);
+        if (v < 0 and -4096 < v) return a.ins(0x51000000 | as.u32(-v) << 10 | @as(u32, rn) << 5 | rd);
         try a.movImm32(15, v);
         try a.ins(0x0B000000 | 15 << 16 | @as(u32, rn) << 5 | rd); // add rd, rn, w15
     }
@@ -302,7 +303,7 @@ pub fn compile(gpa: std.mem.Allocator, p: *const jit.Program) !Output {
                     .gtu => .hi,
                     else => .hs,
                 };
-                try a.bcond(c, @intCast(arg));
+                try a.bcond(c, as.u32(arg));
             },
             .eqf, .nef, .ltf, .lef, .gtf, .gef => {
                 // fcmp: unordered is NZCV=0011, so mi/ls/gt/ge/eq are false
@@ -320,7 +321,7 @@ pub fn compile(gpa: std.mem.Allocator, p: *const jit.Program) !Output {
                     .gtf => .gt,
                     else => .ge,
                 };
-                try a.bcond(c, @intCast(arg));
+                try a.bcond(c, as.u32(arg));
             },
             .load1, .load2, .load4 => {
                 try a.ldTop(0);
@@ -450,7 +451,7 @@ pub fn compile(gpa: std.mem.Allocator, p: *const jit.Program) !Output {
     // ---- error stubs ----
     inline for (.{ .{ Label.err_call, jit.Status.bad_call }, .{ Label.err_jump, jit.Status.bad_jump }, .{ Label.err_div, jit.Status.div }, .{ Label.err_overflow, jit.Status.overflow } }) |e| {
         offs[a.label(e[0])] = a.pos();
-        try a.movImm32(0, @intCast(@backingInt(e[1])));
+        try a.movImm32(0, as.i32(@backingInt(e[1])));
         try a.b(a.label(.exit));
     }
 

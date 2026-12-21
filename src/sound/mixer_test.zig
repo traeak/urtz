@@ -11,6 +11,7 @@
 //! failure: SND_FIRST=k starts at scenario k, SND_VERBOSE=1 names each
 //! scenario, SND_VERBOSE=2 each operation too.
 const std = @import("std");
+const as = @import("as");
 const mixer = @import("mixer.zig");
 
 comptime {
@@ -55,12 +56,12 @@ test "the mixer matches snd_dma.c and snd_dmahd.c" {
     const runs = fuzzCount(60);
     const first: usize = if (std.c.getenv("SND_FIRST")) |s| std.fmt.parseInt(usize, std.mem.span(s), 10) catch 0 else 0;
     for (first..runs) |run| {
-        const seed: u32 = @intCast(run * 7919 + 1);
+        const seed: u32 = as.u32(run * 7919 + 1);
         if (std.c.getenv("SND_VERBOSE") != null) std.debug.print("run {d} seed {d}\n", .{ run, seed });
         const n = snd_run(0, seed, NOPS, ref.ptr);
         const m = snd_run(1, seed, NOPS, zig.ptr);
         try std.testing.expectEqual(n, m);
-        for (ref[0..@intCast(n)], zig[0..@intCast(m)]) |a, b| {
+        for (ref[0..as.usize(n)], zig[0..as.usize(m)]) |a, b| {
             if (!std.meta.eql(a, b)) {
                 std.debug.print("seed {d}, op {d}: C {any}\n                Zig {any}\n", .{ seed, a.op, a, b });
                 return error.TestExpectedEqual;
@@ -68,7 +69,7 @@ test "the mixer matches snd_dma.c and snd_dmahd.c" {
             if (a.err != 0) errors += 1;
             if (a.ring != 0) painted_ops += 1;
         }
-        ops += @intCast(n);
+        ops += as.usize(n);
     }
     std.debug.print("mixer: {d} scenarios, {d} operations the same ({d} with the ring, {d} errors)\n", .{ runs, ops, painted_ops, errors });
 

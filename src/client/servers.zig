@@ -21,6 +21,7 @@
 //!  - The request to the master was used as a format: a % in globalservers'
 //!    keywords printed what was on the stack, or worse.
 const std = @import("std");
+const as = @import("as");
 const c = @import("client_c");
 
 extern fn Com_Printf(fmt: [*:0]const u8, ...) void;
@@ -99,7 +100,7 @@ pub var masters: Masters = blk: {
 export fn CL_ServersResponsePacket(from: c.netadr_t, msg: *c.msg_t) void {
     const cls = &c.cls;
     Com_Printf("CL_ServersResponsePacket\n");
-    if (masters.asked < 0 or !same(from, masters.adr[@intCast(masters.asked)])) {
+    if (masters.asked < 0 or !same(from, masters.adr[as.usize(masters.asked)])) {
         Com_Printf("Ignoring a server list from %s: no list was asked of it\n", c.NET_AdrToString(from));
         return;
     }
@@ -111,14 +112,14 @@ export fn CL_ServersResponsePacket(from: c.netadr_t, msg: *c.msg_t) void {
     if (cls.nummplayerservers == -1) cls.nummplayerservers = 0;
 
     var list: [256]c.serverAddress_t = undefined;
-    const servers = list[0..parseList(msg.data[0..@intCast(msg.cursize)], &list)];
+    const servers = list[0..parseList(msg.data[0..as.usize(msg.cursize)], &list)];
 
     const global = cls.masterNum == 0;
     const known: []c.serverInfo_t = if (global) &cls.globalServers else &cls.mplayerServers;
     const count = if (global) &cls.numglobalservers else &cls.nummplayerservers;
     var i: usize = 0;
     while (i < servers.len and count.* < known.len) : (i += 1) {
-        initServer(&known[@intCast(count.*)], servers[i]);
+        initServer(&known[as.usize(count.*)], servers[i]);
         count.* += 1;
     }
     var total = count.*;
@@ -126,12 +127,12 @@ export fn CL_ServersResponsePacket(from: c.netadr_t, msg: *c.msg_t) void {
         // the rest as addresses only, to take the place of servers that
         // don't answer
         while (i < servers.len and cls.numGlobalServerAddresses < cls.globalServerAddresses.len) : (i += 1) {
-            cls.globalServerAddresses[@intCast(cls.numGlobalServerAddresses)] = servers[i];
+            cls.globalServerAddresses[as.usize(cls.numGlobalServerAddresses)] = servers[i];
             cls.numGlobalServerAddresses += 1;
         }
         total += cls.numGlobalServerAddresses;
     }
-    Com_Printf("%d servers parsed (total %d)\n", @as(c_int, @intCast(servers.len)), total);
+    Com_Printf("%d servers parsed (total %d)\n", as.c_int(servers.len), total);
 }
 
 /// Each server is a backslash, four bytes of address and two of port;
@@ -147,7 +148,7 @@ fn parseList(data: []const u8, list: []c.serverAddress_t) usize {
         at += 6;
         if (data[at] != '\\') break;
         list[n] = .{ .ip = ip, .port = port };
-        Com_DPrintf("server: %d ip: %d.%d.%d.%d:%d\n", @as(c_int, @intCast(n)), @as(c_int, ip[0]), @as(c_int, ip[1]), @as(c_int, ip[2]), @as(c_int, ip[3]), @as(c_int, port));
+        Com_DPrintf("server: %d ip: %d.%d.%d.%d:%d\n", as.c_int(n), @as(c_int, ip[0]), @as(c_int, ip[1]), @as(c_int, ip[2]), @as(c_int, ip[3]), @as(c_int, port));
         n += 1;
         if (std.mem.startsWith(u8, data[at + 1 ..], "EOT")) break;
     }
@@ -174,7 +175,7 @@ fn askMaster(first: usize) bool {
             }
         }
         Com_Printf("%s resolved to %i.%i.%i.%i:%i\n", cv.*.string, @as(c_int, adr.ip[0]), @as(c_int, adr.ip[1]), @as(c_int, adr.ip[2]), @as(c_int, adr.ip[3]), @as(c_int, @as(i16, @bitCast(std.mem.bigToNative(u16, adr.port)))));
-        masters.asked = @intCast(i);
+        masters.asked = as.c_int(i);
         masters.askTime = c.cls.realtime;
         NET_OutOfBandPrint(c.NS_SERVER, adr.*, "%s", cstr(&masters.command));
         return true;
@@ -189,7 +190,7 @@ export fn CL_CheckMasters() void {
     if (masters.asked < 0) return;
     const waiting = if (c.cls.masterNum == 1) c.cls.nummplayerservers else c.cls.numglobalservers;
     if (waiting != -1 or c.cls.realtime -% masters.askTime < master_timeout) return;
-    const asked: usize = @intCast(masters.asked);
+    const asked: usize = as.usize(masters.asked);
     Com_Printf("%s did not answer\n", c.cl_masters[asked].*.string);
     if (!askMaster(asked + 1)) Com_Printf("No master server answered\n");
 }
@@ -288,10 +289,10 @@ export fn CL_ServerInfoPacket(from: c.netadr_t, msg: *c.msg_t) void {
         Com_DPrintf("MAX_OTHER_SERVERS hit, dropping infoResponse\n");
         return;
     };
-    cls.numlocalservers = @intCast(n);
+    cls.numlocalservers = as.c_int(n);
     server.adr = from;
     unknown(server);
-    server.netType = @intCast(from.type);
+    server.netType = as.c_int(from.type);
     server.punkbuster = 0;
 
     var text: [c.MAX_INFO_STRING]u8 = undefined;
@@ -320,7 +321,7 @@ export fn CL_LocalServers_f() void {
     const message = "\xff\xff\xff\xffgetinfo xxx";
     for (0..2) |_| {
         for (0..c.NUM_SERVER_PORTS) |i| {
-            to.port = std.mem.nativeToBig(u16, @intCast(c.PORT_SERVER + i));
+            to.port = std.mem.nativeToBig(u16, as.u16(c.PORT_SERVER + i));
             c.NET_SendPacket(c.NS_CLIENT, message.len, message, to);
         }
     }
@@ -385,7 +386,7 @@ export fn CL_ServerStatus(serverAddress: ?[*:0]const u8, serverStatusString: ?[*
 /// Appends to a status, cut at its end
 fn append(s: *ServerStatus, comptime fmt: [*:0]const u8, args: anytype) void {
     const len = std.mem.findScalar(u8, &s.string, 0).?;
-    @call(.auto, c.Com_sprintf, .{ @as([*c]u8, s.string[len..].ptr), @as(c_int, @intCast(s.string.len - len)), fmt } ++ args);
+    @call(.auto, c.Com_sprintf, .{ @as([*c]u8, s.string[len..].ptr), as.c_int(s.string.len - len), fmt } ++ args);
 }
 
 /// CL_ServerStatusResponse: the cvars on a line, then one for each player
@@ -482,7 +483,7 @@ export fn CL_ServerStatus_f() void {
 
 fn pingAt(n: c_int) ?*c.ping_t {
     if (n < 0 or max_pings <= n) return null;
-    const ping = &pings[@intCast(n)];
+    const ping = &pings[as.usize(n)];
     return if (ping.adr.port == 0) null else ping;
 }
 
@@ -579,7 +580,7 @@ export fn CL_UpdateVisiblePings_f(source: c_int) c.qboolean {
     cls.pingUpdateSource = source;
     var status = false;
     var slots = CL_GetPingQueueCount();
-    if (slots < max_pings) for (servers[0..@intCast(@max(0, count))]) |*server| {
+    if (slots < max_pings) for (servers[0..as.usize(@max(0, count))]) |*server| {
         if (server.visible == 0) continue;
         if (server.ping == -1) {
             if (max_pings <= slots) break;
@@ -600,7 +601,7 @@ export fn CL_UpdateVisiblePings_f(source: c_int) c.qboolean {
             // it didn't answer, or too late: one of those that didn't fit
             // the list takes its place
             cls.numGlobalServerAddresses -= 1;
-            initServer(server, cls.globalServerAddresses[@intCast(cls.numGlobalServerAddresses)]);
+            initServer(server, cls.globalServerAddresses[as.usize(cls.numGlobalServerAddresses)]);
         }
     };
     if (slots != 0) status = true;

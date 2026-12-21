@@ -35,6 +35,7 @@
 //! to 1), and players would be turned away if it did what it was meant to;
 //! and FS_Seek from where a file is goes twice as far when a module opened it.
 const std = @import("std");
+const as = @import("as");
 const builtin = @import("builtin");
 const c = @import("server_c");
 
@@ -270,7 +271,7 @@ fn hashOf(name: [*:0]const u8, size: usize) usize {
     var i: usize = 0;
     while (name[i] != 0 and name[i] != '.') : (i += 1) {
         const ch: i8 = @bitCast(if (name[i] == '\\') '/' else std.ascii.toLower(name[i]));
-        hash +%= @as(i64, ch) *% @as(i64, @intCast(i + 119));
+        hash +%= @as(i64, ch) *% as.i64(i + 119);
     }
     hash ^= (hash >> 10) ^ (hash >> 20);
     return @as(usize, @truncate(@as(u64, @bitCast(hash)))) & (size - 1);
@@ -424,7 +425,7 @@ export fn FS_Rename(from: [*:0]const u8, to: [*:0]const u8) void {
 
 fn freeHandle() c.fileHandle_t {
     for (handles[1..], 1..) |*h, i| {
-        if (!h.isOpen()) return @intCast(i);
+        if (!h.isOpen()) return as.c_int(i);
     }
     Com_Error(c.ERR_DROP, "FS_HandleForFile: none free");
 }
@@ -432,7 +433,7 @@ fn freeHandle() c.fileHandle_t {
 /// The modules give handles and lengths as they like
 fn handleOf(f: c.fileHandle_t) *Handle {
     if (f < 0 or c.MAX_FILE_HANDLES <= f) Com_Error(c.ERR_DROP, "FS_FileForHandle: out of reange");
-    return &handles[@intCast(f)];
+    return &handles[as.usize(f)];
 }
 
 fn openHandle(f: c.fileHandle_t, length: c_int) *Handle {
@@ -473,7 +474,7 @@ export fn FS_FCloseFile(f: c.fileHandle_t) void {
 
 /// Opens path, making its folders, and has it in handle f.  0 if it can't.
 fn opened(f: c.fileHandle_t, path: [*:0]u8, name: [*:0]const u8, mode: [*:0]const u8) c.fileHandle_t {
-    const h = &handles[@intCast(f)];
+    const h = &handles[as.usize(f)];
     h.file = fopen(path, mode);
     c.Q_strncpyz(&h.name, name, h.name.len);
     h.sync = false;
@@ -516,7 +517,7 @@ export fn FS_FOpenFileAppend(name: [*:0]const u8) c.fileHandle_t {
 export fn FS_SV_FOpenFileRead(name: [*:0]const u8, fp: *align(1) c.fileHandle_t) c_int {
     ready();
     const f = freeHandle();
-    const h = &handles[@intCast(f)];
+    const h = &handles[as.usize(f)];
     c.Q_strncpyz(&h.name, name, h.name.len);
     c.S_ClearSoundBuffer();
 
@@ -549,7 +550,7 @@ export fn FS_FOpenFileRead(filename: ?[*:0]const u8, file: ?*align(1) c.fileHand
     }
 
     const f = freeHandle();
-    const h = &handles[@intCast(f)];
+    const h = &handles[as.usize(f)];
     out.* = f;
     if (openReplacement(name)) |r| {
         h.file = r;
@@ -569,7 +570,7 @@ export fn FS_FOpenFileRead(filename: ?[*:0]const u8, file: ?*align(1) c.fileHand
                 };
                 reference(pack, name);
                 if (isMenu(name)) {
-                    const size: c_int = @intCast(PK3_FileSize(pack.handle, entry.index));
+                    const size: c_int = as.c_int(PK3_FileSize(pack.handle, entry.index));
                     if (editMenu(z, size)) |menu| {
                         h.file = menu;
                         c.Q_strncpyz(&h.name, name, h.name.len);
@@ -580,7 +581,7 @@ export fn FS_FOpenFileRead(filename: ?[*:0]const u8, file: ?*align(1) c.fileHand
                 h.zip = z;
                 c.Q_strncpyz(&h.name, name, h.name.len);
                 if (debugging()) Com_Printf("FS_FOpenFileRead: %s (found in '%s')\n", name, &pack.filename);
-                return @intCast(PK3_FileSize(pack.handle, entry.index));
+                return as.c_int(PK3_FileSize(pack.handle, entry.index));
             }
         } else if (s.dir) |dir| {
             // a pure server's game has only these from folders
@@ -621,7 +622,7 @@ fn isMenu(name: [*:0]const u8) bool {
 /// there as in Urban Terror 4.3, else as it was
 fn editMenu(z: *Pk3File, size: c_int) ?*FILE {
     const a = std.heap.c_allocator;
-    const text = a.alloc(u8, @intCast(size)) catch {
+    const text = a.alloc(u8, as.usize(size)) catch {
         PK3_CloseFile(z);
         return null;
     };
@@ -699,7 +700,7 @@ export fn FS_Read(buffer: ?*anyopaque, length: c_int, f: c.fileHandle_t) c_int {
     const h = openHandle(f, length);
     if (h.zip) |z| return PK3_Read(z, buffer, length);
 
-    const to = @as([*c]u8, @ptrCast(buffer))[0..@intCast(length)];
+    const to = @as([*c]u8, @ptrCast(buffer))[0..as.usize(length)];
     var done: usize = 0;
     var tries: u32 = 0;
     while (done < to.len and tries < 2) {
@@ -707,7 +708,7 @@ export fn FS_Read(buffer: ?*anyopaque, length: c_int, f: c.fileHandle_t) c_int {
         if (n == 0) tries += 1; // a CD's reader needs a second one at times
         done += n;
     }
-    return @intCast(done);
+    return as.c_int(done);
 }
 
 export fn FS_Write(buffer: ?*const anyopaque, length: c_int, f: c.fileHandle_t) c_int {
@@ -715,7 +716,7 @@ export fn FS_Write(buffer: ?*const anyopaque, length: c_int, f: c.fileHandle_t) 
     if (f == 0) return 0;
     const h = openHandle(f, length);
     const file = fileOf(f);
-    const from = @as([*c]const u8, @ptrCast(buffer))[0..@intCast(length)];
+    const from = @as([*c]const u8, @ptrCast(buffer))[0..as.usize(length)];
     var done: usize = 0;
     var tries: u32 = 0;
     while (done < from.len) {
@@ -854,7 +855,7 @@ export fn FS_ReadFile(qpath_in: ?[*:0]const u8, buffer: ?*align(1) ?*anyopaque) 
     b.* = buf;
     load_stack += 1;
     _ = FS_Read(buf, size, f);
-    buf[@intCast(size)] = 0;
+    buf[as.usize(size)] = 0;
     FS_FCloseFile(f);
 
     if (config and journaling(1)) {
@@ -884,7 +885,7 @@ fn fromJournal(qpath: [*:0]const u8, buffer: ?*align(1) ?*anyopaque) c_int {
     b.* = buf;
     if (FS_Read(buf, size, c.com_journalDataFile) != size) Com_Error(c.ERR_FATAL, "Read from journalDataFile failed");
     load_stack += 1;
-    buf[@intCast(size)] = 0;
+    buf[as.usize(size)] = 0;
     return size;
 }
 
@@ -936,7 +937,7 @@ export fn FS_FileIsInPAK(filename: ?[*:0]const u8, checksum: ?*align(1) c_int) c
 }
 
 fn blockChecksum(data: []const u8) c_int {
-    return std.mem.littleToNative(c_int, @bitCast(c.Com_BlockChecksum(data.ptr, @intCast(data.len))));
+    return std.mem.littleToNative(c_int, @bitCast(c.Com_BlockChecksum(data.ptr, as.c_int(data.len))));
 }
 
 /// A pk3's names in a hash table, and its checksums: of the CRCs of the files
@@ -944,22 +945,22 @@ fn blockChecksum(data: []const u8) c_int {
 fn loadPack(path: [*:0]const u8, basename: [*:0]const u8) ?*Pack {
     const handle = PK3_Open(path) orelse return null;
     const num_files = PK3_NumFiles(handle);
-    const n: usize = @intCast(num_files);
+    const n: usize = as.usize(num_files);
     pack_files += num_files;
 
     var names: usize = 0;
-    for (0..n) |i| names += len(PK3_FileName(handle, @intCast(i))) + 1;
-    const block: [*]align(8) u8 = @ptrCast(@alignCast(c.Z_Malloc(@intCast(n * @sizeOf(PakFile) + names))));
+    for (0..n) |i| names += len(PK3_FileName(handle, as.c_int(i))) + 1;
+    const block: [*]align(8) u8 = @ptrCast(@alignCast(c.Z_Malloc(as.c_int(n * @sizeOf(PakFile) + names))));
     const files: [*]PakFile = @ptrCast(block);
     var name = block + n * @sizeOf(PakFile);
 
-    const longs: [*]c_int = @ptrCast(@alignCast(c.Z_Malloc(@intCast((n + 1) * @sizeOf(c_int)))));
+    const longs: [*]c_int = @ptrCast(@alignCast(c.Z_Malloc(as.c_int((n + 1) * @sizeOf(c_int)))));
     longs[0] = std.mem.nativeToLittle(c_int, checksum_feed);
     var num_longs: usize = 1;
 
     var hash_size: usize = 1;
     while (hash_size <= 1024 and hash_size <= n) hash_size *= 2;
-    const pack: *Pack = @ptrCast(@alignCast(c.Z_Malloc(@intCast(@sizeOf(Pack) + hash_size * @sizeOf(?*PakFile)))));
+    const pack: *Pack = @ptrCast(@alignCast(c.Z_Malloc(as.c_int(@sizeOf(Pack) + hash_size * @sizeOf(?*PakFile)))));
     pack.hash_size = hash_size;
     @memset(pack.table(), null);
     c.Q_strncpyz(&pack.filename, path, pack.filename.len);
@@ -971,7 +972,7 @@ fn loadPack(path: [*:0]const u8, basename: [*:0]const u8) ?*Pack {
     pack.files = files;
 
     for (files[0..n], 0..) |*file, i| {
-        const index: c_int = @intCast(i);
+        const index: c_int = as.c_int(i);
         if (PK3_FileSize(handle, index) != 0) {
             longs[num_longs] = @bitCast(std.mem.nativeToLittle(c_uint, PK3_FileCRC(handle, index)));
             num_longs += 1;
@@ -1037,13 +1038,13 @@ fn listFiles(path: ?[*:0]const u8, extension: ?[*:0]const u8, filter: ?[*:0]u8, 
     while (at) |s| : (at = s.next) {
         if (s.pack) |pack| {
             if (!pack.pure()) continue;
-            for (pack.files[0..@intCast(pack.num_files)]) |file| {
+            for (pack.files[0..as.usize(pack.num_files)]) |file| {
                 if (filter) |f| {
                     if (c.Com_FilterPath(f, file.name, c.qfalse) != 0) list.add(file.name);
                     continue;
                 }
                 const length, const depth = folders(file.name);
-                if (2 < depth - dir_depth or length < dir_len or c.Q_stricmpn(file.name, dir, @intCast(dir_len)) != 0) continue;
+                if (2 < depth - dir_depth or length < dir_len or c.Q_stricmpn(file.name, dir, as.c_int(dir_len)) != 0) continue;
                 if (!endsWith(file.name, ext)) continue;
                 list.add(file.name + dir_len + @intFromBool(dir_len != 0)); // and the slash
             }
@@ -1051,13 +1052,13 @@ fn listFiles(path: ?[*:0]const u8, extension: ?[*:0]const u8, filter: ?[*:0]u8, 
             if (num_server_paks != 0) continue;
             var n: c_int = 0;
             const found = c.Sys_ListFiles(FS_BuildOSPath(&d.path, &d.game, dir), ext, filter, &n, c.qfalse);
-            for (0..@intCast(n)) |i| list.add(found[i]);
+            for (0..as.usize(n)) |i| list.add(found[i]);
             c.Sys_FreeFileList(found);
         }
     }
     if (list.n == 0) return null;
-    numfiles.* = @intCast(list.n);
-    const copy: [*][*c]u8 = @ptrCast(@alignCast(c.Z_Malloc(@intCast((list.n + 1) * @sizeOf([*c]u8)))));
+    numfiles.* = as.c_int(list.n);
+    const copy: [*][*c]u8 = @ptrCast(@alignCast(c.Z_Malloc(as.c_int((list.n + 1) * @sizeOf([*c]u8)))));
     @memcpy(copy[0..list.n], list.names[0..list.n]);
     copy[list.n] = null;
     return copy;
@@ -1085,12 +1086,12 @@ export fn FS_GetFileList(path: ?[*:0]const u8, extension: ?[*:0]const u8, listbu
     var i: usize = 0;
     while (i < n) : (i += 1) {
         const name = std.mem.span(@as([*:0]const u8, @ptrCast(files[i])));
-        if (bufsize <= @as(i64, @intCast(total + name.len + 2))) break;
+        if (bufsize <= as.i64(total + name.len + 2)) break;
         @memcpy(listbuf[total..][0 .. name.len + 1], name.ptr[0 .. name.len + 1]);
         total += name.len + 1;
     }
     FS_FreeFileList(files);
-    return @intCast(i);
+    return as.c_int(i);
 }
 
 fn count(list: [*c][*c]u8) usize {
@@ -1117,7 +1118,7 @@ export fn FS_GetModList(listbuf: [*]u8, bufsize: c_int) c_int {
         c.Sys_ListFiles(fs_basepath.*.string, null, null, &dummy, c.qtrue),
     };
     const n = count(roots[0]) + count(roots[1]);
-    const dirs: [*][*c]u8 = @ptrCast(@alignCast(c.Z_Malloc(@intCast((n + 1) * @sizeOf([*c]u8)))));
+    const dirs: [*][*c]u8 = @ptrCast(@alignCast(c.Z_Malloc(as.c_int((n + 1) * @sizeOf([*c]u8)))));
     var at: usize = 0;
     for (roots) |root| {
         if (root == null) continue;
@@ -1139,7 +1140,7 @@ export fn FS_GetModList(listbuf: [*]u8, bufsize: c_int) c_int {
             var text: [c.MAX_OSPATH:0]u8 = undefined;
             describe(name, &text);
             const sizes = [_]usize{ len(@ptrCast(name)) + 1, len(&text) + 1 };
-            if (bufsize <= @as(i64, @intCast(total + sizes[0] + sizes[1] + 2))) break;
+            if (bufsize <= as.i64(total + sizes[0] + sizes[1] + 2)) break;
             for ([_][*c]const u8{ name, &text }, sizes) |from, size| {
                 @memcpy(listbuf[total..][0..size], from[0..size]);
                 total += size;
@@ -1166,7 +1167,7 @@ fn describe(name: [*c]const u8, text: *[c.MAX_OSPATH:0]u8) void {
 /// By name, in any case; those that are the same stay as they were
 fn sortNames(list: [*c][*c]u8, n: c_int) void {
     if (n == 0) return;
-    std.sort.insertion([*c]u8, list[0..@intCast(n)], {}, struct {
+    std.sort.insertion([*c]u8, list[0..as.usize(n)], {}, struct {
         fn less(_: void, a: [*c]u8, b: [*c]u8) bool {
             return order(@ptrCast(a), @ptrCast(b)) == .lt;
         }
@@ -1178,7 +1179,7 @@ export fn FS_FilenameCompletion(dir: [*:0]const u8, ext: [*:0]const u8, strip: c
     var n: c_int = 0;
     const names = listFiles(dir, ext, null, &n);
     sortNames(names, n);
-    for (0..@intCast(n)) |i| {
+    for (0..as.usize(n)) |i| {
         var name: [c.MAX_STRING_CHARS:0]u8 = undefined;
         slashes(@ptrCast(names[i]));
         c.Q_strncpyz(&name, names[i], name.len);
@@ -1202,7 +1203,7 @@ fn FS_Dir_f() callconv(.c) void {
     Com_Printf("---------------\n");
     var n: c_int = 0;
     const names = listFiles(path, extension, null, &n);
-    for (0..@intCast(n)) |i| Com_Printf("%s\n", names[i]);
+    for (0..as.usize(n)) |i| Com_Printf("%s\n", names[i]);
     FS_FreeFileList(names);
 }
 
@@ -1218,7 +1219,7 @@ fn FS_NewDir_f() callconv(.c) void {
     var n: c_int = 0;
     const names = listFiles("", "", filter, &n);
     sortNames(names, n);
-    for (0..@intCast(n)) |i| {
+    for (0..as.usize(n)) |i| {
         slashes(@ptrCast(names[i]));
         Com_Printf("%s\n", names[i]);
     }
@@ -1239,7 +1240,7 @@ fn FS_Path_f() callconv(.c) void {
     }
     Com_Printf("\n");
     for (handles[1..], 1..) |*h, i| {
-        if (h.isOpen()) Com_Printf("handle %i: %s\n", @as(c_int, @intCast(i)), &h.name);
+        if (h.isOpen()) Com_Printf("handle %i: %s\n", as.c_int(i), &h.name);
     }
 }
 
@@ -1273,7 +1274,7 @@ fn addGameDirectory(path: [*c]const u8, game: [*c]const u8) void {
     var n: c_int = 0;
     const names = c.Sys_ListFiles(rootPath(path, game), ".pk3", null, &n, c.qfalse);
     sortNames(names, n);
-    for (0..@intCast(n)) |i| {
+    for (0..as.usize(n)) |i| {
         const name: [*:0]const u8 = @ptrCast(names[i]);
         const pack = loadPack(FS_BuildOSPath(path, game, name), name) orelse continue;
         c.Q_strncpyz(&pack.gamename, game, pack.gamename.len); // for downloads
@@ -1294,7 +1295,7 @@ export fn FS_Shutdown(closemfp: c.qboolean) void {
     c.S_StopBackgroundTrack(); // it's read from a file that is closed here
     for (&handles, 0..) |*h, i| {
         // (a file in a pk3 can't be read once that is closed)
-        if (h.size != 0 or h.zip != null) FS_FCloseFile(@intCast(i));
+        if (h.size != 0 or h.zip != null) FS_FCloseFile(as.c_int(i));
     }
     while (searchpaths) |s| {
         searchpaths = s.next;
@@ -1473,10 +1474,10 @@ export fn FS_LoadedPakChecksumsBlob(dst: [*]u8, dstlen: c_int) c_int {
     var n: usize = 0;
     var it = packs();
     while (it.next()) |pack| : (n += 4) {
-        if (dstlen <= @as(i64, @intCast(n + 4))) return 0;
+        if (dstlen <= as.i64(n + 4)) return 0;
         std.mem.writeInt(c_int, dst[n..][0..4], pack.checksum, .little);
     }
-    return @intCast(n);
+    return as.c_int(n);
 }
 
 /// What a pure server sends to its clients
@@ -1565,8 +1566,8 @@ export fn FS_ClearPakReferences(flags: c_int) void {
 /// Reads numbers into sums and returns how many
 fn parseSums(text: [*c]const u8, sums: *[max_paks]c_int) usize {
     c.Cmd_TokenizeString(text);
-    const n: usize = @intCast(@min(c.Cmd_Argc(), max_paks));
-    for (sums[0..n], 0..) |*sum, i| sum.* = c.atoi(c.Cmd_Argv(@intCast(i)));
+    const n: usize = as.usize(@min(c.Cmd_Argc(), max_paks));
+    for (sums[0..n], 0..) |*sum, i| sum.* = c.atoi(c.Cmd_Argv(as.c_int(i)));
     return n;
 }
 
@@ -1592,14 +1593,14 @@ export fn FS_PureServerSetReferencedPaks(sums: [*c]const u8, names: [*c]const u8
     num_referenced = 0;
     if (names == null or names[0] == 0) return;
     c.Cmd_TokenizeString(names);
-    num_referenced = @min(n, @as(usize, @intCast(c.Cmd_Argc())));
-    for (referenced_names[0..num_referenced], 0..) |*name, i| name.* = @ptrCast(c.CopyString(c.Cmd_Argv(@intCast(i))));
+    num_referenced = @min(n, as.usize(c.Cmd_Argc()));
+    for (referenced_names[0..num_referenced], 0..) |*name, i| name.* = @ptrCast(c.CopyString(c.Cmd_Argv(as.c_int(i))));
 }
 
 /// One of the pk3 files that are sold, which aren't downloaded
 export fn FS_idPak(pak: [*:0]const u8, base: [*:0]const u8) c.qboolean {
     for (0..c.NUM_ID_PAKS) |i| {
-        if (order(pak, va("%s/pak%d", base, @as(c_int, @intCast(i)))) == .eq) return c.qtrue;
+        if (order(pak, va("%s/pak%d", base, as.c_int(i))) == .eq) return c.qtrue;
     }
     return c.qfalse;
 }
@@ -1638,7 +1639,7 @@ export fn FS_ComparePaks(needed: [*c]u8, size: c_int, dlstring: c.qboolean) c.qb
         // another name if this one is taken
         c.Q_strcat(needed, size, if (there) va(".%08x.pk3", sum) else ".pk3");
         // not one that may have been cut off, which could be any file
-        if (size - 1 <= @as(i64, @intCast(c.strlen(needed)))) {
+        if (size - 1 <= as.i64(c.strlen(needed))) {
             needed[before] = 0;
             break;
         }

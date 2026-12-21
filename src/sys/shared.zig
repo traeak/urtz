@@ -1,6 +1,7 @@
 //! What unix.zig and windows.zig have in common: lists of files, and the paths
 //! the engine is told when it starts.
 const std = @import("std");
+const as = @import("as");
 const c = @import("server_c");
 
 extern "c" fn rintf(x: f32) f32;
@@ -31,9 +32,9 @@ pub const Found = struct {
 
     /// Them all in memory of their own, ended by a null, or null if none
     pub fn list(found: *const Found, count: *c_int) [*c][*c]u8 {
-        count.* = @intCast(found.count);
+        count.* = as.c_int(found.count);
         if (found.count == 0) return null;
-        const copy: [*][*c]u8 = @ptrCast(@alignCast(c.Z_Malloc(@intCast((found.count + 1) * @sizeOf([*c]u8)))));
+        const copy: [*][*c]u8 = @ptrCast(@alignCast(c.Z_Malloc(as.c_int((found.count + 1) * @sizeOf([*c]u8)))));
         @memcpy(copy[0..found.count], found.names[0..found.count]);
         copy[found.count] = null;
         return copy;

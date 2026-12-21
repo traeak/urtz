@@ -12,6 +12,7 @@
 //!  - AAS_ShowReachableAreas took any area number.
 
 const std = @import("std");
+const as = @import("as");
 const c = @import("botlib_c");
 
 const MAX_DEBUGLINES = 1024;
@@ -38,7 +39,7 @@ fn str(comptime s: []const u8) [*c]u8 {
 }
 
 fn at(i: c_int) usize {
-    return @intCast(i);
+    return as.usize(i);
 }
 
 /// abs() of an int as x86 has it: INT_MIN stays INT_MIN
@@ -236,15 +237,15 @@ export fn AAS_ShowFacePolygon(facenum: c_int, color: c_int, flip: c_int) void {
     var numpoints: usize = 0;
     if (!faceInRange(facenum)) return;
     const face = &many(w().faces)[at(facenum)];
-    const n: usize = @intCast(@max(0, @min(face.numedges, points.len)));
+    const n: usize = as.usize(@max(0, @min(face.numedges, points.len)));
     for (0..n) |k| {
-        const i: c_int = @intCast(if (flip != 0) at(face.numedges) - 1 - k else k);
+        const i: c_int = as.c_int(if (flip != 0) at(face.numedges) - 1 - k else k);
         const edgenum = w().edgeindex[at(face.firstedge + i)];
         const edge = &many(w().edges)[at(iabs(edgenum))];
         copy(vertex(edge.v[@intFromBool(edgenum < 0)]), &points[numpoints]);
         numpoints += 1;
     }
-    AAS_ShowPolygon(color, @intCast(numpoints), &points);
+    AAS_ShowPolygon(color, as.c_int(numpoints), &points);
 }
 
 /// The area's faces (only those on the ground or a ladder): false when
@@ -390,9 +391,9 @@ export fn AAS_ShowReachability(reach: *c.aas_reachability_t) void {
     } else if (travel == c.TRAVEL_JUMPPAD) {
         cmdmove = .{ 0, 0, 0 };
         flatDir(reach, &dir);
-        const horizontal: f32 = @floatFromInt(reach.edgenum);
+        const horizontal: f32 = as.f32(reach.edgenum);
         for (0..3) |i| velocity[i] = dir[i] * horizontal;
-        velocity[2] = @floatFromInt(reach.facenum);
+        velocity[2] = as.f32(reach.facenum);
         _ = c.AAS_PredictClientMovement(&move, -1, &reach.start, c.PRESENCE_NORMAL, c.qtrue, &velocity, &cmdmove, 30, 30, 0.1, c.SE_ENTERWATER | c.SE_ENTERSLIME | c.SE_ENTERLAVA | c.SE_HITGROUNDDAMAGE | c.SE_TOUCHJUMPPAD | c.SE_HITGROUNDAREA, reach.areanum, c.qtrue);
     }
 }

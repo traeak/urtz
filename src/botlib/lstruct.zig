@@ -15,6 +15,7 @@
 //! is checked as a float.
 
 const std = @import("std");
+const as = @import("as");
 const c = @import("botlib_c");
 
 fn str(comptime s: []const u8) [*c]u8 {
@@ -24,8 +25,8 @@ fn str(comptime s: []const u8) [*c]u8 {
 /// (long) of a float as x86's cvttss2si: past a long (or NaN) it is the
 /// least long
 fn toLong(f: f32) c_long {
-    const lim: f32 = comptime @floatFromInt(@as(i128, 1) << (@bitSizeOf(c_long) - 1));
-    if (-lim <= f and f < lim) return @intFromFloat(f);
+    const lim: f32 = comptime as.f32(@as(i128, 1) << (@bitSizeOf(c_long) - 1));
+    if (-lim <= f and f < lim) return as.c_long(f);
     return std.math.minInt(c_long);
 }
 
@@ -76,7 +77,7 @@ export fn ReadNumber(source: *c.source_t, fd: *c.fielddef_t, p: ?*anyopaque) c.q
                 return c.qfalse;
             }
         }
-        @as(*align(1) f32, @ptrCast(p)).* = @floatCast(floatval);
+        @as(*align(1) f32, @ptrCast(p)).* = as.f32(floatval);
         return c.qtrue;
     }
     var intval: c_long = @bitCast(token.intvalue);
@@ -95,8 +96,8 @@ export fn ReadNumber(source: *c.source_t, fd: *c.fielddef_t, p: ?*anyopaque) c.q
     if (ftype == c.FT_CHAR or ftype == c.FT_INT) {
         if (fd.type & c.FT_BOUNDED != 0) {
             // Maximum and Minimum of a long and a float: a float
-            const lo: f32 = @floatFromInt(intmin);
-            const hi: f32 = @floatFromInt(intmax);
+            const lo: f32 = as.f32(intmin);
+            const hi: f32 = as.f32(intmax);
             intmin = toLong(if (fd.floatmin < lo) lo else fd.floatmin);
             intmax = toLong(if (hi < fd.floatmax) hi else fd.floatmax);
         }
@@ -106,7 +107,7 @@ export fn ReadNumber(source: *c.source_t, fd: *c.fielddef_t, p: ?*anyopaque) c.q
         }
     } else if (ftype == c.FT_FLOAT) {
         if (fd.type & c.FT_BOUNDED != 0) {
-            const f: f32 = @floatFromInt(intval);
+            const f: f32 = as.f32(intval);
             if (f < fd.floatmin or fd.floatmax < f) {
                 c.SourceError(source, str("value %d out of range [%f, %f]"), int(intval), @as(f64, fd.floatmin), @as(f64, fd.floatmax));
                 return c.qfalse;
@@ -118,7 +119,7 @@ export fn ReadNumber(source: *c.source_t, fd: *c.fielddef_t, p: ?*anyopaque) c.q
     } else if (ftype == c.FT_INT) {
         @as(*align(1) c_uint, @ptrCast(p)).* = @truncate(@as(c_ulong, @bitCast(intval)));
     } else if (ftype == c.FT_FLOAT) {
-        @as(*align(1) f32, @ptrCast(p)).* = @floatFromInt(intval);
+        @as(*align(1) f32, @ptrCast(p)).* = as.f32(intval);
     }
     return c.qtrue;
 }
@@ -166,7 +167,7 @@ export fn ReadStructure(source: *c.source_t, def: *c.structdef_t, structure: [*c
             num = fd.maxarray;
             if (c.PC_ExpectTokenString(source, str("{")) == 0) return c.qfalse;
         }
-        var p: [*]u8 = structure + @as(usize, @intCast(fd.offset));
+        var p: [*]u8 = structure + as.usize(fd.offset);
         while (0 < num) {
             num -= 1;
             if (array and c.PC_CheckTokenString(source, str("}")) != 0) break;
@@ -194,7 +195,7 @@ export fn ReadStructure(source: *c.source_t, def: *c.structdef_t, structure: [*c
                         return c.qfalse;
                     }
                     if (ReadStructure(source, sub, p) == 0) return c.qfalse;
-                    p += @as(usize, @intCast(sub.*.size));
+                    p += as.usize(sub.*.size);
                 },
                 else => {},
             }
@@ -247,7 +248,7 @@ fn writeStructWithIndent(fp: *c.FILE, def: *c.structdef_t, structure: [*c]u8, in
         const fd = &def.fields[i];
         if (WriteIndent(fp, indent) == 0) return c.qfalse;
         if (c.fprintf(fp, "%s\t", fd.name) < 0) return c.qfalse;
-        var p: [*]u8 = structure + @as(usize, @intCast(fd.offset));
+        var p: [*]u8 = structure + as.usize(fd.offset);
         const array = fd.type & c.FT_ARRAY != 0;
         var num: c_int = 1;
         if (array) {
@@ -275,7 +276,7 @@ fn writeStructWithIndent(fp: *c.FILE, def: *c.structdef_t, structure: [*c]u8, in
                 },
                 c.FT_STRUCT => {
                     if (writeStructWithIndent(fp, fd.substruct, p, indent) == 0) return c.qfalse;
-                    p += @as(usize, @intCast(fd.substruct.*.size));
+                    p += as.usize(fd.substruct.*.size);
                 },
                 else => {},
             }

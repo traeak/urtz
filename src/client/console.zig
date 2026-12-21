@@ -17,6 +17,7 @@
 //! 9 as 0 and 1; and coordinates past an int's range (cl_conXOffset near
 //! its end) are where x86 puts them, INT_MIN.
 const std = @import("std");
+const as = @import("as");
 const c = @import("client_c");
 const keys = @import("keys.zig");
 
@@ -91,11 +92,11 @@ const white: c_short = white_index << 8 | ' ';
 fn cvtt(f: anytype) c_int {
     if (std.math.isNan(f)) return std.math.minInt(c_int);
     if (2147483648.0 <= f or f < -2147483648.0) return std.math.minInt(c_int);
-    return @intFromFloat(f);
+    return as.c_int(f);
 }
 
 fn float(i: anytype) f32 {
-    return @floatFromInt(i);
+    return as.f32(i);
 }
 
 /// Con_RE_SetColor: the colour, faded with the console
@@ -185,7 +186,7 @@ fn dump() callconv(.c) void {
         c.Com_Printf("ERROR: couldn't open %s.\n", c.Cmd_Argv(1));
         return;
     }
-    const w: usize = @intCast(con.linewidth);
+    const w: usize = as.usize(con.linewidth);
     // from the first line not empty
     var l = con.current - con.totallines + 1;
     while (l <= con.current) : (l += 1) {
@@ -203,7 +204,7 @@ fn dump() callconv(.c) void {
         var x: usize = w;
         while (0 < x and buffer[x - 1] == ' ') : (x -= 1) buffer[x - 1] = 0;
         c.Q_strcat(&buffer, buffer.len, "\n");
-        _ = c.FS_Write(&buffer, @intCast(strlen(&buffer)), f);
+        _ = c.FS_Write(&buffer, as.c_int(strlen(&buffer)), f);
     }
     c.FS_FCloseFile(f);
     c.Com_Printf("Dumped console text to %s.\n", c.Cmd_Argv(1));
@@ -211,7 +212,7 @@ fn dump() callconv(.c) void {
 
 /// The ring's line l
 fn lineAt(l: c_int) [*]c_short {
-    const at: usize = @intCast(@rem(l, con.totallines) * con.linewidth);
+    const at: usize = as.usize(@rem(l, con.totallines) * con.linewidth);
     return @ptrCast(&con.text[at]);
 }
 
@@ -242,8 +243,8 @@ export fn Con_CheckResize() void {
         while (i < numlines) : (i += 1) {
             var j: c_int = 0;
             while (j < numchars) : (j += 1) {
-                con.text[@intCast((con.totallines - 1 - i) * con.linewidth + j)] =
-                    tbuf[@intCast(@rem(con.current - i + oldtotallines, oldtotallines) * oldwidth + j)];
+                con.text[as.usize((con.totallines - 1 - i) * con.linewidth + j)] =
+                    tbuf[as.usize(@rem(con.current - i + oldtotallines, oldtotallines) * oldwidth + j)];
             }
         }
         Con_ClearNotify();
@@ -275,11 +276,11 @@ export fn Con_Init() void {
 /// Con_Linefeed
 fn linefeed(skipnotify: bool) void {
     // the time, for the notify lines
-    if (0 <= con.current) con.times[@intCast(@rem(con.current, NUM_CON_TIMES))] = if (skipnotify) 0 else c.cls.realtime;
+    if (0 <= con.current) con.times[as.usize(@rem(con.current, NUM_CON_TIMES))] = if (skipnotify) 0 else c.cls.realtime;
     con.x = 0;
     if (con.display == con.current) con.display += 1;
     con.current += 1;
-    @memset(lineAt(con.current)[0..@intCast(con.linewidth)], white);
+    @memset(lineAt(con.current)[0..as.usize(con.linewidth)], white);
 }
 
 fn isColorString(p: [*c]const u8) bool {
@@ -317,7 +318,7 @@ export fn CL_ConsolePrint(txt_in: [*c]u8) void {
         // the word's length
         var l: c_int = 0;
         while (l < con.linewidth) : (l += 1) {
-            if (@as(i8, @bitCast(txt[@intCast(l)])) <= ' ') break;
+            if (@as(i8, @bitCast(txt[as.usize(l)])) <= ' ') break;
         }
         // word wrap
         if (l != con.linewidth and con.linewidth <= con.x + l) linefeed(skipnotify);
@@ -329,7 +330,7 @@ export fn CL_ConsolePrint(txt_in: [*c]u8) void {
             else => {
                 // the character (its byte: see the header) and on
                 const y = @rem(con.current, con.totallines);
-                con.text[@intCast(y * con.linewidth + con.x)] = @bitCast(@as(c_ushort, @intCast(color << 8 | byte)));
+                con.text[as.usize(y * con.linewidth + con.x)] = @bitCast(as.c_ushort(color << 8 | byte));
                 con.x += 1;
                 if (con.linewidth <= con.x) {
                     linefeed(skipnotify);
@@ -344,9 +345,9 @@ export fn CL_ConsolePrint(txt_in: [*c]u8) void {
         if (skipnotify) {
             var prev = @rem(con.current, NUM_CON_TIMES) - 1;
             if (prev < 0) prev = NUM_CON_TIMES - 1;
-            con.times[@intCast(prev)] = 0;
+            con.times[as.usize(prev)] = 0;
         } else {
-            con.times[@intCast(@rem(con.current, NUM_CON_TIMES))] = c.cls.realtime;
+            con.times[as.usize(@rem(con.current, NUM_CON_TIMES))] = c.cls.realtime;
         }
     }
 }
@@ -360,12 +361,12 @@ fn drawInput() void {
     _ = c.Com_RealTime(&now);
     const y = con.vislines - (SMALLCHAR_HEIGHT * 2) + 6;
     const prompt = c.va(@constCast("[%02i:%02i:%02i] "), now.tm_hour, now.tm_min, now.tm_sec);
-    const length: c_int = @intCast(strlen(prompt));
+    const length: c_int = as.c_int(strlen(prompt));
     const col = [4]f32{ con.color[0], con.color[1], con.color[2], 0.20 };
     setColor(&col);
     var i: c_int = 0;
     while (i < length) : (i += 1)
-        c.SCR_DrawSmallChar(i * SMALLCHAR_WIDTH +% con_marginX +% con_paddingX, y + CON_MARGIN * 2, prompt[@intCast(i)]);
+        c.SCR_DrawSmallChar(i * SMALLCHAR_WIDTH +% con_marginX +% con_paddingX, y + CON_MARGIN * 2, prompt[as.usize(i)]);
     setColor(&con.color);
     if (opacityMult != 0) {
         const x = (length * SMALLCHAR_WIDTH) +% con_marginX +% con_paddingX;
@@ -377,12 +378,12 @@ fn drawInput() void {
 /// Con_DrawNotify: the last few lines, over the top of the game
 export fn Con_DrawNotify() void {
     var currentColor: c_int = 7;
-    c.re.SetColor.?(&c.g_color_table[@intCast(currentColor)]);
+    c.re.SetColor.?(&c.g_color_table[as.usize(currentColor)]);
     var v: c_int = 0;
     var i = con.current - NUM_CON_TIMES + 1;
     while (i <= con.current) : (i += 1) {
         if (i < 0) continue;
-        var time = con.times[@intCast(@rem(i, NUM_CON_TIMES))];
+        var time = con.times[as.usize(@rem(i, NUM_CON_TIMES))];
         if (time == 0) continue;
         time = c.cls.realtime -% time;
         if (con_notifytime.*.value * 1000 < float(time)) continue;
@@ -390,11 +391,11 @@ export fn Con_DrawNotify() void {
         if (c.cl.snap.ps.pm_type != c.PM_INTERMISSION and c.cls.keyCatchers & (c.KEYCATCH_UI | c.KEYCATCH_CGAME) != 0) continue;
         var x: c_int = 0;
         while (x < con.linewidth) : (x += 1) {
-            const t = text[@intCast(x)];
+            const t = text[as.usize(x)];
             if (t & 0xff == ' ') continue;
             if ((t >> 8) & 7 != currentColor) {
                 currentColor = (t >> 8) & 7;
-                c.re.SetColor.?(&c.g_color_table[@intCast(currentColor)]);
+                c.re.SetColor.?(&c.g_color_table[as.usize(currentColor)]);
             }
             c.SCR_DrawSmallChar(cvtt(float(c.cl_conXOffset.*.integer) + con.xadjust + float((x + 1) * SMALLCHAR_WIDTH)), v, t & 0xff);
         }
@@ -429,7 +430,7 @@ fn drawSolidConsole(frac: f32) void {
     c.SCR_AdjustFrom640(&con.xadjust, null, null, null);
 
     const alpha = con_bgAlpha.*.integer;
-    const bgColor = [4]f32{ 0.0, 0.0, 0.0, if (0 <= alpha and alpha <= 100) @floatCast(@as(f64, @floatFromInt(alpha)) / 100.0) else 0.96 };
+    const bgColor = [4]f32{ 0.0, 0.0, 0.0, if (0 <= alpha and alpha <= 100) as.f32(as.f64(alpha) / 100.0) else 0.96 };
 
     // the background
     var y = cvtt(frac * SCREEN_HEIGHT - 2);
@@ -469,7 +470,7 @@ fn drawSolidConsole(frac: f32) void {
 
     // the text
     var curColor: c_int = 7;
-    setColor(&c.g_color_table[@intCast(curColor)]);
+    setColor(&c.g_color_table[as.usize(curColor)]);
     var i: c_int = 0;
     while (i < rows) : ({
         i += 1;
@@ -482,11 +483,11 @@ fn drawSolidConsole(frac: f32) void {
         const text = lineAt(row);
         var x: c_int = 0;
         while (x < con.linewidth) : (x += 1) {
-            const t = text[@intCast(x)];
+            const t = text[as.usize(x)];
             if (t & 0xff == ' ') continue;
             if ((t >> 8) & 7 != curColor) {
                 curColor = @rem(t >> 8, 10);
-                setColor(&c.g_color_table[@intCast(curColor)]);
+                setColor(&c.g_color_table[as.usize(curColor)]);
             }
             c.SCR_DrawSmallChar(x * SMALLCHAR_WIDTH +% con_marginX +% con_paddingX, y +% CON_MARGIN * 2, t & 0xff);
         }
@@ -516,8 +517,8 @@ export fn Con_DrawConsole() void {
 
 /// Con_RunConsole: fades the console in or out
 export fn Con_RunConsole() void {
-    const w: f64 = @floatFromInt(c.cls.glconfig.vidWidth);
-    const h: f64 = @floatFromInt(c.cls.glconfig.vidHeight);
+    const w: f64 = as.f64(c.cls.glconfig.vidWidth);
+    const h: f64 = as.f64(c.cls.glconfig.vidHeight);
     con_width = SCREEN_WIDTH - CON_MARGIN * 2;
     con_marginX = cvtt(CON_MARGIN * (w / 640.0));
     con_marginY = cvtt(CON_MARGIN * (h / 480.0));
@@ -531,7 +532,7 @@ export fn Con_RunConsole() void {
         con.finalFrac = 0;
         targetOpacityMult = 0;
     }
-    const moveDist: f32 = @floatCast(@as(f64, @floatFromInt(c.cls.realFrametime)) * 0.005);
+    const moveDist: f32 = as.f32(as.f64(c.cls.realFrametime) * 0.005);
     if (targetOpacityMult < opacityMult) {
         opacityMult -= moveDist;
         if (opacityMult < targetOpacityMult) opacityMult = targetOpacityMult;

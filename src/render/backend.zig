@@ -4,6 +4,7 @@
 //! code/renderer/tr_backend.c, which stays in the tree as the reference of
 //! backend_test.zig (test/r_backend_ref.c).
 const std = @import("std");
+const as = @import("as");
 const c = @import("renderer_c");
 
 pub export var backEndData: [c.SMP_FRAMES][*c]c.backEndData_t = @splat(null);
@@ -13,11 +14,11 @@ const tess = &c.tess;
 const tr = &c.tr;
 
 inline fn at(n: c_int) usize {
-    return @intCast(n);
+    return as.usize(n);
 }
 
 inline fn float(n: c_int) f32 {
-    return @floatFromInt(n);
+    return as.f32(n);
 }
 
 fn dot(a: [3]f32, b: [3]f32) f32 {
@@ -76,7 +77,7 @@ fn drawSurfaces(surfs: []const c.drawSurf_t) void {
     const time = refdef.floatTime; // entities have times of their own
     beginView();
     backEnd.currentEntity = &tr.worldEntity;
-    backEnd.pc.c_surfaces +%= @intCast(surfs.len);
+    backEnd.pc.c_surfaces +%= as.c_int(surfs.len);
 
     var old_shader: [*c]c.shader_t = null;
     var old_fog: c_int = -1;
@@ -176,7 +177,7 @@ fn begin2D() void {
 /// what no int can hold
 fn toByte(x: f32) u8 {
     if (!(-2147483648.0 <= x and x < 2147483648.0)) return 0;
-    return @truncate(@as(u32, @bitCast(@as(i32, @intFromFloat(x)))));
+    return @truncate(@as(u32, @bitCast(as.i32(x))));
 }
 
 fn stretchPic(cmd: *align(1) const c.stretchPicCommand_t) void {
@@ -190,7 +191,7 @@ fn stretchPic(cmd: *align(1) const c.stretchPicCommand_t) void {
     }
     c.RB_CheckOverflow(4, 6);
     const n = at(tess.numVertexes);
-    const first: c.glIndex_t = @intCast(n);
+    const first: c.glIndex_t = as.c_uint(n);
     tess.indexes[at(tess.numIndexes)..][0..6].* = .{ first + 3, first, first + 2, first + 2, first, first + 1 };
     tess.numVertexes += 4;
     tess.numIndexes += 6;
@@ -307,8 +308,8 @@ fn showImages() void {
     const cell = [2]f32{ float(@divTrunc(c.glConfig.vidWidth, 20)), float(@divTrunc(c.glConfig.vidHeight, 15)) };
     if (tr.numImages <= 0) return;
     for (tr.images[0..at(tr.numImages)], 0..) |image, i| {
-        const x = @as(f32, @floatFromInt(i % 20)) * cell[0];
-        const y = @as(f32, @floatFromInt(i / 20)) * cell[1];
+        const x = as.f32(i % 20) * cell[0];
+        const y = as.f32(i / 20) * cell[1];
         var w, var h = cell;
         if (c.r_showImages.*.integer == 2) {
             w *= float(image.*.uploadWidth) / 512.0;

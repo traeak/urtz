@@ -3,6 +3,7 @@
 //! code/renderer/tr_shadows.c, which stays in the tree as the reference of
 //! sky_test.zig (test/r_sky_ref.c).
 const std = @import("std");
+const as = @import("as");
 const c = @import("renderer_c");
 
 const Vec3 = [3]f32;
@@ -50,11 +51,11 @@ fn inside(from: usize, to: c.glIndex_t) bool {
 /// The sides of the volume: from the outline that the light sees of the batch
 /// to the vertexes moved away from the light
 fn sides(verts: usize) []const c.glIndex_t {
-    const far: c.glIndex_t = @intCast(verts);
+    const far: c.glIndex_t = as.c_uint(verts);
     var n: usize = 0;
     for (0..verts) |i| for (edgesOf(i)) |edge| {
         if (!edge.lit or inside(i, edge.to)) continue;
-        const a: c.glIndex_t = @intCast(i);
+        const a: c.glIndex_t = as.c_uint(i);
         const b = edge.to;
         side_indexes[n..][0..6].* = .{ a, a + far, b, b, a + far, b + far };
         n += 6;
@@ -66,7 +67,7 @@ fn sides(verts: usize) []const c.glIndex_t {
 pub export fn RB_ShadowTessEnd() void {
     // there has to be room for the vertexes once more
     if (c.SHADER_MAX_VERTEXES / 2 <= tess.numVertexes or c.glConfig.stencilBits < 4) return;
-    const verts: usize = @intCast(tess.numVertexes);
+    const verts: usize = as.usize(tess.numVertexes);
     const light = backEnd.currentEntity.*.lightDir;
 
     for (tess.xyz[0..verts], tess.xyz[verts..][0..verts]) |v, *to| {
@@ -94,8 +95,8 @@ pub export fn RB_ShadowTessEnd() void {
     var d = std.mem.zeroes(c.rhiDraw_t);
     d.source = c.RHI_SRC_SHADOW;
     d.stateBits = c.GLS_SRCBLEND_ONE | c.GLS_DSTBLEND_ZERO;
-    d.numVertexes = @intCast(verts * 2);
-    d.numIndexes = @intCast(indexes.len);
+    d.numVertexes = as.c_int(verts * 2);
+    d.numIndexes = as.c_int(indexes.len);
     d.indexes = indexes.ptr;
     d.xyz = &tess.xyz[0];
     d.xyzStride = @sizeOf([4]f32);
@@ -151,14 +152,14 @@ pub export fn RB_ProjectionShadowDeform() callconv(.c) void {
     var d = dot(light, up);
     // not too long, and not upwards
     if (@as(f64, d) < 0.5) {
-        for (&light, up) |*x, y| x.* = @floatCast(@as(f64, x.*) + (0.5 - @as(f64, d)) * @as(f64, y));
+        for (&light, up) |*x, y| x.* = as.f32(@as(f64, x.*) + (0.5 - @as(f64, d)) * @as(f64, y));
         d = dot(light, up);
     }
-    d = @floatCast(1.0 / @as(f64, d));
+    d = as.f32(1.0 / @as(f64, d));
     for (&light) |*x| x.* *= d;
 
     if (tess.numVertexes <= 0) return;
-    for (tess.xyz[0..@intCast(tess.numVertexes)]) |*v| {
+    for (tess.xyz[0..as.usize(tess.numVertexes)]) |*v| {
         const h = dot(v[0..3].*, up) + height;
         for (v[0..3], light) |*x, dir| x.* -= dir * h;
     }

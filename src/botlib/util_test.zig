@@ -10,6 +10,7 @@
 //! BOT_UTIL_OPS (200) calls each.  BOT_UTIL_ONLY=crc|memory|libvar|log|struct
 //! runs one kind; BOT_UTIL_CONLY runs only the C, for a sanitizer to watch.
 const std = @import("std");
+const as = @import("as");
 const c = @import("botlib_c");
 comptime {
     _ = @import("crc.zig");
@@ -175,7 +176,7 @@ fn crcBody(comptime S: type, r: Rng) void {
     var buf: [600]u8 = undefined;
     for (0..envNum("BOT_UTIL_OPS", 200)) |_| {
         const b = randBytes(r, &buf);
-        const len: c_int = @intCast(b.len);
+        const len: c_int = as.c_int(b.len);
         log("string {d}: {x}", .{ b.len, S.crcString(b.ptr, len) });
         var v: c_ushort = r.int(u16);
         S.crcInit(&v);
@@ -217,7 +218,7 @@ fn memoryBody(comptime S: type, r: Rng) void {
             0...4 => |k| {
                 if (held[slot]) |p| if (!hunk[slot]) S.freeMemory(p);
                 const size = memSize(r);
-                const kind: u32 = @intCast(k % 4);
+                const kind: u32 = as.u32(k % 4);
                 const p = switch (kind) {
                     0 => S.getMemory(size),
                     1 => S.getCleared(size),
@@ -230,7 +231,7 @@ fn memoryBody(comptime S: type, r: Rng) void {
                 if (p) |q| {
                     const m: [*]u8 = @ptrCast(q);
                     // what was cleared is 0; the rest written now
-                    const n: usize = @intCast(@min(size, 300));
+                    const n: usize = as.usize(@min(size, 300));
                     log("get {d} {d}: id {x} cleared {}", .{ kind, size, idBefore(q), kind % 2 == 0 or std.mem.allEqual(u8, m[0..n], 0) });
                     if (kind % 2 == 0) @memset(m[0..n], 0x33);
                 } else log("get {d} {d}: none", .{ kind, size });
@@ -443,7 +444,7 @@ fn makeDef(r: Rng, at: usize) *c.structdef_t {
     for (0..n) |i| {
         const fd = &d.fields[i];
         fd.* = std.mem.zeroes(c.fielddef_t);
-        d.names[i] = .{ 'f', '0' + @as(u8, @intCast(i)), 0, 0 };
+        d.names[i] = .{ 'f', '0' + as.u8(i), 0, 0 };
         if (r.uintLessThan(u32, 8) == 0) d.names[i][2] = 'x';
         fd.name = &d.names[i];
         var t: c_int = switch (r.uintLessThan(u32, 9)) {
@@ -549,7 +550,7 @@ fn structText(t: *Text, r: Rng, def: *const c.structdef_t, depth: usize) void {
             t.print(" {s}", .{std.mem.span(fd.name)});
             if (fd.type & c.FT_ARRAY != 0) {
                 t.add(" {");
-                const k = r.uintLessThan(usize, @as(usize, @intCast(fd.maxarray)) + 2);
+                const k = r.uintLessThan(usize, as.usize(fd.maxarray) + 2);
                 for (0..k) |i| {
                     if (0 < i) t.add(if (r.uintLessThan(u32, 20) == 0) " ;" else " ,");
                     valueText(t, r, fd, depth);
@@ -580,18 +581,18 @@ fn structBody(comptime S: type, r: Rng) void {
         structText(&t, r, def, 0);
         t.buf[t.len] = 0;
         log("text:{s}", .{t.buf[0..t.len]});
-        @memset(data[0 .. @as(usize, @intCast(def.size)) + 4096], 0xc3);
-        const source = c.LoadSourceMemory(&t.buf, @intCast(t.len), @constCast("struct.c"));
-        log("read: {d} {x}", .{ S.readStructure(source, def, &data), std.hash.Wyhash.hash(0, data[0..@intCast(def.size)]) });
+        @memset(data[0 .. as.usize(def.size) + 4096], 0xc3);
+        const source = c.LoadSourceMemory(&t.buf, as.c_int(t.len), @constCast("struct.c"));
+        log("read: {d} {x}", .{ S.readStructure(source, def, &data), std.hash.Wyhash.hash(0, data[0..as.usize(def.size)]) });
         c.FreeSource(source);
         // written: what was read, or bytes of all kinds (strings ended, and
         // zeros after)
         if (r.boolean()) {
-            for (data[0..@intCast(def.size)]) |*b| b.* = if (r.boolean()) r.int(u8) else r.intRangeAtMost(u8, 'a', 'z');
+            for (data[0..as.usize(def.size)]) |*b| b.* = if (r.boolean()) r.int(u8) else r.intRangeAtMost(u8, 'a', 'z');
             var i: usize = 79;
             while (i < def.size) : (i += 37) data[i] = 0;
         }
-        @memset(data[@intCast(def.size)..][0..4096], 0);
+        @memset(data[as.usize(def.size)..][0..4096], 0);
         if (nosub) continue;
         const fp = tmpfile() orelse return;
         log("write: {d}", .{S.writeStructure(fp, def, &data)});

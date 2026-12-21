@@ -5,6 +5,7 @@
 //! the file's length and read on past its end; here data past the end
 //! reads as zeros and the load warns that the file is truncated.
 const std = @import("std");
+const as = @import("as");
 const common = @import("common.zig");
 const Report = common.Report;
 
@@ -32,7 +33,7 @@ pub fn load(gpa: std.mem.Allocator, data: []const u8, rep: *Report) common.Error
     const legal = if (image_type == 10) pixel_size == 24 or pixel_size == 32 else pixel_size == 8 or pixel_size == 24 or pixel_size == 32;
     if (!legal) return rep.fail(.drop, "LoadTGA: illegal pixel_size '{d}' in file '{s}'\n", .{ pixel_size, rep.name });
 
-    const out = try gpa.alloc(u8, @intCast(bytes));
+    const out = try gpa.alloc(u8, as.usize(bytes));
     errdefer gpa.free(out);
     var in: common.Reader = .{ .data = data, .pos = 18 + @as(usize, id_length) };
     const stride = columns * 4;
@@ -52,7 +53,7 @@ pub fn load(gpa: std.mem.Allocator, data: []const u8, rep: *Report) common.Error
         var rgba = [4]u8{ 0, 0, 0, 0xff };
         var row: i64 = @as(i64, rows) - 1;
         rows: while (0 <= row) : (row -= 1) {
-            var pix: usize = @intCast(row * stride);
+            var pix: usize = as.usize(row * stride);
             var column: u32 = 0;
             while (column < columns) {
                 const header = in.byte();
@@ -69,7 +70,7 @@ pub fn load(gpa: std.mem.Allocator, data: []const u8, rep: *Report) common.Error
                         column = 0;
                         if (row == 0) continue :rows; // the rest of the packet is dropped
                         row -= 1;
-                        pix = @intCast(row * stride);
+                        pix = as.usize(row * stride);
                     }
                 }
             }

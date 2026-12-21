@@ -28,6 +28,7 @@
 //!    its buffer; both are errors now.  NET_OutOfBandData's message had no
 //!    maxsize (Huff_Compress doesn't look at it).
 const std = @import("std");
+const as = @import("as");
 const builtin = @import("builtin");
 const c = @import("server_c");
 
@@ -77,12 +78,12 @@ export fn Netchan_TransmitNextFragment(chan: *c.netchan_t) void {
     }
     c.MSG_WriteShort(&send, chan.unsentFragmentStart);
     c.MSG_WriteShort(&send, fragment_length);
-    c.MSG_WriteData(&send, @as([*]const u8, &chan.unsentBuffer) + @as(usize, @intCast(chan.unsentFragmentStart)), fragment_length);
+    c.MSG_WriteData(&send, @as([*]const u8, &chan.unsentBuffer) + as.usize(chan.unsentFragmentStart), fragment_length);
 
     NET_SendPacket(chan.sock, send.cursize, send.data, chan.remoteAddress);
 
     if (showpackets.*.integer != 0) {
-        Com_Printf("%s send %4i : s=%i fragment=%i,%i\n", netsrc_string[@intCast(chan.sock)], send.cursize, chan.outgoingSequence, chan.unsentFragmentStart, fragment_length);
+        Com_Printf("%s send %4i : s=%i fragment=%i,%i\n", netsrc_string[as.usize(chan.sock)], send.cursize, chan.outgoingSequence, chan.unsentFragmentStart, fragment_length);
     }
 
     chan.unsentFragmentStart += fragment_length;
@@ -103,7 +104,7 @@ export fn Netchan_Transmit(chan: *c.netchan_t, length: c_int, data: [*c]const u8
     if (fragment_size <= length) {
         chan.unsentFragments = c.qtrue;
         chan.unsentLength = length;
-        @memcpy(chan.unsentBuffer[0..@intCast(length)], data[0..@intCast(length)]);
+        @memcpy(chan.unsentBuffer[0..as.usize(length)], data[0..as.usize(length)]);
         Netchan_TransmitNextFragment(chan);
         return;
     }
@@ -119,7 +120,7 @@ export fn Netchan_Transmit(chan: *c.netchan_t, length: c_int, data: [*c]const u8
     NET_SendPacket(chan.sock, send.cursize, send.data, chan.remoteAddress);
 
     if (showpackets.*.integer != 0) {
-        Com_Printf("%s send %4i : s=%i ack=%i\n", netsrc_string[@intCast(chan.sock)], send.cursize, chan.outgoingSequence -% 1, chan.incomingSequence);
+        Com_Printf("%s send %4i : s=%i ack=%i\n", netsrc_string[as.usize(chan.sock)], send.cursize, chan.outgoingSequence -% 1, chan.incomingSequence);
     }
 }
 
@@ -142,7 +143,7 @@ export fn Netchan_Process(chan: *c.netchan_t, msg: *c.msg_t) c.qboolean {
         fragment_length = c.MSG_ReadShort(msg);
     }
 
-    const sock = netsrc_string[@intCast(chan.sock)];
+    const sock = netsrc_string[as.usize(chan.sock)];
     if (showpackets.*.integer != 0) {
         if (fragmented) {
             Com_Printf("%s recv %4i : s=%i fragment=%i,%i\n", sock, msg.cursize, sequence, fragment_start, fragment_length);
@@ -177,14 +178,14 @@ export fn Netchan_Process(chan: *c.netchan_t, msg: *c.msg_t) c.qboolean {
             return c.qfalse;
         }
         if (fragment_length < 0 or msg.cursize < msg.readcount + fragment_length or
-            chan.fragmentBuffer.len < @as(usize, @intCast(chan.fragmentLength + fragment_length)))
+            chan.fragmentBuffer.len < as.usize(chan.fragmentLength + fragment_length))
         {
             if (show) Com_Printf("%s:illegal fragment length\n", NET_AdrToString(chan.remoteAddress));
             return c.qfalse;
         }
-        const len: usize = @intCast(fragment_length);
-        const at: usize = @intCast(chan.fragmentLength);
-        @memcpy(chan.fragmentBuffer[at..][0..len], msg.data[@intCast(msg.readcount)..][0..len]);
+        const len: usize = as.usize(fragment_length);
+        const at: usize = as.usize(chan.fragmentLength);
+        @memcpy(chan.fragmentBuffer[at..][0..len], msg.data[as.usize(msg.readcount)..][0..len]);
         chan.fragmentLength += fragment_length;
 
         // not the last
@@ -198,7 +199,7 @@ export fn Netchan_Process(chan: *c.netchan_t, msg: *c.msg_t) c.qboolean {
 
         // the whole message over the fragment, after the sequence number
         std.mem.writeInt(i32, msg.data[0..4], sequence, .little);
-        const total: usize = @intCast(chan.fragmentLength);
+        const total: usize = as.usize(chan.fragmentLength);
         @memcpy(msg.data[4..][0..total], chan.fragmentBuffer[0..total]);
         msg.cursize = chan.fragmentLength + 4;
         chan.fragmentLength = 0;
@@ -267,17 +268,17 @@ const Loopback = struct {
 var loopbacks: [2]Loopback = std.mem.zeroes([2]Loopback);
 
 export fn NET_GetLoopPacket(sock: c.netsrc_t, net_from: *c.netadr_t, net_message: *c.msg_t) c.qboolean {
-    const loop = &loopbacks[@intCast(sock)];
+    const loop = &loopbacks[as.usize(sock)];
     if (max_loopback < loop.send -% loop.get) loop.get = loop.send -% max_loopback;
     const m = while (true) {
         if (loop.send <= loop.get) return c.qfalse;
-        const m = &loop.msgs[@intCast(loop.get & (max_loopback - 1))];
+        const m = &loop.msgs[as.usize(loop.get & (max_loopback - 1))];
         loop.get +%= 1;
         if (m.datalen <= net_message.maxsize) break m;
         // as one too big from the network is
         Com_Printf("Oversize packet from loopback\n");
     };
-    const len: usize = @intCast(m.datalen);
+    const len: usize = as.usize(m.datalen);
     @memcpy(net_message.data[0..len], m.data[0..len]);
     net_message.cursize = m.datalen;
     net_from.* = std.mem.zeroes(c.netadr_t);
@@ -287,14 +288,14 @@ export fn NET_GetLoopPacket(sock: c.netsrc_t, net_from: *c.netadr_t, net_message
 
 export fn NET_SendLoopPacket(sock: c.netsrc_t, length: c_int, data: ?*const anyopaque, to: c.netadr_t) void {
     _ = to;
-    const loop = &loopbacks[@intCast(sock ^ 1)];
+    const loop = &loopbacks[as.usize(sock ^ 1)];
     if (length < 0 or c.MAX_MSGLEN < length) {
         Com_Printf("NET_SendLoopPacket: dropped a packet of %i bytes\n", length);
         return;
     }
-    const m = &loop.msgs[@intCast(loop.send & (max_loopback - 1))];
+    const m = &loop.msgs[as.usize(loop.send & (max_loopback - 1))];
     loop.send +%= 1;
-    const len: usize = @intCast(length);
+    const len: usize = as.usize(length);
     @memcpy(m.data[0..len], @as([*]const u8, @ptrCast(data))[0..len]);
     m.datalen = length;
 }
@@ -314,7 +315,7 @@ export fn NET_VMSendPacket(args: [*]isize) void {
     _ = NET_StringToAdr(c.VM_ArgString(args[0], args[4]), &addr);
     // at least the 4 bytes NET_SendPacket looks at
     const data = c.VM_ArgBlock(args[0], args[3], @max(args[2], 4));
-    NET_SendPacket(@intCast(args[1]), @intCast(args[2]), data, addr);
+    NET_SendPacket(as.c_uint(args[1]), as.c_int(args[2]), data, addr);
 }
 
 pub export fn NET_SendPacket(sock: c.netsrc_t, length: c_int, data: ?*const anyopaque, to: c.netadr_t) void {
@@ -341,7 +342,7 @@ export fn NET_OutOfBandData(sock: c.netsrc_t, adr: c.netadr_t, format: [*c]const
     if (len < 0 or c.MAX_MSGLEN < len) Com_Error(c.ERR_DROP, "NET_OutOfBandData: length %i", len);
     var string: [c.MAX_MSGLEN * 2]u8 = undefined;
     @memset(string[0..4], 0xff);
-    const n: usize = @intCast(len);
+    const n: usize = as.usize(len);
     @memcpy(string[4..][0..n], format[0..n]);
     var mbuf = std.mem.zeroes(c.msg_t);
     mbuf.data = &string;
@@ -390,11 +391,11 @@ comptime {
     }
 }
 fn testLoop(sock: c_int, slot: c_int, get: *c_int, send: *c_int, len: *c_int) callconv(.c) [*]const u8 {
-    const l = &loopbacks[@intCast(sock)];
+    const l = &loopbacks[as.usize(sock)];
     get.* = l.get;
     send.* = l.send;
-    len.* = l.msgs[@intCast(slot)].datalen;
-    return &l.msgs[@intCast(slot)].data;
+    len.* = l.msgs[as.usize(slot)].datalen;
+    return &l.msgs[as.usize(slot)].data;
 }
 fn testReset() callconv(.c) void {
     loopbacks = std.mem.zeroes([2]Loopback);

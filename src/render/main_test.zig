@@ -5,6 +5,7 @@
 //!
 //! R_MAIN_FUZZ=n draws n random views (20000).  R_MAIN_BENCH=1 times both.
 const std = @import("std");
+const as = @import("as");
 const c = @import("renderer_c");
 const main = @import("main.zig");
 
@@ -269,7 +270,7 @@ fn setup(r: std.Random) void {
     set(.nocull, if (chance(r, 20)) 1 else 0);
     set(.znear, ([_]f32{ 4, 4, 1, 0.5 })[pick(r, 4)]);
     set(.noportals, if (chance(r, 30)) 1 else 0);
-    set(.fastsky, @floatFromInt(if (chance(r, 20)) 1 + pick(r, 2) else 0));
+    set(.fastsky, as.f32(if (chance(r, 20)) 1 + pick(r, 2) else 0));
     set(.portal_only, if (chance(r, 15)) 1 else 0);
     set(.drawentities, if (chance(r, 30)) 0 else 1);
     set(.debug_surface, if (chance(r, 15)) 1 else 0);
@@ -277,15 +278,15 @@ fn setup(r: std.Random) void {
 
     for (&u_shaders, 0..) |*s, i| {
         s.* = std.mem.zeroes(c.shader_t);
-        s.index = @intCast(i);
-        s.sortedIndex = @intCast(i);
-        s.sort = if (i < portal_shaders) c.SS_PORTAL else @floatFromInt(2 + i / 6);
+        s.index = as.c_int(i);
+        s.sortedIndex = as.c_int(i);
+        s.sort = if (i < portal_shaders) c.SS_PORTAL else as.f32(2 + i / 6);
         s.portalRange = ([_]f32{ 0, 256, 1000, 100000 })[pick(r, 4)];
         _ = std.fmt.bufPrint(&s.name, "shader{d}", .{i}) catch unreachable;
         tr.sortedShaders[i] = s;
     }
-    for (u_shaders[40..]) |*s| s.sortedIndex = @intCast(c.MAX_SHADERS - 64 + s.index);
-    for (u_shaders[40..]) |*s| tr.sortedShaders[@intCast(s.sortedIndex)] = s;
+    for (u_shaders[40..]) |*s| s.sortedIndex = as.c_int(c.MAX_SHADERS - 64 + s.index);
+    for (u_shaders[40..]) |*s| tr.sortedShaders[as.usize(s.sortedIndex)] = s;
     if (chance(r, 60)) u_shaders[0].sort = c.SS_BAD;
     tr.defaultShader = &u_shaders[9];
     tr.whiteImage = &white;
@@ -297,7 +298,7 @@ fn setup(r: std.Random) void {
 
     world = std.mem.zeroes(c.world_t);
     world.fogs = &fogs;
-    world.numfogs = @intCast(1 + pick(r, fogs.len));
+    world.numfogs = as.c_int(1 + pick(r, fogs.len));
     for (&fogs) |*f| {
         const a = vec(r, 2000);
         const b = vec(r, 2000);
@@ -307,9 +308,9 @@ fn setup(r: std.Random) void {
         }
     }
     tr.world = &world;
-    tr.viewCount = @intCast(pick(r, 1000));
-    tr.frameCount = @intCast(pick(r, 1000));
-    tr.frameSceneNum = @intCast(pick(r, 5));
+    tr.viewCount = as.c_int(pick(r, 1000));
+    tr.frameCount = as.c_int(pick(r, 1000));
+    tr.frameSceneNum = as.c_int(pick(r, 5));
 
     const size: f32 = if (r.boolean()) 500 else 3000;
     parms = std.mem.zeroes(c.viewParms_t);
@@ -318,8 +319,8 @@ fn setup(r: std.Random) void {
     parms.pvsOrigin = parms.@"or".origin;
     parms.fovX = 10 + r.float(f32) * 130;
     parms.fovY = 10 + r.float(f32) * 110;
-    parms.viewportWidth = @intCast(if (chance(r, 60)) 0 else 1 + pick(r, 1920));
-    parms.viewportHeight = @intCast(if (chance(r, 60)) 0 else 1 + pick(r, 1080));
+    parms.viewportWidth = as.c_int(if (chance(r, 60)) 0 else 1 + pick(r, 1920));
+    parms.viewportHeight = as.c_int(if (chance(r, 60)) 0 else 1 + pick(r, 1080));
     parms.isPortal = @intFromBool(chance(r, 25));
     tr.viewParms = parms;
     tr.@"or" = parms.@"or";
@@ -328,11 +329,11 @@ fn setup(r: std.Random) void {
     ref.fov_x = parms.fovX;
     ref.fov_y = parms.fovY;
     ref.rdflags = if (chance(r, 12)) c.RDF_NOWORLDMODEL else 0;
-    ref.time = @intCast(pick(r, 10000000));
+    ref.time = as.c_int(pick(r, 10000000));
     ref.entities = &entities;
-    ref.num_entities = @intCast(pick(r, max_entities));
+    ref.num_entities = as.c_int(pick(r, max_entities));
     ref.drawSurfs = &surfs;
-    ref.numDrawSurfs = @intCast(if (r.boolean()) 0 else pick(r, 200));
+    ref.numDrawSurfs = as.c_int(if (r.boolean()) 0 else pick(r, 200));
     for (entities[0..max_entities]) |*e| newEntity(r, e, size);
     u_bounds = .{ vec(r, 4000), vec(r, 4000) };
 
@@ -346,9 +347,9 @@ fn newEntity(r: std.Random, ent: *c.trRefEntity_t, size: f32) void {
     const e = &ent.e;
     e.reType = if (r.boolean()) c.RT_MODEL else entity_kinds[pick(r, entity_kinds.len)];
     if (chance(r, 3000)) e.reType = ([_]c_uint{ c.RT_POLY, 99 })[pick(r, 2)];
-    e.renderfx = @intCast(([_]usize{ 0, 0, 0, c.RF_FIRST_PERSON, c.RF_THIRD_PERSON, c.RF_FIRST_PERSON | c.RF_THIRD_PERSON })[pick(r, 6)]);
-    e.hModel = @as(c_int, @intCast(pick(r, 12))) - 1;
-    e.customShader = @intCast(pick(r, 64));
+    e.renderfx = as.c_int(([_]usize{ 0, 0, 0, c.RF_FIRST_PERSON, c.RF_THIRD_PERSON, c.RF_FIRST_PERSON | c.RF_THIRD_PERSON })[pick(r, 6)]);
+    e.hModel = as.c_int(pick(r, 12)) - 1;
+    e.customShader = as.c_int(pick(r, 64));
     e.origin = vec(r, size);
     e.oldorigin = vec(r, size);
     e.axis = axes(r);
@@ -383,7 +384,7 @@ fn newSurfaces(r: std.Random, size: f32) void {
         v.* = std.mem.zeroes(c.drawVert_t);
         v.xyz = if (chance(r, 12)) middle else toward(toward(middle, num(r, spread), view.axis[1]), num(r, spread), view.axis[2]);
     }
-    for (&tri_indexes) |*i| i.* = @intCast(pick(r, tri_verts.len));
+    for (&tri_indexes) |*i| i.* = as.c_int(pick(r, tri_verts.len));
     tris = std.mem.zeroes(c.srfTriangles_t);
     tris.surfaceType = c.SF_TRIANGLES;
     tris.numVerts = tri_verts.len;
@@ -399,26 +400,26 @@ fn newSurfaces(r: std.Random, size: f32) void {
         e.reType = c.RT_PORTALSURFACE;
         e.origin = toward(middle, num(r, 70), n);
         e.oldorigin = if (r.boolean()) e.origin else vec(r, size);
-        e.frame = if (r.boolean()) 0 else @intCast(pick(r, 100));
+        e.frame = if (r.boolean()) 0 else as.c_int(pick(r, 100));
         e.oldframe = @intFromBool(r.boolean());
-        e.skinNum = if (r.boolean()) 0 else @intCast(pick(r, 360));
+        e.skinNum = if (r.boolean()) 0 else as.c_int(pick(r, 360));
     };
 
     const tess = &c.tess;
-    u_fill_verts = @intCast(if (chance(r, 30)) pick(r, 400) else 3 + pick(r, 20));
-    u_fill_indexes = if (u_fill_verts == 0) 0 else @intCast(3 * (1 + pick(r, 20)));
+    u_fill_verts = as.c_int(if (chance(r, 30)) pick(r, 400) else 3 + pick(r, 20));
+    u_fill_indexes = if (u_fill_verts == 0) 0 else as.c_int(3 * (1 + pick(r, 20)));
     const wide = if (chance(r, 3)) 3000 else spread;
-    for (tess.xyz[0..@intCast(u_fill_verts)], tess.normal[0..@intCast(u_fill_verts)]) |*v, *to| {
+    for (tess.xyz[0..as.usize(u_fill_verts)], tess.normal[0..as.usize(u_fill_verts)]) |*v, *to| {
         v.* = toward(toward(middle, num(r, wide), view.axis[1]), num(r, wide), view.axis[2]) ++ [1]f32{0};
         to.* = (if (chance(r, 10)) direction(r) else n) ++ [1]f32{0};
     }
-    for (tess.indexes[0..@intCast(u_fill_indexes)]) |*i| i.* = @intCast(pick(r, @intCast(u_fill_verts)));
+    for (tess.indexes[0..as.usize(u_fill_indexes)]) |*i| i.* = as.c_uint(pick(r, as.usize(u_fill_verts)));
 
-    u_num_world = @intCast(pick(r, 60));
-    u_num_polys = @intCast(pick(r, 10));
-    u_num_model = @intCast(pick(r, 4));
+    u_num_world = as.c_int(pick(r, 60));
+    u_num_polys = as.c_int(pick(r, 10));
+    u_num_model = as.c_int(pick(r, 4));
     const portals = ([_]usize{ 0, 12, 40 })[pick(r, 3)];
-    for (u_adds[0..@intCast(u_num_world + u_num_polys + u_num_model)]) |*a| {
+    for (u_adds[0..as.usize(u_num_world + u_num_polys + u_num_model)]) |*a| {
         const portal = portals != 0 and chance(r, portals);
         a.* = .{
             .surface = switch (pick(r, 8)) {
@@ -428,8 +429,8 @@ fn newSurfaces(r: std.Random, size: f32) void {
                 else => &faces[pick(r, faces.len)].surfaceType,
             },
             .shader = &u_shaders[if (portal) pick(r, portal_shaders) else portal_shaders + pick(r, 64 - portal_shaders)],
-            .fog = @intCast(pick(r, 32)),
-            .dlight = @intCast(pick(r, 4)),
+            .fog = as.c_int(pick(r, 32)),
+            .dlight = as.c_int(pick(r, 4)),
         };
     }
 }
@@ -466,7 +467,7 @@ test "culling" {
         try testing.expectEqual(a, main.R_CullLocalBox(&box));
         try testing.expectEqual(b, main.R_CullLocalPointAndRadius(&at, radius));
         try testing.expectEqual(d, main.R_CullPointAndRadius(&at, radius));
-        for ([_]c_int{ a, b, d }, &seen) |x, *s| s[@intCast(x)] += 1;
+        for ([_]c_int{ a, b, d }, &seen) |x, *s| s[as.usize(x)] += 1;
     }
     for (seen) |s| for (s) |n| try testing.expect(500 < n);
 }
@@ -583,7 +584,7 @@ test "the order of a list" {
             s.* = .{ .sort = r.int(u32) & mask, .surface = &faces[i % faces.len].surfaceType };
         }
         for (0..c.MAX_SHADERS) |i| tr.sortedShaders[i] = &u_shaders[10];
-        _ = try both(.{ .sort = @intCast(n) }, n);
+        _ = try both(.{ .sort = as.c_int(n) }, n);
         for (1..@max(n, 1)) |i| try testing.expect(surfs[i - 1].sort <= surfs[i].sort);
     };
     for (&tr.sortedShaders) |*s| s.* = null;
@@ -599,10 +600,10 @@ test "a list that is full" {
         @memset(&surfs, end);
         // at the end of the frame's list, the world alone, and the one in a
         // mirror after the first
-        tr.refdef.numDrawSurfs = @intCast(([_]usize{ MAX, MAX - 1, MAX - 30, MAX - 100, 0, 40000 })[n % 6]);
+        tr.refdef.numDrawSurfs = as.c_int(([_]usize{ MAX, MAX - 1, MAX - 30, MAX - 100, 0, 40000 })[n % 6]);
         for (u_adds[60..], 0..) |*a, i| a.* = u_adds[i % 60];
         u_num_world = if (n % 6 < 4) 60 else 66000 - 40000 * @as(c_int, @intFromBool(n % 6 == 5));
-        const first: usize = @intCast(tr.refdef.numDrawSurfs);
+        const first: usize = as.usize(tr.refdef.numDrawSurfs);
         _ = try both(.{ .view = &parms }, surfs.len);
         try testing.expect(tr.refdef.numDrawSurfs <= MAX);
         for (surfs[MAX..]) |s| try testing.expectEqual(end, s);
@@ -642,7 +643,7 @@ test "r_debugSurface" {
         set(.debug_surface, 1);
         u_shaders[0].sort = c.SS_PORTAL;
         tr.refdef.num_entities = 0;
-        u_debug_points = @intCast(n);
+        u_debug_points = as.c_int(n);
         for (&u_debug) |*p| p.* = vec(r, 300);
         c.backEnd.viewParms.@"or".origin = vec(r, 300);
         const log = try both(.{ .view = &parms }, 600);
@@ -685,7 +686,7 @@ test "random views" {
 fn now() u64 {
     var t: std.c.timespec = undefined;
     _ = std.c.clock_gettime(.MONOTONIC, &t);
-    return @as(u64, @intCast(t.sec)) * 1_000_000_000 + @as(u64, @intCast(t.nsec));
+    return as.u64(t.sec) * 1_000_000_000 + as.u64(t.nsec);
 }
 
 test "speed" {
@@ -705,7 +706,7 @@ test "speed" {
     };
     // as a map's: shaders, entities, few fogs and lights
     for (&static.list) |*s| s.* = .{
-        .sort = @intCast(pick(r, 500) << 17 | (if (chance(r, 4)) pick(r, 60) else c.ENTITYNUM_WORLD) << 7 | @as(usize, @intFromBool(chance(r, 10)))),
+        .sort = as.c_uint(pick(r, 500) << 17 | (if (chance(r, 4)) pick(r, 60) else c.ENTITYNUM_WORLD) << 7 | @as(usize, @intFromBool(chance(r, 10)))),
         .surface = &faces[0].surfaceType,
     };
     const Kind = enum { box, sphere, entity, matrix, sort_500, sort_3000, sort_20000 };
@@ -740,7 +741,7 @@ test "speed" {
                         else => 20000,
                     };
                     @memcpy(surfs[0..n], static.list[0..n]);
-                    var arg: Step = .{ .sort = @intCast(n) };
+                    var arg: Step = .{ .sort = as.c_int(n) };
                     const before = now();
                     _ = u_run(@intFromBool(ref), &Step.run, &arg);
                     spent += now() - before;
@@ -751,9 +752,9 @@ test "speed" {
         };
         std.debug.print("{s:<12} C {d:>9.1} ns   Zig {d:>9.1} ns   {d:.2}\n", .{
             @tagName(kind),
-            @as(f64, @floatFromInt(best[1])) / @as(f64, @floatFromInt(times)),
-            @as(f64, @floatFromInt(best[0])) / @as(f64, @floatFromInt(times)),
-            @as(f64, @floatFromInt(best[0])) / @as(f64, @floatFromInt(best[1])),
+            as.f64(best[1]) / as.f64(times),
+            as.f64(best[0]) / as.f64(times),
+            as.f64(best[0]) / as.f64(best[1]),
         });
     }
     std.mem.doNotOptimizeAway(static.sum);

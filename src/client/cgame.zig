@@ -32,6 +32,7 @@
 //!
 //! Not ported: the C's CL_GetParseEntityState, which nothing calls.
 const std = @import("std");
+const as = @import("as");
 const c = @import("client_c");
 
 extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
@@ -68,14 +69,14 @@ const size = sc.size;
 const floatAsInt = sc.floatAsInt;
 
 fn configString(gs: *const c.gameState_t, i: usize) [*c]const u8 {
-    return &gs.stringData[@intCast(gs.stringOffsets[i])];
+    return &gs.stringData[as.usize(gs.stringOffsets[i])];
 }
 
 /// Player n's configstring, or "" for a number that isn't a player's
 /// (see the header).
 fn playerInfo(n: c_int) [*c]const u8 {
     if (n < 0 or c.MAX_CLIENTS <= n) return "";
-    return configString(&c.cl.gameState, @intCast(c.CS_PLAYERS + n));
+    return configString(&c.cl.gameState, as.usize(c.CS_PLAYERS + n));
 }
 
 fn eql(a: [*c]const u8, b: [*:0]const u8) bool {
@@ -92,7 +93,7 @@ fn getUserCmd(cmdNumber: c_int, ucmd: *align(1) c.usercmd_t) c_int {
     // the usercmd has been overwritten in the wrapping
     // buffer because it is too far out of date
     if (cmdNumber <= c.cl.cmdNumber -% c.CMD_BACKUP) return 0;
-    ucmd.* = c.cl.cmds[@intCast(cmdNumber & c.CMD_MASK)];
+    ucmd.* = c.cl.cmds[as.usize(cmdNumber & c.CMD_MASK)];
     return 1;
 }
 
@@ -102,7 +103,7 @@ fn getSnapshot(snapshotNumber: c_int, snapshot: *align(1) c.snapshot_t) c_int {
     // if the frame has fallen out of the circular buffer, we can't return it
     if (c.PACKET_BACKUP <= c.cl.snap.messageNum -% snapshotNumber) return 0;
     // if the frame is not valid, we can't return it
-    const clSnap = &c.cl.snapshots[@intCast(snapshotNumber & c.PACKET_MASK)];
+    const clSnap = &c.cl.snapshots[as.usize(snapshotNumber & c.PACKET_MASK)];
     if (clSnap.valid == 0) return 0;
     // if the entities in the frame have fallen out of their
     // circular buffer, we can't return it
@@ -123,7 +124,7 @@ fn getSnapshot(snapshotNumber: c_int, snapshot: *align(1) c.snapshot_t) c_int {
     snapshot.numEntities = count;
     var i: c_int = 0;
     while (i < count) : (i += 1) {
-        snapshot.entities[@intCast(i)] = c.cl.parseEntities[@intCast((clSnap.parseEntitiesNum +% i) & (c.MAX_PARSE_ENTITIES - 1))];
+        snapshot.entities[as.usize(i)] = c.cl.parseEntities[as.usize((clSnap.parseEntitiesNum +% i) & (c.MAX_PARSE_ENTITIES - 1))];
     }
     // FIXME: configstring changes and server commands!!!
     return 1;
@@ -137,7 +138,7 @@ fn configstringModified() void {
     const s = c.Cmd_ArgsFrom(2);
 
     const gs = &c.cl.gameState;
-    if (c.strcmp(configString(gs, @intCast(index)), s) == 0) return; // unchanged
+    if (c.strcmp(configString(gs, as.usize(index)), s) == 0) return; // unchanged
 
     // build the new gameState_t
     const oldGs = gs.*;
@@ -147,11 +148,11 @@ fn configstringModified() void {
     for (0..c.MAX_CONFIGSTRINGS) |i| {
         const dup: [*c]const u8 = if (i == index) s else configString(&oldGs, i);
         if (dup[0] == 0) continue; // leave with the default empty string
-        const len: c_int = @intCast(c.strlen(dup));
+        const len: c_int = as.c_int(c.strlen(dup));
         if (c.MAX_GAMESTATE_CHARS < len + 1 + gs.dataCount) Com_Error(ERR_DROP, "MAX_GAMESTATE_CHARS exceeded");
         // append it to the gameState string buffer
         gs.stringOffsets[i] = gs.dataCount;
-        @memcpy(gs.stringData[@intCast(gs.dataCount)..][0..@intCast(len + 1)], dup[0..@intCast(len + 1)]);
+        @memcpy(gs.stringData[as.usize(gs.dataCount)..][0..as.usize(len + 1)], dup[0..as.usize(len + 1)]);
         gs.dataCount += len + 1;
     }
 
@@ -187,7 +188,7 @@ fn skinToChatColour(team: c_int, skin_in: c_int) c_int {
         6, // DrPink
         5, // DrBlue
     };
-    return skincolours[@intCast(skin)];
+    return skincolours[as.usize(skin)];
 }
 
 /// "bcs0", "bcs1", "bcs2": a configstring too big for one command, in pieces
@@ -205,7 +206,7 @@ fn getServerCommand(serverCommandNumber: c_int) c_int {
     }
     if (c.clc.serverCommandSequence < serverCommandNumber) Com_Error(ERR_DROP, "CL_GetServerCommand: requested a command not received");
 
-    var s: [*c]u8 = &c.clc.serverCommands[@intCast(serverCommandNumber & (c.MAX_RELIABLE_COMMANDS - 1))];
+    var s: [*c]u8 = &c.clc.serverCommands[as.usize(serverCommandNumber & (c.MAX_RELIABLE_COMMANDS - 1))];
     c.clc.lastExecutedServerCommand = serverCommandNumber;
     c.Com_DPrintf("serverCommand: %i : %s\n", serverCommandNumber, s);
 
@@ -293,7 +294,7 @@ fn getServerCommand(serverCommandNumber: c_int) c_int {
                     c.cl.spreeCount +%= 1; // KILL ENEMY
                 }
                 // clamp so we can begin right from 0 if we do to many tks
-                const spree: f32 = @floatFromInt(c.cl.spreeCount);
+                const spree: f32 = as.f32(c.cl.spreeCount);
                 c.cl.spreeCount = toInt(c.Com_Clamp(0, spree, spree));
             }
         }
@@ -330,7 +331,7 @@ export fn CL_PC_SourceFileAndLine(args: Args) isize {
     var name: [1024]u8 = undefined;
     var line: c_int = undefined;
     if (c.botlib_export.*.PC_SourceFileAndLine.?(int(args, 1), &name, &line) == 0) return 0;
-    const len: isize = @intCast(c.strlen(&name));
+    const len: isize = as.isize(c.strlen(&name));
     _ = c.strcpy(ptr(u8, block(args, 2, len + 1)), &name);
     mine(c_int, args, 3).* = line;
     return 1;
@@ -513,7 +514,7 @@ export fn CL_InitCGame() void {
     c.cls.state = c.CA_PRIMED;
 
     const t2 = milliseconds();
-    c.Com_Printf("CL_InitCGame: %5.2f seconds\n", @as(f64, @floatFromInt(t2 -% t1)) / 1000.0);
+    c.Com_Printf("CL_InitCGame: %5.2f seconds\n", as.f64(t2 -% t1) / 1000.0);
 
     // have the renderer touch all its images, so they are present
     // on the card even if the driver does deferred loading

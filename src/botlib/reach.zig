@@ -28,6 +28,7 @@
 //! starts where its straight prediction ended.
 
 const std = @import("std");
+const as = @import("as");
 const c = @import("botlib_c");
 
 const Vec = [*c]f32;
@@ -97,7 +98,7 @@ var lastpercentage: c_int = 0;
 // ---- aasworld's arrays, with their lengths ------------------------------
 
 fn idx(i: anytype) usize {
-    return @intCast(i);
+    return as.usize(i);
 }
 
 fn w() *c.aas_t {
@@ -160,13 +161,13 @@ fn iabs(i: c_int) c_int {
 
 /// (int) of a float as x86's cvttss2si: past an int (or NaN) it is INT_MIN
 fn toInt(f: f32) c_int {
-    if (-2147483648.0 <= f and f < 2147483648.0) return @intFromFloat(f);
+    if (-2147483648.0 <= f and f < 2147483648.0) return as.c_int(f);
     return std.math.minInt(c_int);
 }
 
 /// (int) of a double, as cvttsd2si
 fn toIntD(f: f64) c_int {
-    if (-2147483649.0 < f and f < 2147483648.0) return @intFromFloat(f);
+    if (-2147483649.0 < f and f < 2147483648.0) return as.c_int(f);
     return std.math.minInt(c_int);
 }
 
@@ -178,16 +179,16 @@ fn ushort(f: anytype) c_ushort {
 
 /// traveltime += a float
 fn addTime(t: c_ushort, f: f32) c_ushort {
-    return ushort(@as(f32, @floatFromInt(t)) + f);
+    return ushort(as.f32(t) + f);
 }
 
 /// abs() of a float, which C cuts to an int first, below a limit
 fn absLess(f: f32, limit: f64) bool {
-    return @as(f64, @floatFromInt(iabs(toInt(f)))) < limit;
+    return as.f64(iabs(toInt(f))) < limit;
 }
 
 fn fl(i: c_int) f32 {
-    return @floatFromInt(i);
+    return as.f32(i);
 }
 
 fn dot(a: anytype, b: anytype) f32 {
@@ -197,7 +198,7 @@ fn dot(a: anytype, b: anytype) f32 {
 /// q_shared.h's VectorLength (a float's sum, sqrt in double)
 fn length(v: V3) f32 {
     const sum = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-    return @floatCast(@sqrt(@as(f64, sum)));
+    return as.f32(@sqrt(@as(f64, sum)));
 }
 
 fn get(v: anytype) V3 {
@@ -230,7 +231,7 @@ fn ma(v: anytype, s: f32, b: anytype) V3 {
 /// VectorMA by a double
 fn maD(v: anytype, s: f64, b: anytype) V3 {
     var o: V3 = undefined;
-    for (0..3) |i| o[i] = @floatCast(@as(f64, v[i]) + @as(f64, b[i]) * s);
+    for (0..3) |i| o[i] = as.f32(@as(f64, v[i]) + @as(f64, b[i]) * s);
     return o;
 }
 
@@ -246,7 +247,7 @@ fn half(v: V3) V3 {
 
 /// a float plus a double
 fn plusD(f: f32, d: f64) f32 {
-    return @floatCast(@as(f64, f) + d);
+    return as.f32(@as(f64, f) + d);
 }
 
 fn normalize(v: *V3) f32 {
@@ -289,7 +290,7 @@ fn atoi(s: []const u8) c_int {
         if (@as(i128, std.math.maxInt(i64)) + 1 < v) v = @as(i128, std.math.maxInt(i64)) + 1;
     }
     if (neg) v = -v;
-    const l: i64 = @intCast(std.math.clamp(v, std.math.minInt(i64), std.math.maxInt(i64)));
+    const l: i64 = as.i64(std.math.clamp(v, std.math.minInt(i64), std.math.maxInt(i64)));
     return @truncate(l);
 }
 
@@ -412,7 +413,7 @@ pub export fn AAS_GetJumpPadInfo(ent: c_int, areastart: Vec, absmins: Vec, absma
     _ = c.AAS_VectorForBSPEpairKey(ent2, str("origin"), &ent2origin);
     const height = ent2origin[2] - origin[2];
     const gravity = phys().phys_gravity;
-    const time: f32 = @floatCast(@sqrt(@as(f64, height) / (0.5 * @as(f64, gravity))));
+    const time: f32 = as.f32(@sqrt(@as(f64, height) / (0.5 * @as(f64, gravity))));
     if (time == 0) {
         print(c.PRT_MESSAGE, "trigger_push without time\n", .{});
         return c.qfalse;
@@ -590,7 +591,7 @@ pub export fn AAS_FaceCenter(facenum: c_int, center: Vec) void {
         cen = add(cen, vertex(e.v[0]));
         cen = add(cen, vertex(e.v[1]));
     }
-    const s: f32 = @floatCast(0.5 / @as(f64, @floatFromInt(f.numedges)));
+    const s: f32 = as.f32(0.5 / as.f64(f.numedges));
     copy(scale(cen, s), center);
 }
 
@@ -604,7 +605,7 @@ fn faceCenter(facenum: c_int) V3 {
 
 /// the most a player falls before being hurt (damage = dv * dv * 0.0001)
 pub export fn AAS_FallDamageDistance() c_int {
-    const maxzvelocity: f32 = @floatCast(@sqrt(@as(f64, 30 * 10000)));
+    const maxzvelocity: f32 = as.f32(@sqrt(@as(f64, 30 * 10000)));
     const gravity = phys().phys_gravity;
     const t = maxzvelocity / gravity;
     return toIntD(0.5 * @as(f64, gravity) * @as(f64, t) * @as(f64, t));
@@ -612,22 +613,22 @@ pub export fn AAS_FallDamageDistance() c_int {
 
 pub export fn AAS_FallDelta(distance_: f32) f32 {
     const gravity = phys().phys_gravity;
-    const t: f32 = @floatCast(@sqrt(@abs(@as(f64, distance_)) * 2 / @as(f64, gravity)));
+    const t: f32 = as.f32(@sqrt(@abs(@as(f64, distance_)) * 2 / @as(f64, gravity)));
     const delta = t * gravity;
-    return @floatCast(@as(f64, delta * delta) * 0.0001);
+    return as.f32(@as(f64, delta * delta) * 0.0001);
 }
 
 pub export fn AAS_MaxJumpHeight(phys_jumpvel: f32) f32 {
     const g = phys().phys_gravity;
     // the most a player jumps with the z velocity
-    return @floatCast(0.5 * @as(f64, g) * @as(f64, phys_jumpvel / g) * @as(f64, phys_jumpvel / g));
+    return as.f32(0.5 * @as(f64, g) * @as(f64, phys_jumpvel / g) * @as(f64, phys_jumpvel / g));
 }
 
 pub export fn AAS_MaxJumpDistance(phys_jumpvel: f32) f32 {
     const g = phys().phys_gravity;
     const maxvelocity = phys().phys_maxvelocity;
     // the time to fall the height
-    const t: f32 = @floatCast(@sqrt(@as(f64, phys().rs_maxjumpfallheight) / (0.5 * @as(f64, g))));
+    const t: f32 = as.f32(@sqrt(@as(f64, phys().rs_maxjumpfallheight) / (0.5 * @as(f64, g))));
     return maxvelocity * (t + phys_jumpvel / g);
 }
 
@@ -2224,7 +2225,7 @@ pub export fn AAS_Reachability_Grapple(area1num: c_int, area2num: c_int) c_int {
         if (24 < length(sub(trace.endpos, facecenter))) continue;
         start = trace.endpos;
         end = trace.endpos;
-        end[2] -= @as(f32, @floatFromInt(AAS_FallDamageDistance()));
+        end[2] -= as.f32(AAS_FallDamageDistance());
         trace = traceBox(start, end, c.PRESENCE_NORMAL);
         if (1 <= trace.fraction) continue;
         // the area it ends in: not lava or slime, not the source, no
@@ -2444,17 +2445,17 @@ pub export fn AAS_Reachability_WalkOffLedge(areanum: c_int) void {
 pub export fn AAS_StoreReachability() void {
     if (w().reachability != null) c.FreeMemory(w().reachability);
     const count: usize = idx(numlreachabilities + 10);
-    w().reachability = @ptrCast(@alignCast(c.GetClearedMemory(@intCast(count * @sizeOf(c.aas_reachability_t)))));
+    w().reachability = @ptrCast(@alignCast(c.GetClearedMemory(as.c_ulong(count * @sizeOf(c.aas_reachability_t)))));
     const reach = w().reachability[0..count];
     w().reachabilitysize = 1;
     var i: c_int = 0;
     while (i < w().numareas) : (i += 1) {
-        const as = settings(i);
-        as.firstreachablearea = w().reachabilitysize;
-        as.numreachableareas = 0;
+        const aset = settings(i);
+        aset.firstreachablearea = w().reachabilitysize;
+        aset.numreachableareas = 0;
         var lr = areaLinks(i).*;
         while (lr) |x| : (lr = x.next) {
-            const r = &reach[idx(as.firstreachablearea + as.numreachableareas)];
+            const r = &reach[idx(aset.firstreachablearea + aset.numreachableareas)];
             r.areanum = x.areanum;
             r.facenum = x.facenum;
             r.edgenum = x.edgenum;
@@ -2462,9 +2463,9 @@ pub export fn AAS_StoreReachability() void {
             r.end = x.end;
             r.traveltype = x.traveltype;
             r.traveltime = x.traveltime;
-            as.numreachableareas += 1;
+            aset.numreachableareas += 1;
         }
-        w().reachabilitysize += as.numreachableareas;
+        w().reachabilitysize += aset.numreachableareas;
     }
 }
 
@@ -2545,7 +2546,7 @@ pub export fn AAS_ContinueInitReachability(time: f32) c_int {
         print(c.PRT_MESSAGE, "calculating clusters...\n", .{});
     } else {
         lastpercentage = @divTrunc(w().numreachabilityareas *% 1000, w().numareas);
-        print(c.PRT_MESSAGE, "\r%6.1f%%", .{@as(f64, @as(f32, @floatFromInt(lastpercentage)) / 10)});
+        print(c.PRT_MESSAGE, "\r%6.1f%%", .{@as(f64, as.f32(lastpercentage) / 10)});
     }
     // not done yet
     return c.qtrue;
@@ -2565,6 +2566,6 @@ pub export fn AAS_InitReachability() void {
     w().numreachabilityareas = 1;
     AAS_SetupReachabilityHeap();
     // each area's links
-    areareachability = @ptrCast(@alignCast(c.GetClearedMemory(@intCast(idx(w().numareas) * @sizeOf(?*LReach)))));
+    areareachability = @ptrCast(@alignCast(c.GetClearedMemory(as.c_ulong(idx(w().numareas) * @sizeOf(?*LReach)))));
     AAS_SetWeaponJumpAreaFlags();
 }

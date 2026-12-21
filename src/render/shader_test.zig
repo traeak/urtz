@@ -19,6 +19,7 @@
 //! files of dir/*.pk3 both ways and finds every shader they define and
 //! every shader their maps name.
 const std = @import("std");
+const as = @import("as");
 const builtin = @import("builtin");
 const pk3 = @import("pk3");
 const bsp = @import("bsp");
@@ -63,15 +64,15 @@ test "layout of tr_local.h" {
         @sizeOf(sh.FogParms),
     };
     const consts = [_]c_int{
-        sh.MAX_SHADERS,              sh.MAX_SHADER_STAGES, sh.TR_MAX_TEXMODS, sh.MAX_IMAGE_ANIMATIONS,             sh.MAX_SHADER_DEFORMS,        sh.MAX_STATES_PER_SHADER,
-        0x2100,                      0x0104,               0x2101,            @intFromFloat(sh.SS.stencil_shadow), @intFromFloat(sh.SS.nearest), @intFromFloat(sh.SS.underwater),
-        @intFromFloat(sh.SS.blend1), 11,                   9,                 6,                                   8,                            7,
-        0x100,                       0x40000000,           64,                2,
+        sh.MAX_SHADERS,         sh.MAX_SHADER_STAGES, sh.TR_MAX_TEXMODS, sh.MAX_IMAGE_ANIMATIONS,        sh.MAX_SHADER_DEFORMS,   sh.MAX_STATES_PER_SHADER,
+        0x2100,                 0x0104,               0x2101,            as.c_int(sh.SS.stencil_shadow), as.c_int(sh.SS.nearest), as.c_int(sh.SS.underwater),
+        as.c_int(sh.SS.blend1), 11,                   9,                 6,                              8,                       7,
+        0x100,                  0x40000000,           64,                2,
     };
     try testing.expectEqual(@as(c_int, want.len + consts.len), s_layout_len);
     for (want, s_layout[0..want.len], 0..) |a, c, i| {
         errdefer std.debug.print("layout entry {d}\n", .{i});
-        try testing.expectEqual(a, @as(usize, @intCast(c)));
+        try testing.expectEqual(a, as.usize(c));
     }
     for (consts, s_layout[want.len..], 0..) |a, c, i| {
         errdefer std.debug.print("constant {d}\n", .{i});
@@ -164,7 +165,7 @@ const Files = struct {
             const c = try gpa.dupe(u8, t);
             try f.text_bufs.append(gpa, c);
             try f.texts.append(gpa, c.ptr);
-            try f.lens.append(gpa, @intCast(c.len));
+            try f.lens.append(gpa, as.c_int(c.len));
         } else {
             try f.texts.append(gpa, null);
             try f.lens.append(gpa, 0);
@@ -172,7 +173,7 @@ const Files = struct {
     }
 
     fn apply(f: *const Files) void {
-        s_files(@intCast(f.names.items.len), f.names.items.ptr, f.texts.items.ptr, f.lens.items.ptr);
+        s_files(as.c_int(f.names.items.len), f.names.items.ptr, f.texts.items.ptr, f.lens.items.ptr);
     }
 };
 
@@ -190,7 +191,7 @@ const Run = struct {
 
 /// Runs the script on one side, from an empty renderer.
 fn runSide(ref: bool, calls: []const Call, sorts: []const c_uint) !Run {
-    s_commands(@intCast(sorts.len), sorts.ptr);
+    s_commands(as.c_int(sorts.len), sorts.ptr);
     s_reset();
     sh.resetScratch();
     var run: Run = .{};
@@ -780,7 +781,7 @@ test "generated shader text gives what tr_shader.c gives, under varied settings"
         defer calls.deinit(gpa);
         try genScript(r, &calls, settings.lightmaps);
         randomSorts(r, &sorts);
-        errdefer for (files.texts.items, files.lens.items) |t, l| std.debug.print("---- file\n{s}\n", .{t.?[0..@intCast(l)]});
+        errdefer for (files.texts.items, files.lens.items) |t, l| std.debug.print("---- file\n{s}\n", .{t.?[0..as.usize(l)]});
         try compareRun(&files, settings, calls.items, &sorts);
         if (std.mem.indexOf(u8, std.mem.span(s_log()), "-> dropped") != null) dropped += 1;
     }
@@ -1056,15 +1057,15 @@ fn mapShaders(data: []const u8, out: anytype) !void {
     if (data.len < @sizeOf(bsp.Header)) return;
     const header = std.mem.bytesToValue(bsp.Header, data[0..@sizeOf(bsp.Header)]);
     const lump = header.lumps[@backingInt(bsp.Lump.shaders)];
-    const ofs: usize = @intCast(lump.fileofs);
-    const len: usize = @intCast(lump.filelen);
+    const ofs: usize = as.usize(lump.fileofs);
+    const len: usize = as.usize(lump.filelen);
     if (data.len < ofs + len) return;
     const n = len / @sizeOf(bsp.Shader);
     for (0..n) |i| {
         const s = std.mem.bytesToValue(bsp.Shader, data[ofs + i * @sizeOf(bsp.Shader) ..][0..@sizeOf(bsp.Shader)]);
         const name = std.mem.sliceTo(&s.shader, 0);
         if (name.len == 0 or 64 <= name.len) continue;
-        try out.append(gpa, .{ .name = try gpa.dupeSentinel(u8, name, 0), .lightmap = @intCast(i % 3) });
+        try out.append(gpa, .{ .name = try gpa.dupeSentinel(u8, name, 0), .lightmap = as.c_int(i % 3) });
     }
 }
 

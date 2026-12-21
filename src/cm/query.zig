@@ -15,6 +15,7 @@
 //! One change: with no cm_noAreas cvar yet (no map was ever loaded) the
 //! area queries read it as 0 rather than dereferencing NULL.
 const load = @import("load.zig");
+const as = @import("as");
 
 const vec3 = [3]f32;
 
@@ -73,7 +74,7 @@ fn dot(a: vec3, b: vec3) f32 {
 }
 
 fn idx(i: c_int) usize {
-    return @intCast(i);
+    return as.usize(i);
 }
 
 // ---- leaves -------------------------------------------------------------------
@@ -238,7 +239,7 @@ pub export fn CM_FloodArea_r(areaNum: c_int, floodnum: c_int) void {
     const n = idx(cm.numAreas);
     const con = cm.areaPortals.? + idx(areaNum) * n;
     for (0..n) |i| {
-        if (0 < con[i]) CM_FloodArea_r(@intCast(i), floodnum);
+        if (0 < con[i]) CM_FloodArea_r(as.c_int(i), floodnum);
     }
 }
 
@@ -249,7 +250,7 @@ pub export fn CM_FloodAreaConnections() void {
     for (0..idx(cm.numAreas)) |i| {
         if (cm.areas.?[i].floodvalid == cm.floodvalid) continue; // already flooded into
         floodnum += 1;
-        CM_FloodArea_r(@intCast(i), floodnum);
+        CM_FloodArea_r(as.c_int(i), floodnum);
     }
 }
 

@@ -5,6 +5,7 @@
 //! distance's int (abs of a float made an int).
 
 const std = @import("std");
+const as = @import("as");
 const c = @import("botlib_c");
 
 const ET_MOVER = 4;
@@ -34,7 +35,7 @@ fn same(a: anytype, b: anytype) bool {
 
 /// (int) of a float as x86's cvttss2si: past an int (or NaN) it is INT_MIN
 fn toInt(f: f32) c_int {
-    if (-2147483648.0 <= f and f < 2147483648.0) return @intFromFloat(f);
+    if (-2147483648.0 <= f and f < 2147483648.0) return as.c_int(f);
     return std.math.minInt(c_int);
 }
 
@@ -44,7 +45,7 @@ fn iabs(x: c_int) c_int {
 }
 
 fn ent(entnum: c_int) *c.aas_entity_t {
-    return &many(w().entities)[@intCast(entnum)];
+    return &many(w().entities)[as.usize(entnum)];
 }
 
 fn outOfRange(entnum: c_int) bool {
@@ -242,7 +243,7 @@ export fn AAS_NearestEntity(origin: [*c]f32, modelindex: c_int) c_int {
         for (0..3) |j| dir[j] = e.i.origin[j] - origin[j];
         if (iabs(toInt(dir[0])) < 40 and iabs(toInt(dir[1])) < 40) {
             const sum = dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2];
-            const dist: f32 = @floatCast(@sqrt(@as(f64, sum)));
+            const dist: f32 = as.f32(@sqrt(@as(f64, sum)));
             if (dist < bestdist) {
                 bestdist = dist;
                 bestentnum = i;

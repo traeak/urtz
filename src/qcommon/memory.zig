@@ -24,6 +24,7 @@
 //! Hunk_Trash, Z_LogHeap and Hunk_Log, which nothing called without them,
 //! are left out.
 const std = @import("std");
+const as = @import("as");
 const c = @import("server_c");
 const common = @import("common.zig");
 
@@ -107,7 +108,7 @@ export fn Z_Free(ptr: ?*anyopaque) void {
     zone.used -= block.size;
     // something that should cause problems if it's still used
     const bytes: [*]u8 = @ptrCast(ptr);
-    @memset(bytes[0..@intCast(block.size - @sizeOf(Block))], 0xaa);
+    @memset(bytes[0..as.usize(block.size - @sizeOf(Block))], 0xaa);
 
     block.tag = 0;
     const before = block.prev;
@@ -183,7 +184,7 @@ export fn Z_TagMalloc(size_in: c_int, tag: c_int) ?*anyopaque {
 /// Cleared
 export fn Z_Malloc(size: c_int) ?*anyopaque {
     const buf = Z_TagMalloc(size, c.TAG_GENERAL);
-    @memset(@as([*]u8, @ptrCast(buf))[0..@intCast(size)], 0);
+    @memset(@as([*]u8, @ptrCast(buf))[0..as.usize(size)], 0);
     return buf;
 }
 
@@ -226,7 +227,7 @@ export fn CopyString(in: [*:0]const u8) [*c]u8 {
     if (in[0] == 0) return &empty_string.mem;
     if (in[1] == 0 and std.ascii.isDigit(in[0])) return &number_string[in[0] - '0'].mem;
     const text = std.mem.span(in);
-    const out: [*]u8 = @ptrCast(S_Malloc(@intCast(@min(text.len + 1, std.math.maxInt(c_int)))));
+    const out: [*]u8 = @ptrCast(S_Malloc(as.c_int(@min(text.len + 1, std.math.maxInt(c_int)))));
     @memcpy(out[0 .. text.len + 1], in[0 .. text.len + 1]);
     return out;
 }
@@ -243,7 +244,7 @@ pub fn initSmallZone() void {
 pub fn initZone() void {
     const cv = c.Cvar_Get("com_zoneMegs", "32", c.CVAR_LATCH | c.CVAR_ARCHIVE);
     zone_total = std.math.clamp(cv.*.integer, 32, max_megs) * meg;
-    main_zone = @ptrCast(@alignCast(c.calloc(@intCast(zone_total), 1) orelse
+    main_zone = @ptrCast(@alignCast(c.calloc(as.usize(zone_total), 1) orelse
         Com_Error(c.ERR_FATAL, "Zone data failed to allocate %i megs", @divTrunc(zone_total, meg))));
     main_zone.clear(zone_total);
 }
@@ -270,7 +271,7 @@ var data: ?[*]u8 = null;
 var total: c_int = 0;
 
 fn at(offset: c_int) [*]u8 {
-    return data.? + @as(usize, @intCast(offset));
+    return data.? + as.usize(offset);
 }
 
 pub fn initHunk() void {
@@ -288,7 +289,7 @@ pub fn initHunk() void {
             "Minimum com_hunkMegs is %i, allocating %i megs.\n", least, @divTrunc(total, meg));
     }
 
-    const got = c.calloc(@as(usize, @intCast(total)) + 31, 1) orelse
+    const got = c.calloc(as.usize(total) + 31, 1) orelse
         Com_Error(c.ERR_FATAL, "Hunk data failed to allocate %i megs", @divTrunc(total, meg));
     data = @ptrFromInt(std.mem.alignForward(usize, @intFromPtr(got), 32));
     Hunk_Clear();
@@ -364,7 +365,7 @@ export fn Hunk_Alloc(size_in: c_int, preference: c.ha_pref) ?*anyopaque {
     permanent.permanent += size;
     permanent.temp = permanent.permanent;
     const buf = at(if (permanent == &low) start else total - permanent.permanent);
-    @memset(buf[0..@intCast(size)], 0);
+    @memset(buf[0..as.usize(size)], 0);
     return buf;
 }
 
@@ -470,12 +471,12 @@ export fn Com_TouchMemory() void {
     Z_CheckHeap();
     const start = common.milliseconds();
     if (data != null) {
-        touch(at(0)[0..@intCast(low.permanent)]);
-        touch(at(total - high.permanent)[0..@intCast(high.permanent)]);
+        touch(at(0)[0..as.usize(low.permanent)]);
+        touch(at(total - high.permanent)[0..as.usize(high.permanent)]);
     }
     var b = main_zone.list.next;
     while (b != &main_zone.list) : (b = b.next) {
-        if (b.tag != 0) touch(@as([*]const u8, @ptrCast(b))[0..@intCast(b.size)]);
+        if (b.tag != 0) touch(@as([*]const u8, @ptrCast(b))[0..as.usize(b.size)]);
     }
     Com_Printf("Com_TouchMemory: %i msec\n", common.milliseconds() -% start);
 }

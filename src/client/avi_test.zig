@@ -13,6 +13,7 @@
 //! a failure: AVI_FIRST=k starts at scenario k, AVI_VERBOSE=1 names each
 //! scenario, 2 each operation, 3 every call.
 const std = @import("std");
+const as = @import("as");
 const avi = @import("avi.zig");
 
 export fn zig_avi_data() *anyopaque {
@@ -41,9 +42,9 @@ test "cl_avi: Zig and C record the same" {
     const verbose = envInt("AVI_VERBOSE", 0);
     var why: [512]u8 = @splat(0);
     for (first..runs) |run| {
-        const seed: u32 = @intCast(run * 7919 + 1);
+        const seed: u32 = as.u32(run * 7919 + 1);
         if (0 < verbose) std.debug.print("scenario {d} seed {d}\n", .{ run, seed });
-        const r = avi_run(seed, @intCast(nops), @intCast(verbose), &why, why.len);
+        const r = avi_run(seed, as.c_int(nops), as.c_int(verbose), &why, why.len);
         if (r != 0) {
             std.debug.print("scenario {d}, operation {d}: {s}\n", .{ run, r - 1, std.mem.sliceTo(&why, 0) });
             return error.Differs;

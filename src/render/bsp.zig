@@ -22,6 +22,7 @@
 //! are set to nothing, with a warning, as tr_bsp.c did for faces of too
 //! many points.
 const std = @import("std");
+const as = @import("as");
 const bsp = @import("bsp");
 const curve = @import("curve.zig");
 const stitch = @import("stitch.zig");
@@ -224,16 +225,16 @@ fn alloc(comptime T: type, n: i64) [*]T {
 
 fn allocBytes(size: i64) [*]u8 {
     if (std.math.maxInt(c_int) < size) fail("RE_LoadWorldMap: {s} is too large", .{name()});
-    return R_BspAlloc(@intCast(size)) orelse fail("RE_LoadWorldMap: out of memory", .{});
+    return R_BspAlloc(as.c_int(size)) orelse fail("RE_LoadWorldMap: out of memory", .{});
 }
 
 /// first ..< first + n lies within 0 ..< len.
 fn inRange(first: i64, n: i64, len: usize) bool {
-    return 0 <= first and 0 <= n and first + n <= @as(i64, @intCast(len));
+    return 0 <= first and 0 <= n and first + n <= as.i64(len);
 }
 
 fn count(n: usize) c_int {
-    return @intCast(n);
+    return as.c_int(n);
 }
 
 /// A shader name from the file, terminated (R_FindShader keeps 63
@@ -299,7 +300,7 @@ const Loader = struct {
 
     fn shaders(l: *Loader) void {
         const t = l.table(bsp.Shader, .shaders);
-        const out = alloc(bsp.Shader, @intCast(t.len()));
+        const out = alloc(bsp.Shader, as.i64(t.len()));
         for (0..t.len()) |i| out[i] = t.get(i);
         s_worldData.shaders = out;
         s_worldData.numShaders = count(t.len());
@@ -326,7 +327,7 @@ const Loader = struct {
         var image: [LIGHTMAP_SIZE * LIGHTMAP_SIZE * 4]u8 = undefined;
         var max_intensity: f32 = 0;
         const start = @intFromPtr(buf.ptr) - @intFromPtr(l.file.data.ptr);
-        for (0..@intCast(n)) |i| {
+        for (0..as.usize(n)) |i| {
             // The second lightmap of the hack lies past the lump: what
             // follows it in the file, and zeros past the file's end.
             var src: [size]u8 = @splat(0);
@@ -337,28 +338,28 @@ const Loader = struct {
                 const px = src[j * 3 ..][0..3];
                 if (l.settings.lightmapMode == 2) {
                     // color code by intensity as development tool (FIXME: check range)
-                    var intensity = 0.33 * @as(f32, @floatFromInt(px[0])) + 0.685 * @as(f32, @floatFromInt(px[1])) + 0.063 * @as(f32, @floatFromInt(px[2]));
+                    var intensity = 0.33 * as.f32(px[0]) + 0.685 * as.f32(px[1]) + 0.063 * as.f32(px[2]);
                     if (255 < intensity) intensity = 1.0 else intensity /= 255.0;
                     if (max_intensity < intensity) max_intensity = intensity;
                     const rgb = hsvToRgb(intensity, 1.0, 0.5);
-                    for (0..3) |k| image[j * 4 + k] = @intFromFloat(rgb[k] * 255);
+                    for (0..3) |k| image[j * 4 + k] = as.u8(rgb[k] * 255);
                 } else {
                     const c = l.colorShift(.{ px[0], px[1], px[2], 0 });
                     image[j * 4 ..][0..3].* = c[0..3].*;
                 }
                 image[j * 4 + 3] = 255;
             }
-            R_BspLightmap(@intCast(i), &image);
+            R_BspLightmap(as.c_int(i), &image);
         }
         if (l.settings.lightmapMode == 2) {
-            print(false, "Brightest lightmap value: {d}\n", .{@as(c_int, @intFromFloat(max_intensity * 255))});
+            print(false, "Brightest lightmap value: {d}\n", .{as.c_int(max_intensity * 255)});
         }
     }
 
     fn planes(l: *Loader) void {
         const t = l.table(bsp.Plane, .planes);
         // (twice as many, as tr_bsp.c allocated)
-        const out = alloc(Plane, 2 * @as(i64, @intCast(t.len())));
+        const out = alloc(Plane, 2 * as.i64(t.len()));
         for (0..t.len()) |i| {
             const in = t.get(i);
             out[i] = .{ .normal = in.normal, .dist = in.dist, .type = planeType(in.normal), .signbits = signbits(in.normal), .pad = .{ 0, 0 } };
@@ -368,7 +369,7 @@ const Loader = struct {
     }
 
     fn plane(n: i32) *Plane {
-        return &s_worldData.planes.?[@intCast(n)];
+        return &s_worldData.planes.?[as.usize(n)];
     }
 
     fn validPlane(n: i32) bool {
@@ -380,7 +381,7 @@ const Loader = struct {
         const n = t.len();
         // create fog strucutres for them
         s_worldData.numfogs = count(n + 1);
-        s_worldData.fogs = alloc(Fog, @intCast(n + 1));
+        s_worldData.fogs = alloc(Fog, as.i64(n + 1));
         if (n == 0) return;
 
         const brushes = l.table(bsp.Brush, .brushes);
@@ -389,12 +390,12 @@ const Loader = struct {
             const in = t.get(i);
             const out = &s_worldData.fogs.?[i + 1];
             out.originalBrushNumber = in.brush_num;
-            if (in.brush_num < 0 or brushes.len() <= @as(usize, @intCast(in.brush_num))) fail("fog brushNumber out of range", .{});
-            const first_side: i64 = brushes.get(@intCast(in.brush_num)).first_side;
+            if (in.brush_num < 0 or brushes.len() <= as.usize(in.brush_num)) fail("fog brushNumber out of range", .{});
+            const first_side: i64 = brushes.get(as.usize(in.brush_num)).first_side;
             // (tr_bsp.c's unsigned test let every side through when the
             // map had fewer than six)
-            if (first_side < 0 or @as(i64, @intCast(sides.len())) - 6 < first_side) fail("fog brush sideNumber out of range", .{});
-            const first: usize = @intCast(first_side);
+            if (first_side < 0 or as.i64(sides.len()) - 6 < first_side) fail("fog brush sideNumber out of range", .{});
+            const first: usize = as.usize(first_side);
 
             // brushes are always sorted with the axial sides first
             for (0..6) |k| {
@@ -413,7 +414,7 @@ const Loader = struct {
             out.hasSurface = 0;
             if (side != -1) {
                 const at = first_side + side;
-                const p = if (0 <= side and at < @as(i64, @intCast(sides.len()))) sides.get(@intCast(at)).plane_num else -1;
+                const p = if (0 <= side and at < as.i64(sides.len())) sides.get(as.usize(at)).plane_num else -1;
                 if (validPlane(p)) {
                     out.hasSurface = 1;
                     const pl = plane(p);
@@ -445,7 +446,7 @@ const Loader = struct {
             l.bad_lightmaps += 1;
             lm = LIGHTMAP_BY_VERTEX;
         }
-        const n = shaderName(s_worldData.shaders.?[@intCast(shader_num)].shader);
+        const n = shaderName(s_worldData.shaders.?[as.usize(shader_num)].shader);
         return R_BspShader(&n, lm);
     }
 
@@ -474,11 +475,11 @@ const Loader = struct {
         cv.surfaceType = SF.face;
         cv.numPoints = num_points;
         cv.numIndices = num_indexes;
-        cv.ofsIndices = @intCast(ofs_indexes);
+        cv.ofsIndices = as.c_int(ofs_indexes);
 
         const points: [*][VERTEXSIZE]f32 = @ptrCast(&cv.points);
-        const first_vert: usize = @intCast(ds.first_vert);
-        for (0..@intCast(num_points)) |k| {
+        const first_vert: usize = as.usize(ds.first_vert);
+        for (0..as.usize(num_points)) |k| {
             const v = verts.get(first_vert + k);
             points[k][0..3].* = v.xyz;
             points[k][3..5].* = v.st;
@@ -486,10 +487,10 @@ const Loader = struct {
             @as(*[4]u8, @ptrCast(&points[k][7])).* = l.colorShift(v.color);
         }
 
-        const out: [*]c_int = @ptrCast(@alignCast(bytes + @as(usize, @intCast(ofs_indexes))));
-        const first_index: usize = @intCast(ds.first_index);
+        const out: [*]c_int = @ptrCast(@alignCast(bytes + as.usize(ofs_indexes)));
+        const first_index: usize = as.usize(ds.first_index);
         var bad = false;
-        for (0..@intCast(num_indexes)) |k| {
+        for (0..as.usize(num_indexes)) |k| {
             const x = indexes.get(first_index + k);
             if (x < 0 or num_points <= x) bad = true;
             out[k] = x;
@@ -521,7 +522,7 @@ const Loader = struct {
 
         // we may have a nodraw surface, because they might still need to
         // be around for movement clipping
-        if (s_worldData.shaders.?[@intCast(ds.shader_num)].surface_flags & SURF_NODRAW != 0) {
+        if (s_worldData.shaders.?[as.usize(ds.shader_num)].surface_flags & SURF_NODRAW != 0) {
             surf.data = &skip_data;
             return;
         }
@@ -537,8 +538,8 @@ const Loader = struct {
         }
         if (!inRange(ds.first_vert, num_points, verts.len())) fail("LoadMap: surface {d} has bad vertexes", .{i});
         var points: [MAX_PATCH_SIZE * MAX_PATCH_SIZE]DrawVert = undefined;
-        const first_vert: usize = @intCast(ds.first_vert);
-        for (0..@intCast(num_points)) |k| {
+        const first_vert: usize = as.usize(ds.first_vert);
+        for (0..as.usize(num_points)) |k| {
             var v = verts.get(first_vert + k);
             v.color = l.colorShift(v.color);
             points[k] = v;
@@ -578,7 +579,7 @@ const Loader = struct {
         tri.numVerts = num_verts;
         tri.numIndexes = num_indexes;
         const tv: [*]DrawVert = @ptrCast(@alignCast(bytes + @sizeOf(Triangles)));
-        const ti: [*]c_int = @ptrCast(@alignCast(bytes + @sizeOf(Triangles) + @as(usize, @intCast(num_verts)) * @sizeOf(DrawVert)));
+        const ti: [*]c_int = @ptrCast(@alignCast(bytes + @sizeOf(Triangles) + as.usize(num_verts) * @sizeOf(DrawVert)));
         tri.verts = tv;
         tri.indexes = ti;
 
@@ -586,8 +587,8 @@ const Loader = struct {
 
         // copy vertexes
         tri.bounds = .{ @splat(99999), @splat(-99999) };
-        const first_vert: usize = @intCast(ds.first_vert);
-        for (0..@intCast(num_verts)) |k| {
+        const first_vert: usize = as.usize(ds.first_vert);
+        for (0..as.usize(num_verts)) |k| {
             var v = verts.get(first_vert + k);
             for (0..3) |j| {
                 if (v.xyz[j] < tri.bounds[0][j]) tri.bounds[0][j] = v.xyz[j];
@@ -598,8 +599,8 @@ const Loader = struct {
         }
 
         // copy indexes
-        const first_index: usize = @intCast(ds.first_index);
-        for (0..@intCast(num_indexes)) |k| {
+        const first_index: usize = as.usize(ds.first_index);
+        for (0..as.usize(num_indexes)) |k| {
             ti[k] = indexes.get(first_index + k);
             if (ti[k] < 0 or num_verts <= ti[k]) fail("Bad index in triangle surface", .{});
         }
@@ -621,7 +622,7 @@ const Loader = struct {
         const verts = l.table(DrawVert, .draw_verts);
         const indexes = l.table(i32, .draw_indexes);
         const n = t.len();
-        const out = alloc(Surface, @intCast(n));
+        const out = alloc(Surface, as.i64(n));
         s_worldData.surfaces = out;
         s_worldData.numsurfaces = count(n);
 
@@ -663,13 +664,13 @@ const Loader = struct {
 
     fn marksurfaces(l: *Loader) void {
         const t = l.table(i32, .leaf_surfaces);
-        const out = alloc(?*Surface, @intCast(t.len()));
+        const out = alloc(?*Surface, as.i64(t.len()));
         s_worldData.marksurfaces = out;
         s_worldData.nummarksurfaces = count(t.len());
         for (0..t.len()) |i| {
             const j = t.get(i);
             if (j < 0 or s_worldData.numsurfaces <= j) fail("LoadMap: bad leaf surface: {d}", .{j});
-            out[i] = &s_worldData.surfaces.?[@intCast(j)];
+            out[i] = &s_worldData.surfaces.?[as.usize(j)];
         }
     }
 
@@ -684,7 +685,7 @@ const Loader = struct {
         // (the walks start at the first)
         if (num_nodes + num_leafs == 0) fail("LoadMap: {s} has no nodes", .{name()});
 
-        const out = alloc(Node, @intCast(num_nodes + num_leafs));
+        const out = alloc(Node, as.i64(num_nodes + num_leafs));
         s_worldData.nodes = out;
         s_worldData.numnodes = count(num_nodes + num_leafs);
         s_worldData.numDecisionNodes = count(num_nodes);
@@ -694,17 +695,17 @@ const Loader = struct {
             const in = nodes.get(i);
             const o = &out[i];
             for (0..3) |j| {
-                o.mins[j] = @floatFromInt(in.mins[j]);
-                o.maxs[j] = @floatFromInt(in.maxs[j]);
+                o.mins[j] = as.f32(in.mins[j]);
+                o.maxs[j] = as.f32(in.maxs[j]);
             }
             if (!validPlane(in.plane_num)) fail("LoadMap: node {d} has a bad plane: {d}", .{ i, in.plane_num });
             o.plane = plane(in.plane_num);
             o.contents = CONTENTS_NODE; // differentiate from leafs
             for (0..2) |j| {
                 const p = in.children[j];
-                const at: i64 = if (0 <= p) p else @as(i64, @intCast(num_nodes)) + (-1 - @as(i64, p));
+                const at: i64 = if (0 <= p) p else as.i64(num_nodes) + (-1 - @as(i64, p));
                 if (if (0 <= p) num_nodes <= p else num_leafs <= -1 - @as(i64, p)) fail("LoadMap: node {d} has a bad child: {d}", .{ i, p });
-                o.children[j] = &out[@intCast(at)];
+                o.children[j] = &out[as.usize(at)];
             }
         }
 
@@ -713,8 +714,8 @@ const Loader = struct {
             const in = leafs.get(i);
             const o = &out[num_nodes + i];
             for (0..3) |j| {
-                o.mins[j] = @floatFromInt(in.mins[j]);
-                o.maxs[j] = @floatFromInt(in.maxs[j]);
+                o.mins[j] = as.f32(in.mins[j]);
+                o.maxs[j] = as.f32(in.maxs[j]);
             }
             if (in.cluster < -1 or MAX_CLUSTERS <= in.cluster) fail("LoadMap: leaf {d} has a bad cluster: {d}", .{ i, in.cluster });
             if (in.area < -1 or MAX_AREAS <= in.area) fail("LoadMap: leaf {d} has a bad area: {d}", .{ i, in.area });
@@ -722,7 +723,7 @@ const Loader = struct {
             o.area = in.area;
             if (s_worldData.numClusters <= o.cluster) s_worldData.numClusters = o.cluster + 1;
 
-            if (in.num_leaf_surfaces < 0 or (0 < in.num_leaf_surfaces and !inRange(in.first_leaf_surface, in.num_leaf_surfaces, @intCast(s_worldData.nummarksurfaces)))) {
+            if (in.num_leaf_surfaces < 0 or (0 < in.num_leaf_surfaces and !inRange(in.first_leaf_surface, in.num_leaf_surfaces, as.usize(s_worldData.nummarksurfaces)))) {
                 fail("LoadMap: leaf {d} has bad surfaces", .{i});
             }
             o.firstmarksurface = s_worldData.marksurfaces.? + firstOf(in.first_leaf_surface, s_worldData.nummarksurfaces);
@@ -748,13 +749,13 @@ const Loader = struct {
         const t = l.table(bsp.Model, .models);
         // (the light grid spans the world, model 0)
         if (t.len() == 0) fail("LoadMap: {s} has no models", .{name()});
-        const out = alloc(BModel, @intCast(t.len()));
+        const out = alloc(BModel, as.i64(t.len()));
         s_worldData.bmodels = out;
         for (0..t.len()) |i| {
             const in = t.get(i);
-            if (R_BspSubmodel(@intCast(i), &out[i]) == 0) fail("R_LoadSubmodels: too many models", .{});
+            if (R_BspSubmodel(as.c_int(i), &out[i]) == 0) fail("R_LoadSubmodels: too many models", .{});
             out[i].bounds = .{ in.mins, in.maxs };
-            if (in.num_surfaces < 0 or (0 < in.num_surfaces and !inRange(in.first_surface, in.num_surfaces, @intCast(s_worldData.numsurfaces)))) {
+            if (in.num_surfaces < 0 or (0 < in.num_surfaces and !inRange(in.first_surface, in.num_surfaces, as.usize(s_worldData.numsurfaces)))) {
                 fail("LoadMap: model {d} has bad surfaces", .{i});
             }
             out[i].firstSurface = s_worldData.surfaces.? + firstOf(in.first_surface, s_worldData.numsurfaces);
@@ -771,7 +772,7 @@ const Loader = struct {
             clusters = std.mem.readInt(i32, buf[0..4], .little);
             bytes = std.mem.readInt(i32, buf[4..8], .little);
             // Every row as long as the clusters need, and within the lump.
-            if (clusters < 0 or bytes < @divFloor(clusters + 7, 8) or @as(i64, @intCast(buf.len - 8)) < clusters * bytes) {
+            if (clusters < 0 or bytes < @divFloor(clusters + 7, 8) or as.i64(buf.len - 8) < clusters * bytes) {
                 fail("LoadMap: {s} has bad visibility data: {d} clusters of {d} bytes", .{ name(), clusters, bytes });
             }
         }
@@ -779,18 +780,18 @@ const Loader = struct {
         // (R_MarkLeaves reads a bit of it for each of the latter).
         const len = @max((@as(i64, s_worldData.numClusters) + 63) & ~@as(i64, 63), @divFloor(clusters + 7, 8));
         s_worldData.novis = allocBytes(len);
-        @memset(s_worldData.novis.?[0..@intCast(len)], 0xff);
+        @memset(s_worldData.novis.?[0..as.usize(len)], 0xff);
         if (buf.len == 0) return;
 
-        s_worldData.numClusters = @intCast(clusters);
-        s_worldData.clusterBytes = @intCast(bytes);
+        s_worldData.numClusters = as.c_int(clusters);
+        s_worldData.clusterBytes = as.c_int(bytes);
 
         // CM_Load should have given us the vis data to share, so
         // we don't need to allocate another copy
         if (l.settings.externalVis) |v| {
             s_worldData.vis = v;
         } else {
-            const dest = allocBytes(@intCast(buf.len - 8));
+            const dest = allocBytes(as.i64(buf.len - 8));
             @memcpy(dest[0 .. buf.len - 8], buf[8..]);
             s_worldData.vis = dest;
         }
@@ -802,7 +803,7 @@ const Loader = struct {
         const p = l.lump(.entities);
         // store for reference by the cgame (up to its terminator, which a
         // damaged map may leave out)
-        const s = allocBytes(@as(i64, @intCast(p.len)) + 1);
+        const s = allocBytes(as.i64(p.len) + 1);
         const end = std.mem.indexOfScalar(u8, p, 0) orelse p.len;
         @memcpy(s[0..end], p[0..end]);
         w.entityString = @ptrCast(s);
@@ -830,10 +831,10 @@ const Loader = struct {
                 w.lightGridBounds[i] = 0;
                 continue;
             }
-            w.lightGridBounds[i] = @intFromFloat(b);
+            w.lightGridBounds[i] = as.c_int(b);
             // (more points than the lump could hold: a mismatch, before the
             // product overflows)
-            if (@as(i64, @intCast(data.len)) < points * w.lightGridBounds[i] * 8) {
+            if (as.i64(data.len) < points * w.lightGridBounds[i] * 8) {
                 ok = false;
                 continue;
             }
@@ -844,12 +845,12 @@ const Loader = struct {
             w.lightGridData = null;
             return;
         }
-        const out = allocBytes(@intCast(data.len));
+        const out = allocBytes(as.i64(data.len));
         @memcpy(out[0..data.len], data);
         w.lightGridData = out;
 
         // deal with overbright bits
-        for (0..@intCast(points)) |i| {
+        for (0..as.usize(points)) |i| {
             out[i * 8 ..][0..4].* = l.colorShift(out[i * 8 ..][0..4].*);
             out[i * 8 + 3 ..][0..4].* = l.colorShift(out[i * 8 + 3 ..][0..4].*);
         }
@@ -859,7 +860,7 @@ const Loader = struct {
 /// A list's first index, as the file has it when it lies within the
 /// array (an empty list may say anything: then the start).
 fn firstOf(first: i32, len: c_int) usize {
-    return if (0 <= first and first <= len) @intCast(first) else 0;
+    return if (0 <= first and first <= len) as.usize(first) else 0;
 }
 
 /// R_SetParent: the parents along a walk from the root, children[0] first,
@@ -882,8 +883,8 @@ fn setParents(nodes: [*]Node) void {
 
 fn hsvToRgb(h_in: f32, s: f32, v: f32) vec3 {
     const h = h_in * 5;
-    const i: i32 = @intFromFloat(@floor(h));
-    const f = h - @as(f32, @floatFromInt(i));
+    const i: i32 = as.i32(@floor(h));
+    const f = h - as.f32(i);
     const p = v * (1 - s);
     const q = v * (1 - s * f);
     const t = v * (1 - s * (1 - f));
@@ -927,7 +928,7 @@ export fn RE_LoadWorldMap(map_name: [*:0]const u8) void {
 
     const start = R_BspAlloc(0);
 
-    l.file = bsp.File.init(buf[0..@intCast(@max(len, 0))]) orelse fail("RE_LoadWorldMap: {s} is too short to be a map", .{n});
+    l.file = bsp.File.init(buf[0..as.usize(@max(len, 0))]) orelse fail("RE_LoadWorldMap: {s} is too short to be a map", .{n});
     const version = l.file.header.version;
     if (version != BSP_VERSION) {
         fail("RE_LoadWorldMap: {s} has wrong version number ({d} should be {d})", .{ n, version, BSP_VERSION });

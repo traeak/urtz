@@ -6,6 +6,7 @@
 //! code/renderer/tr_flares.c, which stays in the tree as the reference of
 //! sky_test.zig (test/r_sky_ref.c).
 const std = @import("std");
+const as = @import("as");
 const c = @import("renderer_c");
 
 const Vec3 = [3]f32;
@@ -56,11 +57,11 @@ var falloff: c_int = 0;
 /// C's (int) of a float as x86 does it
 fn toInt(x: f32) c_int {
     if (!(-2147483648.0 <= x and x < 2147483648.0)) return std.math.minInt(c_int);
-    return @intFromFloat(x);
+    return as.c_int(x);
 }
 
 inline fn float(n: c_int) f32 {
-    return @floatFromInt(n);
+    return as.f32(n);
 }
 
 /// A new map
@@ -156,7 +157,7 @@ fn testDepth() void {
     }
     if (n == 0) return;
     var visible: [max_flares]c.qboolean = undefined;
-    c.rhi.TestDepth.?(@intCast(n), &places, &visible);
+    c.rhi.TestDepth.?(as.c_int(n), &places, &visible);
     for (tested[0..n], visible[0..n]) |f, seen| f.clear = seen != 0;
 }
 
@@ -174,7 +175,7 @@ fn fade(f: *Flare) void {
 
 /// What is too bright is as bright as it gets
 fn toByte(x: f32) u8 {
-    return @intCast(std.math.clamp(toInt(x), 0, 255));
+    return as.u8(std.math.clamp(toInt(x), 0, 255));
 }
 
 fn draw(f: *const Flare) void {
@@ -185,7 +186,7 @@ fn draw(f: *const Flare) void {
     // the part of all directions from the light that the flare takes on the
     // screen; 1 at no distance
     const coeff = float(falloff);
-    const factor: f32 = @floatCast(@as(f64, distance) + @as(f64, size) * @sqrt(@as(f64, @floatFromInt(falloff))));
+    const factor: f32 = as.f32(@as(f64, distance) + @as(f64, size) * @sqrt(as.f64(falloff)));
     const intensity = f.intensity * (coeff * size * size / (factor * factor));
 
     var in_fog: [4]u8 = @splat(255);
@@ -197,7 +198,7 @@ fn draw(f: *const Flare) void {
         if (in_fog[0] == 0 and in_fog[1] == 0 and in_fog[2] == 0) return;
     }
     var color: [4]u8 = @splat(255);
-    for (color[0..3], f.color, in_fog[0..3]) |*to, x, fog| to.* = toByte(x * intensity * @as(f32, @floatFromInt(fog)));
+    for (color[0..3], f.color, in_fog[0..3]) |*to, x, fog| to.* = toByte(x * intensity * as.f32(fog));
 
     c.RB_BeginSurface(c.tr.flareShader, f.fog);
     const x = float(f.window[0]);

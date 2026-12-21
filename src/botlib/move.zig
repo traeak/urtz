@@ -13,6 +13,7 @@
 //! control does nothing.
 
 const std = @import("std");
+const as = @import("as");
 const c = @import("botlib_c");
 const sample = @import("sample.zig");
 
@@ -27,8 +28,8 @@ fn w() *c.aas_t {
 }
 
 fn settings(n: c_int) *c.aas_areasettings_t {
-    const s = w().areasettings[0..@intCast(w().numareasettings)];
-    return &s[@intCast(n)];
+    const s = w().areasettings[0..as.usize(w().numareasettings)];
+    return &s[as.usize(n)];
 }
 
 fn print(kind: c_int, comptime fmt: []const u8, args: anytype) void {
@@ -48,7 +49,7 @@ fn copy(from: anytype, to: anytype) void {
 /// q_shared.h's VectorLength (a float's sum, sqrt in double)
 fn length(v: [3]f32) f32 {
     const sum = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-    return @floatCast(@sqrt(@as(f64, sum)));
+    return as.f32(@sqrt(@as(f64, sum)));
 }
 
 /// VectorScale by a float
@@ -69,7 +70,7 @@ fn lessGravity(f: f32, gravity: f32, frametime: f32) f64 {
 
 /// (int) of a float as x86's cvttss2si: past an int (or NaN) it is INT_MIN
 fn toInt(f: f32) c_int {
-    if (-2147483648.0 <= f and f < 2147483648.0) return @intFromFloat(f);
+    if (-2147483648.0 <= f and f < 2147483648.0) return as.c_int(f);
     return std.math.minInt(c_int);
 }
 
@@ -154,16 +155,16 @@ export fn AAS_AgainstLadder(origin: Vec) c_int {
     // not a ladder area, or a crouch only one
     if (s.areaflags & c.AREA_LADDER == 0) return c.qfalse;
     if (s.presencetype & c.PRESENCE_NORMAL == 0) return c.qfalse;
-    const a = &w().areas[0..@intCast(w().numareas)][@intCast(areanum)];
+    const a = &w().areas[0..as.usize(w().numareas)][as.usize(areanum)];
     var i: c_int = 0;
     while (i < a.numfaces) : (i += 1) {
-        const facenum = w().faceindex[0..@intCast(w().faceindexsize)][@intCast(a.firstface + i)];
+        const facenum = w().faceindex[0..as.usize(w().faceindexsize)][as.usize(a.firstface + i)];
         const side: c_int = @intFromBool(facenum < 0);
         const absnum = if (facenum < 0) -%facenum else facenum;
-        const f = &w().faces[0..@intCast(w().numfaces)][@intCast(absnum)];
+        const f = &w().faces[0..as.usize(w().numfaces)][as.usize(absnum)];
         // not a ladder face
         if (f.faceflags & c.FACE_LADDER == 0) continue;
-        const p = &w().planes[0..@intCast(w().numplanes)][@intCast(f.planenum ^ side)];
+        const p = &w().planes[0..as.usize(w().numplanes)][as.usize(f.planenum ^ side)];
         // the origin pretty close to the plane (abs() of an int, as the C)
         const d = toInt(dot(p.normal, origin) - p.dist);
         const ad = if (d < 0) -%d else d;
@@ -247,12 +248,12 @@ export fn AAS_WeaponJumpZVelocity(origin: Vec, radiusdamage: f32) f32 {
     // the damage the bot gets from the rocket impact
     var v: [3]f32 = undefined;
     for (0..3) |i| v[i] = botmins[i] + botmaxs[i];
-    for (0..3) |i| v[i] = @floatCast(@as(f64, origin[i]) + @as(f64, v[i]) * 0.5);
+    for (0..3) |i| v[i] = as.f32(@as(f64, origin[i]) + @as(f64, v[i]) * 0.5);
     for (0..3) |i| v[i] = bsptrace.endpos[i] - v[i];
-    var points: f32 = @floatCast(@as(f64, radiusdamage) - 0.5 * @as(f64, length(v)));
+    var points: f32 = as.f32(@as(f64, radiusdamage) - 0.5 * @as(f64, length(v)));
     if (points < 0) points = 0;
     // the owner of the rocket gets half the damage
-    points = @floatCast(@as(f64, points) * 0.5);
+    points = as.f32(@as(f64, points) * 0.5);
     // mass of the bot (p_client.c: PutClientInServer)
     const mass: f32 = 200;
     // knockback is the same as the damage points
@@ -263,7 +264,7 @@ export fn AAS_WeaponJumpZVelocity(origin: Vec, radiusdamage: f32) f32 {
     _ = c.VectorNormalize(&dir);
     // damage velocity (the rocket jump hack)
     const s: f64 = 1600.0 * @as(f64, knockback) / @as(f64, mass);
-    const kvel2: f32 = @floatCast(@as(f64, dir[2]) * s);
+    const kvel2: f32 = as.f32(@as(f64, dir[2]) * s);
     // rocket impact velocity + jump velocity
     return kvel2 + aassettings.phys_jumpvel;
 }
@@ -297,7 +298,7 @@ export fn AAS_AirControl(start: Vec, end: Vec, velocity: Vec, cmdmove: Vec) void
 
 export fn AAS_ApplyFriction(vel: Vec, friction: f32, stopspeed: f32, frametime: f32) void {
     // horizontal speed
-    const speed: f32 = @floatCast(@sqrt(@as(f64, vel[0] * vel[0] + vel[1] * vel[1])));
+    const speed: f32 = as.f32(@sqrt(@as(f64, vel[0] * vel[0] + vel[1] * vel[1])));
     if (speed != 0) {
         const control = if (speed < stopspeed) stopspeed else speed;
         var newspeed = speed - frametime * control * friction;
@@ -369,7 +370,7 @@ fn stop(move: *Move, endpos: anytype, endarea: c_int, velocity: [3]f32, trace: ?
     move.stopevent = event;
     move.presencetype = presencetype;
     move.endcontents = endcontents;
-    move.time = @as(f32, @floatFromInt(n)) * frametime;
+    move.time = as.f32(n) * frametime;
     move.frames = n;
     return c.qtrue;
 }
@@ -407,7 +408,7 @@ export fn AAS_ClientMovementPrediction(move: *Move, entnum: c_int, origin: Vec, 
     // start at the current origin
     var org: [3]f32 = undefined;
     copy(origin, &org);
-    org[2] = @floatCast(@as(f64, org[2]) + 0.25);
+    org[2] = as.f32(@as(f64, org[2]) + 0.25);
     // velocity to test for the first frame
     var frame_test_vel: [3]f32 = undefined;
     for (0..3) |i| frame_test_vel[i] = velocity[i] * frametime;
@@ -422,7 +423,7 @@ export fn AAS_ClientMovementPrediction(move: *Move, entnum: c_int, origin: Vec, 
         const swimming = AAS_Swimming(&org) != 0;
         // gravity depending on swimming or not, at the START of the frame
         const gravity = if (swimming) phys_watergravity else phys_gravity;
-        frame_test_vel[2] = @floatCast(lessGravity(frame_test_vel[2], gravity, frametime));
+        frame_test_vel[2] = as.f32(lessGravity(frame_test_vel[2], gravity, frametime));
         // on the ground or swimming: friction
         if (onground != 0 or swimming) {
             const friction = if (swimming) phys_friction else phys_waterfriction;
@@ -445,7 +446,7 @@ export fn AAS_ClientMovementPrediction(move: *Move, entnum: c_int, origin: Vec, 
                 // not swimming and upmove positive: jump
                 if (!swimming and 1 < cmdmove[2]) {
                     // jump velocity minus the gravity for one frame + 5 for safety
-                    frame_test_vel[2] = @floatCast(lessGravity(phys_jumpvel, gravity, frametime) + 5);
+                    frame_test_vel[2] = as.f32(lessGravity(phys_jumpvel, gravity, frametime) + 5);
                     jump_frame = n;
                     // jumping so air accelerate
                     accelerate = phys_airaccelerate;
@@ -485,7 +486,7 @@ export fn AAS_ClientMovementPrediction(move: *Move, entnum: c_int, origin: Vec, 
             }
             if (stopevent & (c.SE_ENTERAREA | c.SE_TOUCHJUMPPAD | c.SE_TOUCHTELEPORTER | c.SE_TOUCHCLUSTERPORTAL) != 0) {
                 const numareas = sample.AAS_TraceAreas(&org, &trace.endpos, &areas, &points, 20);
-                for (0..@intCast(numareas)) |i| {
+                for (0..as.usize(numareas)) |i| {
                     const contents = settings(areas[i]).contents;
                     const vel = perSecond(frame_test_vel, frametime);
                     if (stopevent & c.SE_ENTERAREA != 0 and areas[i] == stopareanum)
@@ -515,7 +516,7 @@ export fn AAS_ClientMovementPrediction(move: *Move, entnum: c_int, origin: Vec, 
                 if (stopevent & c.SE_HITGROUNDAREA != 0) {
                     if (phys_maxsteepness < dot(normal, up)) {
                         start = org;
-                        start[2] = @floatCast(@as(f64, start[2]) + 0.5);
+                        start[2] = as.f32(@as(f64, start[2]) + 0.5);
                         if (sample.AAS_PointAreaNum(&start) == stopareanum)
                             return stop(move, start, stopareanum, perSecond(frame_test_vel, frametime), &trace, c.SE_HITGROUNDAREA, presencetype, 0, n, frametime);
                     }
@@ -525,7 +526,7 @@ export fn AAS_ClientMovementPrediction(move: *Move, entnum: c_int, origin: Vec, 
                 // a vertical plane and the bot didn't jump recently
                 if (normal[2] == 0 and (jump_frame < 0 or 2 < n - jump_frame)) {
                     // check for a step
-                    for (0..3) |i| start[i] = @floatCast(@as(f64, org[i]) + @as(f64, normal[i]) * -0.25);
+                    for (0..3) |i| start[i] = as.f32(@as(f64, org[i]) + @as(f64, normal[i]) * -0.25);
                     var stepend = start;
                     start[2] += phys_maxstep;
                     const steptrace = sample.AAS_TraceClientBBox(&start, &stepend, presencetype, entnum);
@@ -565,7 +566,7 @@ export fn AAS_ClientMovementPrediction(move: *Move, entnum: c_int, origin: Vec, 
                         }
                         if (delta != 0) {
                             delta = delta * 10;
-                            delta = @floatCast(@as(f64, delta * delta) * 0.0001);
+                            delta = as.f32(@as(f64, delta * delta) * 0.0001);
                             if (swimming) delta = 0;
                             if (40 < delta) {
                                 const endarea = sample.AAS_PointAreaNum(&org);
@@ -661,7 +662,7 @@ export fn AAS_HorizontalVelocityForJump(zvel: f32, start: Vec, end: Vec, velocit
     const phys_maxvelocity = aassettings.phys_maxvelocity;
     // the most height a player can jump with the given z velocity
     const zg = zvel / phys_gravity;
-    const maxjump: f32 = @floatCast(0.5 * @as(f64, phys_gravity) * @as(f64, zg) * @as(f64, zg));
+    const maxjump: f32 = as.f32(0.5 * @as(f64, phys_gravity) * @as(f64, zg) * @as(f64, zg));
     // top of the parabolic jump
     const top = start[2] + maxjump;
     // height the bot will fall from the top
@@ -672,7 +673,7 @@ export fn AAS_HorizontalVelocityForJump(zvel: f32, start: Vec, end: Vec, velocit
         return 0;
     }
     // time a player takes to fall the height
-    const t: f32 = @floatCast(@sqrt(@as(f64, height2fall) / (0.5 * @as(f64, phys_gravity))));
+    const t: f32 = as.f32(@sqrt(@as(f64, height2fall) / (0.5 * @as(f64, phys_gravity))));
     // direction from start to end
     const dir = [3]f32{ end[0] - start[0], end[1] - start[1], end[2] - start[2] };
     if (t + zvel / phys_gravity == 0.0) {
@@ -680,7 +681,7 @@ export fn AAS_HorizontalVelocityForJump(zvel: f32, start: Vec, end: Vec, velocit
         return 0;
     }
     // horizontal speed
-    velocity.* = @floatCast(@sqrt(@as(f64, dir[0] * dir[0] + dir[1] * dir[1])) / @as(f64, t + zvel / phys_gravity));
+    velocity.* = as.f32(@sqrt(@as(f64, dir[0] * dir[0] + dir[1] * dir[1])) / @as(f64, t + zvel / phys_gravity));
     // lower than the max speed
     if (phys_maxvelocity < velocity.*) {
         velocity.* = phys_maxvelocity;

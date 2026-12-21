@@ -24,6 +24,7 @@
 //! reachabilities, always an origin, no hiding places, alternative routes or
 //! route cache read back), to compare the fixed C with the original.
 const std = @import("std");
+const as = @import("as");
 const c = @import("botlib_c");
 comptime {
     _ = @import("route.zig");
@@ -122,7 +123,7 @@ fn logText() []const u8 {
 // ---- the state the routing keeps ----------------------------------------
 
 fn hashCache(h: *std.hash.Wyhash, cache: *c.aas_routingcache_t) void {
-    const n = (@as(usize, @intCast(cache.size)) - @sizeOf(c.aas_routingcache_t)) / 3;
+    const n = (as.usize(cache.size) - @sizeOf(c.aas_routingcache_t)) / 3;
     h.update(std.mem.asBytes(&cache.type));
     h.update(std.mem.asBytes(&cache.time));
     h.update(std.mem.asBytes(&cache.size));
@@ -141,7 +142,7 @@ fn digest(label: []const u8) void {
     var lists = std.hash.Wyhash.init(0);
     var count: usize = 0;
     if (w().portalcache != null) {
-        for (w().portalcache[0..@intCast(w().numareas)]) |list| {
+        for (w().portalcache[0..as.usize(w().numareas)]) |list| {
             var cache = list;
             while (cache != null) : (cache = cache.*.next) {
                 hashCache(&lists, cache);
@@ -151,8 +152,8 @@ fn digest(label: []const u8) void {
         }
     }
     if (w().clusterareacache != null) {
-        for (0..@intCast(w().numclusters)) |i| {
-            for (w().clusterareacache[i][0..@intCast(w().clusters[i].numareas)]) |list| {
+        for (0..as.usize(w().numclusters)) |i| {
+            for (w().clusterareacache[i][0..as.usize(w().clusters[i].numareas)]) |list| {
                 var cache = list;
                 while (cache != null) : (cache = cache.*.next) {
                     hashCache(&lists, cache);
@@ -182,7 +183,7 @@ fn logRouteCacheFile(name: [:0]const u8) void {
         log("no {s}", .{name});
         return;
     };
-    const bytes = data[0..@intCast(len)];
+    const bytes = data[0..as.usize(len)];
     var h = std.hash.Wyhash.init(0);
     const hdr = 8 * @sizeOf(c_int);
     if (bytes.len < hdr) {
@@ -195,7 +196,7 @@ fn logRouteCacheFile(name: [:0]const u8) void {
     const first_ptr = @offsetOf(c.aas_routingcache_t, "prev");
     const after_ptr = @offsetOf(c.aas_routingcache_t, "traveltimes");
     while (pos + @sizeOf(c.aas_routingcache_t) <= bytes.len) : (n += 1) {
-        const size: usize = @intCast(std.mem.bytesToValue(c_int, bytes[pos + @offsetOf(c.aas_routingcache_t, "size") ..]));
+        const size: usize = as.usize(std.mem.bytesToValue(c_int, bytes[pos + @offsetOf(c.aas_routingcache_t, "size") ..]));
         h.update(bytes[pos .. pos + first_ptr]);
         h.update(bytes[pos + after_ptr .. pos + size]);
         pos += size;
@@ -216,7 +217,7 @@ const Map = struct {
 };
 
 fn anyArea(r: Rng) c_int {
-    return 1 + @as(c_int, @intCast(r.uintLessThan(u32, @intCast(w().numareas - 1))));
+    return 1 + as.c_int(r.uintLessThan(u32, as.u32(w().numareas - 1)));
 }
 
 fn area(r: Rng, m: *const Map) c_int {
@@ -234,9 +235,9 @@ fn goodArea(r: Rng, m: *const Map) c_int {
 }
 
 fn near(r: Rng, a: c_int) [3]f32 {
-    const cen = if (0 < a and a < w().numareas) w().areas[@intCast(a)].center else [3]f32{ 0, 0, 0 };
+    const cen = if (0 < a and a < w().numareas) w().areas[as.usize(a)].center else [3]f32{ 0, 0, 0 };
     var v: [3]f32 = undefined;
-    for (&v, cen) |*o, x| o.* = x + @as(f32, @floatFromInt(r.intRangeAtMost(i32, -40, 40)));
+    for (&v, cen) |*o, x| o.* = x + as.f32(r.intRangeAtMost(i32, -40, 40));
     return v;
 }
 
@@ -272,7 +273,7 @@ fn op(comptime S: type, r: Rng, m: *const Map, base: c_long) void {
         const g = area(r, m);
         var o = near(r, a);
         var route = std.mem.zeroes(c.aas_predictroute_t);
-        const stopevent: c_int = @intCast(r.uintLessThan(u32, 16) & ~@as(u32, 1));
+        const stopevent: c_int = as.c_int(r.uintLessThan(u32, 16) & ~@as(u32, 1));
         const stopcontents: c_int = @bitCast(@as(u32, 1) << @intCast(r.uintLessThan(u32, 12)));
         const stoptfl: c_int = @bitCast(@as(u32, 1) << @intCast(r.uintLessThan(u32, 28)));
         const maxtime: c_int = if (r.boolean()) 0 else r.intRangeAtMost(c_int, 1, 3000);
@@ -312,7 +313,7 @@ fn op(comptime S: type, r: Rng, m: *const Map, base: c_long) void {
         switch (r.uintLessThan(u32, 6)) {
             0 => {
                 const a = area(r, m);
-                const rn = if (0 < a and a < w().numareas and r.boolean()) w().areasettings[@intCast(a)].firstreachablearea + r.intRangeAtMost(c_int, -1, 3) else 0;
+                const rn = if (0 < a and a < w().numareas and r.boolean()) w().areasettings[as.usize(a)].firstreachablearea + r.intRangeAtMost(c_int, -1, 3) else 0;
                 log("next reach {d} {d}: {d}", .{ a, rn, S.nextAreaReach(a, rn) });
             },
             1 => {
@@ -343,7 +344,7 @@ fn op(comptime S: type, r: Rng, m: *const Map, base: c_long) void {
             },
         }
     } else if (k < 930) {
-        w().time += @floatFromInt(r.uintLessThan(u32, 3));
+        w().time += as.f32(r.uintLessThan(u32, 3));
         w().frameroutingupdates = 0;
     } else if (k < 960) {
         // memory: plenty, or so little that the oldest caches go
@@ -357,7 +358,7 @@ fn op(comptime S: type, r: Rng, m: *const Map, base: c_long) void {
         S.routingInfo();
     } else if (k < 980) {
         const on = r.uintLessThan(u32, 2);
-        u_developer(@intCast(on));
+        u_developer(as.c_int(on));
     } else if (k < 990) {
         log("free oldest: {d}", .{S.freeOldest()});
     } else {
@@ -398,7 +399,7 @@ fn run(comptime S: type, side: c_int, m: *const Map, how: Run) ![]u8 {
     var rcd_name_buf: [80]u8 = undefined;
     const rcd_name = try std.fmt.bufPrintSentinel(&rcd_name_buf, "maps/{s}.rcd", .{m.name}, 0);
     u_file_remove(rcd_name);
-    if (how.rcd) |f| u_file_set(rcd_name, f.ptr, @intCast(f.len));
+    if (how.rcd) |f| u_file_set(rcd_name, f.ptr, as.c_int(f.len));
     restore();
     u_log_clear();
     u_side(side);
@@ -479,7 +480,7 @@ fn loadMap(dir: []const u8, file: []const u8) !?Map {
     errdefer gpa.free(name);
     var nbuf: [256]u8 = undefined;
     const qpath = try std.fmt.bufPrintSentinel(&nbuf, "maps/{s}.aas", .{name}, 0);
-    u_file_set(qpath, data.items.ptr, @intCast(data.items.len));
+    u_file_set(qpath, data.items.ptr, as.c_int(data.items.len));
     // its checksum is what the server would have
     var header: c.aas_header_t = undefined;
     @memcpy(std.mem.asBytes(&header), data.items[0..@sizeOf(c.aas_header_t)]);
@@ -498,10 +499,10 @@ fn loadMap(dir: []const u8, file: []const u8) !?Map {
     @memcpy(w().mapname[0..name.len], name);
     w().loaded = c.qtrue;
     var areas: std.ArrayList(c_int) = .empty;
-    for (1..@intCast(w().numareas)) |i| {
-        if (0 < w().areasettings[i].numreachableareas) try areas.append(gpa, @intCast(i));
+    for (1..as.usize(w().numareas)) |i| {
+        if (0 < w().areasettings[i].numreachableareas) try areas.append(gpa, as.c_int(i));
     }
-    settings_saved = try gpa.dupe(c.aas_areasettings_t, w().areasettings[0..@intCast(w().numareasettings)]);
+    settings_saved = try gpa.dupe(c.aas_areasettings_t, w().areasettings[0..as.usize(w().numareasettings)]);
     return .{
         .name = name,
         .reach_areas = try areas.toOwnedSlice(gpa),
@@ -573,7 +574,7 @@ fn runMapAll(m: *const Map, seed: u64) !void {
     var rcd_name_buf: [80]u8 = undefined;
     const rcd_name = try std.fmt.bufPrintSentinel(&rcd_name_buf, "maps/{s}.rcd", .{m.name}, 0);
     const written = u_file_get(rcd_name, &len) orelse return error.NoRouteCache;
-    const rcd = try gpa.dupe(u8, written[0..@intCast(len)]);
+    const rcd = try gpa.dupe(u8, written[0..as.usize(len)]);
     defer gpa.free(rcd);
     const b = try run(Z, 1, m, .{ .seed = seed, .ops = ops, .write = true, .all = all });
     defer gpa.free(b);
@@ -622,11 +623,11 @@ fn bench(m: *const Map, seed: u64) !void {
             const l = try run(S, side, m, .{ .seed = seed, .ops = envNum("BOT_ROUTE_OPS", 2000) });
             _ = std.c.clock_gettime(.MONOTONIC, &t1);
             gpa.free(l);
-            const ns: u64 = @intCast((t1.sec - t0.sec) * std.time.ns_per_s + (t1.nsec - t0.nsec));
+            const ns: u64 = as.u64((t1.sec - t0.sec) * std.time.ns_per_s + (t1.nsec - t0.nsec));
             best[side] = @min(best[side], ns);
         }
     }
-    std.debug.print("{s}: C {d} us, Zig {d} us, Zig/C {d:.2}\n", .{ m.name, best[0] / 1000, best[1] / 1000, @as(f64, @floatFromInt(best[1])) / @as(f64, @floatFromInt(best[0])) });
+    std.debug.print("{s}: C {d} us, Zig {d} us, Zig/C {d:.2}\n", .{ m.name, best[0] / 1000, best[1] / 1000, as.f64(best[1]) / as.f64(best[0]) });
 }
 
 test "routes on the maps" {
@@ -707,12 +708,12 @@ fn synthWorld(r: Rng, name: [:0]const u8) !Map {
     const numareas = ncells + 1;
     const cellArea = struct {
         fn f(i: usize, j: usize, w_: usize) c_int {
-            return @intCast(1 + j * w_ + i);
+            return as.c_int(1 + j * w_ + i);
         }
     }.f;
     const floor = try gpa.alloc(f32, numareas);
     defer gpa.free(floor);
-    for (floor) |*h| h.* = @floatFromInt(r.uintLessThan(u32, 4) * 16);
+    for (floor) |*h| h.* = as.f32(r.uintLessThan(u32, 4) * 16);
 
     // the areas, their floors (faces, edges, vertexes)
     const areas = try gpa.alloc(c.aas_area_t, numareas);
@@ -731,24 +732,24 @@ fn synthWorld(r: Rng, name: [:0]const u8) !Map {
             var p = std.mem.zeroes(c.aas_plane_t);
             p.normal[axis] = 1;
             p.dist = dist;
-            p.type = @intCast(axis);
+            p.type = as.c_int(axis);
             try list.append(gpa, p);
             var q = p;
             q.normal[axis] = -1;
             q.dist = -dist;
             try list.append(gpa, q);
-            return @intCast(list.items.len - 2);
+            return as.c_int(list.items.len - 2);
         }
     }.f;
     for (0..gy) |j| for (0..gx) |i| {
-        const a: usize = @intCast(cellArea(i, j, gx));
-        const x0 = @as(f32, @floatFromInt(i)) * CELL;
-        const y0 = @as(f32, @floatFromInt(j)) * CELL;
+        const a: usize = as.usize(cellArea(i, j, gx));
+        const x0 = as.f32(i) * CELL;
+        const y0 = as.f32(j) * CELL;
         const h = floor[a];
         areas[a] = .{
-            .areanum = @intCast(a),
+            .areanum = as.c_int(a),
             .numfaces = 0,
-            .firstface = @intCast(faceindex.items.len),
+            .firstface = as.c_int(faceindex.items.len),
             .mins = .{ x0, y0, h },
             .maxs = .{ x0 + CELL, y0 + CELL, h + 128 },
             .center = .{ x0 + CELL / 2, y0 + CELL / 2, h + 24 },
@@ -759,17 +760,17 @@ fn synthWorld(r: Rng, name: [:0]const u8) !Map {
         vertexes[v0 + 2] = .{ x0 + CELL, y0 + CELL, h };
         vertexes[v0 + 3] = .{ x0, y0 + CELL, h };
         for (0..4) |e| {
-            edges[v0 + e] = .{ .v = .{ @intCast(v0 + e), @intCast(v0 + (e + 1) % 4) } };
-            edgeindex[v0 - 1 + e] = @intCast(v0 + e);
+            edges[v0 + e] = .{ .v = .{ as.c_int(v0 + e), as.c_int(v0 + (e + 1) % 4) } };
+            edgeindex[v0 - 1 + e] = as.c_int(v0 + e);
         }
         // its ground
         var face = std.mem.zeroes(c.aas_face_t);
         face.planenum = try addPlane(&planes, 2, h);
         face.faceflags = c.FACE_GROUND;
         face.numedges = 4;
-        face.firstedge = @intCast(v0 - 1);
-        face.frontarea = @intCast(a);
-        try faceindex.append(gpa, @intCast(faces.items.len));
+        face.firstedge = as.c_int(v0 - 1);
+        face.frontarea = as.c_int(a);
+        try faceindex.append(gpa, as.c_int(faces.items.len));
         try faces.append(gpa, face);
         areas[a].numfaces += 1;
     };
@@ -789,21 +790,21 @@ fn synthWorld(r: Rng, name: [:0]const u8) !Map {
             gpa.free(lists);
         }
         for (lists) |*l| l.* = .empty;
-        for (1..numareas) |a| try lists[a].append(gpa, faceindex.items[@intCast(areas[a].firstface)]);
+        for (1..numareas) |a| try lists[a].append(gpa, faceindex.items[as.usize(areas[a].firstface)]);
         for (shared.items) |s| {
             var face = std.mem.zeroes(c.aas_face_t);
             face.planenum = 0;
             face.frontarea = s[0];
             face.backarea = s[1];
-            const n: c_int = @intCast(faces.items.len);
+            const n: c_int = as.c_int(faces.items.len);
             try faces.append(gpa, face);
-            try lists[@intCast(s[0])].append(gpa, n);
-            try lists[@intCast(s[1])].append(gpa, -n);
+            try lists[as.usize(s[0])].append(gpa, n);
+            try lists[as.usize(s[1])].append(gpa, -n);
         }
         faceindex.clearRetainingCapacity();
         for (1..numareas) |a| {
-            areas[a].firstface = @intCast(faceindex.items.len);
-            areas[a].numfaces = @intCast(lists[a].items.len);
+            areas[a].firstface = as.c_int(faceindex.items.len);
+            areas[a].numfaces = as.c_int(lists[a].items.len);
             try faceindex.appendSlice(gpa, lists[a].items);
         }
     }
@@ -817,27 +818,27 @@ fn synthWorld(r: Rng, name: [:0]const u8) !Map {
         floor: []f32,
         gx: usize,
         fn build(self: @This(), x0_: usize, x1_: usize, y0_: usize, y1_: usize) !c_int {
-            const n: c_int = @intCast(self.nodes.items.len);
+            const n: c_int = as.c_int(self.nodes.items.len);
             try self.nodes.append(gpa, std.mem.zeroes(c.aas_node_t));
             if (x1_ - x0_ == 1 and y1_ - y0_ == 1) {
                 const a = 1 + y0_ * self.gx + x0_;
                 const pn = try addPlane(self.planes, 2, self.floor[a]);
-                self.nodes.items[@intCast(n)] = .{ .planenum = pn, .children = .{ -@as(c_int, @intCast(a)), 0 } };
+                self.nodes.items[as.usize(n)] = .{ .planenum = pn, .children = .{ -as.c_int(a), 0 } };
                 return n;
             }
             var node = std.mem.zeroes(c.aas_node_t);
             if (y1_ - y0_ <= x1_ - x0_) {
                 const mid = (x0_ + x1_) / 2;
-                node.planenum = try addPlane(self.planes, 0, @as(f32, @floatFromInt(mid)) * CELL);
+                node.planenum = try addPlane(self.planes, 0, as.f32(mid) * CELL);
                 node.children[0] = try self.build(mid, x1_, y0_, y1_);
                 node.children[1] = try self.build(x0_, mid, y0_, y1_);
             } else {
                 const mid = (y0_ + y1_) / 2;
-                node.planenum = try addPlane(self.planes, 1, @as(f32, @floatFromInt(mid)) * CELL);
+                node.planenum = try addPlane(self.planes, 1, as.f32(mid) * CELL);
                 node.children[0] = try self.build(x0_, x1_, mid, y1_);
                 node.children[1] = try self.build(x0_, x1_, y0_, mid);
             }
-            self.nodes.items[@intCast(n)] = node;
+            self.nodes.items[as.usize(n)] = node;
             return n;
         }
     };
@@ -851,7 +852,7 @@ fn synthWorld(r: Rng, name: [:0]const u8) !Map {
     defer gpa.free(cluster_of);
     cluster_of[0] = 0;
     for (0..gy) |j| for (0..gx) |i| {
-        cluster_of[@intCast(cellArea(i, j, gx))] = @intCast(1 + (j / by) * nbx + i / bx);
+        cluster_of[as.usize(cellArea(i, j, gx))] = as.c_int(1 + (j / by) * nbx + i / bx);
     };
     // a few areas in no cluster
     for (0..r.uintLessThan(usize, 3)) |_| cluster_of[1 + r.uintLessThan(usize, ncells)] = 0;
@@ -861,12 +862,12 @@ fn synthWorld(r: Rng, name: [:0]const u8) !Map {
     defer gpa.free(portal_of);
     @memset(portal_of, 0);
     for (shared.items) |s| {
-        const ca = cluster_of[@intCast(s[0])];
-        const cb = cluster_of[@intCast(s[1])];
+        const ca = cluster_of[as.usize(s[0])];
+        const cb = cluster_of[as.usize(s[1])];
         if (ca == 0 or cb == 0 or ca == cb) continue;
-        if (portal_of[@intCast(s[0])] != 0 or portal_of[@intCast(s[1])] != 0) continue;
+        if (portal_of[as.usize(s[0])] != 0 or portal_of[as.usize(s[1])] != 0) continue;
         if (r.uintLessThan(u32, 3) == 0) continue;
-        portal_of[@intCast(s[0])] = @intCast(portals.items.len);
+        portal_of[as.usize(s[0])] = as.c_int(portals.items.len);
         try portals.append(gpa, .{ .areanum = s[0], .frontcluster = ca, .backcluster = cb, .clusterareanum = .{ 0, 0 } });
     }
 
@@ -880,7 +881,7 @@ fn synthWorld(r: Rng, name: [:0]const u8) !Map {
         const i = (a - 1) % gx;
         const j = (a - 1) / gx;
         const s = &settings[a];
-        s.firstreachablearea = @intCast(reach.items.len);
+        s.firstreachablearea = as.c_int(reach.items.len);
         if (r.uintLessThan(u32, 25) == 0) continue; // a dead end
         var targets: [12]c_int = undefined;
         var nt: usize = 0;
@@ -901,28 +902,28 @@ fn synthWorld(r: Rng, name: [:0]const u8) !Map {
             nt += 1;
         }
         for (0..r.uintLessThan(usize, 3)) |_| {
-            targets[nt] = @intCast(1 + r.uintLessThan(usize, ncells));
+            targets[nt] = as.c_int(1 + r.uintLessThan(usize, ncells));
             nt += 1;
         }
         for (targets[0..nt]) |t| {
-            if (t == @as(c_int, @intCast(a))) continue;
+            if (t == as.c_int(a)) continue;
             if (r.uintLessThan(u32, 8) == 0) continue;
             // between clusters only through their portals (mostly)
             const ca = cluster_of[a];
-            const ct = cluster_of[@intCast(t)];
+            const ct = cluster_of[as.usize(t)];
             const pa = portal_of[a];
-            const pt = portal_of[@intCast(t)];
-            const ok = ca == ct or (pa != 0 and (portals.items[@intCast(pa)].backcluster == ct)) or
-                (pt != 0 and portals.items[@intCast(pt)].backcluster == ca);
+            const pt = portal_of[as.usize(t)];
+            const ok = ca == ct or (pa != 0 and (portals.items[as.usize(pa)].backcluster == ct)) or
+                (pt != 0 and portals.items[as.usize(pt)].backcluster == ca);
             if (!ok and r.uintLessThan(u32, 30) != 0) continue;
             var rc = std.mem.zeroes(c.aas_reachability_t);
             rc.areanum = t;
             rc.traveltype = types[r.uintLessThan(usize, types.len)];
             if (r.uintLessThan(u32, 20) == 0) rc.traveltype |= c.TRAVELFLAG_NOTTEAM1;
-            rc.facenum = if (rc.traveltype == c.TRAVEL_FUNCBOB) @as(c_int, @intCast(r.uintLessThan(u32, 8))) | (7 << 16) else @intCast(r.uintLessThan(u32, 8));
-            rc.traveltime = @intCast(r.intRangeAtMost(u32, 0, 300));
+            rc.facenum = if (rc.traveltype == c.TRAVEL_FUNCBOB) as.c_int(r.uintLessThan(u32, 8)) | (7 << 16) else as.c_int(r.uintLessThan(u32, 8));
+            rc.traveltime = as.c_ushort(r.intRangeAtMost(u32, 0, 300));
             const ac = areas[a].center;
-            const tc = areas[@intCast(t)].center;
+            const tc = areas[as.usize(t)].center;
             rc.start = .{ (ac[0] * 3 + tc[0]) / 4, (ac[1] * 3 + tc[1]) / 4, ac[2] };
             rc.end = .{ (ac[0] + tc[0] * 3) / 4, (ac[1] + tc[1] * 3) / 4, tc[2] };
             try reach.append(gpa, rc);
@@ -949,7 +950,7 @@ fn synthWorld(r: Rng, name: [:0]const u8) !Map {
     @memset(std.mem.sliceAsBytes(clusters), 0);
     var portalindex: std.ArrayList(c.aas_portalindex_t) = .empty;
     for (1..numclusters) |cl| {
-        const clc: c_int = @intCast(cl);
+        const clc: c_int = as.c_int(cl);
         var next: c_int = 0;
         for ([_]bool{ true, false }) |with_reach| {
             for (1..numareas) |a| {
@@ -958,7 +959,7 @@ fn synthWorld(r: Rng, name: [:0]const u8) !Map {
                     settings[a].clusterareanum = next;
                     next += 1;
                 } else if (settings[a].cluster < 0) {
-                    const p = &portals.items[@intCast(-settings[a].cluster)];
+                    const p = &portals.items[as.usize(-settings[a].cluster)];
                     if (p.frontcluster == clc) {
                         p.clusterareanum[0] = next;
                         next += 1;
@@ -971,10 +972,10 @@ fn synthWorld(r: Rng, name: [:0]const u8) !Map {
             if (with_reach) clusters[cl].numreachabilityareas = next;
         }
         clusters[cl].numareas = next;
-        clusters[cl].firstportal = @intCast(portalindex.items.len);
+        clusters[cl].firstportal = as.c_int(portalindex.items.len);
         for (portals.items[1..], 1..) |p, pn| {
             if (p.frontcluster == clc or p.backcluster == clc) {
-                try portalindex.append(gpa, @intCast(pn));
+                try portalindex.append(gpa, as.c_int(pn));
                 clusters[cl].numportals += 1;
             }
         }
@@ -997,38 +998,38 @@ fn synthWorld(r: Rng, name: [:0]const u8) !Map {
     };
     const aw = w();
     aw.areas = sy.areas.ptr;
-    aw.numareas = @intCast(sy.areas.len);
+    aw.numareas = as.c_int(sy.areas.len);
     aw.areasettings = sy.settings.ptr;
-    aw.numareasettings = @intCast(sy.settings.len);
+    aw.numareasettings = as.c_int(sy.settings.len);
     aw.reachability = sy.reach.ptr;
-    aw.reachabilitysize = @intCast(sy.reach.len);
+    aw.reachabilitysize = as.c_int(sy.reach.len);
     aw.nodes = sy.nodes.ptr;
-    aw.numnodes = @intCast(sy.nodes.len);
+    aw.numnodes = as.c_int(sy.nodes.len);
     aw.planes = sy.planes.ptr;
-    aw.numplanes = @intCast(sy.planes.len);
+    aw.numplanes = as.c_int(sy.planes.len);
     aw.portals = sy.portals.ptr;
-    aw.numportals = @intCast(sy.portals.len);
+    aw.numportals = as.c_int(sy.portals.len);
     aw.portalindex = sy.portalindex.ptr;
-    aw.portalindexsize = @intCast(sy.portalindex.len);
+    aw.portalindexsize = as.c_int(sy.portalindex.len);
     aw.clusters = sy.clusters.ptr;
-    aw.numclusters = @intCast(sy.clusters.len);
+    aw.numclusters = as.c_int(sy.clusters.len);
     aw.faces = sy.faces.ptr;
-    aw.numfaces = @intCast(sy.faces.len);
+    aw.numfaces = as.c_int(sy.faces.len);
     aw.faceindex = sy.faceindex.ptr;
-    aw.faceindexsize = @intCast(sy.faceindex.len);
+    aw.faceindexsize = as.c_int(sy.faceindex.len);
     aw.edges = sy.edges.ptr;
-    aw.numedges = @intCast(sy.edges.len);
+    aw.numedges = as.c_int(sy.edges.len);
     aw.edgeindex = sy.edgeindex.ptr;
-    aw.edgeindexsize = @intCast(sy.edgeindex.len);
+    aw.edgeindexsize = as.c_int(sy.edgeindex.len);
     aw.vertexes = sy.vertexes.ptr;
-    aw.numvertexes = @intCast(sy.vertexes.len);
+    aw.numvertexes = as.c_int(sy.vertexes.len);
     @memset(&aw.mapname, 0);
     @memcpy(aw.mapname[0..name.len], name);
     aw.loaded = c.qtrue;
     synth_world = sy;
     var with: std.ArrayList(c_int) = .empty;
     for (1..numareas) |a| {
-        if (0 < settings[a].numreachableareas) try with.append(gpa, @intCast(a));
+        if (0 < settings[a].numreachableareas) try with.append(gpa, as.c_int(a));
     }
     settings_saved = try gpa.dupe(c.aas_areasettings_t, settings);
     return .{ .name = try gpa.dupeSentinel(u8, name, 0), .reach_areas = try with.toOwnedSlice(gpa), .flags = default_flags };
