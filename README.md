@@ -1234,6 +1234,98 @@ Kept as the C does them:
 - a jump pad's air control search starts where its straight prediction
   ended.
 
+The rest of the bot library's AAS layer: loading and writing `.aas` files
+(`src/botlib/aasfile.zig`), the AAS world and a map's setup and frames
+(`aasmain.zig`), the BSP's entities and the engine queries (`bspq3.zig`),
+the game's entities in the AAS (`entity.zig`), clusters and portals
+(`cluster.zig`), optimizing a written file (`optimize.zig`) and the debug
+drawing (`debug.zig`). It is tested against the C (`code/botlib/be_aas_main.c`,
+`be_aas_file.c`, `be_aas_bspq3.c`, `be_aas_entity.c`, `be_aas_cluster.c`,
+`be_aas_optimize.c`, `be_aas_debug.c`, with their names made `ref_*` in
+`test/botaas_ref_*.c`). Both sides work on the one `aasworld`, so they take
+turns. The same world is put in place, one side makes the calls, and what it
+returns, prints, allocates and calls is logged together with the world it
+leaves. Then the world is cleared and the other side does the same, and the
+two logs must match. The rest of the library and the engine are logged stubs
+(`test/botaas_ref.c`). The scenarios:
+
+- loading files, and files broken in 17 ways: cut short or just short of a
+  header, lumps outside the file or just past its end, negative lengths,
+  swapped lumps, the old version, a wrong id, version or checksum, a file
+  that can't be read or seeked, writing back, or a write that fails;
+- writing back: the Zig's written file must equal the one it loaded;
+- optimizing, with more ladders and faces met first from their back;
+- clustering, with portals, presence types and reachabilities changed, and
+  a world whose clusters can't be found;
+- portal areas with more neighbours or faces than a portal can have;
+- the BSP's entities (the maps' own, made-up ones, and broken ones) and the
+  key questions;
+- the game's entities, updated through a mix of states;
+- the frames that finish loading a map, with the library variables changed
+  or left at their defaults;
+- the debug drawing, also with numbers out of range in the face and edge
+  indexes.
+
+On 200 made-up worlds, the 30 unoptimized `.aas` files made with bspc, and
+the 34 shipped ones (`BOT_AAS_MAPS=dir:dir`, `BOT_AAS_BSP=dir` for the
+BSPs' entities) the sides match. They match too when built for 32-bit x86.
+Run it with `zig build botlib-aas-test`. `BOT_AAS_CONLY=1` runs only the C,
+for a sanitizer to watch it. The test builds for Linux and macOS, not
+Windows (it lists the maps with `readdir`, as the other bot tests do). Under
+the test 98.5% of the C's lines run. What doesn't run is 19 lines of
+clustering error paths that a sane world can't reach (more than 1,024
+clusters, a portal with no cluster), and 4 that reuse a debug line made but
+hidden, which nothing leaves. Of 12 mistakes planted in the Zig, the test
+caught 9. Scenarios were added for the other 3 (a lump just past the end, a
+file just short of a header, the library variables left at their defaults),
+and it now catches all 12, and 3 more planted in the debug range checks.
+Valgrind finds nothing in the Zig.
+
+Live runs used the dedicated server built for a baseline CPU, before the
+port and after it. With an unoptimized `.aas` in a scratch homepath and
+`bot_forcereachability 1`, both wrote byte-identical files for ut4_turnpike,
+with `bot_aasoptimize` 0 and 1, and for ut4_casa with 1. With
+`bot_forceclustering 1` on ut4_raiders, the largest map at 32,498 areas, both
+found the same 16 clusters and wrote the same file, as on ut4_tombs; the
+flood's recursion fit on the stack. On the shipped files, five bots played
+ut4_casa, one was kicked, and the map changed to ut4_abbey. Both builds printed the same joins,
+kills and scores, and neither printed an error.
+
+Faults of the C, fixed in both. With the original C, AddressSanitizer saw
+the `AAS_Error` overflow, the allocation for a negative length, the
+optimizing's vertex write (ut4_herring), the portal's stack arrays and the
+debug face's read past the edge index. The hang was seen (stopped by a
+timeout), and valgrind saw the lines never handed out. The rest (the swap
+back, the edge and face past their arrays, the 128 points, the reachable
+areas' number, the short header, the total and the leak) are from reading
+the code:
+
+- `AAS_Error` formatted into 1,024 bytes with no bound (a stack overflow),
+  and then used the text as a format.
+- A lump with a negative length, or lying outside the file, was read anyway.
+  A negative length is an allocation of nearly 2^64 bytes. A file shorter
+  than its header was taken too.
+- Writing a file swapped the world to little endian in place and left it so.
+  Only a big-endian machine would see it.
+- Optimizing wrote one vertex, edge or face past its array. The vertex
+  numbered 0 is kept again when it is next used (ut4_herring).
+- A portal area with more than 1,024 faces on one side wrote past two stack
+  arrays.
+- When the clusters couldn't be found and no portal could be taken away, the
+  loop tried again forever, hanging the server. Now the file is unloaded with
+  an error.
+- The memory/CPU total could overflow an int on a big map.
+- The debug drawing printed "out of range" for a face or edge and then used
+  it. A face of more than 128 points overran its array. Lines that were never
+  handed out were shown (valgrind: values never set). The area flood leaked
+  its marks, and the reachable areas took any area number.
+
+Kept as the C does them: `AAS_NearestEntity` tests the distance with the
+abs of the direction truncated to an int, and optimizing keeps the first
+vertex twice (the written files stay the same). The loader still trusts the indexes inside a
+file (an area number in a reachability, say); checking them on loading is
+left for later.
+
 `RB_DrawSun` isn't called, as in the C. `RB_AddDlightFlares`, which wasn't
 either, is gone.
 
@@ -1334,6 +1426,13 @@ the file it replaces and checked against it by a differential test:
 | `src/botlib/sample.zig` | `code/botlib/be_aas_sample.c` (the area a point is in, box and area traces through the AAS tree, faces, entities linked into areas) |
 | `src/botlib/move.zig` | `code/botlib/be_aas_move.c` (physics settings, ground, ladders, water, weapon jumps, client movement prediction) |
 | `src/botlib/reach.zig` | `code/botlib/be_aas_reach.c` (reachability between areas: walking, steps, jumps, ladders, swimming, teleporters, elevators, bobbing platforms, jump pads, grapple, weapon jumps; the area questions) |
+| `src/botlib/aasmain.zig` | `code/botlib/be_aas_main.c` (the AAS world, a map's setup, loading and frames, the config string indexes; `AAS_Error` stays in C, `code/botlib/l_varargs.c`) |
+| `src/botlib/aasfile.zig` | `code/botlib/be_aas_file.c` (loading and writing `.aas` files) |
+| `src/botlib/bspq3.zig` | `code/botlib/be_aas_bspq3.c` (the BSP's entities and their keys, the engine's traces and PVS) |
+| `src/botlib/entity.zig` | `code/botlib/be_aas_entity.c` (the game's entities in the AAS) |
+| `src/botlib/cluster.zig` | `code/botlib/be_aas_cluster.c` (clusters and portals) |
+| `src/botlib/optimize.zig` | `code/botlib/be_aas_optimize.c` (dropping the geometry the bots don't need from a written file) |
+| `src/botlib/debug.zig` | `code/botlib/be_aas_debug.c` (debug lines and polygons: faces, areas, reachabilities) |
 | `src/render/shade.zig`, `shade_calc.zig` | `code/renderer/tr_shade.c`, `tr_shade_calc.c` (drawing a batch with a shader: colours, waves, texture coordinates, deformations, dynamic lights, fog) |
 | `src/render/surface.zig` | `code/renderer/tr_surface.c` (map faces, curves, triangles, models, polygons, sprites, beams, rails and lightning into the batch) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |

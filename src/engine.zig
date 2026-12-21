@@ -36,6 +36,13 @@ comptime {
     _ = @import("botlib/sample.zig"); // replaces code/botlib/be_aas_sample.c (points, traces and entity links in the AAS)
     _ = @import("botlib/move.zig"); // replaces code/botlib/be_aas_move.c (movement prediction)
     _ = @import("botlib/reach.zig"); // replaces code/botlib/be_aas_reach.c (reachability between areas)
+    _ = @import("botlib/aasmain.zig"); // replaces code/botlib/be_aas_main.c (the AAS world, loading and frames)
+    _ = @import("botlib/aasfile.zig"); // replaces code/botlib/be_aas_file.c (reading and writing .aas files)
+    _ = @import("botlib/bspq3.zig"); // replaces code/botlib/be_aas_bspq3.c (the BSP's traces and entities)
+    _ = @import("botlib/entity.zig"); // replaces code/botlib/be_aas_entity.c (the game's entities for the bots)
+    _ = @import("botlib/cluster.zig"); // replaces code/botlib/be_aas_cluster.c (areas grouped into clusters)
+    _ = @import("botlib/optimize.zig"); // replaces code/botlib/be_aas_optimize.c (dropping geometry before writing)
+    _ = @import("botlib/debug.zig"); // replaces code/botlib/be_aas_debug.c (debug lines and polygons)
     if (builtin.os.tag != .windows) _ = @import("sys/unix.zig"); // replaces code/unix/unix_shared.c and linux_signals.c (time, paths, directories, signals)
     if (builtin.os.tag != .windows) _ = @import("sys/unix_main.zig"); // replaces code/unix/unix_main.c (start, end, terminal, events)
     if (builtin.os.tag == .windows) _ = @import("sys/windows.zig"); // replaces code/win32/win_sys.c

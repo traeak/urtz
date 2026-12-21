@@ -44,7 +44,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "be_interface.h"
 #include "be_aas_def.h"
 
+#ifndef U_AASWORLD_ELSEWHERE	/* aas_test.zig: the Zig has it */
 aas_t aasworld;
+#endif
 
 libvar_t *saveroutingcache;
 
@@ -60,9 +62,9 @@ void QDECL AAS_Error(char *fmt, ...)
 	va_list arglist;
 
 	va_start(arglist, fmt);
-	vsprintf(str, fmt, arglist);
+	Q_vsnprintf(str, sizeof(str), fmt, arglist);
 	va_end(arglist);
-	botimport.Print(PRT_FATAL, str);
+	botimport.Print(PRT_FATAL, "%s", str);
 } //end of the function AAS_Error
 //===========================================================================
 //
@@ -207,6 +209,8 @@ void AAS_ContinueInit(float time)
 	if (AAS_ContinueInitReachability(time)) return;
 	//initialize clustering for the new map
 	AAS_InitClustering();
+	//the clusters couldn't be found: the AAS was unloaded
+	if (!aasworld.loaded) return;
 	//if reachability has been calculated and an AAS file should be written
 	//or there is a forced data optimization
 	if (aasworld.savefile || ((int)LibVarGetValue("forcewrite")))

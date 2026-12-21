@@ -217,13 +217,16 @@ void AAS_OptimizeArea(optimized_t *optimized, int areanum)
 //===========================================================================
 void AAS_OptimizeAlloc(optimized_t *optimized)
 {
-	optimized->vertexes = (aas_vertex_t *) GetClearedMemory(aasworld.numvertexes * sizeof(aas_vertex_t));
+	//one more: the vertex numbered 0 is kept again when next used
+	optimized->vertexes = (aas_vertex_t *) GetClearedMemory((aasworld.numvertexes + 1) * sizeof(aas_vertex_t));
 	optimized->numvertexes = 0;
-	optimized->edges = (aas_edge_t *) GetClearedMemory(aasworld.numedges * sizeof(aas_edge_t));
+	//one more: an edge 0 used is kept as one more
+	optimized->edges = (aas_edge_t *) GetClearedMemory((aasworld.numedges + 1) * sizeof(aas_edge_t));
 	optimized->numedges = 1; //edge zero is a dummy
 	optimized->edgeindex = (aas_edgeindex_t *) GetClearedMemory(aasworld.edgeindexsize * sizeof(aas_edgeindex_t));
 	optimized->edgeindexsize = 0;
-	optimized->faces = (aas_face_t *) GetClearedMemory(aasworld.numfaces * sizeof(aas_face_t));
+	//one more: so too a face 0 that is a ladder
+	optimized->faces = (aas_face_t *) GetClearedMemory((aasworld.numfaces + 1) * sizeof(aas_face_t));
 	optimized->numfaces = 1; //face zero is a dummy
 	optimized->faceindex = (aas_faceindex_t *) GetClearedMemory(aasworld.faceindexsize * sizeof(aas_faceindex_t));
 	optimized->faceindexsize = 0;

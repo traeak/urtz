@@ -53,6 +53,8 @@ extern botlib_import_t botimport;
 
 // do not flood through area faces, only use reachabilities
 int nofaceflood = qtrue;
+//a portal was taken away while the clusters were looked for
+static int portalremoved;
 
 //===========================================================================
 //
@@ -151,6 +153,7 @@ int AAS_UpdatePortal(int areanum, int clusternum)
 	{
 		//remove the cluster portal flag contents
 		aasworld.areasettings[areanum].contents &= ~AREACONTENTS_CLUSTERPORTAL;
+		portalremoved = qtrue;
 		Log_Write("portal area %d is seperating more than two clusters\r\n", areanum);
 		return qfalse;
 	} //end else
@@ -844,6 +847,8 @@ int AAS_CheckAreaForPossiblePortals(int areanum)
 			if (frontplanenum < 0 || faceplanenum == frontplanenum)
 			{
 				frontplanenum = faceplanenum;
+				//more faces than there is room for is no portal
+				if (numfrontfaces >= MAX_PORTALAREAS) return 0;
 				frontfacenums[numfrontfaces++] = facenum;
 				for (k = 0; k < numfrontareas; k++)
 				{
@@ -855,6 +860,7 @@ int AAS_CheckAreaForPossiblePortals(int areanum)
 			else if (backplanenum < 0 || faceplanenum == backplanenum)
 			{
 				backplanenum = faceplanenum;
+				if (numbackfaces >= MAX_PORTALAREAS) return 0;
 				backfacenums[numbackfaces++] = facenum;
 				for (k = 0; k < numbackareas; k++)
 				{
@@ -1458,7 +1464,8 @@ void AAS_SetViewPortalsAsClusterPortals(void)
 void AAS_InitClustering(void)
 {
 	int i, removedPortalAreas;
-	int n, total, numreachabilityareas;
+	int n, numreachabilityareas;
+	unsigned int total;	//it wraps on a big map
 
 	if (!aasworld.loaded) return;
 	//if there are clusters
@@ -1506,8 +1513,16 @@ void AAS_InitClustering(void)
 		//
 		removedPortalAreas++;
 		//find the clusters
+		portalremoved = qfalse;
 		if (!AAS_FindClusters())
-			continue;
+		{
+			//when no portal was taken away it can only fail again
+			if (portalremoved) continue;
+			botimport.Print(PRT_MESSAGE, "\n");
+			AAS_Error("the clusters of %s can't be found\n", aasworld.filename);
+			aasworld.loaded = qfalse;
+			return;
+		} //end if
 		//test the portals
 		if (!AAS_TestPortals())
 			continue;
@@ -1536,10 +1551,10 @@ void AAS_InitClustering(void)
 	for (i = 0; i < aasworld.numclusters; i++) {
 		n = aasworld.clusters[i].numreachabilityareas;
 		numreachabilityareas += n;
-		total += n * n;
+		total += (unsigned int) n * n;
 	}
-	total += numreachabilityareas * aasworld.numportals;
+	total += (unsigned int) numreachabilityareas * aasworld.numportals;
 	//
 	botimport.Print(PRT_MESSAGE, "%6i total reachability areas\n", numreachabilityareas);
-	botimport.Print(PRT_MESSAGE, "%6i AAS memory/CPU usage (the lower the better)\n", total * 3);
+	botimport.Print(PRT_MESSAGE, "%6i AAS memory/CPU usage (the lower the better)\n", (int) (total * 3));
 } //end of the function AAS_InitClustering

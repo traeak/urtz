@@ -173,12 +173,20 @@ void u_file_remove(const char *name)
 	memset(f, 0, sizeof(*f));
 }
 
+/* files that can't be written, seeks that fail (the test's) */
+static int u_nowrite, u_noseek;
+void u_file_fail(int nowrite, int noseek) { u_nowrite = nowrite; u_noseek = noseek; }
+
 static int QDECL u_fopen(const char *qpath, fileHandle_t *file, fsMode_t mode)
 {
 	ufile_t *f;
 	int h;
 
 	*file = 0;
+	if (mode != FS_READ && u_nowrite) {
+		u_log("open %s for writing: can't\n", qpath);
+		return -1;
+	}
 	if (mode == FS_READ) {
 		f = u_find(qpath, 0);
 		u_log("open %s for reading: %s\n", qpath, f ? "found" : "none");
@@ -211,12 +219,18 @@ static int u_fread(void *buffer, int len, fileHandle_t h)
 	return n;
 }
 
+/* at the file's position (a seek back writes over what is there) */
 static int u_fwrite(const void *buffer, int len, fileHandle_t h)
 {
 	ufile_t *f = u_open[h].f;
-	f->data = realloc(f->data, f->len + len + 1);
-	memcpy(f->data + f->len, buffer, len);
-	f->len += len;
+	int pos = u_open[h].pos;
+	if (pos + len > f->len) {
+		f->data = realloc(f->data, pos + len + 1);
+		if (pos > f->len) memset(f->data + f->len, 0, pos - f->len);
+		f->len = pos + len;
+	}
+	memcpy(f->data + pos, buffer, len);
+	u_open[h].pos += len;
 	return len;
 }
 
@@ -229,6 +243,10 @@ static void u_fclose(fileHandle_t h)
 static int u_fseek(fileHandle_t h, long offset, int origin)
 {
 	ufile_t *f = u_open[h].f;
+	if (u_noseek) {
+		u_log("seek %ld %d: can't\n", offset, origin);
+		return -1;
+	}
 	if (origin == FS_SEEK_SET) u_open[h].pos = offset;
 	else if (origin == FS_SEEK_CUR) u_open[h].pos += offset;
 	else u_open[h].pos = f->len + offset;
@@ -286,10 +304,18 @@ static float u_max_routingcache = 4096;
 void u_set_checksum(int sum) { Com_sprintf(u_checksum, sizeof(u_checksum), "%d", sum); }
 void u_set_max_routingcache(float kb) { u_max_routingcache = kb; }
 
-/* variables set by the test, else their defaults */
+/* variables set by the test, else their defaults (and those asked for by
+ * LibVar, below, which follow them) */
+static struct u_libvar_s { char name[64]; libvar_t v; } u_libvars[16];
+static int u_nlibvars;
 static struct { char name[64]; float value; } u_vars[64];
 static int u_nvars;
-void u_clear_libvars(void) { u_nvars = 0; }
+void u_clear_libvars(void)
+{
+	int i;
+	u_nvars = 0;
+	for (i = 0; i < u_nlibvars; i++) u_libvars[i].v.value = 0;
+}
 void u_set_libvar(const char *name, float value)
 {
 	int i;
@@ -301,6 +327,8 @@ void u_set_libvar(const char *name, float value)
 		u_nvars++;
 	}
 	u_vars[i].value = value;
+	for (i = 0; i < u_nlibvars; i++)
+		if (!strcmp(u_libvars[i].name, name)) u_libvars[i].v.value = value;
 }
 
 float LibVarValue(char *var_name, char *value)
@@ -323,12 +351,31 @@ char *LibVarGetString(char *var_name)
 	if (!strcmp(var_name, "sv_mapChecksum")) return u_checksum;
 	return "";
 }
+/* a variable asked for by LibVar is kept, its value set with it */
 libvar_t *LibVar(char *var_name, char *value)
 {
-	static libvar_t v;
-	return &v;
+	int i;
+	for (i = 0; i < u_nlibvars; i++)
+		if (!strcmp(u_libvars[i].name, var_name)) break;
+	if (i == u_nlibvars) {
+		if (u_nlibvars == 16) abort();
+		Q_strncpyz(u_libvars[i].name, var_name, sizeof(u_libvars[i].name));
+		u_nlibvars++;
+	}
+	u_libvars[i].v.value = LibVarValue(var_name, value);
+	return &u_libvars[i].v;
 }
-void LibVarSet(char *var_name, char *value) {}
+void LibVarSet(char *var_name, char *value) { u_set_libvar(var_name, atof(value)); }
+/* (the test's: back to the default) */
+void u_unset_libvar(const char *name)
+{
+	int i;
+	for (i = 0; i < u_nvars; i++)
+		if (!strcmp(u_vars[i].name, name)) {
+			u_vars[i] = u_vars[--u_nvars];
+			return;
+		}
+}
 
 void QDECL Log_Write(char *fmt, ...)
 {

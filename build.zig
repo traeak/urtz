@@ -65,13 +65,13 @@ const qcommon_src = [_][]const u8{
 };
 
 const botlib_src = [_][]const u8{
-    "code/botlib/be_aas_bspq3.c",    "code/botlib/be_aas_cluster.c", "code/botlib/be_aas_debug.c",
-    "code/botlib/be_aas_entity.c",   "code/botlib/be_aas_file.c",    "code/botlib/be_aas_main.c",
-    "code/botlib/be_aas_optimize.c", "code/botlib/be_ai_char.c",     "code/botlib/be_ai_chat.c",
-    "code/botlib/be_ai_gen.c",       "code/botlib/be_ai_goal.c",     "code/botlib/be_ai_move.c",
-    "code/botlib/be_ai_weap.c",      "code/botlib/be_ai_weight.c",   "code/botlib/be_ea.c",
-    "code/botlib/be_interface.c",    "code/botlib/l_crc.c",          "code/botlib/l_libvar.c",
-    "code/botlib/l_log.c",           "code/botlib/l_memory.c",       "code/botlib/l_struct.c",
+    "code/botlib/be_ai_char.c",   "code/botlib/be_ai_chat.c",
+    "code/botlib/be_ai_gen.c",    "code/botlib/be_ai_goal.c",
+    "code/botlib/be_ai_move.c",   "code/botlib/be_ai_weap.c",
+    "code/botlib/be_ai_weight.c", "code/botlib/be_ea.c",
+    "code/botlib/be_interface.c", "code/botlib/l_crc.c",
+    "code/botlib/l_libvar.c",     "code/botlib/l_log.c",
+    "code/botlib/l_memory.c",     "code/botlib/l_struct.c",
     "code/botlib/l_varargs.c",
 };
 
@@ -899,6 +899,38 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&botreach_test_run.step);
     b.step("botlib-reach-test", "Test the bot library's reachability").dependOn(&botreach_test_run.step);
     b.step("botlib-reach-test-bin", "Build the bot reachability's test as a program").dependOn(&b.addInstallArtifact(botreach_test, .{}).step);
+    // The bot library's AAS layer (src/botlib/aasmain.zig, aasfile.zig,
+    // bspq3.zig, entity.zig, cluster.zig, optimize.zig, debug.zig) vs. the C
+    // renamed ref_* (test/botaas_ref_*.c), taking turns on the one aasworld:
+    // made-up worlds, or BOT_AAS_MAPS=dir[:dir] of AAS files (BOT_AAS_BSP=dir:
+    // their BSPs' entities).
+    const botaas_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/botlib/aas_test.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "botlib_c", .module = botlib_c.createModule() }},
+    });
+    botaas_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/botroute_ref.c",       "test/botaas_ref.c",          "test/botaas_ref_main.c",
+        "test/botaas_ref_file.c",    "test/botaas_ref_bspq3.c",    "test/botaas_ref_entity.c",
+        "test/botaas_ref_cluster.c", "test/botaas_ref_optimize.c", "test/botaas_ref_debug.c",
+        "code/botlib/l_varargs.c",   "code/qcommon/q_shared.c",    "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-DNDEBUG", "-Wno-absolute-value" }) });
+    for (common_defines) |d| if (d[0].len != 0) botaas_test_mod.addCMacro(d[0], d[1]);
+    botaas_test_mod.addCMacro("BOTLIB", "1");
+    botaas_test_mod.linkSystemLibrary("m", .{});
+    const botaas_test = b.addTest(.{ .name = "botaas-test", .root_module = botaas_test_mod });
+    const botaas_test_run = b.addRunArtifact(botaas_test);
+    for ([_][]const u8{ "BOT_AAS_MAPS", "BOT_AAS_BSP", "BOT_AAS_ONLY", "BOT_AAS_OPS", "BOT_AAS_WORLDS", "BOT_AAS_SEED", "BOT_AAS_RUNS", "BOT_ROUTE_DUMP" }) |name| {
+        if (b.graph.environ_map.get(name)) |v| {
+            botaas_test_run.setEnvironmentVariable(name, v);
+            botaas_test_run.has_side_effects = true;
+        }
+    }
+    test_step.dependOn(&botaas_test_run.step);
+    b.step("botlib-aas-test", "Test the bot library's AAS layer").dependOn(&botaas_test_run.step);
+    b.step("botlib-aas-test-bin", "Build the bot AAS layer's test as a program").dependOn(&b.addInstallArtifact(botaas_test, .{}).step);
     // (the test as a program in zig-out/bin, to run it by hand)
     b.step("botlib-parse-test-bin", "Build the bot parser's test as a program").dependOn(&b.addInstallArtifact(botparse_test, .{}).step);
 

@@ -340,28 +340,41 @@ void AAS_DData(unsigned char *data, int size)
 // Returns:				-
 // Changes Globals:		-
 //===========================================================================
+//a lump has to be in the file
+static qboolean AAS_LumpInFile(fileHandle_t fp, char *filename, int offset, int length, int filelen)
+{
+	if (length < 0 || (length != 0 && (offset < 0 || offset > filelen || length > filelen - offset)))
+	{
+		AAS_Error("aas file %s has a lump outside it\n", filename);
+		AAS_DumpAASData();
+		botimport.FS_FCloseFile(fp);
+		return qfalse;
+	} //end if
+	return qtrue;
+} //end of the function AAS_LumpInFile
 int AAS_LoadAASFile(char *filename)
 {
 	fileHandle_t fp;
 	aas_header_t header;
-	int offset, length, lastoffset;
+	int offset, length, lastoffset, filelen;
 
 	botimport.Print(PRT_MESSAGE, "trying to load %s\n", filename);
 	//dump current loaded aas file
 	AAS_DumpAASData();
 	//open the file
-	botimport.FS_FOpenFile( filename, &fp, FS_READ );
+	filelen = botimport.FS_FOpenFile( filename, &fp, FS_READ );
 	if (!fp)
 	{
 		AAS_Error("can't open %s\n", filename);
 		return BLERR_CANNOTOPENAASFILE;
 	} //end if
-	//read the header
+	//read the header (a file shorter than it isn't one)
+	Com_Memset(&header, 0, sizeof(aas_header_t));
 	botimport.FS_Read(&header, sizeof(aas_header_t), fp );
 	lastoffset = sizeof(aas_header_t);
 	//check header identification
 	header.ident = LittleLong(header.ident);
-	if (header.ident != AASID)
+	if (filelen < (int) sizeof(aas_header_t) || header.ident != AASID)
 	{
 		AAS_Error("%s is not an AAS file\n", filename);
 		botimport.FS_FCloseFile(fp);
@@ -393,84 +406,98 @@ int AAS_LoadAASFile(char *filename)
 	//bounding boxes
 	offset = LittleLong(header.lumps[AASLUMP_BBOXES].fileofs);
 	length = LittleLong(header.lumps[AASLUMP_BBOXES].filelen);
+	if (!AAS_LumpInFile(fp, filename, offset, length, filelen)) return BLERR_CANNOTREADAASLUMP;
 	aasworld.bboxes = (aas_bbox_t *) AAS_LoadAASLump(fp, offset, length, &lastoffset, sizeof(aas_bbox_t));
 	aasworld.numbboxes = length / sizeof(aas_bbox_t);
 	if (aasworld.numbboxes && !aasworld.bboxes) return BLERR_CANNOTREADAASLUMP;
 	//vertexes
 	offset = LittleLong(header.lumps[AASLUMP_VERTEXES].fileofs);
 	length = LittleLong(header.lumps[AASLUMP_VERTEXES].filelen);
+	if (!AAS_LumpInFile(fp, filename, offset, length, filelen)) return BLERR_CANNOTREADAASLUMP;
 	aasworld.vertexes = (aas_vertex_t *) AAS_LoadAASLump(fp, offset, length, &lastoffset, sizeof(aas_vertex_t));
 	aasworld.numvertexes = length / sizeof(aas_vertex_t);
 	if (aasworld.numvertexes && !aasworld.vertexes) return BLERR_CANNOTREADAASLUMP;
 	//planes
 	offset = LittleLong(header.lumps[AASLUMP_PLANES].fileofs);
 	length = LittleLong(header.lumps[AASLUMP_PLANES].filelen);
+	if (!AAS_LumpInFile(fp, filename, offset, length, filelen)) return BLERR_CANNOTREADAASLUMP;
 	aasworld.planes = (aas_plane_t *) AAS_LoadAASLump(fp, offset, length, &lastoffset, sizeof(aas_plane_t));
 	aasworld.numplanes = length / sizeof(aas_plane_t);
 	if (aasworld.numplanes && !aasworld.planes) return BLERR_CANNOTREADAASLUMP;
 	//edges
 	offset = LittleLong(header.lumps[AASLUMP_EDGES].fileofs);
 	length = LittleLong(header.lumps[AASLUMP_EDGES].filelen);
+	if (!AAS_LumpInFile(fp, filename, offset, length, filelen)) return BLERR_CANNOTREADAASLUMP;
 	aasworld.edges = (aas_edge_t *) AAS_LoadAASLump(fp, offset, length, &lastoffset, sizeof(aas_edge_t));
 	aasworld.numedges = length / sizeof(aas_edge_t);
 	if (aasworld.numedges && !aasworld.edges) return BLERR_CANNOTREADAASLUMP;
 	//edgeindex
 	offset = LittleLong(header.lumps[AASLUMP_EDGEINDEX].fileofs);
 	length = LittleLong(header.lumps[AASLUMP_EDGEINDEX].filelen);
+	if (!AAS_LumpInFile(fp, filename, offset, length, filelen)) return BLERR_CANNOTREADAASLUMP;
 	aasworld.edgeindex = (aas_edgeindex_t *) AAS_LoadAASLump(fp, offset, length, &lastoffset, sizeof(aas_edgeindex_t));
 	aasworld.edgeindexsize = length / sizeof(aas_edgeindex_t);
 	if (aasworld.edgeindexsize && !aasworld.edgeindex) return BLERR_CANNOTREADAASLUMP;
 	//faces
 	offset = LittleLong(header.lumps[AASLUMP_FACES].fileofs);
 	length = LittleLong(header.lumps[AASLUMP_FACES].filelen);
+	if (!AAS_LumpInFile(fp, filename, offset, length, filelen)) return BLERR_CANNOTREADAASLUMP;
 	aasworld.faces = (aas_face_t *) AAS_LoadAASLump(fp, offset, length, &lastoffset, sizeof(aas_face_t));
 	aasworld.numfaces = length / sizeof(aas_face_t);
 	if (aasworld.numfaces && !aasworld.faces) return BLERR_CANNOTREADAASLUMP;
 	//faceindex
 	offset = LittleLong(header.lumps[AASLUMP_FACEINDEX].fileofs);
 	length = LittleLong(header.lumps[AASLUMP_FACEINDEX].filelen);
+	if (!AAS_LumpInFile(fp, filename, offset, length, filelen)) return BLERR_CANNOTREADAASLUMP;
 	aasworld.faceindex = (aas_faceindex_t *) AAS_LoadAASLump(fp, offset, length, &lastoffset, sizeof(aas_faceindex_t));
 	aasworld.faceindexsize = length / sizeof(aas_faceindex_t);
 	if (aasworld.faceindexsize && !aasworld.faceindex) return BLERR_CANNOTREADAASLUMP;
 	//convex areas
 	offset = LittleLong(header.lumps[AASLUMP_AREAS].fileofs);
 	length = LittleLong(header.lumps[AASLUMP_AREAS].filelen);
+	if (!AAS_LumpInFile(fp, filename, offset, length, filelen)) return BLERR_CANNOTREADAASLUMP;
 	aasworld.areas = (aas_area_t *) AAS_LoadAASLump(fp, offset, length, &lastoffset, sizeof(aas_area_t));
 	aasworld.numareas = length / sizeof(aas_area_t);
 	if (aasworld.numareas && !aasworld.areas) return BLERR_CANNOTREADAASLUMP;
 	//area settings
 	offset = LittleLong(header.lumps[AASLUMP_AREASETTINGS].fileofs);
 	length = LittleLong(header.lumps[AASLUMP_AREASETTINGS].filelen);
+	if (!AAS_LumpInFile(fp, filename, offset, length, filelen)) return BLERR_CANNOTREADAASLUMP;
 	aasworld.areasettings = (aas_areasettings_t *) AAS_LoadAASLump(fp, offset, length, &lastoffset, sizeof(aas_areasettings_t));
 	aasworld.numareasettings = length / sizeof(aas_areasettings_t);
 	if (aasworld.numareasettings && !aasworld.areasettings) return BLERR_CANNOTREADAASLUMP;
 	//reachability list
 	offset = LittleLong(header.lumps[AASLUMP_REACHABILITY].fileofs);
 	length = LittleLong(header.lumps[AASLUMP_REACHABILITY].filelen);
+	if (!AAS_LumpInFile(fp, filename, offset, length, filelen)) return BLERR_CANNOTREADAASLUMP;
 	aasworld.reachability = (aas_reachability_t *) AAS_LoadAASLump(fp, offset, length, &lastoffset, sizeof(aas_reachability_t));
 	aasworld.reachabilitysize = length / sizeof(aas_reachability_t);
 	if (aasworld.reachabilitysize && !aasworld.reachability) return BLERR_CANNOTREADAASLUMP;
 	//nodes
 	offset = LittleLong(header.lumps[AASLUMP_NODES].fileofs);
 	length = LittleLong(header.lumps[AASLUMP_NODES].filelen);
+	if (!AAS_LumpInFile(fp, filename, offset, length, filelen)) return BLERR_CANNOTREADAASLUMP;
 	aasworld.nodes = (aas_node_t *) AAS_LoadAASLump(fp, offset, length, &lastoffset, sizeof(aas_node_t));
 	aasworld.numnodes = length / sizeof(aas_node_t);
 	if (aasworld.numnodes && !aasworld.nodes) return BLERR_CANNOTREADAASLUMP;
 	//cluster portals
 	offset = LittleLong(header.lumps[AASLUMP_PORTALS].fileofs);
 	length = LittleLong(header.lumps[AASLUMP_PORTALS].filelen);
+	if (!AAS_LumpInFile(fp, filename, offset, length, filelen)) return BLERR_CANNOTREADAASLUMP;
 	aasworld.portals = (aas_portal_t *) AAS_LoadAASLump(fp, offset, length, &lastoffset, sizeof(aas_portal_t));
 	aasworld.numportals = length / sizeof(aas_portal_t);
 	if (aasworld.numportals && !aasworld.portals) return BLERR_CANNOTREADAASLUMP;
 	//cluster portal index
 	offset = LittleLong(header.lumps[AASLUMP_PORTALINDEX].fileofs);
 	length = LittleLong(header.lumps[AASLUMP_PORTALINDEX].filelen);
+	if (!AAS_LumpInFile(fp, filename, offset, length, filelen)) return BLERR_CANNOTREADAASLUMP;
 	aasworld.portalindex = (aas_portalindex_t *) AAS_LoadAASLump(fp, offset, length, &lastoffset, sizeof(aas_portalindex_t));
 	aasworld.portalindexsize = length / sizeof(aas_portalindex_t);
 	if (aasworld.portalindexsize && !aasworld.portalindex) return BLERR_CANNOTREADAASLUMP;
 	//clusters
 	offset = LittleLong(header.lumps[AASLUMP_CLUSTERS].fileofs);
 	length = LittleLong(header.lumps[AASLUMP_CLUSTERS].filelen);
+	if (!AAS_LumpInFile(fp, filename, offset, length, filelen)) return BLERR_CANNOTREADAASLUMP;
 	aasworld.clusters = (aas_cluster_t *) AAS_LoadAASLump(fp, offset, length, &lastoffset, sizeof(aas_cluster_t));
 	aasworld.numclusters = length / sizeof(aas_cluster_t);
 	if (aasworld.numclusters && !aasworld.clusters) return BLERR_CANNOTREADAASLUMP;
@@ -538,6 +565,7 @@ qboolean AAS_WriteAASFile(char *filename)
 	if (!fp)
 	{
 		botimport.Print(PRT_ERROR, "error opening %s\n", filename);
+		AAS_SwapAASData();
 		return qfalse;
 	} //end if
 	//write the header
@@ -578,5 +606,7 @@ qboolean AAS_WriteAASFile(char *filename)
 	botimport.FS_Write(&header, sizeof(aas_header_t), fp);
 	//close the file
 	botimport.FS_FCloseFile(fp);
+	//the data back as it was (on a big-endian machine)
+	AAS_SwapAASData();
 	return qtrue;
 } //end of the function AAS_WriteAASFile

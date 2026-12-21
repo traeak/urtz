@@ -230,6 +230,8 @@ void AAS_DrawPlaneCross(vec3_t point, vec3_t normal, float dist, int type, int c
 			debuglinevisible[line] = qtrue;
 		} //end else
 	} //end for
+	//all the lines in use
+	if (j < 2) return;
 	botimport.DebugLineShow(lines[0], start1, end1, color);
 	botimport.DebugLineShow(lines[1], start2, end2, color);
 } //end of the function AAS_DrawPlaneCross
@@ -282,6 +284,8 @@ void AAS_ShowBoundingBox(vec3_t origin, vec3_t mins, vec3_t maxs)
 				debuglinevisible[line] = qtrue;
 			} //end else
 		} //end for
+		//all the lines in use
+		if (j < 3) return;
 		//top plane
 		botimport.DebugLineShow(lines[0], bboxcorners[i],
 									bboxcorners[(i+1)&3], LINECOLOR_RED);
@@ -309,9 +313,10 @@ void AAS_ShowFace(int facenum)
 
 	color = LINECOLOR_YELLOW;
 	//check if face number is in range
-	if (facenum >= aasworld.numfaces)
+	if (facenum < 0 || facenum >= aasworld.numfaces)
 	{
 		botimport.Print(PRT_ERROR, "facenum %d out of range\n", facenum);
+		return;
 	} //end if
 	face = &aasworld.faces[facenum];
 	//walk through the edges of the face
@@ -320,9 +325,10 @@ void AAS_ShowFace(int facenum)
 		//edge number
 		edgenum = abs(aasworld.edgeindex[face->firstedge + i]);
 		//check if edge number is in range
-		if (edgenum >= aasworld.numedges)
+		if (edgenum < 0 || edgenum >= aasworld.numedges)
 		{
 			botimport.Print(PRT_ERROR, "edgenum %d out of range\n", edgenum);
+			return;
 		} //end if
 		edge = &aasworld.edges[edgenum];
 		if (color == LINECOLOR_RED) color = LINECOLOR_GREEN;
@@ -335,6 +341,11 @@ void AAS_ShowFace(int facenum)
 	} //end for
 	plane = &aasworld.planes[face->planenum];
 	edgenum = abs(aasworld.edgeindex[face->firstedge]);
+	if (edgenum < 0 || edgenum >= aasworld.numedges)
+	{
+		botimport.Print(PRT_ERROR, "edgenum %d out of range\n", edgenum);
+		return;
+	} //end if
 	edge = &aasworld.edges[edgenum];
 	VectorCopy(aasworld.vertexes[edge->v[0]], start);
 	VectorMA(start, 20, plane->normal, end);
@@ -354,16 +365,17 @@ void AAS_ShowFacePolygon(int facenum, int color, int flip)
 	aas_face_t *face;
 
 	//check if face number is in range
-	if (facenum >= aasworld.numfaces)
+	if (facenum < 0 || facenum >= aasworld.numfaces)
 	{
 		botimport.Print(PRT_ERROR, "facenum %d out of range\n", facenum);
+		return;
 	} //end if
 	face = &aasworld.faces[facenum];
 	//walk through the edges of the face
 	numpoints = 0;
 	if (flip)
 	{
-		for (i = face->numedges-1; i >= 0; i--)
+		for (i = face->numedges-1; i >= 0 && numpoints < 128; i--)
 		{
 			//edge number
 			edgenum = aasworld.edgeindex[face->firstedge + i];
@@ -374,7 +386,7 @@ void AAS_ShowFacePolygon(int facenum, int color, int flip)
 	} //end if
 	else
 	{
-		for (i = 0; i < face->numedges; i++)
+		for (i = 0; i < face->numedges && numpoints < 128; i++)
 		{
 			//edge number
 			edgenum = aasworld.edgeindex[face->firstedge + i];
@@ -416,9 +428,10 @@ void AAS_ShowArea(int areanum, int groundfacesonly)
 	{
 		facenum = abs(aasworld.faceindex[area->firstface + i]);
 		//check if face number is in range
-		if (facenum >= aasworld.numfaces)
+		if (facenum < 0 || facenum >= aasworld.numfaces)
 		{
 			botimport.Print(PRT_ERROR, "facenum %d out of range\n", facenum);
+			return;
 		} //end if
 		face = &aasworld.faces[facenum];
 		//ground faces only
@@ -432,9 +445,10 @@ void AAS_ShowArea(int areanum, int groundfacesonly)
 			//edge number
 			edgenum = abs(aasworld.edgeindex[face->firstedge + j]);
 			//check if edge number is in range
-			if (edgenum >= aasworld.numedges)
+			if (edgenum < 0 || edgenum >= aasworld.numedges)
 			{
 				botimport.Print(PRT_ERROR, "edgenum %d out of range\n", edgenum);
+				return;
 			} //end if
 			//check if the edge is stored already
 			for (n = 0; n < numareaedges; n++)
@@ -503,9 +517,10 @@ void AAS_ShowAreaPolygons(int areanum, int color, int groundfacesonly)
 	{
 		facenum = abs(aasworld.faceindex[area->firstface + i]);
 		//check if face number is in range
-		if (facenum >= aasworld.numfaces)
+		if (facenum < 0 || facenum >= aasworld.numfaces)
 		{
 			botimport.Print(PRT_ERROR, "facenum %d out of range\n", facenum);
+			return;
 		} //end if
 		face = &aasworld.faces[facenum];
 		//ground faces only
@@ -693,6 +708,7 @@ void AAS_ShowReachableAreas(int areanum)
 		index = 0;
 		lastareanum = areanum;
 	} //end if
+	if (areanum < 0 || areanum >= aasworld.numareasettings) return;
 	settings = &aasworld.areasettings[areanum];
 	//
 	if (!settings->numreachableareas) return;
@@ -774,4 +790,5 @@ void AAS_FloodAreas(vec3_t origin)
 	areanum = AAS_PointAreaNum(origin);
 	cluster = AAS_AreaCluster(areanum);
 	AAS_FloodAreas_r(areanum, cluster, done);
+	FreeMemory(done);
 }
