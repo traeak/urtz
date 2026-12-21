@@ -120,6 +120,10 @@ pub const State = struct {
     /// raised hull *into* the wall the player is pressed against, `end =
     /// origin - 5*normal`.  Zero when no wall has been hit.
     last_wall_normal: Vec3 = zero3,
+    /// Set on the think where the URT wall-jump boost actually fired
+    /// (`checkJump` succeeded while `wall_jump` was true).  The game module
+    /// reads this to re-link the mover the player pushed off of.
+    wall_jumped: bool = false,
     // collision box + trace params (pmove_t fields the slide-move reads)
     mins: Vec3 = .{ -16, -16, -24 },
     maxs: Vec3 = .{ 16, 16, 32 },
@@ -307,17 +311,40 @@ pub const PMF = struct {
 /// The `upmove` threshold below which the jump button is not considered held.
 pub const UPMOVE_JUMP_THRESHOLD: i8 = 10;
 
+/// URT wall-jump launch speed along the wall normal (func41486 0xa2e9 writes
+/// `velocity = normal * 200.0` on the wall-jump branch).
+pub const WALL_JUMP_BOOST: f32 = 200.0;
+
 /// Mirrors `PM_CheckJump` (bg_pmove.c:358).  Returns true if a jump was
 /// initiated this frame (and mutates `state` accordingly).  Animation/event
 /// side effects (LEGS_JUMP, EV_JUMP) are reported via the return flags rather
 /// than pushed into the VM event queue here.
 pub fn checkJump(state: *State, cmd: *Cmd) JumpResult {
+    if (debug_dump) {
+        std.debug.print("JUMP? upmove={d} pm_flags=0x{x} gentity={d} respawned={d} held={d}\n", .{
+            cmd.upmove,
+            state.pm_flags,
+            state.ground_entity,
+            @intFromBool(state.pm_flags & PMF.RESPAWNED != 0),
+            @intFromBool(state.pm_flags & PMF.JUMP_HELD != 0),
+        });
+    }
     if (state.pm_flags & PMF.RESPAWNED != 0) return .no; // wait for buttons up
-    if (cmd.upmove < UPMOVE_JUMP_THRESHOLD) return .no;
+    if (cmd.upmove < UPMOVE_JUMP_THRESHOLD) {
+        // Release clears the edge latch.  Without this the player can never
+        // jump a second time: the oracle's pm_flags at the abbey wall-slide
+        // think is 0x1820 (JUMP_HELD clear) while the native's is 0x22
+        // (JUMP_HELD stuck on from the first jump), which silently
+        // suppresses every later jump press.
+        state.pm_flags &= ~PMF.JUMP_HELD;
+        return .no;
+    }
     if (state.pm_flags & PMF.JUMP_HELD != 0) {
         cmd.upmove = 0; // clear so cmdScale doesn't lower run speed
+        if (debug_dump) std.debug.print("JUMP HELD (suppressed)\n", .{});
         return .held;
     }
+    if (debug_dump) std.debug.print("JUMP FIRE\n", .{});
     state.pm_flags |= PMF.JUMP_HELD;
     state.ground_entity = ENTITYNUM_NONE; // leave the ground (ioq3 PM_Jump)
     state.velocity[2] = JUMP_VELOCITY;
@@ -384,6 +411,12 @@ pub fn airMove(
     /// The jump branch of `PM_WalkMove` slides directly, so callers that got
     /// here via a jump pass `probes = false`.
     probes: bool,
+    /// URT wall-jump: when the player is airborne against a wall and presses
+    /// jump, the oracle runs the full probe sequence with the *pre-jump*
+    /// velocity (so the `vz<0` stuck-check gate still fires), then launches
+    /// with `velocity = normal * 200` on top of the jump, then commits the
+    /// slide.  Callers pass true when `last_wall_normal` is set.
+    wall_jump: bool,
 ) void {
     // PM_Friction (air: waterlevel 0, not walking -> only the speed<1 cutoff)
     friction(state, p, frametime, false, false, false, false);
@@ -408,6 +441,13 @@ pub fn airMove(
 
     // not on ground, so little effect on velocity
     accelerate(state, wishdir, wishspeed, p.air_accelerate, frametime);
+
+    if (debug_dump) {
+        std.debug.print("AIR wish=({d:.2},{d:.2}) spd={d:.2} accel={d:.2} -> v=({d:.2},{d:.2},{d:.2})\n", .{
+            wishdir[0],        wishdir[1],        wishspeed,         p.air_accelerate,
+            state.velocity[0], state.velocity[1], state.velocity[2],
+        });
+    }
 
     // slide along a steep ground plane even without a groundentity
     if (ground_plane) {
@@ -449,6 +489,19 @@ pub fn airMove(
         // the thin probe and the committing slide, sweeping the raised hull
         // into the wall normal captured by the site3 solid probe above.
         if (probes and !down64) stuckCheckURT(state, tf);
+        // The wall-jump launch happens AFTER the probes so the stuck-check
+        // sees the pre-jump downward velocity (func41486 0xa2e9 writes
+        // `velocity = normal * 200.0`).  checkJump sets vz=JUMP_VELOCITY;
+        // the boost is added along the wall normal captured earlier.
+        if (wall_jump) {
+            const n = state.last_wall_normal;
+            var jcmd = cmd;
+            if (std.meta.activeTag(checkJump(state, &jcmd)) == .jumped) {
+                state.velocity[0] += n[0] * WALL_JUMP_BOOST;
+                state.velocity[1] += n[1] * WALL_JUMP_BOOST;
+                state.wall_jumped = true;
+            }
+        }
         var impact: f32 = 0;
         urtStepSlideMove(state, tf, frametime, true, ground_plane, ground_normal, &impact);
     }
@@ -682,9 +735,7 @@ pub fn stuckCheckURT(state: *State, tf: TraceFn) void {
     const saved_mins_z = state.mins[2];
     state.mins[2] = 10.0;
     var tr = TraceResult{};
-    tf(&tr, o, state.mins, state.maxs,
-        .{ o[0] - n[0] * 5.0, o[1] - n[1] * 5.0, o[2] },
-        state.client_num, URT_SOLID_MASK);
+    tf(&tr, o, state.mins, state.maxs, .{ o[0] - n[0] * 5.0, o[1] - n[1] * 5.0, o[2] }, state.client_num, URT_SOLID_MASK);
     state.mins[2] = saved_mins_z;
 }
 const MAX_CLIP_PLANES = 5;
@@ -984,7 +1035,7 @@ pub fn walkMove(
     // jumped away
     if (std.meta.activeTag(checkJump(state, cmd)) == .jumped) {
         if (state.waterlevel > 1) return .water;
-        airMove(state, cmd.*, p, frametime, forward_in, right_in, false, ground.plane_normal, trace, false);
+        airMove(state, cmd.*, p, frametime, forward_in, right_in, false, ground.plane_normal, trace, false, false);
         return .jumped;
     }
 
@@ -1707,6 +1758,18 @@ pub fn pmoveSingle(ctx: Context) void {
     _ = checkWaterJump(st, ctx.cmd.*, forward, ctx.params, ctx.trace, ctx.pointcontents);
 
     // mode selection by powerup / water / ground state
+    if (debug_dump) {
+        std.debug.print("DISPATCH walking={d} waterlevel={d} upmove={d} ground_entity={d} pm_flags=0x{x} v=({d:.1},{d:.1},{d:.1})\n", .{
+            @intFromBool(pml.walking),
+            st.waterlevel,
+            ctx.cmd.upmove,
+            st.ground_entity,
+            st.pm_flags,
+            st.velocity[0],
+            st.velocity[1],
+            st.velocity[2],
+        });
+    }
     if (ctx.flight_powerup) {
         flyMove(st, ctx.cmd.*, ctx.params, pml.frametime, forward, right, ctx.trace);
     } else if (st.pm_flags & PMF_TIME_WATERJUMP != 0) {
@@ -1716,7 +1779,9 @@ pub fn pmoveSingle(ctx: Context) void {
     } else if (pml.walking) {
         _ = walkMove(st, ctx.cmd, ctx.params, pml.frametime, forward, right, .{ .plane_normal = pml.ground_trace.plane_normal, .surface_flags = pml.ground_trace.surface_flags }, ctx.trace);
     } else {
-        airMove(st, ctx.cmd.*, ctx.params, pml.frametime, forward, right, pml.ground_plane, pml.ground_trace.plane_normal, ctx.trace, true);
+        const n = st.last_wall_normal;
+        const can_wall_jump = n[0] != 0 or n[1] != 0;
+        airMove(st, ctx.cmd.*, ctx.params, pml.frametime, forward, right, pml.ground_plane, pml.ground_trace.plane_normal, ctx.trace, true, can_wall_jump);
     }
 
     // post-move: refresh ground + water, drop timers
@@ -1931,7 +1996,7 @@ test "airMove accelerates horizontally from rest" {
     const fwd: Vec3 = .{ 1, 0, 0 };
     const right: Vec3 = .{ 0, 1, 0 };
     // air_accelerate=1, wishspeed=320*... small accel; z velocity untouched
-    airMove(&st, .{ .forwardmove = 127 }, .{}, 0.05, fwd, right, false, zero3, null, true);
+    airMove(&st, .{ .forwardmove = 127 }, .{}, 0.05, fwd, right, false, zero3, null, true, false);
     try testing.expect(st.velocity[0] > 0);
     try testing.expectApproxEqAbs(@as(f32, 100.0), st.velocity[2], 1e-4); // no gravity applied here
 }
@@ -1941,7 +2006,7 @@ test "airMove clips velocity against steep ground plane" {
     const fwd: Vec3 = .{ 1, 0, 0 };
     const right: Vec3 = .{ 0, 1, 0 };
     // normal = (0,0,1): clip removes z component scaled by OVERCLIP
-    airMove(&st, .{}, .{}, 0.05, fwd, right, true, .{ 0, 0, 1 }, null, true);
+    airMove(&st, .{}, .{}, 0.05, fwd, right, true, .{ 0, 0, 1 }, null, true, false);
     // backoff = dot((100,0,-50),(0,0,1)) = -50 < 0 -> *1.001 = -50.05 -> out z = -50 - (-50.05) = 0.05
     try testing.expectApproxEqAbs(@as(f32, 0.05), st.velocity[2], 1e-4);
 }

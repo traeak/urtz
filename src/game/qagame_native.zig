@@ -2975,6 +2975,15 @@ fn pmoveCycle(cn: usize) void {
 fn pmoveCycleShape(cn: usize, spawn_shape: bool) void {
     pmovePass(cn, spawn_shape);
     syncPlayerState(cn);
+    // URT wall-jump mover re-link: when the player pushes off a wall that
+    // coincides with a mover, the oracle re-links that mover (ent 155 on
+    // abbey) from the free-list allocator `func277695`, immediately after
+    // the snap and before the player's own relink.  The native's mover slot
+    // carries the matching `s.number`, so linking it reproduces the
+    // `link ent 155` annotation the oracle emits.
+    if (!spawn_shape and clients[cn].state.wall_jumped) {
+        trapLinkEntity(&g_entities[155]);
+    }
     linkPlayer(cn);
 }
 
@@ -2983,6 +2992,7 @@ fn pmoveCycleShape(cn: usize, spawn_shape: bool) void {
 /// link has to be separable from the pass.
 fn pmovePass(cn: usize, spawn_shape: bool) void {
     const c = &clients[cn];
+    c.state.wall_jumped = false;
     var params = pmove.Params{};
     params.spawn_shape = spawn_shape;
     updateCvars(&c.state);

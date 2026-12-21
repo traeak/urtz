@@ -155,6 +155,7 @@ pub const Engine = struct {
     /// instead of guessed.  Set with QVMREC_DUMP=1.
     dump_pmove: bool = false,
     dump_vsqrt: bool = false,
+    link_pc: bool = false,
     dump_trace_n: usize = 0,
     /// Inclusive trace window for `dumpPmoveStruct` (see `hTrace`).
     dump_from: usize = 1,
@@ -219,8 +220,12 @@ pub const Engine = struct {
             const g18 = img[(0x2166c18 & mask) / 4];
             const f14: f32 = @bitCast(g14);
             const f18: f32 = @bitCast(g18);
-            self.rec.line("    probe globals 0x2166c14={d:.4} 0x2166c18={d:.4} angle={d:.2}", .{
+            const b60: f32 = @bitCast(img[(0x2166c60 & mask) / 4]);
+            const b64: f32 = @bitCast(img[(0x2166c64 & mask) / 4]);
+            const b68: f32 = @bitCast(img[(0x2166c68 & mask) / 4]);
+            self.rec.line("    probe globals 0x2166c14={d:.4} 0x2166c18={d:.4} angle={d:.2}   c60vec=({d:.4},{d:.4},{d:.4})", .{
                 f14, f18, std.math.atan2(f18, f14) * 180.0 / std.math.pi,
+                b60, b64, b68,
             });
             const ox: f32 = @bitCast(img[(@as(usize, @as(u32, @bitCast(Y + 20))) & mask) / 4]);
             const oy: f32 = @bitCast(img[(@as(usize, @as(u32, @bitCast(Y + 24))) & mask) / 4]);
@@ -250,9 +255,10 @@ pub const Engine = struct {
             const g_c40 = img[(0x2166c40 & mask) / 4];
             const y220 = img[(@as(usize, @as(u32, @bitCast(Y + 220))) & mask) / 4];
             self.rec.line("      Y+440 = {d}  0x{x}  f={d:.4}   global[207cbb4] = {d} 0x{x} f={d:.4}   global[2166c40]={d}  Y+220&1024={d}  Y+220={d} 0x{x}", .{
-                y440, @as(u32, @bitCast(y440)), @as(f32, @bitCast(y440)),
-                thr, @as(u32, @bitCast(thr)), @as(f32, @bitCast(thr)),
-                g_c40, (y220 & 1024) >> 10, y220, @as(u32, @bitCast(y220)),
+                y440,                     @as(u32, @bitCast(y440)), @as(f32, @bitCast(y440)),
+                thr,                      @as(u32, @bitCast(thr)),  @as(f32, @bitCast(thr)),
+                g_c40,                    (y220 & 1024) >> 10,      y220,
+                @as(u32, @bitCast(y220)),
             });
         }
     }
@@ -541,6 +547,11 @@ pub const Engine = struct {
         // entityState_t.number is the first int of the sharedEntity
         const num = self.peekInt(call, args[1]);
         self.rec.line("    link ent {d}", .{num});
+        if (self.link_pc) {
+            if (read_pc_hook) |pc| {
+                std.debug.print("LINK ent {d} from pc = {x}\n", .{ num, pc() });
+            }
+        }
         return 0;
     }
 
