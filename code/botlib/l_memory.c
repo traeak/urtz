@@ -39,6 +39,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #define MEM_ID		0x12345678l
 #define HUNK_ID		0x87654321l
+//the room in front of a block, its id at the end
+#define MEMHEADER	8
 
 int allocatedmemory;
 int totalmemorysize;
@@ -345,11 +347,14 @@ void *GetMemory(unsigned long size)
 	void *ptr;
 	unsigned long int *memid;
 
-	ptr = botimport.GetMemory(size + sizeof(unsigned long int));
+	//(the id in 8 bytes: an unsigned long of 4 left the blocks 4-aligned)
+	//(none past an int, which the engine takes: it was cut to one)
+	if (size > 0x7fffffff - MEMHEADER) return NULL;
+	ptr = botimport.GetMemory(size + MEMHEADER);
 	if (!ptr) return NULL;
-	memid = (unsigned long int *) ptr;
+	memid = (unsigned long int *) ((char *) ptr + MEMHEADER - sizeof(unsigned long int));
 	*memid = MEM_ID;
-	return (unsigned long int *) ((char *) ptr + sizeof(unsigned long int));
+	return (char *) ptr + MEMHEADER;
 } //end of the function GetMemory
 //===========================================================================
 //
@@ -369,6 +374,8 @@ void *GetClearedMemory(unsigned long size)
 #else
 	ptr = GetMemory(size);
 #endif //MEMDEBUG
+	//(not a block the engine didn't give)
+	if (!ptr) return NULL;
 	Com_Memset(ptr, 0, size);
 	return ptr;
 } //end of the function GetClearedMemory
@@ -387,11 +394,12 @@ void *GetHunkMemory(unsigned long size)
 	void *ptr;
 	unsigned long int *memid;
 
-	ptr = botimport.HunkAlloc(size + sizeof(unsigned long int));
+	if (size > 0x7fffffff - MEMHEADER) return NULL;
+	ptr = botimport.HunkAlloc(size + MEMHEADER);
 	if (!ptr) return NULL;
-	memid = (unsigned long int *) ptr;
+	memid = (unsigned long int *) ((char *) ptr + MEMHEADER - sizeof(unsigned long int));
 	*memid = HUNK_ID;
-	return (unsigned long int *) ((char *) ptr + sizeof(unsigned long int));
+	return (char *) ptr + MEMHEADER;
 } //end of the function GetHunkMemory
 //===========================================================================
 //
@@ -411,6 +419,7 @@ void *GetClearedHunkMemory(unsigned long size)
 #else
 	ptr = GetHunkMemory(size);
 #endif //MEMDEBUG
+	if (!ptr) return NULL;
 	Com_Memset(ptr, 0, size);
 	return ptr;
 } //end of the function GetClearedHunkMemory
@@ -424,11 +433,13 @@ void FreeMemory(void *ptr)
 {
 	unsigned long int *memid;
 
+	//(as free, nothing for NULL)
+	if (!ptr) return;
 	memid = (unsigned long int *) ((char *) ptr - sizeof(unsigned long int));
 
 	if (*memid == MEM_ID)
 	{
-		botimport.FreeMemory(memid);
+		botimport.FreeMemory((char *) ptr - MEMHEADER);
 	} //end if
 } //end of the function FreeMemory
 //===========================================================================

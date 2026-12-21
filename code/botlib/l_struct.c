@@ -150,7 +150,8 @@ qboolean ReadNumber(source_t *source, fielddef_t *fd, void *p)
 		} //end if
 		if (intval < intmin || intval > intmax)
 		{
-			SourceError(source, "value %d out of range [%d, %d]", intval, intmin, intmax);
+			//(longs: printed as ints)
+			SourceError(source, "value %d out of range [%d, %d]", (int) intval, (int) intmin, (int) intmax);
 			return qfalse;
 		} //end if
 	} //end if
@@ -160,7 +161,7 @@ qboolean ReadNumber(source_t *source, fielddef_t *fd, void *p)
 		{
 			if (intval < fd->floatmin || intval > fd->floatmax)
 			{
-				SourceError(source, "value %d out of range [%f, %f]", intval, fd->floatmin, fd->floatmax);
+				SourceError(source, "value %d out of range [%f, %f]", (int) intval, fd->floatmin, fd->floatmax);
 				return qfalse;
 			} //end if
 		} //end if
@@ -302,7 +303,8 @@ int ReadStructure(source_t *source, structdef_t *def, char *structure)
 						SourceError(source, "BUG: no sub structure defined");
 						return qfalse;
 					} //end if
-					ReadStructure(source, fd->substruct, (char *) p);
+					//(a sub structure that fails fails the structure)
+					if (!ReadStructure(source, fd->substruct, (char *) p)) return qfalse;
 					p = (char *) p + fd->substruct->size;
 					break;
 				} //end case
@@ -424,7 +426,8 @@ int WriteStructWithIndent(FILE *fp, structdef_t *def, char *structure, int inden
 				} //end case
 				case FT_STRUCT:
 				{
-					if (!WriteStructWithIndent(fp, fd->substruct, structure, indent)) return qfalse;
+					//(the sub structure: was the structure it is in)
+					if (!WriteStructWithIndent(fp, fd->substruct, (char *) p, indent)) return qfalse;
 					p = (char *) p + fd->substruct->size;
 					break;
 				} //end case

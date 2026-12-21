@@ -69,9 +69,7 @@ const botlib_src = [_][]const u8{
     "code/botlib/be_ai_gen.c",    "code/botlib/be_ai_goal.c",
     "code/botlib/be_ai_move.c",   "code/botlib/be_ai_weap.c",
     "code/botlib/be_ai_weight.c", "code/botlib/be_ea.c",
-    "code/botlib/be_interface.c", "code/botlib/l_crc.c",
-    "code/botlib/l_libvar.c",     "code/botlib/l_log.c",
-    "code/botlib/l_memory.c",     "code/botlib/l_struct.c",
+    "code/botlib/be_interface.c", "code/botlib/l_logwrite.c",
     "code/botlib/l_varargs.c",
 };
 
@@ -931,6 +929,35 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&botaas_test_run.step);
     b.step("botlib-aas-test", "Test the bot library's AAS layer").dependOn(&botaas_test_run.step);
     b.step("botlib-aas-test-bin", "Build the bot AAS layer's test as a program").dependOn(&b.addInstallArtifact(botaas_test, .{}).step);
+    // The bot library's helpers (src/botlib/crc.zig, memory.zig, libvar.zig,
+    // log.zig, lstruct.zig) vs. the C renamed ref_* (test/botutil_ref_*.c).
+    const botutil_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/botlib/util_test.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "botlib_c", .module = botlib_c.createModule() }},
+    });
+    botutil_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/botutil_ref.c",        "test/botutil_ref_crc.c",    "test/botutil_ref_log.c",
+        "test/botutil_ref_libvar.c", "test/botutil_ref_memory.c", "test/botutil_ref_struct.c",
+        "code/botlib/l_varargs.c",   "code/botlib/l_logwrite.c",  "code/qcommon/q_shared.c",
+        "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-DNDEBUG" }) });
+    for (common_defines) |d| if (d[0].len != 0) botutil_test_mod.addCMacro(d[0], d[1]);
+    botutil_test_mod.addCMacro("BOTLIB", "1");
+    botutil_test_mod.linkSystemLibrary("m", .{});
+    const botutil_test = b.addTest(.{ .name = "botutil-test", .root_module = botutil_test_mod });
+    const botutil_test_run = b.addRunArtifact(botutil_test);
+    for ([_][]const u8{ "BOT_UTIL_RUNS", "BOT_UTIL_SEED", "BOT_UTIL_OPS", "BOT_UTIL_ONLY", "BOT_UTIL_CONLY", "BOT_UTIL_DUMP" }) |name| {
+        if (b.graph.environ_map.get(name)) |v| {
+            botutil_test_run.setEnvironmentVariable(name, v);
+            botutil_test_run.has_side_effects = true;
+        }
+    }
+    test_step.dependOn(&botutil_test_run.step);
+    b.step("botlib-util-test", "Test the bot library's helpers").dependOn(&botutil_test_run.step);
+    b.step("botlib-util-test-bin", "Build the bot helpers' test as a program").dependOn(&b.addInstallArtifact(botutil_test, .{}).step);
     // (the test as a program in zig-out/bin, to run it by hand)
     b.step("botlib-parse-test-bin", "Build the bot parser's test as a program").dependOn(&b.addInstallArtifact(botparse_test, .{}).step);
 

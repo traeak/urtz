@@ -1,6 +1,7 @@
 /* The printf-like part of the bot library, which Zig can't define:
  * ScriptError and ScriptWarning (were in l_script.c), SourceError and
- * SourceWarning (l_precomp.c), AAS_Error (be_aas_main.c).  The rest is in
+ * SourceWarning (l_precomp.c), AAS_Error (be_aas_main.c); Log_Write and
+ * Log_WriteTimeStamped (l_log.c) are in l_logwrite.c.  The rest is in
  * src/botlib.  (The texts were vsprintf'd into 1024 bytes without a bound,
  * and AAS_Error's then printed as a format.) */
 #include "../qcommon/q_shared.h"

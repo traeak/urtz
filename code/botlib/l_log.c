@@ -74,7 +74,9 @@ void Log_Open(char *filename)
 		botimport.Print(PRT_ERROR, "can't open the log file %s\n", filename);
 		return;
 	} //end if
-	strncpy(logfile.filename, filename, MAX_LOGFILENAMESIZE);
+	//(with its end: a name of MAX_LOGFILENAMESIZE had none)
+	strncpy(logfile.filename, filename, MAX_LOGFILENAMESIZE - 1);
+	logfile.filename[MAX_LOGFILENAMESIZE - 1] = '\0';
 	botimport.Print(PRT_MESSAGE, "Opened log %s\n", logfile.filename);
 } //end of the function Log_Create
 //===========================================================================
@@ -85,13 +87,16 @@ void Log_Open(char *filename)
 //===========================================================================
 void Log_Close(void)
 {
-	if (!logfile.fp) return;
-	if (fclose(logfile.fp))
+	FILE *fp = logfile.fp;
+
+	if (!fp) return;
+	//(closed even when the close fails: the file is gone either way)
+	logfile.fp = NULL;
+	if (fclose(fp))
 	{
 		botimport.Print(PRT_ERROR, "can't close log file %s\n", logfile.filename);
 		return;
 	} //end if
-	logfile.fp = NULL;
 	botimport.Print(PRT_MESSAGE, "Closed log %s\n", logfile.filename);
 } //end of the function Log_Close
 //===========================================================================

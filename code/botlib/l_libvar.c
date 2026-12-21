@@ -59,6 +59,8 @@ float LibVarStringValue(char *string)
 			{
 				dotfound = 10;
 				string++;
+				//(a point at the end: read on past it)
+				if (!*string) break;
 			} //end if
 		} //end if
 		if (dotfound)

@@ -1288,8 +1288,9 @@ with `bot_aasoptimize` 0 and 1, and for ut4_casa with 1. With
 `bot_forceclustering 1` on ut4_raiders, the largest map at 32,498 areas, both
 found the same 16 clusters and wrote the same file, as on ut4_tombs; the
 flood's recursion fit on the stack. On the shipped files, five bots played
-ut4_casa, one was kicked, and the map changed to ut4_abbey. Both builds printed the same joins,
-kills and scores, and neither printed an error.
+ut4_casa, one was kicked, and the map changed to ut4_abbey. Both printed
+the same warnings, with no new error. (Their kills and scores matched in that run, but they
+depend on timing, and differ between runs of the same build.)
 
 Faults of the C, fixed in both. With the original C, AddressSanitizer saw
 the `AAS_Error` overflow, the allocation for a negative length, the
@@ -1325,6 +1326,84 @@ abs of the direction truncated to an int, and optimizing keeps the first
 vertex twice (the written files stay the same). The loader still trusts the indexes inside a
 file (an area number in a reachability, say); checking them on loading is
 left for later.
+
+The bot library's helpers: its memory (`src/botlib/memory.zig`), variables
+(`libvar.zig`), log file (`log.zig`), CRC-16 (`crc.zig`) and structures
+read from and written to scripts (`lstruct.zig`). `Log_Write` and
+`Log_WriteTimeStamped`, printf-like, stay C in `code/botlib/l_logwrite.c`.
+They are tested against the C (`code/botlib/l_memory.c`, `l_libvar.c`,
+`l_log.c`, `l_crc.c`, `l_struct.c`, with their names made `ref_*` in
+`test/botutil_ref_*.c`). Each side has its own variables and log file, and
+the engine's memory and printing are logged stubs (`test/botutil_ref.c`). A
+scenario runs on one side and then the other, and what the calls return,
+print, allocate, give back and write must be the same:
+
+- CRCs of bytes of all values, a byte at a time and continued;
+- zone and hunk blocks, cleared or not, of sizes up to past an int, freed or
+  not, with the engine giving none past 1 MB;
+- variables set, read and listed, with values of digits, points, signs and
+  other characters, long ones and many decimals, and names differing only in
+  case;
+- the log opened with no name, an empty one, one of more than 1,024
+  characters, one that can't be opened, and `/dev/full`, then written,
+  stamped, flushed, written through its file and closed, with the "log"
+  variable on, off or at its default;
+- made-up structures of chars, ints, floats, strings and sub structures,
+  arrays and bounds, read from text with numbers at and past the bounds,
+  floats, literals, long strings and broken syntax, and written back.
+
+1,500 scenarios (`BOT_UTIL_RUNS`, 300 of each) match, also built for 32-bit
+x86. Run it with `zig build botlib-util-test`. `BOT_UTIL_CONLY=1` runs only
+the C. Under the test every line of the C runs (gcov), apart from the
+memory manager that `l_memory.c` compiles out. Of 16 mistakes planted in the
+Zig, the test caught 13 at first. Sizes just under an int and the "log"
+variable at its default were added for two of the others. The third (a
+bound's `<` made `<=`) chooses the same value either way. Valgrind finds
+nothing in the Zig.
+
+A live run used the dedicated server built for a baseline CPU, before the
+port and after it. Five bots played ut4_casa, one was kicked, and the map
+changed to ut4_abbey. In two runs of each build, all four wrote
+byte-identical `botlib.log` files and printed the same warnings, with no
+new error. The kills and
+scores depend on timing: the build before the port differs from itself
+between runs too.
+
+Faults of the C, fixed in both. Each says how it was shown: with the
+original C, with the C that has only that fix taken out, or from reading
+the code.
+
+- `FreeMemory(NULL)` read the id before address 0 (a crash, original C).
+- A block the engine didn't give was cleared anyway (a write to address 0,
+  fix taken out).
+- A size past an int was cut to one for the engine: 4 GB asked for was a few
+  bytes given, and the id written past them (AddressSanitizer, fix taken
+  out; with the original C, the test's crash that found it). Such a size
+  gets no block now.
+- The id in front of a block was an `unsigned long`: 4 bytes on Windows and
+  32-bit, which left every block only 4-aligned. It is kept in 8 now (from
+  reading the code; the 32-bit build's test passes with it).
+- A variable's value ending in its point ("1.") was read on past its end
+  (AddressSanitizer, original C).
+- A log file name of 1,024 characters or more was kept without its end, and
+  printed with the bytes after it (original C).
+- A log close that failed (a full disk) kept the closed file, which the next
+  close closed again (AddressSanitizer: a double free, original C).
+- `CRC_ContinueProcessString` indexed its table with a signed char, so a
+  byte of 0x80 or more gave a wrong CRC (original C). It came from before
+  the table, by reading the code; AddressSanitizer didn't flag it. Nothing
+  calls it.
+- Writing a sub structure wrote the structure it is in instead (original
+  C).
+- A sub structure that failed to read was gone past, and what followed read
+  as fields (original C, with the write fixed).
+- A value out of range printed its longs with `%d` (from reading the code;
+  it prints the same on x86-64).
+
+Kept as the C does them: an int field is bounded to 16 bits; a variable's
+value is only digits and a point, so a sign or anything else makes it 0;
+the one character after the point is taken as a digit whatever it is ("1.x"
+is 8.2); the place of a decimal wraps as an int after the tenth.
 
 `RB_DrawSun` isn't called, as in the C. `RB_AddDlightFlares`, which wasn't
 either, is gone.
@@ -1433,6 +1512,11 @@ the file it replaces and checked against it by a differential test:
 | `src/botlib/cluster.zig` | `code/botlib/be_aas_cluster.c` (clusters and portals) |
 | `src/botlib/optimize.zig` | `code/botlib/be_aas_optimize.c` (dropping the geometry the bots don't need from a written file) |
 | `src/botlib/debug.zig` | `code/botlib/be_aas_debug.c` (debug lines and polygons: faces, areas, reachabilities) |
+| `src/botlib/memory.zig` | `code/botlib/l_memory.c` (blocks from the engine's zone and hunk) |
+| `src/botlib/libvar.zig` | `code/botlib/l_libvar.c` (the library's variables) |
+| `src/botlib/log.zig` | `code/botlib/l_log.c` (its log file; `Log_Write` and `Log_WriteTimeStamped` stay C in `code/botlib/l_logwrite.c`) |
+| `src/botlib/crc.zig` | `code/botlib/l_crc.c` (CRC-16) |
+| `src/botlib/lstruct.zig` | `code/botlib/l_struct.c` (structures read from and written to scripts) |
 | `src/render/shade.zig`, `shade_calc.zig` | `code/renderer/tr_shade.c`, `tr_shade_calc.c` (drawing a batch with a shader: colours, waves, texture coordinates, deformations, dynamic lights, fog) |
 | `src/render/surface.zig` | `code/renderer/tr_surface.c` (map faces, curves, triangles, models, polygons, sprites, beams, rails and lightning into the batch) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |

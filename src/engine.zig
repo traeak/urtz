@@ -43,6 +43,11 @@ comptime {
     _ = @import("botlib/cluster.zig"); // replaces code/botlib/be_aas_cluster.c (areas grouped into clusters)
     _ = @import("botlib/optimize.zig"); // replaces code/botlib/be_aas_optimize.c (dropping geometry before writing)
     _ = @import("botlib/debug.zig"); // replaces code/botlib/be_aas_debug.c (debug lines and polygons)
+    _ = @import("botlib/memory.zig"); // replaces code/botlib/l_memory.c (blocks from the engine's zone and hunk)
+    _ = @import("botlib/libvar.zig"); // replaces code/botlib/l_libvar.c (the library's variables)
+    _ = @import("botlib/log.zig"); // replaces code/botlib/l_log.c (its log file; the writing is in l_varargs.c)
+    _ = @import("botlib/crc.zig"); // replaces code/botlib/l_crc.c (CRC-16)
+    _ = @import("botlib/lstruct.zig"); // replaces code/botlib/l_struct.c (structures read from and written to scripts)
     if (builtin.os.tag != .windows) _ = @import("sys/unix.zig"); // replaces code/unix/unix_shared.c and linux_signals.c (time, paths, directories, signals)
     if (builtin.os.tag != .windows) _ = @import("sys/unix_main.zig"); // replaces code/unix/unix_main.c (start, end, terminal, events)
     if (builtin.os.tag == .windows) _ = @import("sys/windows.zig"); // replaces code/win32/win_sys.c
