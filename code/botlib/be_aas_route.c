@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  *
  *****************************************************************************/
 
+#include <stddef.h>
 #include "../qcommon/q_shared.h"
 #include "l_utils.h"
 #include "l_memory.h"
@@ -1029,19 +1030,163 @@ void AAS_WriteRouteCache(void)
 // Returns:				-
 // Changes Globals:		-
 //===========================================================================
-aas_routingcache_t *AAS_ReadCache(fileHandle_t fp)
+// the next cache of a route cache file, of the size it says if that is one
+// of a cache of at most 'most' travel times; NULL at its end or past it
+aas_routingcache_t *AAS_ReadCache(fileHandle_t fp, int most)
 {
-	int size;
+	int size, n;
 	aas_routingcache_t *cache;
+	//the cache as it was in memory: its size after its type and time
+	unsigned char head[offsetof(aas_routingcache_t, size) + sizeof(int)];
 
-	botimport.FS_Read(&size, sizeof(size), fp);
+	if (botimport.FS_Read(head, sizeof(head), fp) != sizeof(head)) return NULL;
+	Com_Memcpy(&size, head + offsetof(aas_routingcache_t, size), sizeof(int));
+	if (size < (int) sizeof(aas_routingcache_t) || (size - (int) sizeof(aas_routingcache_t)) % 3 != 0) return NULL;
+	if ((size - (int) sizeof(aas_routingcache_t)) / 3 > most) return NULL;
 	cache = (aas_routingcache_t *) GetMemory(size);
-	cache->size = size;
-	botimport.FS_Read((unsigned char *)cache + sizeof(size), size - sizeof(size), fp);
-	cache->reachabilities = (unsigned char *) cache + sizeof(aas_routingcache_t) - sizeof(unsigned short) +
-		(size - sizeof(aas_routingcache_t) + sizeof(unsigned short)) / 3 * 2;
+	Com_Memcpy(cache, head, sizeof(head));
+	if (botimport.FS_Read((unsigned char *)cache + sizeof(head), size - sizeof(head), fp) != size - (int) sizeof(head))
+	{
+		FreeMemory(cache);
+		return NULL;
+	} //end if
+	n = (size - sizeof(aas_routingcache_t)) / 3;
+	// where AAS_AllocRoutingCache puts them
+	cache->reachabilities = (unsigned char *) cache + sizeof(aas_routingcache_t) + n * sizeof(unsigned short int);
+	cache->prev = NULL;
+	cache->next = NULL;
+	cache->time_prev = NULL;
+	cache->time_next = NULL;
 	return cache;
 } //end of the function AAS_ReadCache
+// whether the exit a read cache gives for the area is one of its own
+static int AAS_ExitOk(int areanum, unsigned char exitnum)
+{
+	return exitnum == 0 || exitnum < aasworld.areasettings[areanum].numreachableareas;
+}
+static int AAS_NumTravelTimes(aas_routingcache_t *cache)
+{
+	return (cache->size - sizeof(aas_routingcache_t)) / 3;
+}
+// whether a cache read for the portal routing is one the routing makes
+static int AAS_PortalCacheOk(aas_routingcache_t *cache)
+{
+	int p;
+
+	if (cache->areanum <= 0 || cache->areanum >= aasworld.numareas) return qfalse;
+	if (AAS_NumTravelTimes(cache) != aasworld.numportals) return qfalse;
+	for (p = 1; p < aasworld.numportals; p++)
+	{
+		if (!AAS_ExitOk(aasworld.portals[p].areanum, cache->reachabilities[p])) return qfalse;
+	} //end for
+	return qtrue;
+}
+// whether a cache read for an area of a cluster is one the routing makes;
+// areas has each cluster's areas by their number in it
+static int AAS_AreaCacheOk(aas_routingcache_t *cache, int **areas)
+{
+	int k, a;
+	aas_areasettings_t *settings;
+	aas_portal_t *portal;
+	aas_cluster_t *cluster;
+
+	if (cache->areanum <= 0 || cache->areanum >= aasworld.numareas) return qfalse;
+	if (cache->cluster <= 0 || cache->cluster >= aasworld.numclusters) return qfalse;
+	settings = &aasworld.areasettings[cache->areanum];
+	if (settings->cluster > 0)
+	{
+		if (settings->cluster != cache->cluster) return qfalse;
+	} //end if
+	else
+	{
+		portal = &aasworld.portals[-settings->cluster];
+		if (portal->frontcluster != cache->cluster && portal->backcluster != cache->cluster) return qfalse;
+	} //end else
+	cluster = &aasworld.clusters[cache->cluster];
+	if (AAS_ClusterAreaNum(cache->cluster, cache->areanum) >= cluster->numareas) return qfalse;
+	if (AAS_NumTravelTimes(cache) != cluster->numreachabilityareas) return qfalse;
+	for (k = 0; k < cluster->numreachabilityareas; k++)
+	{
+		a = areas[cache->cluster][k];
+		if (a && !AAS_ExitOk(a, cache->reachabilities[k])) return qfalse;
+	} //end for
+	return qtrue;
+}
+// each cluster's areas by their number in it (for the checks of the caches
+// read), in one block
+static int **AAS_ClusterAreas(void)
+{
+	int i, size;
+	char *ptr;
+	int **areas;
+	aas_areasettings_t *settings;
+	aas_portal_t *portal;
+
+	for (size = 0, i = 0; i < aasworld.numclusters; i++)
+	{
+		size += aasworld.clusters[i].numareas;
+	} //end for
+	ptr = (char *) GetClearedMemory(aasworld.numclusters * sizeof(int *) + size * sizeof(int));
+	areas = (int **) ptr;
+	ptr += aasworld.numclusters * sizeof(int *);
+	for (i = 0; i < aasworld.numclusters; i++)
+	{
+		areas[i] = (int *) ptr;
+		ptr += aasworld.clusters[i].numareas * sizeof(int);
+	} //end for
+	for (i = 1; i < aasworld.numareas; i++)
+	{
+		settings = &aasworld.areasettings[i];
+		if (settings->cluster > 0)
+		{
+			areas[settings->cluster][settings->clusterareanum] = i;
+		} //end if
+		else if (settings->cluster < 0)
+		{
+			portal = &aasworld.portals[-settings->cluster];
+			if (portal->frontcluster > 0 && portal->clusterareanum[0] < aasworld.clusters[portal->frontcluster].numareas)
+				areas[portal->frontcluster][portal->clusterareanum[0]] = i;
+			if (portal->backcluster > 0 && portal->clusterareanum[1] < aasworld.clusters[portal->backcluster].numareas)
+				areas[portal->backcluster][portal->clusterareanum[1]] = i;
+		} //end else
+	} //end for
+	return areas;
+}
+// frees the caches in the lists (not the lists)
+static void AAS_FreeAllCaches(void)
+{
+	int i, j;
+	aas_routingcache_t *cache, *nextcache;
+
+	for (i = 0; i < aasworld.numareas; i++)
+	{
+		for (cache = aasworld.portalcache[i]; cache; cache = nextcache)
+		{
+			nextcache = cache->next;
+			AAS_FreeRoutingCache(cache);
+		} //end for
+		aasworld.portalcache[i] = NULL;
+	} //end for
+	for (i = 0; i < aasworld.numclusters; i++)
+	{
+		for (j = 0; j < aasworld.clusters[i].numareas; j++)
+		{
+			for (cache = aasworld.clusterareacache[i][j]; cache; cache = nextcache)
+			{
+				nextcache = cache->next;
+				AAS_FreeRoutingCache(cache);
+			} //end for
+			aasworld.clusterareacache[i][j] = NULL;
+		} //end for
+	} //end for
+}
+// a route cache file found wrong: what was read of it is let go
+static void AAS_RefuseRouteCache(aas_routingcache_t *cache, char *filename)
+{
+	if (cache) FreeMemory(cache);
+	AAS_FreeAllCaches();
+	botimport.Print(PRT_WARNING, "%s: broken route cache, not used\n", filename);
+}
 //===========================================================================
 //
 // Parameter:			-
@@ -1050,7 +1195,8 @@ aas_routingcache_t *AAS_ReadCache(fileHandle_t fp)
 //===========================================================================
 int AAS_ReadRouteCache(void)
 {
-	int i, clusterareanum;//, size;
+	int i, clusterareanum, most;
+	int **areas;
 	fileHandle_t fp;
 	char filename[MAX_QPATH];
 	routecacheheader_t routecacheheader;
@@ -1062,74 +1208,79 @@ int AAS_ReadRouteCache(void)
 	{
 		return qfalse;
 	} //end if
-	botimport.FS_Read(&routecacheheader, sizeof(routecacheheader_t), fp );
+	if (botimport.FS_Read(&routecacheheader, sizeof(routecacheheader_t), fp ) != sizeof(routecacheheader_t))
+	{
+		botimport.FS_FCloseFile(fp);
+		return qfalse;
+	} //end if
 	if (routecacheheader.ident != RCID)
 	{
-		AAS_Error("%s is not a route cache dump\n");
+		AAS_Error("%s is not a route cache dump\n", filename);
+		botimport.FS_FCloseFile(fp);
 		return qfalse;
 	} //end if
 	if (routecacheheader.version != RCVERSION)
 	{
 		AAS_Error("route cache dump has wrong version %d, should be %d", routecacheheader.version, RCVERSION);
+		botimport.FS_FCloseFile(fp);
 		return qfalse;
 	} //end if
-	if (routecacheheader.numareas != aasworld.numareas)
+	if (routecacheheader.numareas != aasworld.numareas ||
+		routecacheheader.numclusters != aasworld.numclusters ||
+		routecacheheader.areacrc !=
+			CRC_ProcessString( (unsigned char *)aasworld.areas, sizeof(aas_area_t) * aasworld.numareas ) ||
+		routecacheheader.clustercrc !=
+			CRC_ProcessString( (unsigned char *)aasworld.clusters, sizeof(aas_cluster_t) * aasworld.numclusters ))
 	{
-		//AAS_Error("route cache dump has wrong number of areas\n");
-		return qfalse;
-	} //end if
-	if (routecacheheader.numclusters != aasworld.numclusters)
-	{
-		//AAS_Error("route cache dump has wrong number of clusters\n");
-		return qfalse;
-	} //end if
-	if (routecacheheader.areacrc !=
-		CRC_ProcessString( (unsigned char *)aasworld.areas, sizeof(aas_area_t) * aasworld.numareas ))
-	{
-		//AAS_Error("route cache dump area CRC incorrect\n");
-		return qfalse;
-	} //end if
-	if (routecacheheader.clustercrc !=
-		CRC_ProcessString( (unsigned char *)aasworld.clusters, sizeof(aas_cluster_t) * aasworld.numclusters ))
-	{
-		//AAS_Error("route cache dump cluster CRC incorrect\n");
+		botimport.FS_FCloseFile(fp);
 		return qfalse;
 	} //end if
 	//read all the portal cache
 	for (i = 0; i < routecacheheader.numportalcache; i++)
 	{
-		cache = AAS_ReadCache(fp);
+		cache = AAS_ReadCache(fp, aasworld.numportals);
+		if (!cache || !AAS_PortalCacheOk(cache))
+		{
+			AAS_RefuseRouteCache(cache, filename);
+			botimport.FS_FCloseFile(fp);
+			return qfalse;
+		} //end if
+		cache->type = CACHETYPE_PORTAL;
 		cache->next = aasworld.portalcache[cache->areanum];
-		cache->prev = NULL;
 		if (aasworld.portalcache[cache->areanum])
 			aasworld.portalcache[cache->areanum]->prev = cache;
 		aasworld.portalcache[cache->areanum] = cache;
+		routingcachesize += cache->size;
+		AAS_LinkCache(cache);
 	} //end for
 	//read all the cluster area cache
+	most = 0;
+	for (i = 0; i < aasworld.numclusters; i++)
+	{
+		if (aasworld.clusters[i].numreachabilityareas > most)
+			most = aasworld.clusters[i].numreachabilityareas;
+	} //end for
+	areas = AAS_ClusterAreas();
 	for (i = 0; i < routecacheheader.numareacache; i++)
 	{
-		cache = AAS_ReadCache(fp);
+		cache = AAS_ReadCache(fp, most);
+		if (!cache || !AAS_AreaCacheOk(cache, areas))
+		{
+			AAS_RefuseRouteCache(cache, filename);
+			FreeMemory(areas);
+			botimport.FS_FCloseFile(fp);
+			return qfalse;
+		} //end if
+		cache->type = CACHETYPE_AREA;
 		clusterareanum = AAS_ClusterAreaNum(cache->cluster, cache->areanum);
 		cache->next = aasworld.clusterareacache[cache->cluster][clusterareanum];
-		cache->prev = NULL;
 		if (aasworld.clusterareacache[cache->cluster][clusterareanum])
 			aasworld.clusterareacache[cache->cluster][clusterareanum]->prev = cache;
 		aasworld.clusterareacache[cache->cluster][clusterareanum] = cache;
+		routingcachesize += cache->size;
+		AAS_LinkCache(cache);
 	} //end for
-	// read the visareas
-	/*
-	aasworld.areavisibility = (byte **) GetClearedMemory(aasworld.numareas * sizeof(byte *));
-	aasworld.decompressedvis = (byte *) GetClearedMemory(aasworld.numareas * sizeof(byte));
-	for (i = 0; i < aasworld.numareas; i++)
-	{
-		botimport.FS_Read(&size, sizeof(size), fp );
-		if (size) {
-			aasworld.areavisibility[i] = (byte *) GetMemory(size);
-			botimport.FS_Read(aasworld.areavisibility[i], size, fp );
-		}
-	}
-	*/
-	//
+	FreeMemory(areas);
 	botimport.FS_FCloseFile(fp);
 	return qtrue;
 } //end of the function AAS_ReadRouteCache
@@ -1290,7 +1441,7 @@ void AAS_UpdateAreaRoutingCache(aas_routingcache_t *areacache)
 {
 	int i, nextareanum, cluster, badtravelflags, clusterareanum, linknum;
 	int numreachabilityareas;
-	unsigned short int t, startareatraveltimes[128]; //NOTE: not more than 128 reachabilities per area allowed
+	unsigned short int t;
 	aas_routingupdate_t *updateliststart, *updatelistend, *curupdate, *nextupdate;
 	aas_reachability_t *reach;
 	aas_reversedreachability_t *revreach;
@@ -1311,12 +1462,12 @@ void AAS_UpdateAreaRoutingCache(aas_routingcache_t *areacache)
 	clusterareanum = AAS_ClusterAreaNum(areacache->cluster, areacache->areanum);
 	if (clusterareanum >= numreachabilityareas) return;
 	//
-	Com_Memset(startareatraveltimes, 0, sizeof(startareatraveltimes));
 	//
 	curupdate = &aasworld.areaupdate[clusterareanum];
 	curupdate->areanum = areacache->areanum;
 	//VectorCopy(areacache->origin, curupdate->start);
-	curupdate->areatraveltimes = startareatraveltimes;
+	//no travel time within the start area itself
+	curupdate->areatraveltimes = NULL;
 	curupdate->tmptraveltime = areacache->starttraveltime;
 	//
 	areacache->traveltimes[clusterareanum] = areacache->starttraveltime;
@@ -1352,8 +1503,13 @@ void AAS_UpdateAreaRoutingCache(aas_routingcache_t *areacache)
 			nextareanum = revlink->areanum;
 			//get the cluster number of the area
 			cluster = aasworld.areasettings[nextareanum].cluster;
-			//don't leave the cluster
+			//don't leave the cluster: an area of another, a portal not of this
+			//one or an area of none would take the place of one of this
+			//cluster's areas in the cache
 			if (cluster > 0 && cluster != areacache->cluster) continue;
+			if (!cluster) continue;
+			if (cluster < 0 && aasworld.portals[-cluster].frontcluster != areacache->cluster &&
+					aasworld.portals[-cluster].backcluster != areacache->cluster) continue;
 			//get the number of the area in the cluster
 			clusterareanum = AAS_ClusterAreaNum(areacache->cluster, nextareanum);
 			if (clusterareanum >= numreachabilityareas) continue;
@@ -1361,7 +1517,7 @@ void AAS_UpdateAreaRoutingCache(aas_routingcache_t *areacache)
 			//the current area plus the travel time from the reachability
 			t = curupdate->tmptraveltime +
 						//AAS_AreaTravelTime(curupdate->areanum, curupdate->start, reach->end) +
-						curupdate->areatraveltimes[i] +
+						(curupdate->areatraveltimes ? curupdate->areatraveltimes[i] : 0) +
 							reach->traveltime;
 			//
 			if (!areacache->traveltimes[clusterareanum] ||
@@ -1617,6 +1773,9 @@ int AAS_AreaRouteToGoalArea(int areanum, vec3_t origin, int goalareanum, int tra
 		} //end if
 		return qfalse;
 	} //end if
+	//an area in no cluster: no route (and cluster 0 has no caches)
+	if (!aasworld.areasettings[areanum].cluster || !aasworld.areasettings[goalareanum].cluster)
+		return qfalse;
 	// make sure the routing cache doesn't grow to large
 	while(AvailableMemory() < 1 * 1024 * 1024) {
 		if (!AAS_FreeOldestCache()) break;
@@ -1738,10 +1897,10 @@ int AAS_AreaRouteToGoalArea(int areanum, vec3_t origin, int goalareanum, int tra
 		//		into the portal area
 		t += aasworld.portalmaxtraveltimes[portalnum];
 		//
+		*reachnum = aasworld.areasettings[areanum].firstreachablearea +
+						areacache->reachabilities[clusterareanum];
 		if (origin)
 		{
-			*reachnum = aasworld.areasettings[areanum].firstreachablearea +
-							areacache->reachabilities[clusterareanum];
 			reach = aasworld.reachability + *reachnum;
 			t += AAS_AreaTravelTime(areanum, origin, reach->start);
 		} //end if
@@ -2082,7 +2241,8 @@ int AAS_NearestHideArea(int srcnum, vec3_t origin, int areanum, int enemynum, ve
 {
 	int i, j, nextareanum, badtravelflags, numreach, bestarea;
 	unsigned short int t, besttraveltime;
-	static unsigned short int *hidetraveltimes;
+	unsigned short int *hidetraveltimes;
+	aas_routingupdate_t *updates;
 	aas_routingupdate_t *updateliststart, *updatelistend, *curupdate, *nextupdate;
 	aas_reachability_t *reach;
 	float dist1, dist2;
@@ -2090,14 +2250,9 @@ int AAS_NearestHideArea(int srcnum, vec3_t origin, int areanum, int enemynum, ve
 	qboolean startVisible;
 
 	//
-	if (!hidetraveltimes)
-	{
-		hidetraveltimes = (unsigned short int *) GetClearedMemory(aasworld.numareas * sizeof(unsigned short int));
-	} //end if
-	else
-	{
-		Com_Memset(hidetraveltimes, 0, aasworld.numareas * sizeof(unsigned short int));
-	} //end else
+	hidetraveltimes = (unsigned short int *) GetClearedMemory(aasworld.numareas * sizeof(unsigned short int));
+	//update fields for every area (aasworld.areaupdate is for a cluster's)
+	updates = (aas_routingupdate_t *) GetClearedMemory(aasworld.numareas * sizeof(aas_routingupdate_t));
 	besttraveltime = 0;
 	bestarea = 0;
 	//assume visible
@@ -2105,10 +2260,9 @@ int AAS_NearestHideArea(int srcnum, vec3_t origin, int areanum, int enemynum, ve
 	//
 	badtravelflags = ~travelflags;
 	//
-	curupdate = &aasworld.areaupdate[areanum];
+	curupdate = &updates[areanum];
 	curupdate->areanum = areanum;
 	VectorCopy(origin, curupdate->start);
-	curupdate->areatraveltimes = aasworld.areatraveltimes[areanum][0];
 	curupdate->tmptraveltime = 0;
 	//put the area to start with in the current read list
 	curupdate->next = NULL;
@@ -2187,7 +2341,7 @@ int AAS_NearestHideArea(int srcnum, vec3_t origin, int areanum, int enemynum, ve
 					bestarea = nextareanum;
 				} //end if
 				hidetraveltimes[nextareanum] = t;
-				nextupdate = &aasworld.areaupdate[nextareanum];
+				nextupdate = &updates[nextareanum];
 				nextupdate->areanum = nextareanum;
 				nextupdate->tmptraveltime = t;
 				//remember where we entered this area
@@ -2206,5 +2360,7 @@ int AAS_NearestHideArea(int srcnum, vec3_t origin, int areanum, int enemynum, ve
 			} //end if
 		} //end for
 	} //end while
+	FreeMemory(updates);
+	FreeMemory(hidetraveltimes);
 	return bestarea;
 } //end of the function AAS_NearestHideArea

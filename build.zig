@@ -68,12 +68,12 @@ const botlib_src = [_][]const u8{
     "code/botlib/be_aas_bspq3.c",  "code/botlib/be_aas_cluster.c",  "code/botlib/be_aas_debug.c",
     "code/botlib/be_aas_entity.c", "code/botlib/be_aas_file.c",     "code/botlib/be_aas_main.c",
     "code/botlib/be_aas_move.c",   "code/botlib/be_aas_optimize.c", "code/botlib/be_aas_reach.c",
-    "code/botlib/be_aas_route.c",  "code/botlib/be_aas_routealt.c", "code/botlib/be_aas_sample.c",
-    "code/botlib/be_ai_char.c",    "code/botlib/be_ai_chat.c",      "code/botlib/be_ai_gen.c",
-    "code/botlib/be_ai_goal.c",    "code/botlib/be_ai_move.c",      "code/botlib/be_ai_weap.c",
-    "code/botlib/be_ai_weight.c",  "code/botlib/be_ea.c",           "code/botlib/be_interface.c",
-    "code/botlib/l_crc.c",         "code/botlib/l_libvar.c",        "code/botlib/l_log.c",
-    "code/botlib/l_memory.c",      "code/botlib/l_struct.c",        "code/botlib/l_varargs.c",
+    "code/botlib/be_aas_sample.c", "code/botlib/be_ai_char.c",      "code/botlib/be_ai_chat.c",
+    "code/botlib/be_ai_gen.c",     "code/botlib/be_ai_goal.c",      "code/botlib/be_ai_move.c",
+    "code/botlib/be_ai_weap.c",    "code/botlib/be_ai_weight.c",    "code/botlib/be_ea.c",
+    "code/botlib/be_interface.c",  "code/botlib/l_crc.c",           "code/botlib/l_libvar.c",
+    "code/botlib/l_log.c",         "code/botlib/l_memory.c",        "code/botlib/l_struct.c",
+    "code/botlib/l_varargs.c",
 };
 
 const sys_src = [_][]const u8{
@@ -811,6 +811,37 @@ pub fn build(b: *std.Build) void {
     const botparse_test_run = b.addRunArtifact(botparse_test);
     test_step.dependOn(&botparse_test_run.step);
     b.step("botlib-parse-test", "Test the bot library's script parser").dependOn(&botparse_test_run.step);
+    // The bot library's route finding (src/botlib/route.zig, routealt.zig) vs.
+    // be_aas_route.c and be_aas_routealt.c, which stay in the tree as the
+    // reference (test/botroute_ref.c), on the AAS files of real maps:
+    // BOT_ROUTE_MAPS=dir and the other BOT_ROUTE_* in the test.
+    const botroute_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/botlib/route_test.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "botlib_c", .module = botlib_c.createModule() }},
+    });
+    botroute_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/botroute_ref.c",         "test/botroute_ref_route.c",  "test/botroute_ref_routealt.c",
+        "test/botroute_ref_absent.c",  "code/botlib/be_aas_main.c",  "code/botlib/be_aas_file.c",
+        "code/botlib/be_aas_sample.c", "code/botlib/be_aas_reach.c", "code/botlib/l_crc.c",
+        "code/qcommon/q_shared.c",     "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-DNDEBUG" }) });
+    for (common_defines) |d| if (d[0].len != 0) botroute_test_mod.addCMacro(d[0], d[1]);
+    botroute_test_mod.addCMacro("BOTLIB", "1");
+    botroute_test_mod.linkSystemLibrary("m", .{});
+    const botroute_test = b.addTest(.{ .name = "botroute-test", .root_module = botroute_test_mod });
+    const botroute_test_run = b.addRunArtifact(botroute_test);
+    for ([_][]const u8{ "BOT_ROUTE_MAPS", "BOT_ROUTE_ONLY", "BOT_ROUTE_OPS", "BOT_ROUTE_BROKEN", "BOT_ROUTE_ALL", "BOT_ROUTE_BENCH", "BOT_ROUTE_WORLDS", "BOT_ROUTE_SEED", "BOT_ROUTE_PLAIN" }) |name| {
+        if (b.graph.environ_map.get(name)) |v| {
+            botroute_test_run.setEnvironmentVariable(name, v);
+            botroute_test_run.has_side_effects = true;
+        }
+    }
+    test_step.dependOn(&botroute_test_run.step);
+    b.step("botlib-route-test", "Test the bot library's route finding").dependOn(&botroute_test_run.step);
+    b.step("botlib-route-test-bin", "Build the bot route finding's test as a program").dependOn(&b.addInstallArtifact(botroute_test, .{}).step);
     // (the test as a program in zig-out/bin, to run it by hand)
     b.step("botlib-parse-test-bin", "Build the bot parser's test as a program").dependOn(&b.addInstallArtifact(botparse_test, .{}).step);
 

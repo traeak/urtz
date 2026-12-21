@@ -160,6 +160,8 @@ int AAS_AlternativeRouteGoals(vec3_t start, int startareanum, vec3_t goal, int g
 	for (i = 1; i < aasworld.numareas; i++)
 	{
 		if (!midrangeareas[i].valid) continue;
+		//no more goals than room for them
+		if (numaltroutegoals >= maxaltroutegoals) break;
 		//get the areas in one cluster
 		numclusterareas = 0;
 		AAS_AltRoutingFloodCluster_r(i);

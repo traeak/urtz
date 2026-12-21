@@ -993,6 +993,67 @@ in both:
 - An escape with many digits overflowed an int, `1.` read past its string,
   and texts of errors and warnings could overflow their 1024 bytes.
 
+The bot library's route finding (`src/botlib/route.zig`, `routealt.zig`):
+replaces `code/botlib/be_aas_route.c` and `be_aas_routealt.c`, which stay in
+the tree as the reference of `route_test.zig` (through `test/botroute_ref*.c`).
+These work out the bots' travel times and routes between areas through the
+AAS clusters and their portals, keep them in caches by goal area and travel
+flags (the oldest freed when memory runs low), predict routes, and find
+alternative routes, random goals and places to hide. The rest of the AAS code
+is still C and calls them as before. The test loads AAS worlds with the C
+loader, then on each side sets the routing up, makes the same random calls in
+the same order (routes with and without an origin, predictions with every
+stop event, areas turned off and on, alternative routes, random goals, hiding
+places, memory so short that the oldest caches go), writes the route cache to
+a file, sets the routing up again from that file and from broken copies of
+it, and compares what the two give back, print, open and allocate, and every
+cache they keep (also by age); what either leaves allocated fails it. By
+default it runs in 40 made-up worlds (a grid of areas over floors of
+different heights, in clusters with portals, with reachabilities of every
+travel type and a few that a real map's clustering wouldn't allow), and with
+`BOT_ROUTE_MAPS=dir` on real `.aas` files: all 34 maps of the game's pk3s
+match, 2,000 calls each (500 on oildepot and raiders, whose large clusters
+make routing slow in the C too) and 40 broken files (10). It passes built for
+32-bit x86 as well, where a long (which pads the travel times within areas)
+is 32 bits as on Windows (on ut4_abbey and 200 made-up worlds). The
+original C, unfixed, crashes in the test on the made-up worlds and on
+ut4_abbey (in `AAS_NearestHideArea`, which writes past the update fields).
+With `BOT_ROUTE_PLAIN=1` the test makes only calls the original handles
+(areas with reachabilities, always an origin, no hiding places, alternative
+routes or cache read back): then the original C and the fixed one give the
+same on 30 of the 34 maps, and on the other 4 (cascade, ramelle, subway, swim)
+once the original has only the fix of the cluster update below, so that fix
+alone changes routes (on ut4_swim one route took 1427 instead of 1425).
+`zig build botlib-route-test`; the test's header lists its switches. Faults
+of the C, fixed in both:
+
+- A route to or from an area in no cluster (about half of a real map's areas,
+  those no reachability leaves) used cluster 0's cache table, which has no entries, so it read and
+  wrote cluster 1's caches or what follows the table.
+- When a cluster's cache was updated, a reachability into a portal of other
+  clusters or into an area of no cluster was followed, though that area's
+  number in the cluster belonged to another area; its time and exit then took
+  that area's place (on ut4_ramelle an area with one exit got exit 3).
+- The route cache file (`maps/<map>.rcd`, written on request) couldn't be read
+  back: each cache's first 4 bytes, its type, were taken as its size, so a
+  block of 0 or 1 bytes was written past. Its exits were also put two bytes
+  off, its links by age were pointers of the program that wrote it, and its
+  size wasn't counted. Nothing in the file was checked (sizes, areas,
+  clusters, exits, a short read), a refused file wasn't closed, and the
+  message for a file that isn't one named no file.
+- Through portals, a route asked for without an origin (as the alternative
+  routes do) gave back an exit from the caller's stack, and no route when
+  that was negative.
+- An area's cache update read its start area's times from a 128 entry array
+  by the number of links into it.
+- `AAS_NearestHideArea` (not called by the game) used update fields sized for
+  the largest cluster by area number, and kept a buffer sized for the first
+  map.
+- `AAS_AlternativeRouteGoals` wrote a goal when it had room for none.
+
+Kept as the C does them: `AAS_PredictRoute` adds each step's time from the
+start point rather than from that step's, and travel times past 65,535 wrap.
+
 `RB_DrawSun` isn't called, as in the C. `RB_AddDlightFlares`, which wasn't
 either, is gone.
 
@@ -1047,7 +1108,7 @@ the file it replaces and checked against it by a differential test:
 | `src/server/client.zig` | `code/server/sv_client.c` (the clients: connecting and leaving, the gamestate they start from, the pure-pk3 check, downloads, their commands and their moves; most exposed to what anyone sends) |
 | `src/server/main.zig` | `code/server/sv_main.c` (what comes without a connection: status, info, rcon and its rate limits, floods of them; commands waiting for each client; masters; pings, timeouts and the frame; the variadic `SV_SendServerCommand`, `SV_BroadcastMessageToClient` and `SV_LogPrintf` stay in C, `code/server/sv_varargs.c`) |
 | `src/server/init.zig` | `code/server/sv_init.c` (starting and stopping the server, loading a map, configstrings, client slots, the pk3 list of a pure server, the server's cvars; `src/server/slots.zig` has the client slots there are, which the whole server goes by rather than `sv_maxclients`) |
-| `src/server/game.zig` | `code/server/sv_game.c` (the game VM: loading, restarting and ending it, and every system call it makes: the server, the entities and clients it shares, and the bot library behind `botlib_export`'s table, whose script parser is Zig and the rest C) |
+| `src/server/game.zig` | `code/server/sv_game.c` (the game VM: loading, restarting and ending it, and every system call it makes: the server, the entities and clients it shares, and the bot library behind `botlib_export`'s table, whose script parser and route finding are Zig and the rest C) |
 | `src/server/bot.zig` | `code/server/sv_bot.c` (the bots' side of the server: their slots, the commands and snapshots they read, debug polygons, and the engine that the bot library is given; the variadic `BotImport_Print` stays in C, `code/server/sv_varargs.c`) |
 | `src/qcommon/cmd.zig` | `code/qcommon/cmd.c` (the command buffer, cut into lines at a newline or a `;` outside quotes; the tokenizer every command, rcon and server command goes through; the commands and what runs them) |
 | `src/qcommon/cvar.zig` | `code/qcommon/cvar.c` (the cvars: found by name in any case, what each may be set to, what goes into userinfo, serverinfo and the config, and their console commands) |
@@ -1088,6 +1149,8 @@ the file it replaces and checked against it by a differential test:
 | `src/render/shadows.zig` | `code/renderer/tr_shadows.c` (shadow volumes and flat shadows) |
 | `src/botlib/script.zig` | `code/botlib/l_script.c` (the bot library's lexer: C-like tokens from a script in memory or a file) |
 | `src/botlib/precomp.zig` | `code/botlib/l_precomp.c` (the precompiler over it: defines, includes, `#if`, `$evalint`; the menus' and HUD's handles; the variadic error and warning functions stay in C, `code/botlib/l_varargs.c`) |
+| `src/botlib/route.zig` | `code/botlib/be_aas_route.c` (route finding: travel times and routes between areas through the AAS clusters and portals, their caches, route prediction, random goals, hiding places) |
+| `src/botlib/routealt.zig` | `code/botlib/be_aas_routealt.c` (alternative routes) |
 | `src/render/shade.zig`, `shade_calc.zig` | `code/renderer/tr_shade.c`, `tr_shade_calc.c` (drawing a batch with a shader: colours, waves, texture coordinates, deformations, dynamic lights, fog) |
 | `src/render/surface.zig` | `code/renderer/tr_surface.c` (map faces, curves, triangles, models, polygons, sprites, beams, rails and lightning into the batch) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |
