@@ -1574,8 +1574,8 @@ fn spawnCompletionFrom(cn: usize, already_swept: bool) void {
     // links once and starts the round-start block.  Bomb mode links after
     // a single pass.
     if (isCtf()) {
-        pmovePass(cn, true);
-        pmovePass(cn, true);
+        pmovePassMsec(cn, true, 66);
+        pmovePassMsec(cn, true, 34);
         syncPlayerState(cn);
         linkPlayer(cn);
     } else {
@@ -2006,7 +2006,7 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
         // The spawn yaw carries into the frame-1 step-slide probe direction.
         clients[cn].viewangles[1] = chosenSpawnAngle();
         clients[cn].spawn_yaw = chosenSpawnAngle();
-        if (pmove.debug_dump) std.debug.print("SPAWN cn={d} angle={d:.2} origin=({d:.1},{d:.1},{d:.1})\n", .{ cn, chosenSpawnAngle(), sp[0], sp[1], sp[2] });
+        if (pmove.debug_dump) std.debug.print("SPAWN cn={d} angle={d:.2} sp2={d:.6} origin_z={d:.6}\n", .{ cn, chosenSpawnAngle(), sp[2], sp[2] + 9 });
         // Seed the one-frame angle pipeline with the spawn yaw too, so the
         // first lagged read still points where the player was aimed at spawn
         // rather than at a default 0 deg.
@@ -2991,6 +2991,10 @@ fn pmoveCycleShape(cn: usize, spawn_shape: bool) void {
 /// completion runs the spawn shape twice and links only once, so the
 /// link has to be separable from the pass.
 fn pmovePass(cn: usize, spawn_shape: bool) void {
+    pmovePassMsec(cn, spawn_shape, 50);
+}
+
+fn pmovePassMsec(cn: usize, spawn_shape: bool, msec: i32) void {
     const c = &clients[cn];
     c.state.wall_jumped = false;
     var params = pmove.Params{};
@@ -3004,7 +3008,7 @@ fn pmovePass(cn: usize, spawn_shape: bool) void {
         .state = &c.state,
         .cmd = &c.cmd,
         .params = params,
-        .msec = 50,
+        .msec = msec,
         .viewangles = c.viewangles,
         .flight_powerup = false,
         .trace = if (engine_mode) engineTraceFn else worldtrace.traceFn,
