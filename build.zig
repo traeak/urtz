@@ -65,10 +65,9 @@ const qcommon_src = [_][]const u8{
 };
 
 const botlib_src = [_][]const u8{
-    "code/botlib/be_ai_chat.c",   "code/botlib/be_ai_goal.c",
-    "code/botlib/be_ai_move.c",   "code/botlib/be_ea.c",
-    "code/botlib/be_interface.c", "code/botlib/l_logwrite.c",
-    "code/botlib/l_varargs.c",
+    "code/botlib/be_ai_chat.c", "code/botlib/be_ai_move.c",
+    "code/botlib/be_ea.c",      "code/botlib/be_interface.c",
+    "code/botlib/l_logwrite.c", "code/botlib/l_varargs.c",
 };
 
 const sys_src = [_][]const u8{
@@ -1005,6 +1004,35 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&botai_test_run.step);
     b.step("botlib-ai-test", "Test the bot library's weights, weapons, genetic selection and characters").dependOn(&botai_test_run.step);
     b.step("botlib-ai-test-bin", "Build the bot weights' test as a program").dependOn(&b.addInstallArtifact(botai_test, .{}).step);
+    // The bot library's goals (src/botlib/goal.zig) vs. be_ai_goal.c renamed
+    // ref_* (test/botgoal_ref_goal.c), on a made-up AAS (test/botgoal_aas.c).
+    // BOT_GOAL_CORPUS=dir: the shipped items and item weights in
+    // dir/botfiles as well.
+    const botgoal_test_mod = zmod(b, .{
+        .root_source_file = b.path("src/botlib/goal_test.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "botlib_c", .module = botlib_c.createModule() }},
+    });
+    botgoal_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/botai_ref.c",        "test/botgoal_ref_goal.c", "test/botgoal_aas.c",
+        "code/botlib/l_varargs.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-DNDEBUG" }) });
+    for (common_defines) |d| if (d[0].len != 0) botgoal_test_mod.addCMacro(d[0], d[1]);
+    botgoal_test_mod.addCMacro("BOTLIB", "1");
+    botgoal_test_mod.linkSystemLibrary("m", .{});
+    const botgoal_test = b.addTest(.{ .name = "botgoal-test", .root_module = botgoal_test_mod });
+    const botgoal_test_run = b.addRunArtifact(botgoal_test);
+    for ([_][]const u8{ "BOT_GOAL_RUNS", "BOT_GOAL_SEED", "BOT_GOAL_OPS", "BOT_GOAL_ONLY", "BOT_GOAL_CONLY", "BOT_GOAL_DUMP", "BOT_GOAL_CORPUS" }) |name| {
+        if (b.graph.environ_map.get(name)) |v| {
+            botgoal_test_run.setEnvironmentVariable(name, v);
+            botgoal_test_run.has_side_effects = true;
+        }
+    }
+    test_step.dependOn(&botgoal_test_run.step);
+    b.step("botlib-goal-test", "Test the bot library's goals").dependOn(&botgoal_test_run.step);
+    b.step("botlib-goal-test-bin", "Build the bot goals' test as a program").dependOn(&b.addInstallArtifact(botgoal_test, .{}).step);
     // (the test as a program in zig-out/bin, to run it by hand)
     b.step("botlib-parse-test-bin", "Build the bot parser's test as a program").dependOn(&b.addInstallArtifact(botparse_test, .{}).step);
 

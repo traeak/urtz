@@ -52,6 +52,7 @@ comptime {
     _ = @import("botlib/weap.zig"); // replaces code/botlib/be_ai_weap.c (the weapon AI)
     _ = @import("botlib/gen.zig"); // replaces code/botlib/be_ai_gen.c (genetic selection)
     _ = @import("botlib/character.zig"); // replaces code/botlib/be_ai_char.c (bot characters)
+    _ = @import("botlib/goal.zig"); // replaces code/botlib/be_ai_goal.c (item goals, map locations and camp spots)
     if (builtin.os.tag != .windows) _ = @import("sys/unix.zig"); // replaces code/unix/unix_shared.c and linux_signals.c (time, paths, directories, signals)
     if (builtin.os.tag != .windows) _ = @import("sys/unix_main.zig"); // replaces code/unix/unix_main.c (start, end, terminal, events)
     if (builtin.os.tag == .windows) _ = @import("sys/windows.zig"); // replaces code/win32/win_sys.c

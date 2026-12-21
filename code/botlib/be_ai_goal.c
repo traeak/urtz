@@ -226,6 +226,9 @@ void BotInterbreedGoalFuzzyLogic(int parent1, int parent2, int child)
 	p1 = BotGoalStateFromHandle(parent1);
 	p2 = BotGoalStateFromHandle(parent2);
 	c = BotGoalStateFromHandle(child);
+	//(read address 0 for a state that isn't one, or has no weights)
+	if (!p1 || !p2 || !c) return;
+	if (!p1->itemweightconfig || !p2->itemweightconfig || !c->itemweightconfig) return;
 
 	InterbreedWeightConfigs(p1->itemweightconfig, p2->itemweightconfig,
 									c->itemweightconfig);
@@ -255,6 +258,8 @@ void BotMutateGoalFuzzyLogic(int goalstate, float range)
 	bot_goalstate_t *gs;
 
 	gs = BotGoalStateFromHandle(goalstate);
+	//(read address 0 for a state that isn't one, or has no weights)
+	if (!gs || !gs->itemweightconfig) return;
 
 	EvolveWeightConfig(gs->itemweightconfig);
 } //end of the function BotMutateGoalFuzzyLogic
@@ -272,6 +277,7 @@ itemconfig_t *LoadItemConfig(char *filename)
 	source_t *source;
 	itemconfig_t *ic;
 	iteminfo_t *ii;
+	unsigned long long size;
 
 	max_iteminfo = (int) LibVarValue("max_iteminfo", "256");
 	if (max_iteminfo < 0)
@@ -281,7 +287,8 @@ itemconfig_t *LoadItemConfig(char *filename)
 		LibVarSet( "max_iteminfo", "256" );
 	}
 
-	strncpy( path, filename, MAX_PATH );
+	//(a name of MAX_PATH or more was left without its end)
+	Q_strncpyz( path, filename, MAX_PATH );
 	PC_SetBaseFolder(BOTFILESBASEFOLDER);
 	source = LoadSourceFile( path );
 	if( !source ) {
@@ -289,8 +296,17 @@ itemconfig_t *LoadItemConfig(char *filename)
 		return NULL;
 	} //end if
 	//initialize item config
-	ic = (itemconfig_t *) GetClearedHunkMemory(sizeof(itemconfig_t) +
-														max_iteminfo * sizeof(iteminfo_t));
+	//(in 64 bits: where an unsigned long is 32, Windows and 32-bit, the size
+	//wrapped to a small block; past an int there is none; and the block not
+	//had was written to)
+	size = sizeof(itemconfig_t) + (unsigned long long) max_iteminfo * sizeof(iteminfo_t);
+	ic = size > 0x7fffffff ? NULL : (itemconfig_t *) GetClearedHunkMemory((unsigned long) size);
+	if (!ic)
+	{
+		botimport.Print(PRT_ERROR, "no memory for %d item info\n", max_iteminfo);
+		FreeSource(source);
+		return NULL;
+	} //end if
 	ic->iteminfo = (iteminfo_t *) ((char *) ic + sizeof(itemconfig_t));
 	ic->numiteminfo = 0;
 	//parse the item config file
@@ -310,7 +326,8 @@ itemconfig_t *LoadItemConfig(char *filename)
 			if (!PC_ExpectTokenType(source, TT_STRING, 0, &token))
 			{
 				FreeMemory(ic);
-				FreeMemory(source);
+				//(FreeMemory left its script and tokens)
+				FreeSource(source);
 				return NULL;
 			} //end if
 			StripDoubleQuotes(token.string);
@@ -371,11 +388,19 @@ int *ItemWeightIndex(weightconfig_t *iwc, itemconfig_t *ic)
 void InitLevelItemHeap(void)
 {
 	int i, max_levelitems;
+	unsigned long long size;
 
 	if (levelitemheap) FreeMemory(levelitemheap);
+	levelitemheap = NULL;
+	freelevelitems = NULL;
 
 	max_levelitems = (int) LibVarValue("max_levelitems", "256");
-	levelitemheap = (levelitem_t *) GetClearedMemory(max_levelitems * sizeof(levelitem_t));
+	//(with none, or none to be had, wrote before the block or to address 0)
+	if (max_levelitems <= 0) return;
+	size = (unsigned long long) max_levelitems * sizeof(levelitem_t);
+	if (size > 0x7fffffff) return;
+	levelitemheap = (levelitem_t *) GetClearedMemory((unsigned long) size);
+	if (!levelitemheap) return;
 
 	for (i = 0; i < max_levelitems-1; i++)
 	{
@@ -680,7 +705,11 @@ void BotGoalName(int number, char *name, int size)
 {
 	levelitem_t *li;
 
-	if (!itemconfig) return;
+	//(wrote before a buffer of no size)
+	if (size <= 0) return;
+	//(with no item config the name was left as it was: the dumps logged
+	//what was in their buffers)
+	if (!itemconfig) { name[0] = '\0'; return; }
 	//
 	for (li = levelitems; li; li = li->next)
 	{
@@ -1642,7 +1671,8 @@ int BotItemGoalInVisButNotVisible(int viewer, vec3_t eye, vec3_t viewangles, bot
 
 	if (!(goal->flags & GFL_ITEM)) return qfalse;
 	//
-	VectorAdd(goal->mins, goal->mins, middle);
+	//(took mins + mins)
+	VectorAdd(goal->mins, goal->maxs, middle);
 	VectorScale(middle, 0.5, middle);
 	VectorAdd(goal->origin, middle, middle);
 	//
@@ -1693,6 +1723,11 @@ int BotLoadItemWeights(int goalstate, char *filename)
 
 	gs = BotGoalStateFromHandle(goalstate);
 	if (!gs) return BLERR_CANNOTLOADITEMWEIGHTS;
+	//(lost the weights loaded before)
+	if (gs->itemweightconfig) FreeWeightConfig(gs->itemweightconfig);
+	gs->itemweightconfig = NULL;
+	if (gs->itemweightindex) FreeMemory(gs->itemweightindex);
+	gs->itemweightindex = NULL;
 	//load the weight configuration
 	gs->itemweightconfig = ReadWeightConfig(filename);
 	if (!gs->itemweightconfig)
@@ -1719,8 +1754,11 @@ void BotFreeItemWeights(int goalstate)
 
 	gs = BotGoalStateFromHandle(goalstate);
 	if (!gs) return;
+	//(kept them, freed, to be freed again)
 	if (gs->itemweightconfig) FreeWeightConfig(gs->itemweightconfig);
+	gs->itemweightconfig = NULL;
 	if (gs->itemweightindex) FreeMemory(gs->itemweightindex);
+	gs->itemweightindex = NULL;
 } //end of the function BotFreeItemWeights
 //===========================================================================
 //

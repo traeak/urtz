@@ -1503,6 +1503,76 @@ zero, but the value is the number after it. An undecided weight takes the
 decided weight of the next case's switch. Interpolated characters aren't
 freed. The character's file name goes to the log without a line end.
 
+The bot library's goals (`src/botlib/goal.zig`): items, map locations and
+camp spots, the goal stack, avoided goals, and choosing long-term and nearby
+item goals. It is tested against the C (`code/botlib/be_ai_goal.c`, its names
+made `ref_*` in `test/botgoal_ref_goal.c`) the same way, over a made-up AAS
+world (`test/botgoal_aas.c`): areas, reachability, jump pads, travel times
+and traces are hashes of their arguments, the map's entities and the game's
+are set by the test, and every call is logged with its floats' bits. A
+scenario writes item configs (broken, cut short, unknown fields, unquoted
+names, classnames past their field, more items than `max_iteminfo`), item
+weights and a map (items, `target_location`, `info_camp`, doors, the
+`not*` flags, weights, messages), with `g_gametype`, `max_iteminfo`,
+`max_levelitems`, `droppedweight` and `itemconfig` (missing, past 64
+characters) varied. It then takes goal states (every one, and one more),
+loads, reloads and frees their weights, moves, adds and removes the game's
+entities (on an item, near it, 30 units off, moved, not seen for a while),
+and calls the API in random order: goals pushed past a full stack, popped,
+emptied and dumped; avoided and their times; level items, map locations and
+camp spots by name and number; goals chosen, touched and in view; goal names
+into buffers of no size; interbreeding and mutation; handles out of range.
+A third of the scenarios are "rich": whole files, an entity on most items,
+no flags keeping them out, so that goals are chosen often.
+
+2,000 scenarios (`BOT_GOAL_RUNS`, the default) match. With `BOT_GOAL_CORPUS=dir`, the shipped `items.c` and the item
+weights of each of the 30 shipped bots (4 scenarios each) match. Run it with
+`zig build botlib-goal-test`. Under the test (gcov) 699 of 713 lines of
+`be_ai_goal.c` run; the 14 that don't are `BotFindEntityForLevelItem`,
+which nothing calls (it isn't ported). Of 34 mistakes planted in the Zig the
+test catches 32. One gives the same results on every input: the time left
+to avoid a goal is 0 whether its end is now or past. The other, the weight
+over travel time divided in floats rather than doubles, could change which
+of two near-equal goals is chosen, but didn't in 8,000 scenarios. The test found a mistake of the port's own: `be_interface.h` defines
+`RANDOMIZE`, which makes the C weigh items with `FuzzyWeightUndecided` (a
+random weight in each balance), not `FuzzyWeight`. Valgrind finds nothing in
+the Zig.
+
+A live run (as above: five bots on ut4_casa, then ut4_abbey) before this
+part and after it gave the same `botlib.log`, byte for byte, and the same
+warnings. Those maps have 2 level items each, so the run says little about
+choosing goals; that rests on the test.
+
+Faults of the C, fixed in both. Each was shown with the C that has only that
+fix taken out, except where marked:
+
+- Interbreeding or mutating with a goal state that isn't one, or one with no
+  item weights, read address 0 (a crash).
+- An item config name of 64 characters or more was kept without its end
+  (AddressSanitizer: a read past it).
+- An item config too large for memory got no block, which was written to (a
+  crash). Its size is reckoned in 64 bits and refused past an int.
+- An item whose name wasn't a string freed the script with `FreeMemory`,
+  leaving its tokens and file (blocks left).
+- With `max_levelitems` 0 or less the level item heap's size was none or
+  below, and it was read and written outside its block (AddressSanitizer: a
+  read past the block). It is left empty now, as for a size past an int or
+  no block.
+- A goal name into a buffer of no size was copied with a size of -1
+  (AddressSanitizer: a negative size).
+- With no item config a goal's name was left as it was, and the dumps
+  logged whatever the buffer held (a different result).
+- Loading item weights again lost the ones loaded before (blocks left).
+  Freeing them kept the freed pointers, which choosing a goal later read
+  (AddressSanitizer: use after free), and which freeing again freed twice
+  (by reading the code).
+- Whether an item goal in view was not visible was traced to the middle of
+  `mins + mins`, not `mins + maxs` (a different result).
+
+Kept as the C does them: camp spot and map location goals keep the number
+and flags of the goal given; numbers can be shared; "counldn't load" is
+printed as it is.
+
 `RB_DrawSun` isn't called, as in the C. `RB_AddDlightFlares`, which wasn't
 either, is gone.
 
@@ -1619,6 +1689,7 @@ the file it replaces and checked against it by a differential test:
 | `src/botlib/weap.zig` | `code/botlib/be_ai_weap.c` (the weapon AI) |
 | `src/botlib/gen.zig` | `code/botlib/be_ai_gen.c` (genetic selection) |
 | `src/botlib/character.zig` | `code/botlib/be_ai_char.c` (bot characters) |
+| `src/botlib/goal.zig` | `code/botlib/be_ai_goal.c` (item goals, map locations and camp spots, the goal stack, avoided goals) |
 | `src/render/shade.zig`, `shade_calc.zig` | `code/renderer/tr_shade.c`, `tr_shade_calc.c` (drawing a batch with a shader: colours, waves, texture coordinates, deformations, dynamic lights, fog) |
 | `src/render/surface.zig` | `code/renderer/tr_surface.c` (map faces, curves, triangles, models, polygons, sprites, beams, rails and lightning into the batch) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |
