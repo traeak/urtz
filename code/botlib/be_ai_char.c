@@ -107,7 +107,8 @@ void BotDumpCharacter(bot_character_t *ch)
 	int i;
 
 	Log_Write("%s", ch->filename);
-	Log_Write("skill %d\n", ch->skill);
+	//(%d was given the float)
+	Log_Write("skill %d\n", (int) ch->skill);
 	Log_Write("{\n");
 	for (i = 0; i < MAX_CHARACTERISTICS; i++)
 	{
@@ -263,7 +264,8 @@ bot_character_t *BotLoadCharacterFromFile(char *charfile, int skill)
 						return NULL;
 					} //end if
 					index = token.intvalue;
-					if (index < 0 || index > MAX_CHARACTERISTICS)
+					//(MAX_CHARACTERISTICS was taken too)
+					if (index < 0 || index >= MAX_CHARACTERISTICS)
 					{
 						SourceError(source, "characteristic index out of range [0, %d]\n", MAX_CHARACTERISTICS);
 						FreeSource(source);
@@ -535,7 +537,9 @@ int BotInterpolateCharacters(int handle1, int handle2, float desiredskill)
 	strcpy(out->filename, ch1->filename);
 	botcharacters[handle] = out;
 
-	scale = (float) (desiredskill - ch1->skill) / (ch2->skill - ch1->skill);
+	//(two of the same skill: the first; it was 0 over 0)
+	if (ch2->skill == ch1->skill) scale = 0;
+	else scale = (float) (desiredskill - ch1->skill) / (ch2->skill - ch1->skill);
 	for (i = 0; i < MAX_CHARACTERISTICS; i++)
 	{
 		//
@@ -758,6 +762,8 @@ void Characteristic_String(int character, int index, char *buf, int size)
 	//an integer will be converted to a float
 	if (ch->c[index].type == CT_STRING)
 	{
+		//(a buffer of no size was copied to without bound)
+		if (size <= 0) return;
 		strncpy(buf, ch->c[index].value.string, size-1);
 		buf[size-1] = '\0';
 		return;

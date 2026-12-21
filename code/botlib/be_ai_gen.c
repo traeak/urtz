@@ -68,12 +68,15 @@ int GeneticSelection(int numranks, float *rankings)
 		for (i = 0; i < numranks; i++)
 		{
 			if (rankings[i] < 0) continue;
-			sum -= rankings[i];
-			if (sum <= 0) return i;
+			//(sum was taken from instead: the last ranked one)
+			select -= rankings[i];
+			if (select <= 0) return i;
 		} //end for
 	} //end if
 	//select a bot randomly
 	index = random() * numranks;
+	//(random() can be 1: one past the last)
+	if (numranks > 0 && index >= numranks) index = numranks - 1;
 	for (i = 0; i < numranks; i++)
 	{
 		if (rankings[index] >= 0) return index;

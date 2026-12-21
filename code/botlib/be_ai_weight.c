@@ -141,7 +141,15 @@ void FreeWeightConfig2(weightconfig_t *config)
 //===========================================================================
 void FreeWeightConfig(weightconfig_t *config)
 {
-	if (!LibVarGetValue("bot_reloadcharacters")) return;
+	int i;
+
+	//one not kept in the list (this went by bot_reloadcharacters as it is
+	//now: one read with it set was lost if it was cleared since, and one
+	//kept was freed if it was set since, then freed again from the list)
+	for (i = 0; i < MAX_WEIGHT_FILES; i++)
+	{
+		if (weightFileList[i] == config) return;
+	} //end for
 	FreeWeightConfig2(config);
 } //end of the function FreeWeightConfig
 //===========================================================================
@@ -235,6 +243,8 @@ fuzzyseperator_t *ReadFuzzySeperators_r(source_t *source)
 			else
 			{
 				SourceError(source, "invalid name %s\n", token.string);
+				//(the cases were left allocated)
+				FreeFuzzySeperators_r(firstfs);
 				return NULL;
 			} //end else
 			if (newindent)
@@ -281,6 +291,16 @@ fuzzyseperator_t *ReadFuzzySeperators_r(source_t *source)
 // Returns:					-
 // Changes Globals:		-
 //===========================================================================
+//a config that failed to read, with the name of the weight being read (it
+//was left allocated, unless bot_reloadcharacters was set)
+static weightconfig_t *FreeFailedWeightConfig(weightconfig_t *config, source_t *source, int named)
+{
+	if (named) config->numweights++;
+	FreeWeightConfig2(config);
+	FreeSource(source);
+	return NULL;
+} //end of the function FreeFailedWeightConfig
+
 weightconfig_t *ReadWeightConfig(char *filename)
 {
 	int newindent, avail = 0, n;
@@ -345,18 +365,14 @@ weightconfig_t *ReadWeightConfig(char *filename)
 			} //end if
 			if (!PC_ExpectTokenType(source, TT_STRING, 0, &token))
 			{
-				FreeWeightConfig(config);
-				FreeSource(source);
-				return NULL;
+				return FreeFailedWeightConfig(config, source, qfalse);
 			} //end if
 			StripDoubleQuotes(token.string);
 			config->weights[config->numweights].name = (char *) GetClearedMemory(strlen(token.string) + 1);
 			strcpy(config->weights[config->numweights].name, token.string);
 			if (!PC_ExpectAnyToken(source, &token))
 			{
-				FreeWeightConfig(config);
-				FreeSource(source);
-				return NULL;
+				return FreeFailedWeightConfig(config, source, qtrue);
 			} //end if
 			newindent = qfalse;
 			if (!strcmp(token.string, "{"))
@@ -364,9 +380,7 @@ weightconfig_t *ReadWeightConfig(char *filename)
 				newindent = qtrue;
 				if (!PC_ExpectAnyToken(source, &token))
 				{
-					FreeWeightConfig(config);
-					FreeSource(source);
-					return NULL;
+					return FreeFailedWeightConfig(config, source, qtrue);
 				} //end if
 			} //end if
 			if (!strcmp(token.string, "switch"))
@@ -374,9 +388,7 @@ weightconfig_t *ReadWeightConfig(char *filename)
 				fs = ReadFuzzySeperators_r(source);
 				if (!fs)
 				{
-					FreeWeightConfig(config);
-					FreeSource(source);
-					return NULL;
+					return FreeFailedWeightConfig(config, source, qtrue);
 				} //end if
 				config->weights[config->numweights].firstseperator = fs;
 			} //end if
@@ -390,26 +402,20 @@ weightconfig_t *ReadWeightConfig(char *filename)
 				if (!ReadFuzzyWeight(source, fs))
 				{
 					FreeMemory(fs);
-					FreeWeightConfig(config);
-					FreeSource(source);
-					return NULL;
+					return FreeFailedWeightConfig(config, source, qtrue);
 				} //end if
 				config->weights[config->numweights].firstseperator = fs;
 			} //end else if
 			else
 			{
 				SourceError(source, "invalid name %s\n", token.string);
-				FreeWeightConfig(config);
-				FreeSource(source);
-				return NULL;
+				return FreeFailedWeightConfig(config, source, qtrue);
 			} //end else
 			if (newindent)
 			{
 				if (!PC_ExpectTokenString(source, "}"))
 				{
-					FreeWeightConfig(config);
-					FreeSource(source);
-					return NULL;
+					return FreeFailedWeightConfig(config, source, qtrue);
 				} //end if
 			} //end if
 			config->numweights++;
@@ -417,9 +423,7 @@ weightconfig_t *ReadWeightConfig(char *filename)
 		else
 		{
 			SourceError(source, "invalid name %s\n", token.string);
-			FreeWeightConfig(config);
-			FreeSource(source);
-			return NULL;
+			return FreeFailedWeightConfig(config, source, qfalse);
 		} //end else
 	} //end while
 	//free the source at the end of a pass
@@ -654,6 +658,8 @@ float FuzzyWeightUndecided_r(int *inventory, fuzzyseperator_t *fs)
 //===========================================================================
 float FuzzyWeight(int *inventory, weightconfig_t *wc, int weightnum)
 {
+	//(a number out of range was read before or past the weights)
+	if (!wc || weightnum < 0 || weightnum >= wc->numweights) return 0;
 #ifdef EVALUATERECURSIVELY
 	return FuzzyWeight_r(inventory, wc->weights[weightnum].firstseperator);
 #else
@@ -685,6 +691,8 @@ float FuzzyWeight(int *inventory, weightconfig_t *wc, int weightnum)
 //===========================================================================
 float FuzzyWeightUndecided(int *inventory, weightconfig_t *wc, int weightnum)
 {
+	//(a number out of range was read before or past the weights)
+	if (!wc || weightnum < 0 || weightnum >= wc->numweights) return 0;
 #ifdef EVALUATERECURSIVELY
 	return FuzzyWeightUndecided_r(inventory, wc->weights[weightnum].firstseperator);
 #else
@@ -847,7 +855,8 @@ int InterbreedFuzzySeperator_r(fuzzyseperator_t *fs1, fuzzyseperator_t *fs2,
 			botimport.Print(PRT_ERROR, "cannot interbreed weight configs, unequal child\n");
 			return qfalse;
 		} //end if
-		if (!InterbreedFuzzySeperator_r(fs2->child, fs2->child, fsout->child))
+		//(the second's child was taken for the first's)
+		if (!InterbreedFuzzySeperator_r(fs1->child, fs2->child, fsout->child))
 		{
 			return qfalse;
 		} //end if
@@ -861,7 +870,8 @@ int InterbreedFuzzySeperator_r(fuzzyseperator_t *fs1, fuzzyseperator_t *fs2,
 		} //end if
 		fsout->weight = (fs1->weight + fs2->weight) / 2;
 		if (fsout->weight > fsout->maxweight) fsout->maxweight = fsout->weight;
-		if (fsout->weight > fsout->minweight) fsout->minweight = fsout->weight;
+		//(the minimum was raised to the weight)
+		if (fsout->weight < fsout->minweight) fsout->minweight = fsout->weight;
 	} //end else if
 	if (fs1->next)
 	{

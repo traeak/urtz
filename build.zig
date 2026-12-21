@@ -65,10 +65,8 @@ const qcommon_src = [_][]const u8{
 };
 
 const botlib_src = [_][]const u8{
-    "code/botlib/be_ai_char.c",   "code/botlib/be_ai_chat.c",
-    "code/botlib/be_ai_gen.c",    "code/botlib/be_ai_goal.c",
-    "code/botlib/be_ai_move.c",   "code/botlib/be_ai_weap.c",
-    "code/botlib/be_ai_weight.c", "code/botlib/be_ea.c",
+    "code/botlib/be_ai_chat.c",   "code/botlib/be_ai_goal.c",
+    "code/botlib/be_ai_move.c",   "code/botlib/be_ea.c",
     "code/botlib/be_interface.c", "code/botlib/l_logwrite.c",
     "code/botlib/l_varargs.c",
 };
@@ -958,6 +956,36 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&botutil_test_run.step);
     b.step("botlib-util-test", "Test the bot library's helpers").dependOn(&botutil_test_run.step);
     b.step("botlib-util-test-bin", "Build the bot helpers' test as a program").dependOn(&b.addInstallArtifact(botutil_test, .{}).step);
+    // The bot library's weights, weapon AI, genetic selection and characters
+    // (src/botlib/weight.zig, weap.zig, gen.zig, character.zig) vs. the C
+    // renamed ref_* (test/botai_ref_*.c).  BOT_AI_CORPUS=dir: the shipped
+    // bots in dir/botfiles as well.
+    const botai_test_mod = b.createModule(.{
+        .root_source_file = b.path("src/botlib/ai_test.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "botlib_c", .module = botlib_c.createModule() }},
+    });
+    botai_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/botai_ref.c",        "test/botai_ref_weight.c", "test/botai_ref_weap.c",
+        "test/botai_ref_gen.c",    "test/botai_ref_char.c",   "code/botlib/l_varargs.c",
+        "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-DNDEBUG" }) });
+    for (common_defines) |d| if (d[0].len != 0) botai_test_mod.addCMacro(d[0], d[1]);
+    botai_test_mod.addCMacro("BOTLIB", "1");
+    botai_test_mod.linkSystemLibrary("m", .{});
+    const botai_test = b.addTest(.{ .name = "botai-test", .root_module = botai_test_mod });
+    const botai_test_run = b.addRunArtifact(botai_test);
+    for ([_][]const u8{ "BOT_AI_RUNS", "BOT_AI_SEED", "BOT_AI_OPS", "BOT_AI_ONLY", "BOT_AI_CONLY", "BOT_AI_DUMP", "BOT_AI_CORPUS" }) |name| {
+        if (b.graph.environ_map.get(name)) |v| {
+            botai_test_run.setEnvironmentVariable(name, v);
+            botai_test_run.has_side_effects = true;
+        }
+    }
+    test_step.dependOn(&botai_test_run.step);
+    b.step("botlib-ai-test", "Test the bot library's weights, weapons, genetic selection and characters").dependOn(&botai_test_run.step);
+    b.step("botlib-ai-test-bin", "Build the bot weights' test as a program").dependOn(&b.addInstallArtifact(botai_test, .{}).step);
     // (the test as a program in zig-out/bin, to run it by hand)
     b.step("botlib-parse-test-bin", "Build the bot parser's test as a program").dependOn(&b.addInstallArtifact(botparse_test, .{}).step);
 

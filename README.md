@@ -1405,6 +1405,104 @@ value is only digits and a point, so a sign or anything else makes it 0;
 the one character after the point is taken as a digit whatever it is ("1.x"
 is 8.2); the place of a decimal wraps as an int after the tenth.
 
+The bot library's fuzzy weights (`src/botlib/weight.zig`), weapon AI
+(`weap.zig`), genetic selection (`gen.zig`) and characters
+(`character.zig`). They are tested against the C (`code/botlib/be_ai_weight.c`,
+`be_ai_weap.c`, `be_ai_gen.c`, `be_ai_char.c`, with their names made `ref_*` in
+`test/botai_ref_*.c`). The helpers both call (memory, variables, the parser,
+structures) are the Zig's, shared. The engine's memory, files and printing are
+logged stubs (`test/botai_ref.c`). A scenario runs on the C and then on the
+Zig, with the same files, calls and `rand()`. What they return, print, log,
+allocate and give back must be the same, and nothing may be left allocated:
+
+- made-up weight files: switches in switches, cases in and out of order,
+  defaults (none, two, in the middle), balances, "-" values, broken and cut
+  short. These are read with `bot_reloadcharacters` on and off (and changed
+  between), up to a full list of kept configs, then weighed (decided and
+  undecided) for random inventories with values at the ends of an int, and
+  evolved, scaled and interbred;
+- made-up weapon configs (bad numbers, no name or projectile, undefined
+  projectiles, too many, past memory, a name past 64 characters), weapon
+  weights and states: loaded, chosen with, asked for each number, before
+  and after the config, and freed;
+- rankings for genetic selection (none, negative, infinite, NaN, too many);
+- made-up character files (indices at and past the ends, repeated, bad
+  values, broken skills) loaded at skills from below 1 to past 5 and NaN, up
+  to every handle used, then read as floats, ints and strings (into buffers
+  of no size), bounded and freed;
+- with `BOT_AI_CORPUS=dir`, each of the 32 shipped bots: its character at
+  each skill from 1 to 5 in halves, its weapon weights chosen with, and its
+  item and weapon weights weighed.
+
+1,200 scenarios (`BOT_AI_RUNS`, 300 of each kind) and the 32 bots match; built
+for 32-bit x86, 800 (the default 200 of each) and the 32 bots. Run it with `zig build botlib-ai-test`.
+`BOT_AI_CONLY=1` runs only the C. Under the test (gcov) every line of
+`be_ai_weap.c` and `be_ai_gen.c` runs, 316 of 317 of `be_ai_weight.c` and 314
+of 315 of `be_ai_char.c` (1,500 of each kind). The lines that don't run can't be reached: a switch
+without a default whose list of cases is empty errors out before it, and an
+interpolation is never given a handle that isn't valid. The test has a
+`rand()` of its own, which can be made to give its top value. Of 21 mistakes
+planted in the Zig, the test caught 16 at first, and 19 once skills near a
+kept one, scaled evolved balances and the top value of `rand()` were added.
+The other two give the same results on every input: `rand()` gives no value
+between 0.01 as a float and as a double, and the skill read from a file is a
+whole 1, 4 or 5. Valgrind finds nothing in the Zig.
+
+A live run used the dedicated server built for a baseline CPU, before this
+part and after it. Five bots played ut4_casa, one was kicked, and the map
+changed to ut4_abbey. The two `botlib.log` files differ in 4 bytes: the skill
+on the "skill" line of the four characters interpolated to skill 3. It was 0
+before (see below) and is 3 now. The servers printed the same warnings.
+
+Faults of the C, fixed in both. Each was shown with the C that has only that
+fix taken out (AddressSanitizer, valgrind, a crash, blocks left or a
+different result), except where marked:
+
+- A weight file that failed to read left its config allocated (and the
+  name of its last weight), unless `bot_reloadcharacters` was set (blocks
+  left). A case with an invalid name left its switch allocated (blocks
+  left).
+- Freeing a weight config went by `bot_reloadcharacters` as it was then. A
+  config read with it set was lost if it had been cleared since (blocks
+  left, seen before the fix covered this case). One read with it cleared,
+  and kept, was freed if it had been set since, and then used and freed
+  again from the list (AddressSanitizer: use after free).
+- `FuzzyWeight` with a weight number out of range (`FindFuzzyWeight`'s -1)
+  read before the weights (a crash).
+- Interbreeding took the second config's child for the first's, and raised
+  a balance's minimum to its weight instead of lowering it (each a
+  different result).
+- The weapon number one past the last was taken as valid, and read past the
+  weapons (valgrind: a read past the block). Any weapon number with no
+  weapon config read address 0 (a crash).
+- Weapon weights that failed to load kept the freed weights' index, which
+  freeing the state read and freed again (valgrind: a read of freed memory).
+  Weights loaded with no weapon config had no index, which choosing a weapon
+  later read (a crash).
+- A weapon config name of 64 characters or more was kept without its end
+  (AddressSanitizer: a read past it). A config too large for memory got no
+  block, which was written to (a crash). Where an unsigned long is 32 bits
+  (Windows, 32-bit), a size past it wrapped to a small block (by reading the
+  code); the size is reckoned in 64 bits now.
+- Genetic selection drew a number for its weighted choice and didn't use it,
+  so it always took the last bot with a ranking (a different result). Its
+  random choice could draw one past the last bot when `rand()`'s 15 bits are
+  all set, and read that ranking past the array (AddressSanitizer: a read
+  past the rankings).
+- A characteristic index of 80, one past the last, was taken and its string
+  never freed (blocks left).
+- The log's "skill %d" was given a float, so it printed whatever was in the
+  register (a different result, and in the live run 0 for 3).
+- Two characters of the same skill interpolated to NaN, 0 over 0 (a
+  different result).
+- A string characteristic asked for into a buffer of no size was copied
+  without bound (AddressSanitizer: a negative size).
+
+Kept as the C does them: a "-" before a weight value is warned of as set to
+zero, but the value is the number after it. An undecided weight takes the
+decided weight of the next case's switch. Interpolated characters aren't
+freed. The character's file name goes to the log without a line end.
+
 `RB_DrawSun` isn't called, as in the C. `RB_AddDlightFlares`, which wasn't
 either, is gone.
 
@@ -1517,6 +1615,10 @@ the file it replaces and checked against it by a differential test:
 | `src/botlib/log.zig` | `code/botlib/l_log.c` (its log file; `Log_Write` and `Log_WriteTimeStamped` stay C in `code/botlib/l_logwrite.c`) |
 | `src/botlib/crc.zig` | `code/botlib/l_crc.c` (CRC-16) |
 | `src/botlib/lstruct.zig` | `code/botlib/l_struct.c` (structures read from and written to scripts) |
+| `src/botlib/weight.zig` | `code/botlib/be_ai_weight.c` (fuzzy weights) |
+| `src/botlib/weap.zig` | `code/botlib/be_ai_weap.c` (the weapon AI) |
+| `src/botlib/gen.zig` | `code/botlib/be_ai_gen.c` (genetic selection) |
+| `src/botlib/character.zig` | `code/botlib/be_ai_char.c` (bot characters) |
 | `src/render/shade.zig`, `shade_calc.zig` | `code/renderer/tr_shade.c`, `tr_shade_calc.c` (drawing a batch with a shader: colours, waves, texture coordinates, deformations, dynamic lights, fog) |
 | `src/render/surface.zig` | `code/renderer/tr_surface.c` (map faces, curves, triangles, models, polygons, sprites, beams, rails and lightning into the batch) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |

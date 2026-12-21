@@ -18,3 +18,7 @@
 #include "../../code/botlib/be_aas_funcs.h"
 #include "../../code/botlib/be_interface.h"
 #include "../../code/botlib/be_aas_def.h"
+#include "../../code/botlib/be_ai_weight.h"
+#include "../../code/botlib/be_ai_weap.h"
+#include "../../code/botlib/be_ai_gen.h"
+#include "../../code/botlib/be_ai_char.h"

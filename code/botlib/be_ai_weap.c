@@ -136,7 +136,10 @@ static weaponconfig_t *weaponconfig;
 //========================================================================
 int BotValidWeaponNumber(int weaponnum)
 {
-	if (weaponnum <= 0 || weaponnum > weaponconfig->numweapons)
+	//(with no config, address 0 was read; and the number one past the last
+	//was taken)
+	if (!weaponconfig) return qfalse;
+	if (weaponnum <= 0 || weaponnum >= weaponconfig->numweapons)
 	{
 		botimport.Print(PRT_ERROR, "weapon number out of range\n");
 		return qfalse;
@@ -204,6 +207,7 @@ weaponconfig_t *LoadWeaponConfig(char *filename)
 	source_t *source;
 	weaponconfig_t *wc;
 	weaponinfo_t weaponinfo;
+	unsigned long long size;
 
 	max_weaponinfo = (int) LibVarValue("max_weaponinfo", "32");
 	if (max_weaponinfo < 0)
@@ -219,7 +223,8 @@ weaponconfig_t *LoadWeaponConfig(char *filename)
 		max_projectileinfo = 32;
 		LibVarSet("max_projectileinfo", "32");
 	} //end if
-	strncpy(path, filename, MAX_PATH);
+	//(a name of MAX_PATH or more was left without its end)
+	Q_strncpyz(path, filename, MAX_PATH);
 	PC_SetBaseFolder(BOTFILESBASEFOLDER);
 	source = LoadSourceFile(path);
 	if (!source)
@@ -228,9 +233,19 @@ weaponconfig_t *LoadWeaponConfig(char *filename)
 		return NULL;
 	} //end if
 	//initialize weapon config
-	wc = (weaponconfig_t *) GetClearedHunkMemory(sizeof(weaponconfig_t) +
-										max_weaponinfo * sizeof(weaponinfo_t) +
-										max_projectileinfo * sizeof(projectileinfo_t));
+	//(in 64 bits: where an unsigned long is 32, Windows and 32-bit, the size
+	//wrapped to a small block; past an int there is none)
+	size = sizeof(weaponconfig_t) +
+			(unsigned long long) max_weaponinfo * sizeof(weaponinfo_t) +
+			(unsigned long long) max_projectileinfo * sizeof(projectileinfo_t);
+	wc = size > 0x7fffffff ? NULL : (weaponconfig_t *) GetClearedHunkMemory((unsigned long) size);
+	//(the block it didn't get was written to)
+	if (!wc)
+	{
+		botimport.Print(PRT_ERROR, "no memory for %d weapons and %d projectiles\n", max_weaponinfo, max_projectileinfo);
+		FreeSource(source);
+		return NULL;
+	} //end if
 	wc->weaponinfo = (weaponinfo_t *) ((char *) wc + sizeof(weaponconfig_t));
 	wc->projectileinfo = (projectileinfo_t *) ((char *) wc->weaponinfo +
 										max_weaponinfo * sizeof(weaponinfo_t));
@@ -352,8 +367,11 @@ void BotFreeWeaponWeights(int weaponstate)
 
 	ws = BotWeaponStateFromHandle(weaponstate);
 	if (!ws) return;
+	//(they were kept, freed, for the next time)
 	if (ws->weaponweightconfig) FreeWeightConfig(ws->weaponweightconfig);
+	ws->weaponweightconfig = NULL;
 	if (ws->weaponweightindex) FreeMemory(ws->weaponweightindex);
+	ws->weaponweightindex = NULL;
 } //end of the function BotFreeWeaponWeights
 //===========================================================================
 //
@@ -415,6 +433,8 @@ int BotChooseBestFightWeapon(int weaponstate, int *inventory)
 
 	//if the bot has no weapon weight configuration
 	if (!ws->weaponweightconfig) return 0;
+	//(loaded with no weapon config: no index, which was read)
+	if (!ws->weaponweightindex) return 0;
 
 	bestweight = 0;
 	bestweapon = 0;
