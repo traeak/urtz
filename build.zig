@@ -2282,7 +2282,7 @@ const Platform = struct {
                 m.linkSystemLibrary("dl", .{});
                 m.linkSystemLibrary("m", .{});
             },
-            .windows => for ([_][]const u8{ "ws2_32", "winmm", "advapi32", "user32", "shell32" }) |lib|
+            .windows => for ([_][]const u8{ "ws2_32", "winmm", "advapi32", "user32", "shell32", "crypt32" }) |lib|
                 m.linkSystemLibrary(lib, .{ .use_pkg_config = .no }),
             else => {},
         }
