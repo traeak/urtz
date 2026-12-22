@@ -426,23 +426,15 @@ pub fn main(init: std.process.Init) !void {
             eng.setUsercmd(0, cmd);
             ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
-            // QVMREC_PROBE: walk g_entities[0].client (gentity_t+520) and
-            // dump the gclient_t/playerState_t region so ps field offsets
-            // (origin floats, pm_type, pm_flags, pm_time) can be pinned by
-            // value instead of guessed.
-            if (init.environ_map.get("QVMREC_PROBE") != null and (f == 5 or f == 27 or f == 28 or f == 29)) {
+            // QVMREC_PROBE: per-frame ps event bookkeeping of client 0
+            // (gentity_t+520 -> gclient_t; ps at client+0: eventSequence
+            // @108, events[2] @112.., lastConsumedSeq @464), plus the
+            // func154089 gate fields, to correlate spawns with trigger
+            // conditions.  docs/mandolin-ctf-step-body.md.
+            if (init.environ_map.get("QVMREC_PROBE") != null) {
                 const client = eng.readGlobalInt(34091368 + 520);
                 const cbase: usize = if (client > 0) @intCast(client) else 0;
-                std.debug.print("probe f={d} client={x} ent684={d} ent688={d} cl4396={d} cl4324={d} cl220={d}\n", .{ f, client, eng.readGlobalInt(34091368 + 684), eng.readGlobalInt(34091368 + 688), eng.readGlobalInt(cbase + 4396), eng.readGlobalInt(cbase + 4324), eng.readGlobalInt(cbase + 220) });
-                if (client > 0) {
-                    var off: usize = 0;
-                    while (off < 4300) : (off += 4) {
-                        const iv = eng.readGlobalInt(cbase + off);
-                        const fu: u32 = @bitCast(@as(i32, @truncate(iv)));
-                        const fv: f32 = @bitCast(fu);
-                        if (iv != 0) std.debug.print("  +{d} i={d} f={d:.4}\n", .{ off, iv, fv });
-                    }
-                }
+                std.debug.print("probe f={d} evseq={d} ev0={d} ev1={d} last464={d} cl4396={d} cl4324={d} cl220={d} ent684={d}\n", .{ f, eng.readGlobalInt(cbase + 108), eng.readGlobalInt(cbase + 112), eng.readGlobalInt(cbase + 116), eng.readGlobalInt(cbase + 464), eng.readGlobalInt(cbase + 4396), eng.readGlobalInt(cbase + 4324), eng.readGlobalInt(cbase + 220), eng.readGlobalInt(34091368 + 684) });
             }
         }
         _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });

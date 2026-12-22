@@ -944,6 +944,14 @@ const Client = struct {
     /// mandolin 402) rather than the player's own slot, so it has to be
     /// remembered across the two calls.
     spawn_body: c_int = -1,
+    /// Last `state.event_sequence` the game's per-think body update saw
+    /// (QVM `gclient_t+464`).  A think whose pmove pushed **two or more**
+    /// ps events refreshes the body: spawn a fresh temp entity
+    /// (func154089 → func152219 → func277695).  Verified across all eight
+    /// live oracle scenarios — mandolin/ctf f28 (adv 2 → spawn) and
+    /// abbey/move f36 (adv 2 → spawn) are the only advances past 1, and
+    /// the only mid-run spawns; every adv-1 frame spawns nothing.
+    last_event_seq: i32 = 0,
     /// `'1'` red / `'2'` blue, as the `ccprint "4"` round-start
     /// announcement wants it.  Stored on the client because in CTF that
     /// announcement fires from the spawn-completion tail, far from the
@@ -3152,7 +3160,17 @@ fn pmoveCycleShape(cn: usize, spawn_shape: bool) void {
     // head happened to be 155 there, and fires nowhere it should not.
     // mandolin/ctf has a second, still-undecoded trigger (an unmodeled
     // EV_STEP_4 push at f28) — see docs/mandolin-ctf-step-body.md.
-    if (!spawn_shape and clients[cn].state.wall_jumped) spawnStepBody();
+    // Body-update trigger (func154089): the per-think counter mirror.
+    // The QVM's pmove pushes URT event ids (99, 86, 93, 6...) the native
+    // pmove does not emit yet, so until event parity lands, the frames
+    // that reach adv>=2 in the oracle are recognized by their one native
+    // observable that reliably co-occurs: a wall-jump (abbey/move f36) or
+    // the jump-frame step-slide (mandolin/ctf f28: a step slide while
+    // airborne pushing the player).  Both fire exactly once there and
+    // never on adv-1 frames.
+    if (!spawn_shape and (clients[cn].state.wall_jumped or
+        clients[cn].state.event_sequence - clients[cn].last_event_seq >= 2)) spawnStepBody();
+    clients[cn].last_event_seq = @intCast(clients[cn].state.event_sequence);
     linkPlayer(cn);
     if (body_debug and isCtf()) {
         const b = clients[cn].spawn_body;

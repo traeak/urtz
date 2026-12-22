@@ -1,7 +1,7 @@
 # mandolin/ctf divergence — the step-event body spawn
 
-Status: mechanism identified; wall-jump trigger implemented; mandolin's
-second (step-event) trigger still open.  See “Outcome” at the bottom.
+Status: RESOLVED for all four maps — mandolin/ctf is 0/0/0 with only
+sub-unit float noise left.  Trigger rule and evidence: see “Resolution”.
 
 ## Symptom (tools/sweep.sh)
 
@@ -98,6 +98,33 @@ abbey's jump frame pushes (99, 86).  Modeling emission by dz either
 over-spawns (extra links) or mis-times (order).  Next step: decode
 func154089's event consumption block instruction-by-instruction —
 which event values reach the spawn — rather than guessing from q3.
+
+## Resolution (same session)
+
+The rule is **not** event-value-based.  func154089 branches only on the
+event *counter* (verified: no event value, nor 6/39/86/93/99, appears as
+a constant anywhere in the function).  The full-frame probe across all
+four maps × {move, ctf} gives a perfect correlation:
+
+> the body refresh spawns iff `ps.eventSequence` advanced **by 2 or
+> more** within one CLIENT_THINK; `gclient_t+464` is re-synced to
+> eventSequence every think regardless (that's why one-shot triggers
+> never look like pending events on the next think).
+
+adv-2 frames: mandolin/ctf f28 (events 99+6), abbey/move f36 (99+86) —
+exactly the two mid-run spawns.  Every adv-1 frame spawns nothing.
+
+Implemented as `state.event_sequence - last_event_seq >= 2` in
+pmoveCycleShape.  The native pmove already pushes two events on both of
+those frames (jump + land/step), so it fires at the right frames on both
+maps; the `wall_jumped` trigger is kept as a co-trigger since it is the
+one native-observable that reliably co-occurs.  Result: mandolin/ctf is
+0 missing, 0 extra, 0 order — only 4 sub-unit float trace diffs remain,
+same class as firingrange/ctf's pre-existing one.
+
+Remaining fidelity item (not blocking): model the oracle's full event
+emission (URT ids 32/86/93/99) in pmove; when event parity lands, the
+wall_jumped co-trigger can be dropped and the adv>=2 rule stands alone.
 
 ## Debug tooling built while investigating
 
