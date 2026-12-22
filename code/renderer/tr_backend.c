@@ -64,7 +64,7 @@ static void SetViewportAndScissor( void ) {
 =================
 RB_SmoothView
 
-r_smaa: smooths the edges of the last view of the world, before what is
+r_edgeAA: smooths the edges of the last view of the world, before what is
 drawn above it
 =================
 */
@@ -76,8 +76,8 @@ static void RB_SmoothView( void ) {
 		return;
 	}
 	unsmoothed = qfalse;
-	if ( r_smaa->integer ) {
-		rhi.Smooth( unsmoothedView[0], unsmoothedView[1], unsmoothedView[2], unsmoothedView[3] );
+	if ( r_edgeAA->integer ) {
+		rhi.Smooth( r_edgeAA->integer, unsmoothedView[0], unsmoothedView[1], unsmoothedView[2], unsmoothedView[3] );
 	}
 }
 

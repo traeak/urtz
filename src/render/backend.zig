@@ -35,12 +35,13 @@ fn endBatch() void {
 /// The last view of the world, until its edges are smoothed
 var unsmoothed: ?[4]c_int = null;
 
-/// r_smaa: once the world is drawn, and before what is above it, as text and
+/// r_edgeAA: once the world is drawn, and before what is above it, as text and
 /// icons would get blurred
 fn smoothView() void {
     const v = unsmoothed orelse return;
     unsmoothed = null;
-    if (c.r_smaa.*.integer != 0) c.rhi.Smooth.?(v[0], v[1], v[2], v[3]);
+    const mode = c.r_edgeAA.*.integer;
+    if (mode != 0) c.rhi.Smooth.?(mode, v[0], v[1], v[2], v[3]);
 }
 
 /// Clears the view's part of the window and sets its camera

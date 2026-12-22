@@ -117,9 +117,9 @@ typedef struct {
 	   for the GPU, so ask for all points of a view in one call. */
 	void	(*TestDepth)( int count, const rhiDepthTest_t *points, qboolean *visible );
 
-	/* smooths the edges in this part of what has been drawn (r_smaa); what is
+	/* smooths the edges in this part of what has been drawn (r_edgeAA, its mode); what is
 	   drawn later isn't changed */
-	void	(*Smooth)( int x, int y, int w, int h );
+	void	(*Smooth)( int mode, int x, int y, int w, int h );
 
 	/* ---- images ---- */
 	void	(*ImageLevel)( struct image_s *image, int level, int internalFormat,

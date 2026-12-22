@@ -87,7 +87,7 @@ void	UrtGpu_SetClipPlane( const double *plane );	/* NULL disables */
 void	UrtGpu_Clear( int bits, const float *color );
 void	UrtGpu_ReadPixels( int x, int y, int w, int h, int components, unsigned char *out );
 void	UrtGpu_Draw( const gpuDraw_t *d );
-void	UrtGpu_Smooth( int x, int y, int w, int h );
+void	UrtGpu_Smooth( int mode, int x, int y, int w, int h );
 void	UrtGpu_TestDepth( int count, const gpuDepthTest_t *points, int *visible );
 void	UrtGpu_ImageLevel( int texnum, int mipmapped, int level, int rgbOnly, int w, int h, const unsigned char *rgba );
 void	UrtGpu_ImageSubLevel( int texnum, int rgbOnly, int w, int h, const unsigned char *rgba );

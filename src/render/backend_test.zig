@@ -48,7 +48,7 @@ fn Side(comptime prefix: []const u8) type {
 const C = Side("ref_");
 const Z = Side("");
 
-const Cvar = enum(c_int) { shadows, fastsky, speeds, clear, show_images, smp, offset_factor, offset_units, smaa };
+const Cvar = enum(c_int) { shadows, fastsky, speeds, clear, show_images, smp, offset_factor, offset_units, edge_aa };
 
 fn set(which: Cvar, value: f32) void {
     u_cvar(@backingInt(which), value);
@@ -190,7 +190,7 @@ const Game = struct {
         const r = prng.random();
         for (std.enums.values(Cvar)) |v| set(v, if (chance(r, 8)) 1 else 0);
         if (chance(r, 4)) set(.shadows, 2);
-        set(.smaa, if (r.boolean()) 1 else 0);
+        set(.edge_aa, @floatFromInt(r.uintLessThan(u8, 3)));
         if (chance(r, 12)) set(.show_images, 2);
         set(.offset_factor, num(r, 2));
         set(.offset_units, num(r, 2));
@@ -454,14 +454,15 @@ test "a 2D picture has nothing of the view before it" {
 test "a view is smoothed once, before the 2D pictures above it" {
     inline for (.{ C, Z }) |S| for ([_]struct { flags: c_int, pics: bool, on: f32, times: usize }{
         .{ .flags = 0, .pics = true, .on = 1, .times = 1 },
-        .{ .flags = 0, .pics = false, .on = 1, .times = 1 }, // at the end of the frame
+        .{ .flags = 0, .pics = true, .on = 2, .times = 1 },
+        .{ .flags = 0, .pics = false, .on = 2, .times = 1 }, // at the end of the frame
         .{ .flags = 0, .pics = true, .on = 0, .times = 0 },
         .{ .flags = c.RDF_NOWORLDMODEL, .pics = true, .on = 1, .times = 0 }, // a model in a menu
     }) |t| {
         var prng = std.Random.DefaultPrng.init(1);
         const r = prng.random();
         var l = ready(S);
-        set(.smaa, t.on);
+        set(.edge_aa, t.on);
         l.pic(r, 1);
         l.view(r);
         const cmd: *align(1) c.drawSurfsCommand_t = @ptrCast(l.p - @sizeOf(c.drawSurfsCommand_t));
@@ -479,7 +480,7 @@ test "a view is smoothed once, before the 2D pictures above it" {
         finish(S, l);
         try testing.expectEqual(t.times, std.mem.count(u8, logged(), "\nsmooth "));
         if (t.times == 0) continue;
-        const at = std.mem.find(u8, logged(), "\nsmooth 3 4 500 400\n") orelse return error.Missing;
+        const at = std.mem.find(u8, logged(), if (t.on == 2) "\nsmooth 2 3 4 500 400\n" else "\nsmooth 1 3 4 500 400\n") orelse return error.Missing;
         try testing.expect(std.mem.findLast(u8, logged()[0..at], "\nend 1 ") != null); // what was before the view
         if (t.pics) try testing.expect(at < std.mem.find(u8, logged(), "\nend 3 ").?);
         try testing.expect(at < std.mem.find(u8, logged(), "\nend of frame").?);

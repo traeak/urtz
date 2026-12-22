@@ -185,9 +185,9 @@ static void GPUR_Draw( const rhiDraw_t *d ) {
 	UrtGpu_Draw( &g );
 }
 
-static void GPUR_Smooth( int x, int y, int w, int h ) {
+static void GPUR_Smooth( int mode, int x, int y, int w, int h ) {
 	COUNT(SMOOTH);
-	UrtGpu_Smooth( x, y, w, h );
+	UrtGpu_Smooth( mode, x, y, w, h );
 }
 
 static void GPUR_TestDepth( int count, const rhiDepthTest_t *points, qboolean *visible ) {

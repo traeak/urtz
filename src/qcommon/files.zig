@@ -614,7 +614,7 @@ fn isThere(name: [*:0]const u8) bool {
 
 /// The game's graphics menus, which offer "Compress Textures:", "Color
 /// Depth:" and "Texture Quality:" (its bits), something only OpenGL did;
-/// anti-aliasing, supersampling and SMAA take their places
+/// anti-aliasing, supersampling and edge smoothing take their places
 fn isMenu(name: [*:0]const u8) bool {
     return same(name, "ui/system.menu") or same(name, "ui/ingame_system.menu");
 }
@@ -639,7 +639,7 @@ const menu_changes = [_][2]MenuItem{
     },
     .{
         .{ .kind = "ITEM_TYPE_MULTI", .label = "\"Texture Quality:\"", .cvar = "cvar \"r_texturebits\"", .list = "cvarFloatList {" },
-        .{ .kind = "ITEM_TYPE_MULTI", .label = "\"SMAA:\"", .cvar = "cvar \"r_smaa\"", .list = " cvarFloatList { \"Off\" 0 \"On\" 1 }" },
+        .{ .kind = "ITEM_TYPE_MULTI", .label = "\"Edge Smoothing:\"", .cvar = "cvar \"r_edgeAA\"", .list = " cvarFloatList { \"Off\" 0 \"FXAA\" 1 \"SMAA\" 2 }" },
     },
 };
 

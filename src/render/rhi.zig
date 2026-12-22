@@ -186,9 +186,9 @@ fn testDepth(num: c_int, points: [*c]const c.rhiDepthTest_t, visible: [*c]c.qboo
     }
 }
 
-fn smooth(x: c_int, y: c_int, w: c_int, h: c_int) callconv(.c) void {
+fn smooth(mode: c_int, x: c_int, y: c_int, w: c_int, h: c_int) callconv(.c) void {
     count(c.RHI_CALL_SMOOTH);
-    c.UrtGpu_Smooth(x, y, w, h);
+    c.UrtGpu_Smooth(mode, x, y, w, h);
 }
 
 // ---- images ----------------------------------------------------------------
