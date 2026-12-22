@@ -12,9 +12,10 @@
 #include "../code/botlib/botlib.h"
 #include "../code/botlib/be_interface.h"
 
-botlib_import_t botimport;
-botlib_globals_t botlibglobals;
-int bot_developer;
+/* (weak: in src/botlib/interface_test.zig the library's own are used) */
+__attribute__((weak)) botlib_import_t botimport;
+__attribute__((weak)) botlib_globals_t botlibglobals;
+__attribute__((weak)) int bot_developer;
 
 static char log_buf[1 << 23];
 static size_t log_len;

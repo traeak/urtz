@@ -61,6 +61,8 @@ botlib_import_t botimport;
 int bot_developer;
 //qtrue if the library is setup
 int botlibsetup = qfalse;
+//a setup was begun, and there was no shutdown since
+static int setupstarted = qfalse;
 
 //===========================================================================
 //
@@ -76,7 +78,7 @@ int botlibsetup = qfalse;
 //===========================================================================
 int Sys_MilliSeconds(void)
 {
-	return clock() * 1000 / CLOCKS_PER_SEC;
+	return (int) ((long long) clock() * 1000 / CLOCKS_PER_SEC);
 } //end of the function Sys_MilliSeconds
 //===========================================================================
 //
@@ -103,7 +105,7 @@ qboolean ValidClientNumber(int num, char *str)
 //===========================================================================
 qboolean ValidEntityNumber(int num, char *str)
 {
-	if (num < 0 || num > botlibglobals.maxentities)
+	if (num < 0 || num >= botlibglobals.maxentities)
 	{
 		botimport.Print(PRT_ERROR, "%s: invalid entity number %d, [0, %d]\n",
 										str, num, botlibglobals.maxentities);
@@ -141,6 +143,7 @@ int Export_BotLibSetup(void)
 	
 	bot_developer = LibVarGetValue("bot_developer");
  	memset( &botlibglobals, 0, sizeof(botlibglobals) );
+	setupstarted = qtrue;
 	//initialize byte swapping (litte endian etc.)
 //	Swap_Init();
 	homedir = LibVarGetString("homedir");
@@ -188,7 +191,11 @@ int Export_BotLibSetup(void)
 //===========================================================================
 int Export_BotLibShutdown(void)
 {
-	if (!BotLibSetup("BotLibShutdown")) return BLERR_LIBRARYNOTSETUP;
+	int done;
+
+	done = BotLibSetup("BotLibShutdown");
+	//after a setup that failed: what it and the game made is given back too
+	if (!done && !setupstarted) return BLERR_LIBRARYNOTSETUP;
 #ifndef DEMO
 	//DumpFileCRCs();
 #endif //DEMO
@@ -218,10 +225,11 @@ int Export_BotLibShutdown(void)
 	//
 	botlibsetup = qfalse;
 	botlibglobals.botlibsetup = qfalse;
+	setupstarted = qfalse;
 	// print any files still open
 	PC_CheckOpenSourceHandles();
 	//
-	return BLERR_NOERROR;
+	return done ? BLERR_NOERROR : BLERR_LIBRARYNOTSETUP;
 } //end of the function Export_BotLibShutdown
 //===========================================================================
 //
@@ -244,6 +252,7 @@ int Export_BotLibVarGet(char *var_name, char *value, int size)
 {
 	char *varvalue;
 
+	if (size < 1) return BLERR_NOERROR;
 	varvalue = LibVarGetString(var_name);
 	strncpy(value, varvalue, size-1);
 	value[size-1] = '\0';

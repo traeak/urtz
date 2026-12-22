@@ -65,8 +65,7 @@ const qcommon_src = [_][]const u8{
 };
 
 const botlib_src = [_][]const u8{
-    "code/botlib/be_interface.c", "code/botlib/l_logwrite.c",
-    "code/botlib/l_varargs.c",
+    "code/botlib/l_logwrite.c", "code/botlib/l_varargs.c",
 };
 
 const sys_src = [_][]const u8{
@@ -1088,6 +1087,33 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&botchat_test_run.step);
     b.step("botlib-chat-test", "Test the bots' chat and elementary actions").dependOn(&botchat_test_run.step);
     b.step("botlib-chat-test-bin", "Build the bots' chat test as a program").dependOn(&b.addInstallArtifact(botchat_test, .{}).step);
+    // The bot library's interface (src/botlib/interface.zig) vs. be_interface.c
+    // renamed ref_* (test/botiface_ref_interface.c), over the real library.
+    const botiface_test_mod = zmod(b, .{
+        .root_source_file = b.path("src/botlib/interface_test.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "botlib_c", .module = botlib_c.createModule() }},
+    });
+    botiface_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/botai_ref.c",        "test/botiface_ref_interface.c", "test/botiface_stubs.c",
+        "code/botlib/l_varargs.c", "code/qcommon/q_shared.c",       "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-DNDEBUG" }) });
+    for (common_defines) |d| if (d[0].len != 0) botiface_test_mod.addCMacro(d[0], d[1]);
+    botiface_test_mod.addCMacro("BOTLIB", "1");
+    botiface_test_mod.linkSystemLibrary("m", .{});
+    const botiface_test = b.addTest(.{ .name = "botiface-test", .root_module = botiface_test_mod });
+    const botiface_test_run = b.addRunArtifact(botiface_test);
+    for ([_][]const u8{ "BOT_IFACE_RUNS", "BOT_IFACE_SEED", "BOT_IFACE_CONLY", "BOT_IFACE_DUMP" }) |name| {
+        if (b.graph.environ_map.get(name)) |v| {
+            botiface_test_run.setEnvironmentVariable(name, v);
+            botiface_test_run.has_side_effects = true;
+        }
+    }
+    test_step.dependOn(&botiface_test_run.step);
+    b.step("botlib-interface-test", "Test the bot library's interface").dependOn(&botiface_test_run.step);
+    b.step("botlib-interface-test-bin", "Build the bot interface's test as a program").dependOn(&b.addInstallArtifact(botiface_test, .{}).step);
     // (the test as a program in zig-out/bin, to run it by hand)
     b.step("botlib-parse-test-bin", "Build the bot parser's test as a program").dependOn(&b.addInstallArtifact(botparse_test, .{}).step);
 

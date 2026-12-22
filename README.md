@@ -1712,6 +1712,49 @@ Kept as the C does them: a word after two separators isn't found; a key that
 didn't match leaves its variables to the others; reply priorities are compared
 as whole numbers.
 
+The bot library's interface (`src/botlib/interface.zig`): the table of
+functions the engine gets (`GetBotLibAPI`), the library's setup and shutdown,
+its variables, and a map, a frame and the entities for the AAS. It is tested
+against the C (`code/botlib/be_interface.c`, its names made `ref_*` in
+`test/botiface_ref_interface.c`), both over the real rest of the library, with
+the engine's side as logged stubs. A scenario goes through a side's table:
+setups, also without `weapons.c` or `items.c` or with no shutdown before, a
+small made-up map, frames, entities, variables, what a game loads for a bot,
+and shutdowns, after which nothing may be left.
+
+2,000 scenarios (`BOT_IFACE_RUNS`) match, and 20,000 with another seed, as do
+all the functions in the table. Run it with `zig build
+botlib-interface-test`. All of `be_interface.c` that is compiled runs under it
+(gcov) but `ValidClientNumber`, which nothing calls and which isn't ported. The
+test catches all of 52 mistakes planted in the Zig, and valgrind finds nothing
+in 500 scenarios.
+
+Live (five bots on ut4_abbey for 40 seconds, the game's calls for setup, maps,
+frames and entities and what each bot pressed printed by builds made for it),
+each of five runs of the Zig gave the same lines as a run of the C, some
+509,000, of which 504,000 are the results of entity updates and 4,400 inputs. Setups and shutdowns also come in the same order over a
+`map_restart`, two changes of map and a quit, and with a broken `weapons.c`.
+
+Faults of the C, fixed in both:
+
+- An entity's number could be the one past the last, and what is past
+  the entities was read and written (valgrind shows both with the fix taken
+  out).
+- After a setup that failed the shutdown did nothing. The log stayed open (seen
+  live), what had been loaded was left, and the next setup read the last map's
+  freed memory (valgrind, in the test). The shutdown gives it all back now; it still returns
+  that the library isn't set up.
+- A library variable asked for into a buffer of no size was ended before it
+  (AddressSanitizer).
+- `Sys_MilliSeconds` reckoned in a long, too small on Windows after 36 minutes
+  (by reading the code; it only matters there).
+
+Kept as the C does it: a second setup with no shutdown between loses what the
+first one made. The table's `Test` did nothing without `DEBUG`, and returns 0.
+
+What is left of the bot library in C are the printf-like functions
+(`l_varargs.c`, `l_logwrite.c`).
+
 `RB_DrawSun` isn't called, as in the C. `RB_AddDlightFlares`, which wasn't
 either, is gone.
 
@@ -1832,6 +1875,7 @@ the file it replaces and checked against it by a differential test:
 | `src/botlib/travel.zig` | `code/botlib/be_ai_move.c` (the bots' movement: choosing reachabilities and travelling them) |
 | `src/botlib/chat.zig` | `code/botlib/be_ai_chat.c` (the bots' chat: console messages, match templates, synonyms, chat lines and replies) |
 | `src/botlib/action.zig` | `code/botlib/be_ea.c` (the bots' elementary actions) |
+| `src/botlib/interface.zig` | `code/botlib/be_interface.c` (the bot library's table of functions, setup and shutdown) |
 | `src/render/shade.zig`, `shade_calc.zig` | `code/renderer/tr_shade.c`, `tr_shade_calc.c` (drawing a batch with a shader: colours, waves, texture coordinates, deformations, dynamic lights, fog) |
 | `src/render/surface.zig` | `code/renderer/tr_surface.c` (map faces, curves, triangles, models, polygons, sprites, beams, rails and lightning into the batch) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |
