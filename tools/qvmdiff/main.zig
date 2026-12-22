@@ -228,6 +228,21 @@ fn oracleSpawnOrigin(text: []const u8) ?[3]f32 {
 /// That made the value diff useless on any map with more than one spawn.
 /// Pinning the index removes the RNG from the comparison, so what is left
 /// is real signal about the physics and game logic.
+/// Mirror the engine's SV_LinkEntity bookkeeping on our entity array: the
+/// real server sets `r.linked`/bumps `r.linkcount` inside the engine, so
+/// the shim reports links here and native diagnostics (BODY_DEBUG) read
+/// truthful state.
+fn shimLinkNotify(num: i32, linked: bool) callconv(.c) void {
+    if (num < 0 or num >= native.MAX_GENTITIES) return;
+    const ent = &native.g_entities[@intCast(num)];
+    if (linked) {
+        ent.r.linked = 1;
+        ent.r.linkcount += 1;
+    } else {
+        ent.r.linked = 0;
+    }
+}
+
 fn pinSpawn(oracle_text: []const u8) void {
     const o = oracleSpawnOrigin(oracle_text) orelse return;
     const idx = native.findSpawnIndex(o);
@@ -267,6 +282,7 @@ pub fn main(init: std.process.Init) !void {
     // streams the same tokens the QVM oracle saw.
     const bsp_path = try std.fmt.allocPrint(gpa, "{s}/maps/{s}.bsp", .{ eng.fs_root, map_name });
     eng.entity_tokens = qvm_engine.loadEntityTokens(io, gpa, bsp_path) catch &.{};
+    qvm_engine.link_notify = &shimLinkNotify;
     qvm_engine.attach(&eng);
 
     // Hand the native module the shim's variadic dispatcher.

@@ -35,6 +35,14 @@ const zero_mat = [9]f32{ 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 /// no provider for the interpreter's externs.
 pub var read_pc_hook: ?*const fn () callconv(.c) u32 = null;
 
+/// Set by qvmdiff's native side to mirror the real engine's link-side
+/// bookkeeping: SV_LinkEntity/SV_UnlinkEntity set `r.linked` (and bump
+/// `r.linkcount`) inside the engine, but this shim is entity-layout
+/// agnostic, so it just reports the entity number and the new state here.
+/// The QVM/oracle side leaves it null -- masked pointers make any write
+/// here meaningless anyway.
+pub var link_notify: ?*const fn (num: i32, linked: bool) callconv(.c) void = null;
+
 /// Pack an f32 into the isize arg slot the QVM uses for float bits.
 fn fbits(f: f32) isize {
     const bits: i32 = @bitCast(f);
@@ -552,6 +560,7 @@ pub const Engine = struct {
                 std.debug.print("LINK ent {d} from pc = {x}\n", .{ num, pc() });
             }
         }
+        if (link_notify) |f| f(num, true);
         return 0;
     }
 
@@ -560,6 +569,7 @@ pub const Engine = struct {
         self.unlinks += 1;
         const num = self.peekInt(call, args[1]);
         self.rec.line("    unlink ent {d}", .{num});
+        if (link_notify) |f| f(num, false);
         return 0;
     }
 
