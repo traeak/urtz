@@ -166,3 +166,29 @@ spawn-body helper called from func154089 — tests `pm_flags & 8192`.
 Neither bit is modeled natively.  Nothing multiplies 4096 into velocity,
 so the Δv is a separate f39 accelerate/friction branch difference — its
 own task, not part of the spawn work.
+
+## The other two ctf "float-noise" candidates — classification
+
+**firingrange/ctf (1 diff, logic #7995, f35 mid-pmove).**  Not rounding:
+the diverging trace's inputs were captured on both sides and are
+bit-identical (oracle mid-frame pre-snap v=(189.04651,33.62589) via
+`QVMREC_DUMP_FROM=102 QVMREC_DUMP_TO=102`; native `PRESNAP` line
+189.046510,33.625885).  All frame-boundary states match for all 40
+frames (probe-diffed).  Yet the slide trace dest differs by ~0.01.  The
+displacement direction is the view vector (~34°), not velocity, so the
+operation is in the trace-direction computation; suspect a single fused/
+reassociated float op.  Needs an op-level trace of that expression
+(`NATIVE_PROBE` + dump tooling is now in place).
+
+**austria/ctf (1 diff, logic #1984).**  Not float at all: `G_PRINT` of
+G_InitGame's startup line — oracle "3 teams with 96 entities", native
+"2 teams with 96 entities".  Entity side agrees exactly (96 = 48 red +
+48 blue, confirmed identical in abbey 31/2 and mandolin 162/2).  The
+counting routine (func2344: scans gentities testing `+532`, `+612`,
+`+552 & 1024`, compares `ent+612` strings via func36306, chains
+`+728/+732`) yields 3 on austria despite only two team names in the
+BSP.  URT's team-registration has a third contribution (flag entities,
+a neutral/base team, or an extra registered name) that the red|blue
+bitmask model cannot express.  Needs a decode of func2344's control
+flow (or probing `ent+612`/`+532`/`+552` per entity at the print moment
+in the QVM) before it can be modeled — do not guess.
