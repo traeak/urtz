@@ -6,8 +6,8 @@
 //! In a message ESC starts a variable, ESC v number ESC, or a random string,
 //! ESC r name ESC.
 //!
-//! Faults of the C, fixed here and in the C (tested in chat_test.zig; the
-//! README has how each was shown):
+//! Faults of the C, fixed here and in the C (tested in chat_test.zig;
+//! docs/engine-notes.md has how each was shown):
 //!  - outside memory: max_messages below 1; a word looked for after a
 //!    separator at the string's end, or after a synonym not replaced there;
 //!    long numbers and names in a chat line; many bot names in a reply's key;
