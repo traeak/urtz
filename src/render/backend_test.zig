@@ -48,7 +48,7 @@ fn Side(comptime prefix: []const u8) type {
 const C = Side("ref_");
 const Z = Side("");
 
-const Cvar = enum(c_int) { shadows, fastsky, speeds, clear, show_images, smp, offset_factor, offset_units, edge_aa };
+const Cvar = enum(c_int) { shadows, fastsky, speeds, clear, show_images, smp, offset_factor, offset_units, edge_aa, bloom, bloom_threshold };
 
 fn set(which: Cvar, value: f32) void {
     u_cvar(@backingInt(which), value);
@@ -191,6 +191,8 @@ const Game = struct {
         for (std.enums.values(Cvar)) |v| set(v, if (chance(r, 8)) 1 else 0);
         if (chance(r, 4)) set(.shadows, 2);
         set(.edge_aa, @floatFromInt(r.uintLessThan(u8, 3)));
+        set(.bloom, ([_]f32{ 0, 0.5, 1.5, -1 })[pick(r, 4)]);
+        set(.bloom_threshold, ([_]f32{ 0, 0.6 })[pick(r, 2)]);
         if (chance(r, 12)) set(.show_images, 2);
         set(.offset_factor, num(r, 2));
         set(.offset_units, num(r, 2));
@@ -384,7 +386,7 @@ test "random frames" {
         "rotate",       "clear 7",    "clear 1 ",      "invalid blend",            "invalid env",  "power of 2",   "cinematic upload",
         "sub image",    "screenshot", "video",         "sleep, active",            "smpFrame 1",   "entity 2D or", "entity world or",
         "hyper 1",      "test 64",    "delete images", " 2000 verts",              "debug=",       "env 4",        "color 0 ",
-        "\nsmooth ",
+        "\nsmooth ",    "\nbloom ",
     };
     var seen: [what.len]usize = @splat(0);
     for (0..times) |seed| {
@@ -463,6 +465,8 @@ test "a view is smoothed once, before the 2D pictures above it" {
         const r = prng.random();
         var l = ready(S);
         set(.edge_aa, t.on);
+        set(.bloom, t.on / 2);
+        set(.bloom_threshold, 0.25);
         l.pic(r, 1);
         l.view(r);
         const cmd: *align(1) c.drawSurfsCommand_t = @ptrCast(l.p - @sizeOf(c.drawSurfsCommand_t));
@@ -479,8 +483,11 @@ test "a view is smoothed once, before the 2D pictures above it" {
         l.add(c.swapBuffersCommand_t, .{ .commandId = c.RC_SWAP_BUFFERS });
         finish(S, l);
         try testing.expectEqual(t.times, std.mem.count(u8, logged(), "\nsmooth "));
+        try testing.expectEqual(t.times, std.mem.count(u8, logged(), "\nbloom "));
         if (t.times == 0) continue;
         const at = std.mem.find(u8, logged(), if (t.on == 2) "\nsmooth 2 3 4 500 400\n" else "\nsmooth 1 3 4 500 400\n") orelse return error.Missing;
+        // the glow is that of the smoothed view, right after it
+        try testing.expect(std.mem.startsWith(u8, logged()[at + "\nsmooth 1 3 4 500 400\n".len ..], if (t.on == 2) "bloom 3 4 500 400 1 0.25\n" else "bloom 3 4 500 400 0.5 0.25\n"));
         try testing.expect(std.mem.findLast(u8, logged()[0..at], "\nend 1 ") != null); // what was before the view
         if (t.pics) try testing.expect(at < std.mem.find(u8, logged(), "\nend 3 ").?);
         try testing.expect(at < std.mem.find(u8, logged(), "\nend of frame").?);

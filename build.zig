@@ -272,10 +272,11 @@ pub fn build(b: *std.Build) void {
     const slangc = b.option([]const u8, "slangc", "Slang compiler for `zig build shaders`") orelse "slangc";
     const shaders_step = b.step("shaders", "Regenerate GPU renderer shaders (needs slangc and libdxcompiler)");
     const update_shaders = b.addUpdateSourceFiles();
-    for ([_][]const u8{ "q3", "clear", "present", "smaa_edges", "smaa_weights", "smaa_blend", "fxaa" }) |name| {
+    for ([_][]const u8{ "q3", "clear", "present", "smaa_edges", "smaa_weights", "smaa_blend", "fxaa", "bloom_down", "bloom_up" }) |name| {
         const smaa = std.mem.startsWith(u8, name, "smaa");
+        const bloom = std.mem.startsWith(u8, name, "bloom");
         for ([_][3][]const u8{ .{ "vsMain", "vertex", "vert" }, .{ "fsMain", "fragment", "frag" } }) |st| {
-            if ((smaa or std.mem.eql(u8, name, "fxaa")) and std.mem.eql(u8, st[2], "vert")) continue; // present's
+            if ((smaa or bloom or std.mem.eql(u8, name, "fxaa")) and std.mem.eql(u8, st[2], "vert")) continue; // present's
             const src = b.path(b.fmt("src/render/shaders/{s}.slang", .{name}));
             const out = b.fmt("{s}.{s}", .{ name, st[2] });
             // { target, extra args, file extension }.  SPIR-V 1.0 = Vulkan
@@ -294,6 +295,7 @@ pub fn build(b: *std.Build) void {
                 const o = cmd.addOutputFileArg(b.fmt("{s}.{s}", .{ out, t[2] }));
                 cmd.addFileArg(src);
                 if (smaa) for ([_][]const u8{ "smaa.slang", "SMAA.hlsl" }) |inc| cmd.addFileInput(b.path(b.fmt("src/render/shaders/smaa/{s}", .{inc})));
+                if (bloom) cmd.addFileInput(b.path("src/render/shaders/bloom.slang"));
                 update_shaders.addCopyFileToSource(o, b.fmt("src/render/shaders/{s}.{s}", .{ out, t[2] }));
             }
         }
@@ -342,6 +344,14 @@ pub fn build(b: *std.Build) void {
     }) }));
     b.step("render-supersample-test", "Test where things are in a supersampled scene").dependOn(&supersample_test.step);
     test_step.dependOn(&supersample_test.step);
+    // the System menus' "Quality" page
+    const menu_test = b.addRunArtifact(b.addTest(.{ .root_module = zmod(b, .{
+        .root_source_file = b.path("src/qcommon/system_menu.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) }));
+    b.step("system-menu-test", "Test what is changed in the System menus").dependOn(&menu_test.step);
+    test_step.dependOn(&menu_test.step);
     test_step.dependOn(&run_tests.step);
 
     // Trap name table (phase 0 of the recorder harness).

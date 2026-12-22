@@ -127,5 +127,9 @@ void Glue_GPU_FinishInit( const char *gpuDriver )
 	glConfig.maxActiveTextures = 2;
 	maxAnisotropy = 16;
 	textureFilterAnisotropic = r_ext_texture_filter_anisotropic->integer ? qtrue : qfalse;
+	// 2 or more is how much, for the menu, which can only change one cvar
+	if ( r_ext_texture_filter_anisotropic->integer > 1 ) {
+		ri.Cvar_Set( "r_ext_max_anisotropy", r_ext_texture_filter_anisotropic->string );
+	}
 	glConfig.deviceSupportsGamma = qtrue;	// the present shader's ramps
 }

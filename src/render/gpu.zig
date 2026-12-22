@@ -62,6 +62,8 @@ const shader_smaa_edges = ShaderCode.of("smaa_edges.frag", "fsMain");
 const shader_smaa_weights = ShaderCode.of("smaa_weights.frag", "fsMain");
 const shader_smaa_blend = ShaderCode.of("smaa_blend.frag", "fsMain");
 const shader_fxaa = ShaderCode.of("fxaa.frag", "fsMain");
+const shader_bloom_down = ShaderCode.of("bloom_down.frag", "fsMain");
+const shader_bloom_up = ShaderCode.of("bloom_up.frag", "fsMain");
 /// SMAA's tables: how much of a pixel is on which side of an edge, by the
 /// edge's shape, and how far an edge goes on
 const smaa_area = @embedFile("shaders/smaa/area.rg8");
@@ -177,6 +179,37 @@ const Smaa = struct {
 };
 var smaa: Smaa = .{};
 
+/// For r_bloom, made on first use
+const Bloom = struct {
+    /// what glows, each half as large as the one before, the first half as
+    /// large as the window
+    copies: [8]?*c.SDL_GPUTexture = @splat(null),
+    count: usize = 0,
+    /// to a smaller copy, to a larger one and to the scene
+    down: ?*c.SDL_GPUGraphicsPipeline = null,
+    up: ?*c.SDL_GPUGraphicsPipeline = null,
+    add: ?*c.SDL_GPUGraphicsPipeline = null,
+    state: Made = .none,
+
+    /// How large copy `i` is
+    fn size(i: usize) [2]u32 {
+        const s: u5 = @intCast(i + 1);
+        return .{ @max(dims.win[0] >> s, 1), @max(dims.win[1] >> s, 1) };
+    }
+};
+var bloom: Bloom = .{};
+const bloom_format = c.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+
+/// bloom.slang's
+const BloomUniforms = extern struct {
+    texel: [2]f32,
+    from: [2]f32,
+    view: [4]f32 = .{ 0, 0, 1, 1 },
+    threshold: f32 = -1,
+    strength: f32 = 1,
+    unused: [2]f32 = .{ 0, 0 },
+};
+
 var sh_q3_vert: ?*c.SDL_GPUShader = null;
 var sh_q3_frag: ?*c.SDL_GPUShader = null;
 var sh_clear_vert: ?*c.SDL_GPUShader = null;
@@ -290,7 +323,7 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
     sh_present_vert = createShader(shader_present_vert, c.SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
     sh_present_frag = createShader(shader_present_frag, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0);
     ramp = createTexture(scene_format, 256, 1, 1, c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    present_pipe = createFullPipeline(sh_present_frag, c.SDL_GetGPUSwapchainTextureFormat(dev, win), c.SDL_GPU_SAMPLECOUNT_1);
+    present_pipe = createFullPipeline(sh_present_frag, c.SDL_GetGPUSwapchainTextureFormat(dev, win), c.SDL_GPU_SAMPLECOUNT_1, .replace);
     present_sampler = createSampler(c.SDL_GPU_FILTER_LINEAR);
     ramp_sampler = createSampler(c.SDL_GPU_FILTER_NEAREST);
 
@@ -328,6 +361,7 @@ pub fn shutdown() void {
     while (pit.next()) |p| c.SDL_ReleaseGPUGraphicsPipeline(dev, p.*);
     pipelines.clearAndFree(gpa);
     releaseSmaa();
+    releaseBloom();
     if (fxaa.pipe) |p| c.SDL_ReleaseGPUGraphicsPipeline(dev, p);
     fxaa = .{};
     if (smoothed) |t| c.SDL_ReleaseGPUTexture(dev, t);
@@ -448,10 +482,23 @@ fn createSampler(filter: c.SDL_GPUFilter) ?*c.SDL_GPUSampler {
     return c.SDL_CreateGPUSampler(device, &info);
 }
 
-/// For `frag` over the whole target
-fn createFullPipeline(frag: ?*c.SDL_GPUShader, format: c.SDL_GPUTextureFormat, count: c.SDL_GPUSampleCount) ?*c.SDL_GPUGraphicsPipeline {
+/// How what is drawn over a whole target goes with what is there: takes its
+/// place, is added, or is added the less the brighter that is, so that bright
+/// parts keep their detail
+const Over = enum { replace, add, screen };
+
+fn createFullPipeline(frag: ?*c.SDL_GPUShader, format: c.SDL_GPUTextureFormat, count: c.SDL_GPUSampleCount, over: Over) ?*c.SDL_GPUGraphicsPipeline {
     var ct = std.mem.zeroes(c.SDL_GPUColorTargetDescription);
     ct.format = format;
+    if (over != .replace) ct.blend_state = .{
+        .enable_blend = true,
+        .src_color_blendfactor = if (over == .screen) c.SDL_GPU_BLENDFACTOR_ONE_MINUS_DST_COLOR else c.SDL_GPU_BLENDFACTOR_ONE,
+        .dst_color_blendfactor = c.SDL_GPU_BLENDFACTOR_ONE,
+        .color_blend_op = c.SDL_GPU_BLENDOP_ADD,
+        .src_alpha_blendfactor = c.SDL_GPU_BLENDFACTOR_ONE,
+        .dst_alpha_blendfactor = c.SDL_GPU_BLENDFACTOR_ONE,
+        .alpha_blend_op = c.SDL_GPU_BLENDOP_ADD,
+    };
     var info = std.mem.zeroes(c.SDL_GPUGraphicsPipelineCreateInfo);
     info.vertex_shader = sh_present_vert;
     info.fragment_shader = frag;
@@ -1156,7 +1203,7 @@ fn createTable(comptime channels: usize, comptime table: []const u8, comptime si
 fn createSmoothPipeline(code: ShaderCode, textures_read: u32, count: c.SDL_GPUSampleCount) ?*c.SDL_GPUGraphicsPipeline {
     const frag = createShader(code, c.SDL_GPU_SHADERSTAGE_FRAGMENT, textures_read, 1) orelse return null;
     defer c.SDL_ReleaseGPUShader(device, frag); // the pipeline keeps what it needs
-    return createFullPipeline(frag, scene_format, count);
+    return createFullPipeline(frag, scene_format, count, .replace);
 }
 
 fn releaseSmaa() void {
@@ -1240,6 +1287,103 @@ export fn UrtGpu_Smooth(mode: c_int, x: c_int, y: c_int, w: c_int, h: c_int) voi
         .{ .texture = smaa.weights, .sampler = present_sampler },
     });
     std.mem.swap(?*c.SDL_GPUTexture, &scene, &smoothed);
+    _ = c.SDL_SubmitGPUCommandBuffer(cb);
+}
+
+// ---- a glow around what is bright (bloom) ------------------------------------
+
+fn createBloom() bool {
+    const usage = c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    // the smallest is always about as large a part of the window, and so is
+    // the glow, whatever the window's size
+    for (&bloom.copies, 0..) |*t, i| {
+        const s = Bloom.size(i);
+        if (i != 0 and s[1] < 16) break;
+        t.* = createTexture(bloom_format, s[0], s[1], 1, usage) orelse return false;
+        bloom.count = i + 1;
+    }
+    const down = createShader(shader_bloom_down, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1) orelse return false;
+    defer c.SDL_ReleaseGPUShader(device, down);
+    const up = createShader(shader_bloom_up, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1) orelse return false;
+    defer c.SDL_ReleaseGPUShader(device, up);
+    bloom.down = createFullPipeline(down, bloom_format, c.SDL_GPU_SAMPLECOUNT_1, .replace) orelse return false;
+    bloom.up = createFullPipeline(up, bloom_format, c.SDL_GPU_SAMPLECOUNT_1, .add) orelse return false;
+    bloom.add = createFullPipeline(up, scene_format, samples, .screen) orelse return false;
+    return true;
+}
+
+fn releaseBloom() void {
+    for (bloom.copies) |t| {
+        if (t) |x| c.SDL_ReleaseGPUTexture(device, x);
+    }
+    for ([_]?*c.SDL_GPUGraphicsPipeline{ bloom.down, bloom.up, bloom.add }) |p| {
+        if (p) |x| c.SDL_ReleaseGPUGraphicsPipeline(device, x);
+    }
+    bloom = .{};
+}
+
+fn texelOf(size: [2]u32) [2]f32 {
+    return .{ 1 / cast(f32, size[0]), 1 / cast(f32, size[1]) };
+}
+
+/// r_bloom: adds a glow of `strength` around what is brighter than
+/// `threshold` (0 to 1) in this part of what has been drawn (GL window
+/// coordinates), before the 2D pictures, which don't glow
+export fn UrtGpu_Bloom(x: c_int, y: c_int, w: c_int, h: c_int, strength: f32, threshold: f32) void {
+    const dev = device orelse return;
+    const r = dims.rect(.{ .x = x, .y = y, .w = w, .h = h });
+    const part = clampRect(r.x, r.y, r.w, r.h);
+    if (part.w <= 0 or part.h <= 0) return;
+    if (bloom.state == .none) {
+        const made = createBloom();
+        if (!made) {
+            eng.print("GPU renderer: r_bloom doesn't work here: {s}\n", .{sdlError()});
+            releaseBloom();
+        }
+        bloom.state = if (made) .ready else .failed;
+    }
+    if (bloom.state == .failed) return;
+    flush();
+    if (scene_fresh) return; // nothing there yet
+
+    const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
+    const scene_texel = texelOf(dims.scene);
+    var target = std.mem.zeroes(c.SDL_GPUColorTargetInfo);
+    target.store_op = c.SDL_GPU_STOREOP_STORE;
+    target.load_op = c.SDL_GPU_LOADOP_DONT_CARE;
+    for (bloom.copies[0..bloom.count], 0..) |copy, i| {
+        var u: BloomUniforms = .{ .texel = texelOf(Bloom.size(i)), .from = scene_texel };
+        if (i == 0) {
+            u.threshold = std.math.clamp(threshold, 0, 0.99);
+            u.view = .{
+                cast(f32, part.x) * scene_texel[0],          cast(f32, part.y) * scene_texel[1],
+                cast(f32, part.x + part.w) * scene_texel[0], cast(f32, part.y + part.h) * scene_texel[1],
+            };
+        } else u.from = texelOf(Bloom.size(i - 1));
+        c.SDL_PushGPUFragmentUniformData(cb, 0, &u, @sizeOf(BloomUniforms));
+        target.texture = copy;
+        smoothPass(cb, bloom.down, &target, null, &.{.{ .texture = if (i == 0) scene else bloom.copies[i - 1], .sampler = present_sampler }});
+    }
+    target.load_op = c.SDL_GPU_LOADOP_LOAD;
+    var i = bloom.count - 1;
+    while (0 < i) : (i -= 1) {
+        c.SDL_PushGPUFragmentUniformData(cb, 0, &BloomUniforms{ .texel = texelOf(Bloom.size(i - 1)), .from = texelOf(Bloom.size(i)) }, @sizeOf(BloomUniforms));
+        target.texture = bloom.copies[i - 1];
+        smoothPass(cb, bloom.up, &target, null, &.{.{ .texture = bloom.copies[i], .sampler = present_sampler }});
+    }
+    target.texture = scene;
+    if (samples != c.SDL_GPU_SAMPLECOUNT_1) {
+        target.texture = scene_ms;
+        target.resolve_texture = scene;
+        target.store_op = c.SDL_GPU_STOREOP_RESOLVE_AND_STORE;
+    }
+    c.SDL_PushGPUFragmentUniformData(cb, 0, &BloomUniforms{
+        .texel = scene_texel,
+        .from = texelOf(Bloom.size(0)),
+        .threshold = 0,
+        .strength = strength / cast(f32, bloom.count),
+    }, @sizeOf(BloomUniforms));
+    smoothPass(cb, bloom.add, &target, part, &.{.{ .texture = bloom.copies[0], .sampler = present_sampler }});
     _ = c.SDL_SubmitGPUCommandBuffer(cb);
 }
 

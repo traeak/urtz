@@ -1,0 +1,250 @@
+//! Changes the game's System menus (ui/system.menu and ui/ingame_system.menu of
+//! Urban Terror 4.3) as they are read.  Their "Graphics" page offers "Color
+//! Depth:", "Texture Quality:" (its bits) and "Compress Textures:", something
+//! only OpenGL did: those go, and what is below moves up.  A new page,
+//! "Quality", has this renderer's settings.  It is where the page "Special FX"
+//! was, which the menus still have as a comment, and still hide by its name,
+//! "bumpy".
+
+const std = @import("std");
+const cast = @import("cast").cast;
+const Allocator = std.mem.Allocator;
+const List = std.ArrayListUnmanaged(u8);
+
+const gone = [_][]const u8{ "\"Color Depth:\"", "\"Texture Quality:\"", "\"Compress Textures:\"" };
+const row_height = 20;
+
+const Setting = struct { label: []const u8, cvar: []const u8, list: []const u8 };
+const settings = [_]Setting{
+    .{ .label = "Anti-aliasing:", .cvar = "r_ext_multisample", .list = "\"Off\" 0 \"2x\" 2 \"4x\" 4 \"8x\" 8" },
+    .{ .label = "Supersampling:", .cvar = "r_supersample", .list = "\"Off\" 1 \"1.5x\" 1.5 \"2x\" 2" },
+    .{ .label = "Edge Smoothing:", .cvar = "r_edgeAA", .list = "\"Off\" 0 \"FXAA\" 1 \"SMAA\" 2" },
+    .{ .label = "Anisotropic Filter:", .cvar = "r_ext_texture_filter_anisotropic", .list = "\"Off\" 0 \"On\" 1 \"2x\" 2 \"4x\" 4 \"8x\" 8 \"16x\" 16" },
+    .{ .label = "Bloom:", .cvar = "r_bloom", .list = "\"Off\" 0 \"Low\" 1 \"Mid\" 2 \"High\" 4" },
+    .{ .label = "Dynamic Lights:", .cvar = "r_dlightMode", .list = "\"Simple\" 0 \"Per-pixel\" 1" },
+};
+
+/// What differs between the two menus
+const Menu = struct {
+    name: []const u8,
+    /// where the settings are: left, the first's top, width
+    row: [3]u32,
+    text_align: [2]u32,
+    /// the page's button, and "Apply" where that is part of a page
+    buttons: []const u8,
+    /// a button that doesn't hide "bumpy"
+    forgets: ?[2][]const u8,
+};
+
+const menus = [_]Menu{
+    .{
+        .name = "name \"system_menu\"",
+        .row = .{ 150, 60, 200 },
+        .text_align = .{ 40, 20 },
+        .buttons = button("ctr_quality", "visible 1", "Quality", 68, "hide graphics ; hide sound ; hide network ; show bumpy", "ctr_quality") ++
+            button("bumpy", "visible 0", "Apply", 145, "open vid_restart_popmenu", "bumpy"),
+        .forgets = .{ "hide graphics ; hide sound ; show network }", "hide graphics ; hide sound ; hide bumpy ; show network }" },
+    },
+    .{
+        .name = "name \"ingame_system\"",
+        .row = .{ 30, 80, 259 },
+        .text_align = .{ 140, 15 },
+        .buttons =
+        \\itemDef {
+        \\    name quality_button
+        \\    type 1
+        \\    style 1
+        \\    rect 296 69 68 24
+        \\    forecolor 1 1 1 1
+        \\    backcolor 0 0 0 0
+        \\    visible 1
+        \\    text "Quality"
+        \\    textalignx 8
+        \\    textaligny 18
+        \\    textscale .25
+        \\    action { play "sound/misc/kcaction.wav" ; hide sound ; hide network ; hide graphics ; show bumpy }
+        \\    mouseEnter { setitemcolor quality_button backcolor 0 0 .55 1 }
+        \\    mouseExit { setitemcolor quality_button backcolor 0 0 0 0 }
+        \\}
+        \\
+        ,
+        .forgets = null,
+    },
+};
+
+/// A button of system.menu: what is clicked, and its text
+fn button(comptime name: []const u8, comptime visible: []const u8, comptime text: []const u8, comptime y: u32, comptime action: []const u8, comptime lit: []const u8) []const u8 {
+    const rect = std.fmt.comptimePrint("rect 366 {d} 80 24", .{y});
+    return "itemDef {\n\tname " ++ name ++ "\n\ttype 1\n\tgroup grpSystembutton\n\tstyle 1\n\t" ++ rect ++
+        "\n\tforecolor 1 1 1 1\n\tbackcolor 0 0 0 0\n\t" ++ visible ++
+        "\n\taction { play \"sound/misc/kcaction.wav\" ; " ++ action ++ " }" ++
+        "\n\tmouseEnter { setitemcolor " ++ lit ++ " backcolor 0 0 .55 1 }\n\tmouseExit { setitemcolor " ++ lit ++ " backcolor 0 0 0 0 }\n}\n" ++
+        "itemDef {\n\tname " ++ name ++ "\n\ttext \"" ++ text ++ "\"\n\ttype 0\n\ttextscale .25\n\tgroup grpSystembutton\n\tstyle 1\n\t" ++ rect ++
+        "\n\ttextalignx 10\n\ttextaligny 18\n\tforecolor 1 1 1 1\n\tbackcolor 0 0 0 0\n\t" ++ visible ++ "\n\tdecoration\n}\n";
+}
+
+/// An item of the "Graphics" page's settings
+const Item = struct {
+    from: usize,
+    to: usize,
+    /// its rect's second number, and where that is
+    y: u32,
+    y_from: usize,
+    y_to: usize,
+
+    /// The next at or after `start`
+    fn next(text: []const u8, start: usize) ?Item {
+        var at = start;
+        while (std.mem.findPos(u8, text, at, "itemDef")) |from| {
+            const to = end(text, from) orelse return null;
+            at = to;
+            const item = text[from..to];
+            if (std.mem.find(u8, item, "name graphics") == null) continue;
+            var i = from + (std.mem.find(u8, item, "rect ") orelse continue) + "rect ".len;
+            const x = number(text, &i) orelse continue;
+            if (290 <= x) continue; // a button
+            while (text[i] == ' ') i += 1;
+            const y_from = i;
+            const y = number(text, &i) orelse continue;
+            return .{ .from = from, .to = to, .y = y, .y_from = y_from, .y_to = i };
+        }
+        return null;
+    }
+
+    /// After the item's closing brace
+    fn end(text: []const u8, from: usize) ?usize {
+        var depth: usize = 0;
+        for (text[from..], from..) |ch, i| {
+            if (ch == '{') depth += 1;
+            if (ch != '}') continue;
+            if (depth <= 1) return if (depth == 1) i + 1 else null;
+            depth -= 1;
+        }
+        return null;
+    }
+
+    fn number(text: []const u8, i: *usize) ?u32 {
+        const from = i.*;
+        while (i.* < text.len and std.ascii.isDigit(text[i.*])) i.* += 1;
+        return std.fmt.parseInt(u32, text[from..i.*], 10) catch null;
+    }
+
+    fn isGone(item: Item, text: []const u8) bool {
+        for (gone) |label| if (std.mem.find(u8, text[item.from..item.to], label) != null) return true;
+        return false;
+    }
+};
+
+/// The menu changed (of allocator a); null if it isn't as in Urban Terror 4.3,
+/// or without memory
+pub fn change(a: Allocator, text: []const u8) ?[]u8 {
+    const menu = for (&menus) |*m| {
+        if (std.mem.find(u8, text, m.name) != null) break m;
+    } else return null;
+
+    // what goes: all three, or this is another menu
+    var free_rows: [gone.len]u32 = undefined;
+    var n: usize = 0;
+    var at: usize = 0;
+    while (Item.next(text, at)) |item| : (at = item.to) {
+        if (!item.isGone(text)) continue;
+        if (n == gone.len) return null;
+        free_rows[n] = item.y;
+        n += 1;
+    }
+    if (n != gone.len) return null;
+
+    var out: List = .empty;
+    defer out.deinit(a);
+    const page = std.mem.find(u8, text, "//GRAPHICS") orelse return null;
+    if (menu.forgets) |f| {
+        const old = std.mem.find(u8, text[0..page], f[0]) orelse return null;
+        out.appendSlice(a, text[0..old]) catch return null;
+        out.appendSlice(a, f[1]) catch return null;
+        out.appendSlice(a, text[old + f[0].len .. page]) catch return null;
+    } else out.appendSlice(a, text[0..page]) catch return null;
+    addPage(a, &out, menu) catch return null;
+
+    at = page;
+    while (Item.next(text, at)) |item| : (at = item.to) {
+        out.appendSlice(a, text[at..item.from]) catch return null;
+        if (item.isGone(text)) continue;
+        var up: u32 = 0;
+        for (free_rows) |y| {
+            if (y < item.y) up += row_height;
+        }
+        out.appendSlice(a, text[item.from..item.y_from]) catch return null;
+        out.print(a, "{d}", .{item.y - up}) catch return null;
+        out.appendSlice(a, text[item.y_to..item.to]) catch return null;
+    }
+    out.appendSlice(a, text[at..]) catch return null;
+    return out.toOwnedSlice(a) catch null;
+}
+
+fn addPage(a: Allocator, out: *List, menu: *const Menu) !void {
+    try out.appendSlice(a, menu.buttons);
+    for (settings, 0..) |s, i| {
+        try out.print(a,
+            \\itemDef {{
+            \\    name bumpy
+            \\    group grpSystem
+            \\    type ITEM_TYPE_MULTI
+            \\    text "{s}"
+            \\    cvar "{s}"
+            \\    cvarFloatList {{ {s} }}
+            \\    rect {d} {d} {d} 20
+            \\    textalign ITEM_ALIGN_RIGHT
+            \\    textalignx {d}
+            \\    textaligny {d}
+            \\    textscale .25
+            \\    forecolor 1 1 1 1
+            \\    visible 0
+            \\    action {{ play "sound/misc/kcaction.wav" }}
+            \\}}
+            \\
+        , .{ s.label, s.cvar, s.list, menu.row[0], menu.row[1] + cast(u32, i) * row_height, menu.row[2], menu.text_align[0], menu.text_align[1] });
+    }
+}
+
+// ---- tests -----------------------------------------------------------------
+
+const testing = std.testing;
+
+fn testItem(comptime label: []const u8, comptime y: []const u8) []const u8 {
+    return "itemDef {\n name graphics\n text \"" ++ label ++ "\"\n cvarFloatList { \"a\" 0 }\n rect 30 " ++ y ++ " 259 20\n action { play \"x\" }\n}\n";
+}
+
+const test_menu = "{ menuDef {\n name \"ingame_system\"\n" ++
+    "itemDef {\n name graphics_button\n rect 296 45 68 24\n}\n//GRAPHICS\n" ++
+    testItem("Video Mode:", "80") ++ testItem("Color Depth:", "100") ++ testItem("Fullscreen:", "120") ++
+    testItem("Texture Quality:", "160") ++ testItem("Compress Textures:", "200") ++ testItem("Brightness:", "300") ++ "//SOUND\n} }\n";
+
+test "what does nothing goes, and what is below it moves up" {
+    const new = change(testing.allocator, test_menu) orelse return error.NotChanged;
+    defer testing.allocator.free(new);
+    for (gone) |label| try testing.expect(std.mem.find(u8, new, label) == null);
+    try testing.expect(std.mem.find(u8, new, testItem("Video Mode:", "80")) != null);
+    try testing.expect(std.mem.find(u8, new, testItem("Fullscreen:", "100")) != null);
+    try testing.expect(std.mem.endsWith(u8, new, comptime (testItem("Brightness:", "240") ++ "//SOUND\n} }\n")));
+    try testing.expect(std.mem.find(u8, new, "rect 296 45 68 24") != null); // the page's button stays
+    for (settings) |s| {
+        const at = std.mem.find(u8, new, s.label) orelse return error.Missing;
+        try testing.expect(at < std.mem.find(u8, new, "Video Mode:").?);
+    }
+    try testing.expectEqual(std.mem.count(u8, new, "{"), std.mem.count(u8, new, "}"));
+}
+
+test "another menu stays as it is" {
+    try testing.expect(change(testing.allocator, "") == null);
+    try testing.expect(change(testing.allocator, "name \"ingame_system\"") == null);
+    for ([_][]const u8{ "Color Depth:", "//GRAPHICS", "ingame_system" }) |part| {
+        const other = try std.mem.replaceOwned(u8, testing.allocator, test_menu, part, "x");
+        defer testing.allocator.free(other);
+        try testing.expect(change(testing.allocator, other) == null);
+    }
+    // cut off anywhere
+    for (0..std.mem.find(u8, test_menu, "Compress Textures:").?) |n| if (change(testing.allocator, test_menu[0..n])) |new| {
+        testing.allocator.free(new);
+        return error.Changed;
+    };
+}

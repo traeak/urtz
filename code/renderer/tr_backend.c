@@ -62,22 +62,25 @@ static void SetViewportAndScissor( void ) {
 
 /*
 =================
-RB_SmoothView
+RB_FinishView
 
-r_edgeAA: smooths the edges of the last view of the world, before what is
-drawn above it
+r_edgeAA and r_bloom: smooths the edges of the last view of the world and lets
+it glow, before what is drawn above it
 =================
 */
-static qboolean	unsmoothed;
-static int		unsmoothedView[4];
+static qboolean	unfinished;
+static int		unfinishedView[4];
 
-static void RB_SmoothView( void ) {
-	if ( !unsmoothed ) {
+static void RB_FinishView( void ) {
+	if ( !unfinished ) {
 		return;
 	}
-	unsmoothed = qfalse;
+	unfinished = qfalse;
 	if ( r_edgeAA->integer ) {
-		rhi.Smooth( r_edgeAA->integer, unsmoothedView[0], unsmoothedView[1], unsmoothedView[2], unsmoothedView[3] );
+		rhi.Smooth( r_edgeAA->integer, unfinishedView[0], unfinishedView[1], unfinishedView[2], unfinishedView[3] );
+	}
+	if ( r_bloom->value > 0 ) {
+		rhi.Bloom( unfinishedView[0], unfinishedView[1], unfinishedView[2], unfinishedView[3], r_bloom->value, r_bloomThreshold->value );
 	}
 }
 
@@ -98,11 +101,11 @@ void RB_BeginDrawingView (void) {
 	backEnd.projection2D = qfalse;
 
 	if ( !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ) {
-		unsmoothed = qtrue;
-		unsmoothedView[0] = backEnd.viewParms.viewportX;
-		unsmoothedView[1] = backEnd.viewParms.viewportY;
-		unsmoothedView[2] = backEnd.viewParms.viewportWidth;
-		unsmoothedView[3] = backEnd.viewParms.viewportHeight;
+		unfinished = qtrue;
+		unfinishedView[0] = backEnd.viewParms.viewportX;
+		unfinishedView[1] = backEnd.viewParms.viewportY;
+		unfinishedView[2] = backEnd.viewParms.viewportWidth;
+		unfinishedView[3] = backEnd.viewParms.viewportHeight;
 	}
 
 	//
@@ -316,7 +319,7 @@ RB_SetGL2D
 ================
 */
 void	RB_SetGL2D (void) {
-	RB_SmoothView();
+	RB_FinishView();
 
 	backEnd.projection2D = qtrue;
 
@@ -696,7 +699,7 @@ const void	*RB_SwapBuffers( const void *data ) {
 		RB_EndSurface();
 	}
 
-	RB_SmoothView();
+	RB_FinishView();
 
 	// texture swapping test
 	if ( r_showImages->integer ) {
@@ -749,11 +752,11 @@ void RB_ExecuteRenderCommands( const void *data ) {
 			data = RB_SwapBuffers( data );
 			break;
 		case RC_SCREENSHOT:
-			RB_SmoothView();
+			RB_FinishView();
 			data = RB_TakeScreenshotCmd( data );
 			break;
 		case RC_VIDEOFRAME:
-			RB_SmoothView();
+			RB_FinishView();
 			data = RB_TakeVideoFrameCmd( data );
 			break;
 
