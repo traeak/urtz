@@ -967,6 +967,16 @@ pub const Event = struct {
     pub const footsplash: i32 = 3;
     pub const footwade: i32 = 4;
     pub const swim: i32 = 5;
+    /// `EV_STEP_4..EV_STEP_16` (bg_public.h) — step-up events.  The
+    /// qagame body-update consumes them, but the QVM pmove pushes them far
+    /// more rarely than q3's dz-bucket rule suggests (abbey's stair climb
+    /// and mandolin's grounded step push none; only mandolin's f28 jump
+    /// frame pushes a 6).  Emission is NOT modeled yet — see
+    /// docs/mandolin-ctf-step-body.md.
+    pub const step_4: i32 = 6;
+    pub const step_8: i32 = 7;
+    pub const step_12: i32 = 8;
+    pub const step_16: i32 = 9;
     pub const fall_short: i32 = 10;
     pub const fall_medium: i32 = 11;
     pub const fall_far: i32 = 12;

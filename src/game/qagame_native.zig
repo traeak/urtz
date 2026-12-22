@@ -1558,7 +1558,15 @@ fn runFrame() void {
         for (jobs[0..njobs]) |j| {
             switch (j.kind) {
                 0 => moverCycle(j.ent),
-                1 => trapUnlinkEntity(&g_entities[@intCast(j.ent)]),
+                1 => {
+                    // G_FreeEntity: unlink and return the slot to the free
+                    // list (the oracle's unlink + `TRAP_MEMSET 880`; the
+                    // memset is structural).  Reuse is observed: mandolin
+                    // recycles expired temp body 407 for the step event.
+                    trapUnlinkEntity(&g_entities[@intCast(j.ent)]);
+                    free_list[free_count] = @intCast(j.ent);
+                    free_count += 1;
+                },
                 3 => mrsentryThink(j.idx),
                 4 => placeOneCtfFlag(j.idx),
                 else => emitLocationBatch(trigger_loc_names[j.idx .. j.idx + 1]),
@@ -2645,6 +2653,34 @@ fn addTempBody() usize {
     return idx;
 }
 
+/// The body spawn (wall-jump and pending step-event paths): allocate
+/// through the QVM's `func277165` free-list-first allocator (recycled
+/// slot: no `G_LOCATE_GAME_DATA`, high-water: reissue it), set `s.number`,
+/// link, expire like a temp body.
+fn spawnStepBody() void {
+    var slot: usize = undefined;
+    if (free_count > 0) {
+        // `G_AllocEntity` scans `g_entities` from index 1 up and takes the
+        // first free slot, not the most recently freed one: abbey/move
+        // reuses 155 while 156/157 are also free.  Pop the minimum.
+        var mi: usize = 0;
+        var i: usize = 1;
+        while (i < free_count) : (i += 1) {
+            if (free_list[i] < free_list[mi]) mi = i;
+        }
+        slot = free_list[mi];
+        free_list[mi] = free_list[free_count - 1];
+        free_count -= 1;
+    } else {
+        slot = @intCast(num_entities);
+        num_entities += 1;
+        locateGameData();
+    }
+    g_entities[slot].s.number = @intCast(slot);
+    trapLinkEntity(&g_entities[slot]);
+    addPendingUnlink(@intCast(slot));
+}
+
 fn linkPlayer(cn: usize) void {
     const st = &clients[cn].state;
     const ent = &g_entities[cn];
@@ -3098,15 +3134,25 @@ fn pmoveCycle(cn: usize) void {
 fn pmoveCycleShape(cn: usize, spawn_shape: bool) void {
     pmovePass(cn, spawn_shape);
     syncPlayerState(cn);
-    // URT wall-jump mover re-link: when the player pushes off a wall that
-    // coincides with a mover, the oracle re-links that mover (ent 155 on
-    // abbey) from the free-list allocator `func277695`, immediately after
-    // the snap and before the player's own relink.  The native's mover slot
-    // carries the matching `s.number`, so linking it reproduces the
-    // `link ent 155` annotation the oracle emits.
-    if (!spawn_shape and clients[cn].state.wall_jumped) {
-        trapLinkEntity(&g_entities[155]);
-    }
+    // qagame's per-think body update (func155718 → func154089 →
+    // func152219): consume the ps events pmove pushed since the last
+    // think; a step-up event spawns a fresh temp body entity through the
+    // same free-list allocator `func277695` the CLIENT_BEGIN temp bodies
+    // used, linked immediately after the snap and before the player's own
+    // relink, and expired like any temp body.  Observed on mandolin CTF
+    // frame 28 (EV_STEP_4 → `link ent 407`, recycled from the expired
+    // CLIENT_BEGIN temp body); abbey/firingrange/austria never step up in
+    // the ctf scenario, so they see none.  docs/mandolin-ctf-step-body.md.
+    // Wall-jump body re-spawn: when the player pushes off a wall the game
+    // allocates a fresh temp body through the free-list-first allocator
+    // `func277695` immediately after the snap and before the player's own
+    // relink (observed on abbey/move f36 → `link ent 155`, the slot of the
+    // expired CLIENT_BEGIN temp body).  This replaces the old hardcoded
+    // `g_entities[155]`, which matched abbey only because its free-list
+    // head happened to be 155 there, and fires nowhere it should not.
+    // mandolin/ctf has a second, still-undecoded trigger (an unmodeled
+    // EV_STEP_4 push at f28) — see docs/mandolin-ctf-step-body.md.
+    if (!spawn_shape and clients[cn].state.wall_jumped) spawnStepBody();
     linkPlayer(cn);
     if (body_debug and isCtf()) {
         const b = clients[cn].spawn_body;
