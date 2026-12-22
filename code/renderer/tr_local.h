@@ -992,6 +992,7 @@ extern cvar_t	*r_drawSun;				// controls drawing of sun quad
 extern cvar_t	*r_dynamiclight;		// dynamic lights enabled/disabled
 extern cvar_t	*r_dlightBacks;			// dlight non-facing surfaces for continuity
 extern cvar_t	*r_dlightMode;			// 0: dynamic lights for each vertex, 1: for each pixel
+extern cvar_t	*r_dlightBrightness;	// of r_dlightMode 1; 1 is about as bright as 0's
 
 extern	cvar_t	*r_norefresh;			// bypasses the ref rendering
 extern	cvar_t	*r_drawentities;		// disable/enable entity rendering

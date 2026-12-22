@@ -302,7 +302,13 @@ fn drawDlights() void {
 /// r_dlightMode 1: the same lights, worked out for each pixel (q3.slang) from
 /// its distance and the surface's normal.  It ends softly at the radius,
 /// within which the surfaces were looked for.
+///
+/// Blending can at most double what is there, so a light that is to be
+/// brighter (r_dlightBrightness) is drawn up to three times, each time with
+/// the same part of it: (1 + x) three times is 1 + the light.
 fn drawPixelDlights() void {
+    const brightness = @max(@min(c.r_dlightBrightness.*.value, 7), 0);
+    if (brightness == 0) return;
     const n = calc.count();
     var outside: [c.SHADER_MAX_VERTEXES]u8 = undefined;
     var normals: [c.SHADER_MAX_VERTEXES]calc.Color = undefined;
@@ -345,15 +351,18 @@ fn drawPixelDlights() void {
         d.numIndexes = cast(c_int, num);
         d.indexes = &hit;
         d.colors = &normals[0];
-        d.color = .{ dl.color[0], dl.color[1], dl.color[2], 1 };
+        const color: [3]f32 = .{ dl.color[0] * brightness, dl.color[1] * brightness, dl.color[2] * brightness };
+        const most = @max(color[0], color[1], color[2]);
+        const times: c_int = if (dl.additive != 0 or most <= 1) 1 else if (most <= 3) 2 else 3;
+        d.color = color ++ [1]f32{1 / cast(f32, times)};
         d.light = dl.transformed ++ [1]f32{1 / reach};
         setTexture(&d, 0, c.tr.whiteImage, &no_coords, 0);
         // only where the surface itself was drawn: alpha tested ones have holes
         d.stateBits = c.GLS_DSTBLEND_ONE | c.GLS_DEPTHFUNC_EQUAL;
         d.stateBits |= if (dl.additive != 0) c.GLS_SRCBLEND_ONE else c.GLS_SRCBLEND_DST_COLOR;
-        draw(&d);
-        c.backEnd.pc.c_totalIndexes +%= d.numIndexes;
-        c.backEnd.pc.c_dlightIndexes +%= d.numIndexes;
+        for (0..cast(usize, times)) |_| draw(&d);
+        c.backEnd.pc.c_totalIndexes +%= d.numIndexes * times;
+        c.backEnd.pc.c_dlightIndexes +%= d.numIndexes * times;
     }
 }
 

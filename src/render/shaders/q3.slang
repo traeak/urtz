@@ -63,7 +63,7 @@ struct FSUniforms {
                 // z: 1 = alpha to coverage instead of the test at 0.5
                 // w: a dynamic light's light (1; 2: on both sides)
     float4 light;       // where it is, 1 / how far it reaches
-    float4 lightColor;
+    float4 lightColor;  // and 1 / how many times it is drawn over itself
 };
 [[vk::binding(0, 3)]] ConstantBuffer<FSUniforms> fs : register(b0, space3);
 
@@ -88,7 +88,10 @@ float4 fsMain(VSOut i) : SV_Target {
         if (length2 < 0.25)
             facing = 0.8;   // the ground of some maps comes without normals
         float near = saturate(1.0 - d2 * fs.light.w * fs.light.w);
-        return float4(fs.lightColor.rgb * (near * near * facing), 0.0);
+        float3 light = fs.lightColor.rgb * (near * near * facing);
+        if (fs.lightColor.w < 1.0)
+            light = pow(1.0 + light, fs.lightColor.w) - 1.0;
+        return float4(light, 0.0);
     }
 
     int env = fs.mode.x;

@@ -82,8 +82,8 @@ typedef struct {
 
 	/* light[3] != 0: the light of a dynamic light, for each pixel
 	   (r_dlightMode).  Its place in the space of xyz, and 1 / how far it
-	   reaches; 'color' is its colour and 'colors' the normals (x * 127.5 +
-	   127.5) */
+	   reaches; 'color' is its colour, with 1 / how many times this is drawn,
+	   and 'colors' the normals (x * 127.5 + 127.5) */
 	float			light[4];
 } rhiDraw_t;
 

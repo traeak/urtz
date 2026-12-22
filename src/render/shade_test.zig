@@ -16,6 +16,7 @@ const V = c.SHADER_MAX_VERTEXES;
 
 extern fn s_init() void;
 extern fn s_cvar(i: c_int, value: c_int) void;
+extern fn s_brightness(value: f32) void;
 extern fn s_run(ref: c_int, shader: *c.shader_t, fog: c_int, iterator: c_int, verts: c_int, indexes: c_int, dlights: c_int) void;
 extern fn s_bench(ref: c_int, shader: *c.shader_t, fog: c_int, iterator: c_int, verts: c_int, indexes: c_int, dlights: c_int, times: c_int) void;
 extern fn s_log(len: *usize) [*]const u8;
@@ -421,8 +422,8 @@ test "lights" {
 // ---- lights for each pixel (r_dlightMode 1), which the C doesn't have -------
 
 const Lit = struct {
-    var draws: [64]c.rhiDraw_t = undefined;
-    var indexes: [64][c.SHADER_MAX_INDEXES]c.glIndex_t = undefined;
+    var draws: [128]c.rhiDraw_t = undefined;
+    var indexes: [128][c.SHADER_MAX_INDEXES]c.glIndex_t = undefined;
     var normals: [V][4]u8 = undefined;
     var count: usize = 0;
 
@@ -475,9 +476,17 @@ test "lights for each pixel: what each draw has" {
         }
         b.iterator = cast(c_int, i % 3);
         b.dlights = @bitCast(r.int(c_uint));
+        const set = ([_]f32{ 0, 0.5, 1, 2, 7, 20, -1 })[pick(r, 7)];
+        s_brightness(set);
+        const brightness = @min(@max(set, 0), 7);
         const draws = Lit.run(b);
+        if (brightness == 0) {
+            try testing.expectEqual(0, draws.len);
+            continue;
+        }
 
         // each light of the batch, in turn, if it has a triangle
+        var counted: c_int = 0;
         var at: usize = 0;
         for (dlights[0..cast(usize, c.backEnd.refdef.num_dlights)], 0..) |dl, l| {
             if (@as(c_uint, @bitCast(b.dlights)) >> @intCast(l) & 1 == 0) continue;
@@ -489,13 +498,27 @@ test "lights for each pixel: what each draw has" {
                 const d = &draws[at];
                 try testing.expect(list.len != 0);
                 try testing.expectEqual(1 / reach, d.light[3]);
-                try testing.expectEqualSlices(f32, &dl.color, d.color[0..3]);
+                // as often as it takes, when each can at most double what is there
+                var most: f32 = 0;
+                for (dl.color, d.color[0..3]) |x, got| {
+                    try testing.expectEqual(x * brightness, got);
+                    most = @max(most, got);
+                }
+                const times: usize = if (dl.additive != 0 or most <= 1) 1 else if (most <= 3) 2 else 3;
+                try testing.expectEqual(1 / cast(f32, times), d.color[3]);
+                for (draws[at..][0..times], Lit.indexes[at..][0..times]) |again, *same| {
+                    try testing.expectEqual(d.light, again.light);
+                    try testing.expectEqual(d.color, again.color);
+                    try testing.expectEqual(d.stateBits, again.stateBits);
+                    try testing.expectEqualSlices(c.glIndex_t, list, same[0..cast(usize, again.numIndexes)]);
+                }
+                counted += @intCast(times * list.len);
                 try testing.expectEqual(b.verts, d.numVertexes);
                 try testing.expect(d.xyz == @as([*c]const f32, &tess.xyz[0]));
                 try testing.expect(d.image[0] == c.tr.whiteImage and d.image[1] == null and d.st[0] != null);
                 try testing.expectEqual(if (dl.additive != 0) add_light else brighten, d.stateBits);
                 try testing.expectEqual(if (b.iterator == 0) shader.polygonOffset else 0, d.polygonOffset);
-                at += 1;
+                at += times;
                 drawn += 1;
             }
             // no triangle that the light reaches is left out
@@ -524,6 +547,7 @@ test "lights for each pixel: what each draw has" {
             try testing.expectEqual(list.len, next); // and none is made up
         }
         try testing.expectEqual(draws.len, at);
+        try testing.expectEqual(counted, c.backEnd.pc.c_dlightIndexes);
         if (draws.len != 0) for (tess.normal[0..cast(usize, b.verts)], Lit.normals[0..cast(usize, b.verts)]) |n, bytes| {
             for (n[0..3], bytes[0..3]) |x, byte| try testing.expectApproxEqAbs(x, cast(f32, byte) / 127.5 - 1, 0.0081);
         };

@@ -43,10 +43,11 @@ glconfig_t		glConfig;
 refimport_t		ri;
 rhiApi_t		rhi;
 
-static cvar_t cvars[8];
+static cvar_t cvars[9];
 cvar_t *r_lightmap = &cvars[0], *r_vertexLight = &cvars[1], *r_uiFullScreen = &cvars[2], *r_dlightBacks = &cvars[3],
-	*r_showtris = &cvars[4], *r_shownormals = &cvars[5], *r_debugSort = &cvars[6], *r_dlightMode = &cvars[7];
+	*r_showtris = &cvars[4], *r_shownormals = &cvars[5], *r_debugSort = &cvars[6], *r_dlightMode = &cvars[7], *r_dlightBrightness = &cvars[8];
 void s_cvar( int i, int value ) { cvars[i].integer = value; }
+void s_brightness( float value ) { r_dlightBrightness->value = value; }
 
 /* ---- the log --------------------------------------------------------------- */
 

@@ -37,6 +37,7 @@
 #define r_displayRefresh ref_r_displayRefresh
 #define r_dlightBacks ref_r_dlightBacks
 #define r_dlightMode ref_r_dlightMode
+#define r_dlightBrightness ref_r_dlightBrightness
 #define r_drawSun ref_r_drawSun
 #define r_drawentities ref_r_drawentities
 #define r_drawworld ref_r_drawworld

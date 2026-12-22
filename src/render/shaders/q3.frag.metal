@@ -50,7 +50,8 @@ struct KernelContext_0
     if(((&kernelContext_0)->fs_0->mode_0.w) != int(0))
     {
         float3 to_0 = (&kernelContext_0)->fs_0->light_0.xyz - _S1.local_0;
-        float3 normal_0 = _S1.color_0.xyz * float3(2.0f)  - float3(1.0f) ;
+        float3 _S2 = float3(1.0f) ;
+        float3 normal_0 = _S1.color_0.xyz * float3(2.0f)  - _S2;
         float d2_0 = dot(to_0, to_0);
         float length2_0 = dot(normal_0, normal_0);
         float height_0 = dot(normal_0, to_0) / sqrt(max(length2_0, 0.25f));
@@ -68,55 +69,65 @@ struct KernelContext_0
             facing_0 = 0.80000001192092896f;
         }
         float near_0 = saturate(1.0f - d2_0 * (&kernelContext_0)->fs_0->light_0.w * (&kernelContext_0)->fs_0->light_0.w);
-        pixelOutput_0 _S2 = { float4((&kernelContext_0)->fs_0->lightColor_0.xyz * float3((near_0 * near_0 * facing_0)) , 0.0f) };
-        return _S2;
+        float3 light_1 = (&kernelContext_0)->fs_0->lightColor_0.xyz * float3((near_0 * near_0 * facing_0)) ;
+        float3 light_2;
+        if(((&kernelContext_0)->fs_0->lightColor_0.w) < 1.0f)
+        {
+            light_2 = pow(_S2 + light_1, float3((&kernelContext_0)->fs_0->lightColor_0.w) ) - _S2;
+        }
+        else
+        {
+            light_2 = light_1;
+        }
+        pixelOutput_0 _S3 = { float4(light_2, 0.0f) };
+        return _S3;
     }
     int env_0 = (&kernelContext_0)->fs_0->mode_0.x;
     if(env_0 != int(0))
     {
         ;
-        float4 _S3 = (((&kernelContext_0)->tex1_texture_0).sample(((&kernelContext_0)->tex1_sampler_0), (_S1.st1_0)));
+        float4 _S4 = (((&kernelContext_0)->tex1_texture_0).sample(((&kernelContext_0)->tex1_sampler_0), (_S1.st1_0)));
         if(env_0 == int(1))
         {
-            c_0 = c_0 * _S3;
+            c_0 = c_0 * _S4;
         }
         else
         {
             if(env_0 == int(2))
             {
-                c_0 = float4(c_0.xyz + _S3.xyz, c_0.w * _S3.w);
+                c_0 = float4(c_0.xyz + _S4.xyz, c_0.w * _S4.w);
             }
             else
             {
                 if(env_0 == int(3))
                 {
-                    c_0 = _S3;
+                    c_0 = _S4;
                 }
                 else
                 {
-                    c_0.xyz = mix(c_0.xyz, _S3.xyz, float3(_S3.w) );
+                    c_0.xyz = mix(c_0.xyz, _S4.xyz, float3(_S4.w) );
                 }
             }
         }
     }
     int at_0 = (&kernelContext_0)->fs_0->mode_0.y;
-    bool _S4;
+    bool _S5;
     if(((&kernelContext_0)->fs_0->mode_0.z) != int(0))
     {
         if(at_0 == int(2))
         {
-            _S4 = true;
+            _S5 = true;
         }
         else
         {
-            _S4 = at_0 == int(3);
+            _S5 = at_0 == int(3);
         }
     }
     else
     {
-        _S4 = false;
+        _S5 = false;
     }
-    if(_S4)
+    if(_S5)
     {
         float a_0 = (c_0.w - 0.5f) / max((fwidth((c_0.w))), 9.9999997473787516e-05f) + 0.5f;
         if(at_0 == int(3))
@@ -132,52 +143,52 @@ struct KernelContext_0
         {
             discard_fragment();
         }
-        pixelOutput_0 _S5 = { c_0 };
-        return _S5;
+        pixelOutput_0 _S6 = { c_0 };
+        return _S6;
     }
     if(at_0 == int(1))
     {
-        _S4 = (c_0.w) <= 0.0f;
+        _S5 = (c_0.w) <= 0.0f;
     }
     else
     {
-        _S4 = false;
+        _S5 = false;
     }
-    if(_S4)
+    if(_S5)
     {
-        _S4 = true;
+        _S5 = true;
     }
     else
     {
         if(at_0 == int(2))
         {
-            _S4 = (c_0.w) >= 0.5f;
+            _S5 = (c_0.w) >= 0.5f;
         }
         else
         {
-            _S4 = false;
+            _S5 = false;
         }
     }
-    if(_S4)
+    if(_S5)
     {
-        _S4 = true;
+        _S5 = true;
     }
     else
     {
         if(at_0 == int(3))
         {
-            _S4 = (c_0.w) < 0.5f;
+            _S5 = (c_0.w) < 0.5f;
         }
         else
         {
-            _S4 = false;
+            _S5 = false;
         }
     }
-    if(_S4)
+    if(_S5)
     {
         discard_fragment();
     }
-    pixelOutput_0 _S6 = { c_0 };
-    return _S6;
+    pixelOutput_0 _S7 = { c_0 };
+    return _S7;
 }
 
