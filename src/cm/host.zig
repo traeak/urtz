@@ -10,7 +10,7 @@
 //! Files are read from $MAPDIR (default extracted/pk3) into the hunk, or
 //! by the host's reader if it installs one (readFile).
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const query = @import("query.zig");
 
 extern fn Hunk_Alloc(size: c_int, preference: c_int) ?*anyopaque;
@@ -34,10 +34,10 @@ pub fn readFromMapDir(qpath: [*:0]const u8, buffer: *?*anyopaque) c_int {
     defer threaded.deinit();
     const data = std.Io.Dir.cwd().readFileAlloc(threaded.io(), full, alloc, .limited(256 << 20)) catch return -1;
     defer alloc.free(data);
-    const buf = Hunk_Alloc(as.c_int(data.len), 0) orelse return -1;
+    const buf = Hunk_Alloc(cast(c_int, data.len), 0) orelse return -1;
     @memcpy(@as([*]u8, @ptrCast(buf))[0..data.len], data);
     buffer.* = buf;
-    return as.c_int(data.len);
+    return cast(c_int, data.len);
 }
 
 /// Files live in the hunk: nothing to free.
@@ -62,7 +62,7 @@ export fn Cvar_Get(name: [*:0]const u8, value: [*:0]const u8, flags: c_int) ?*qu
     v.resetString = @constCast(value);
     v.flags = flags;
     v.value = std.fmt.parseFloat(f32, s) catch 0;
-    v.integer = std.fmt.parseInt(c_int, s, 10) catch as.c_int(std.math.clamp(@trunc(v.value), -2147483648.0, 2147483520.0));
+    v.integer = std.fmt.parseInt(c_int, s, 10) catch cast(c_int, std.math.clamp(@trunc(v.value), -2147483648.0, 2147483520.0));
     num_cvars += 1;
     return v;
 }
@@ -74,7 +74,7 @@ export fn Com_DPrintf(fmt: [*:0]const u8, ...) void {
 /// A checksum of the map, for the client's check against the server's
 /// (FNV-1a; the engine's is MD4-based).
 export fn Com_BlockChecksum(buffer: ?*const anyopaque, length: c_int) c_uint {
-    const bytes = @as([*]const u8, @ptrCast(buffer orelse return 0))[0..as.usize(@max(length, 0))];
+    const bytes = @as([*]const u8, @ptrCast(buffer orelse return 0))[0..cast(usize, @max(length, 0))];
     var h: u32 = 2166136261;
     for (bytes) |b| {
         h ^= b;

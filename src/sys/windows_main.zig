@@ -20,7 +20,7 @@
 //! Sys_GetProcessorId, Sys_MonkeyShouldBeSpanked, Sys_CheckCD, Sys_StreamSeek
 //! and the streaming thread, Sys_DisplaySystemConsole, Sys_SetErrorText.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("server_c");
 const process = @import("process.zig");
 const console = @import("windows_console.zig");
@@ -134,7 +134,7 @@ export fn Sys_GetClipboardData() [*c]u8 {
 
     var len: usize = 0;
     while (len < c.MAX_STRING_CHARS - 1 and all[len] != 0) len += 1;
-    const data: [*]u8 = @ptrCast(c.Z_Malloc(as.c_int(len + 1)));
+    const data: [*]u8 = @ptrCast(c.Z_Malloc(cast(c_int, len + 1)));
     const line = process.firstLine(all[0..len]);
     @memcpy(data[0..line.len], line);
     data[line.len] = 0;
@@ -179,7 +179,7 @@ export fn Sys_Main(argc: c_int, argv: [*]const [*:0]const u8) c_int {
     }
     Sys_SetDefaultInstallPath(sys_defaultBasedir orelse @ptrCast(&path));
 
-    Com_Init(process.commandLine(argv[1..as.usize(argc)]));
+    Com_Init(process.commandLine(argv[1..cast(usize, argc)]));
     NET_Init();
     console.init();
 

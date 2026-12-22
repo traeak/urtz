@@ -20,7 +20,7 @@
 //! for the entity strings.  BOT_ROUTE_DUMP=dir writes both logs on a
 //! difference; BOT_AAS_CONLY runs only the C (for a sanitizer to watch it).
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("botlib_c");
 comptime {
     _ = @import("aasmain.zig");
@@ -238,23 +238,23 @@ fn logWorld(label: []const u8) void {
             log("  {s} {d} none", .{ p[0], n });
         } else {
             const items: [*]const T = @ptrCast(ptr);
-            const k: usize = as.usize(@max(0, n));
+            const k: usize = cast(usize, @max(0, n));
             log("  {s} {d} {x}", .{ p[0], n, hashOf(std.mem.sliceAsBytes(items[0..k])) });
         }
     }
     // every reachability, to find a difference (BOT_AAS_DETAIL)
     if (std.c.getenv("BOT_AAS_DETAIL") != null and a.reachability != null) {
         const re: [*]const c.aas_reachability_t = @ptrCast(a.reachability);
-        for (re[0..as.usize(@max(0, a.reachabilitysize))], 0..) |x, i| log("  reach {d}: {d} {d} {d} {d}", .{ i, x.areanum, x.facenum, x.edgenum, x.traveltype });
+        for (re[0..cast(usize, @max(0, a.reachabilitysize))], 0..) |x, i| log("  reach {d}: {d} {d} {d} {d}", .{ i, x.areanum, x.facenum, x.edgenum, x.traveltype });
     }
     // (the boxes as they are)
     if (a.bboxes != null) {
         const boxes: [*]const c.aas_bbox_t = @ptrCast(a.bboxes);
-        for (boxes[0..as.usize(@min(8, @max(0, a.numbboxes)))]) |b| log("  box {d} {d} {x} {x}", .{ b.presencetype, b.flags, vb(b.mins), vb(b.maxs) });
+        for (boxes[0..cast(usize, @min(8, @max(0, a.numbboxes)))]) |b| log("  box {d} {d} {x} {x}", .{ b.presencetype, b.flags, vb(b.mins), vb(b.maxs) });
     }
     if (a.entities != null and 0 < a.maxentities) {
         const e: [*]const c.aas_entity_t = @ptrCast(a.entities);
-        log("  entity data {x}", .{hashOf(std.mem.sliceAsBytes(e[0..as.usize(a.maxentities)]))});
+        log("  entity data {x}", .{hashOf(std.mem.sliceAsBytes(e[0..cast(usize, a.maxentities)]))});
     }
     for (a.configstrings, 0..) |s, i| {
         if (s != null) log("  configstring {d} '{s}'", .{ i, std.mem.span(s) });
@@ -286,7 +286,7 @@ fn putWorld(world: *const World) void {
     quiet(true);
     defer quiet(false);
     clearWorld();
-    u_file_set("maps/world.aas", world.data.ptr, as.c_int(world.data.len));
+    u_file_set("maps/world.aas", world.data.ptr, cast(c_int, world.data.len));
     u_set_checksum(world.checksum);
     const rc = Z.loadAAS(@constCast("maps/world.aas"));
     if (rc != 0) @panic("a world that doesn't load");
@@ -416,7 +416,7 @@ fn makeWorld(r: Rng, name: []const u8) !World {
     const S = 64;
     const cell = struct {
         fn of(x: usize, y: usize, z: usize, ny_: usize, nx_: usize) c_int {
-            return as.c_int(1 + x + y * nx_ + z * nx_ * ny_);
+            return cast(c_int, 1 + x + y * nx_ + z * nx_ * ny_);
         }
     }.of;
     _ = &ny;
@@ -424,52 +424,52 @@ fn makeWorld(r: Rng, name: []const u8) !World {
         fn f(vs: *std.ArrayList(V3), m: *std.AutoHashMap([3]i32, c_int), p: [3]i32) !c_int {
             const g = try m.getOrPut(p);
             if (!g.found_existing) {
-                g.value_ptr.* = as.c_int(vs.items.len);
-                try vs.append(gpa, .{ as.f32(p[0]), as.f32(p[1]), as.f32(p[2]) });
+                g.value_ptr.* = cast(c_int, vs.items.len);
+                try vs.append(gpa, .{ cast(f32, p[0]), cast(f32, p[1]), cast(f32, p[2]) });
             }
             return g.value_ptr.*;
         }
     }.f;
     const heights = try gpa.alloc(i32, nx * ny * nz);
     defer gpa.free(heights);
-    for (heights) |*h| h.* = if (r.uintLessThan(u32, 4) == 0) as.i32(r.intRangeAtMost(i32, 0, 3) * 8) else 0;
+    for (heights) |*h| h.* = if (r.uintLessThan(u32, 4) == 0) cast(i32, r.intRangeAtMost(i32, 0, 3) * 8) else 0;
     // the areas, their faces made as they are met
     var facemap: std.AutoHashMap([2]c_int, c_int) = .init(gpa);
     defer facemap.deinit();
     for (0..nz) |z| for (0..ny) |y| for (0..nx) |x| {
         const a = cell(x, y, z, ny, nx);
-        const lo = [3]i32{ as.i32(x * S), as.i32(y * S), as.i32(z * H) };
+        const lo = [3]i32{ cast(i32, x * S), cast(i32, y * S), cast(i32, z * H) };
         const hi = [3]i32{ lo[0] + S, lo[1] + S, lo[2] + H };
         var area = std.mem.zeroes(c.aas_area_t);
         area.areanum = a;
-        area.firstface = as.c_int(faceindex.items.len);
+        area.firstface = cast(c_int, faceindex.items.len);
         for (0..3) |i| {
-            area.mins[i] = as.f32(lo[i]);
-            area.maxs[i] = as.f32(hi[i]);
-            area.center[i] = as.f32(lo[i] + hi[i]) / 2;
+            area.mins[i] = cast(f32, lo[i]);
+            area.maxs[i] = cast(f32, hi[i]);
+            area.center[i] = cast(f32, lo[i] + hi[i]) / 2;
         }
         // six sides: -x +x -y +y -z +z, with the neighbour there
         for (0..6) |side| {
             const axis = side / 2;
             const up = side % 2 == 1;
-            var n: [3]i32 = .{ as.i32(x), as.i32(y), as.i32(z) };
+            var n: [3]i32 = .{ cast(i32, x), cast(i32, y), cast(i32, z) };
             n[axis] += if (up) 1 else -1;
-            const dims = [3]i32{ as.i32(nx), as.i32(ny), as.i32(nz) };
+            const dims = [3]i32{ cast(i32, nx), cast(i32, ny), cast(i32, nz) };
             const inside = 0 <= n[axis] and n[axis] < dims[axis];
-            const other: c_int = if (inside) cell(as.usize(n[0]), as.usize(n[1]), as.usize(n[2]), ny, nx) else 0;
-            const key = [2]c_int{ @min(a, if (other == 0) -as.c_int(side) - 1 else other), @max(a, if (other == 0) -as.c_int(side) - 1 else other) };
+            const other: c_int = if (inside) cell(cast(usize, n[0]), cast(usize, n[1]), cast(usize, n[2]), ny, nx) else 0;
+            const key = [2]c_int{ @min(a, if (other == 0) -cast(c_int, side) - 1 else other), @max(a, if (other == 0) -cast(c_int, side) - 1 else other) };
             var facenum: c_int = undefined;
             if (other != 0 and facemap.get(key) != null) {
                 facenum = -facemap.get(key).?;
             } else {
                 const at: i32 = if (up) hi[axis] else lo[axis];
-                const pg = try pmap.getOrPut(.{ as.i32(axis), at });
+                const pg = try pmap.getOrPut(.{ cast(i32, axis), at });
                 if (!pg.found_existing) {
-                    pg.value_ptr.* = as.c_int(planes.items.len);
+                    pg.value_ptr.* = cast(c_int, planes.items.len);
                     var p = std.mem.zeroes(c.aas_plane_t);
                     p.normal[axis] = 1;
-                    p.dist = as.f32(at);
-                    p.type = as.c_int(axis);
+                    p.dist = cast(f32, at);
+                    p.type = cast(c_int, axis);
                     try planes.append(gpa, p);
                     p.normal[axis] = -1;
                     p.dist = -p.dist;
@@ -492,21 +492,21 @@ fn makeWorld(r: Rng, name: []const u8) !World {
                     corners[k][u] = if (k == 1 or k == 2) hi[u] else lo[u];
                     corners[k][v] = if (k >= 2) hi[v] else lo[v];
                 }
-                f.firstedge = as.c_int(edgeindex.items.len);
+                f.firstedge = cast(c_int, edgeindex.items.len);
                 for (0..4) |k| {
                     const v0 = try vertex(&verts, &vmap, corners[k]);
                     const v1 = try vertex(&verts, &vmap, corners[(k + 1) % 4]);
                     const ek = [2]c_int{ @min(v0, v1), @max(v0, v1) };
                     const eg = try emap.getOrPut(ek);
                     if (!eg.found_existing) {
-                        eg.value_ptr.* = as.c_int(edges.items.len);
+                        eg.value_ptr.* = cast(c_int, edges.items.len);
                         try edges.append(gpa, .{ v0, v1 });
                     }
                     const e = eg.value_ptr.*;
-                    try edgeindex.append(gpa, if (edges.items[as.usize(e)][0] == v0) e else -e);
+                    try edgeindex.append(gpa, if (edges.items[cast(usize, e)][0] == v0) e else -e);
                     f.numedges += 1;
                 }
-                facenum = as.c_int(faces.items.len);
+                facenum = cast(c_int, faces.items.len);
                 try faces.append(gpa, f);
                 if (other != 0) try facemap.put(key, facenum);
             }
@@ -524,27 +524,27 @@ fn makeWorld(r: Rng, name: []const u8) !World {
         if (r.uintLessThan(u32, 10) == 0) s.contents |= c.AREACONTENTS_WATER;
         try settings.append(gpa, s);
     };
-    const numareas: c_int = as.c_int(areas.items.len);
+    const numareas: c_int = cast(c_int, areas.items.len);
     // the reachabilities: to the neighbours through the faces, some jumps
     for (1..areas.items.len) |ai| {
-        const a: c_int = as.c_int(ai);
+        const a: c_int = cast(c_int, ai);
         const s = &settings.items[ai];
-        s.firstreachablearea = as.c_int(reach.items.len);
+        s.firstreachablearea = cast(c_int, reach.items.len);
         if (r.uintLessThan(u32, 10) == 0) continue;
         const area = areas.items[ai];
-        for (0..as.usize(area.numfaces)) |k| {
-            const facenum = faceindex.items[as.usize(area.firstface + as.c_int(k))];
+        for (0..cast(usize, area.numfaces)) |k| {
+            const facenum = faceindex.items[cast(usize, area.firstface + cast(c_int, k))];
             const f = faces.items[@abs(facenum)];
             const other = if (f.frontarea == a) f.backarea else f.frontarea;
             if (other == 0 or r.uintLessThan(u32, 6) == 0) continue;
             var re = std.mem.zeroes(c.aas_reachability_t);
             re.areanum = other;
             re.facenum = facenum;
-            re.edgenum = edgeindex.items[as.usize(f.firstedge)];
+            re.edgenum = edgeindex.items[cast(usize, f.firstedge)];
             re.start = area.center;
-            re.end = areas.items[as.usize(other)].center;
+            re.end = areas.items[cast(usize, other)].center;
             re.traveltype = if (r.uintLessThan(u32, 8) == 0) c.TRAVEL_LADDER else c.TRAVEL_WALK;
-            re.traveltime = as.c_ushort(r.intRangeAtMost(u16, 1, 400));
+            re.traveltime = cast(c_ushort, r.intRangeAtMost(u16, 1, 400));
             try reach.append(gpa, re);
             s.numreachableareas += 1;
         }
@@ -558,10 +558,10 @@ fn makeWorld(r: Rng, name: []const u8) !World {
                 3 => c.TRAVEL_TELEPORT,
                 else => c.TRAVEL_JUMP,
             };
-            re.facenum = r.intRangeAtMost(c_int, -as.c_int(faces.items.len - 1), as.c_int(faces.items.len - 1));
-            re.edgenum = r.intRangeAtMost(c_int, -as.c_int(edges.items.len - 1), as.c_int(edges.items.len - 1));
+            re.facenum = r.intRangeAtMost(c_int, -cast(c_int, faces.items.len - 1), cast(c_int, faces.items.len - 1));
+            re.edgenum = r.intRangeAtMost(c_int, -cast(c_int, edges.items.len - 1), cast(c_int, edges.items.len - 1));
             re.start = area.center;
-            re.end = areas.items[as.usize(re.areanum)].center;
+            re.end = areas.items[cast(usize, re.areanum)].center;
             re.traveltime = 100;
             try reach.append(gpa, re);
             s.numreachableareas += 1;
@@ -585,23 +585,23 @@ fn makeWorld(r: Rng, name: []const u8) !World {
     a.bboxes = put(c.aas_bbox_t, &boxes);
     a.numbboxes = 2;
     a.vertexes = put(V3, verts.items);
-    a.numvertexes = as.c_int(verts.items.len);
+    a.numvertexes = cast(c_int, verts.items.len);
     a.planes = put(c.aas_plane_t, planes.items);
-    a.numplanes = as.c_int(planes.items.len);
+    a.numplanes = cast(c_int, planes.items.len);
     a.edges = put(c.aas_edge_t, @ptrCast(edges.items));
-    a.numedges = as.c_int(edges.items.len);
+    a.numedges = cast(c_int, edges.items.len);
     a.edgeindex = put(c_int, edgeindex.items);
-    a.edgeindexsize = as.c_int(edgeindex.items.len);
+    a.edgeindexsize = cast(c_int, edgeindex.items.len);
     a.faces = put(c.aas_face_t, faces.items);
-    a.numfaces = as.c_int(faces.items.len);
+    a.numfaces = cast(c_int, faces.items.len);
     a.faceindex = put(c_int, faceindex.items);
-    a.faceindexsize = as.c_int(faceindex.items.len);
+    a.faceindexsize = cast(c_int, faceindex.items.len);
     a.areas = put(c.aas_area_t, areas.items);
     a.numareas = numareas;
     a.areasettings = put(c.aas_areasettings_t, settings.items);
     a.numareasettings = numareas;
     a.reachability = put(c.aas_reachability_t, reach.items);
-    a.reachabilitysize = as.c_int(reach.items.len);
+    a.reachabilitysize = cast(c_int, reach.items.len);
     a.bspchecksum = r.int(c_int);
     a.loaded = c.qtrue;
     const checksum = a.bspchecksum;
@@ -609,7 +609,7 @@ fn makeWorld(r: Rng, name: []const u8) !World {
     clearWorld();
     var len: c_int = 0;
     const p = u_file_get("maps/made.aas", &len) orelse return error.CantWrite;
-    return .{ .name = try gpa.dupe(u8, name), .data = try gpa.dupe(u8, p[0..as.usize(len)]), .checksum = checksum };
+    return .{ .name = try gpa.dupe(u8, name), .data = try gpa.dupe(u8, p[0..cast(usize, len)]), .checksum = checksum };
 }
 
 fn freeWorld(world: *World) void {
@@ -631,7 +631,7 @@ const Load = struct {
         quiet(true);
         defer quiet(false);
         clearWorld();
-        if (x.missing) u_file_remove("maps/test.aas") else u_file_set("maps/test.aas", x.data.ptr, as.c_int(x.data.len));
+        if (x.missing) u_file_remove("maps/test.aas") else u_file_set("maps/test.aas", x.data.ptr, cast(c_int, x.data.len));
         u_file_remove("maps/out.aas");
         u_set_checksum(x.checksum);
     }
@@ -650,7 +650,7 @@ const Load = struct {
             log("write: {d}", .{S.writeAAS(@constCast("maps/out.aas"))});
             var len: c_int = 0;
             const p = u_file_get("maps/out.aas", &len).?;
-            log("written {d} {x}", .{ len, hashOf(p[0..as.usize(len)]) });
+            log("written {d} {x}", .{ len, hashOf(p[0..cast(usize, len)]) });
             logWorld("after writing");
             log("load again: {d}", .{S.loadAAS(@constCast("maps/out.aas"))});
             logWorld("loaded again");
@@ -671,8 +671,8 @@ fn breakFile(r: Rng, data: []u8, checksum: *c_int, missing: *bool) []const u8 {
     switch (r.uintLessThan(u32, 17)) {
         0 => return data[0..r.uintLessThan(usize, data.len)],
         1 => setHeaderInt(data, lump + 4, -r.intRangeAtMost(c_int, 1, 100000)),
-        2 => setHeaderInt(data, lump + 4, as.c_int(data.len + r.uintLessThan(usize, 1000))),
-        3 => setHeaderInt(data, lump, as.c_int(data.len + r.uintLessThan(usize, 1000))),
+        2 => setHeaderInt(data, lump + 4, cast(c_int, data.len + r.uintLessThan(usize, 1000))),
+        3 => setHeaderInt(data, lump, cast(c_int, data.len + r.uintLessThan(usize, 1000))),
         4 => {
             const other = 12 + 8 * r.uintLessThan(usize, c.AAS_LUMPS);
             if (other == lump) return data;
@@ -694,7 +694,7 @@ fn breakFile(r: Rng, data: []u8, checksum: *c_int, missing: *bool) []const u8 {
         15 => {
             if (headerInt(data, lump + 4) <= 0) setHeaderInt(data, lump + 4, 8);
             const length = headerInt(data, lump + 4);
-            setHeaderInt(data, lump, as.c_int(data.len) - length + r.intRangeAtMost(c_int, 0, 4));
+            setHeaderInt(data, lump, cast(c_int, data.len) - length + r.intRangeAtMost(c_int, 0, 4));
         },
         16 => return data[0 .. hsize - r.intRangeAtMost(usize, 0, 8)],
         13 => {
@@ -732,7 +732,7 @@ fn roundTrip(world: *const World) !bool {
     if (Z.writeAAS(@constCast("maps/round.aas")) == 0) return error.CantWrite;
     var len: c_int = 0;
     const p = u_file_get("maps/round.aas", &len).?;
-    return std.mem.eql(u8, p[0..as.usize(len)], world.data);
+    return std.mem.eql(u8, p[0..cast(usize, len)], world.data);
 }
 
 /// The world, and a seed for what is changed in it before and done after
@@ -753,7 +753,7 @@ fn optimizeStart(x: *const OnWorld) void {
     const r = prng.random();
     const a = w();
     // reachabilities of the kinds that keep their face and edge, and not
-    for (0..as.usize(a.reachabilitysize)) |i| {
+    for (0..cast(usize, a.reachabilitysize)) |i| {
         if (r.uintLessThan(u32, 4) != 0) continue;
         const re = &a.reachability[i];
         re.traveltype = r.intRangeAtMost(c_int, 1, 19) | (if (r.boolean()) @as(c_int, c.TRAVELFLAG_NOTTEAM1) else 0);
@@ -763,13 +763,13 @@ fn optimizeStart(x: *const OnWorld) void {
     }
     // faces met first from their back
     if (r.boolean()) {
-        for (0..as.usize(a.faceindexsize)) |i| if (r.uintLessThan(u32, 4) == 0) {
+        for (0..cast(usize, a.faceindexsize)) |i| if (r.uintLessThan(u32, 4) == 0) {
             a.faceindex[i] = -a.faceindex[i];
         };
     }
     // more ladders now and then (and all of them)
     const all = r.uintLessThan(u32, 8) == 0;
-    for (1..as.usize(a.numfaces)) |i| {
+    for (1..cast(usize, a.numfaces)) |i| {
         if (all or r.uintLessThan(u32, 10) == 0) a.faces[i].faceflags |= c.FACE_LADDER;
     }
 }
@@ -781,7 +781,7 @@ fn optimizeBody(comptime S: type, x: *const OnWorld) void {
     log("write: {d}", .{S.writeAAS(@constCast("maps/opt.aas"))});
     var len: c_int = 0;
     const p = u_file_get("maps/opt.aas", &len).?;
-    log("written {d} {x}", .{ len, hashOf(p[0..as.usize(len)]) });
+    log("written {d} {x}", .{ len, hashOf(p[0..cast(usize, len)]) });
 }
 
 fn clusterStart(x: *const OnWorld) void {
@@ -789,7 +789,7 @@ fn clusterStart(x: *const OnWorld) void {
     var prng = std.Random.DefaultPrng.init(x.seed);
     const r = prng.random();
     const a = w();
-    const n: usize = as.usize(a.numareas);
+    const n: usize = cast(usize, a.numareas);
     const portals = c.AREACONTENTS_CLUSTERPORTAL | c.AREACONTENTS_VIEWPORTAL | c.AREACONTENTS_ROUTEPORTAL;
     if (r.uintLessThan(u32, 3) == 0) {
         for (1..n) |i| a.areasettings[i].contents &= ~@as(c_int, portals);
@@ -820,12 +820,12 @@ fn clusterStart(x: *const OnWorld) void {
         };
     }
     if (r.uintLessThan(u32, 5) == 0 and 1 < n) {
-        for (0..as.usize(a.reachabilitysize)) |i| if (r.uintLessThan(u32, 100) == 0) {
-            a.reachability[i].areanum = r.intRangeLessThan(c_int, 1, as.c_int(n));
+        for (0..cast(usize, a.reachabilitysize)) |i| if (r.uintLessThan(u32, 100) == 0) {
+            a.reachability[i].areanum = r.intRangeLessThan(c_int, 1, cast(c_int, n));
         };
     }
     if (r.uintLessThan(u32, 5) == 0) {
-        for (0..as.usize(a.reachabilitysize)) |i| if (r.uintLessThan(u32, 100) == 0) {
+        for (0..cast(usize, a.reachabilitysize)) |i| if (r.uintLessThan(u32, 100) == 0) {
             a.reachability[i].areanum = 0;
         };
     }
@@ -844,7 +844,7 @@ fn clusterStart(x: *const OnWorld) void {
         for (1..n) |i| {
             const s = &a.areasettings[i];
             if (s.numreachableareas == 0) continue;
-            a.reachability[as.usize(s.firstreachablearea)].areanum = -1;
+            a.reachability[cast(usize, s.firstreachablearea)].areanum = -1;
             break;
         }
     }
@@ -868,7 +868,7 @@ fn clusterBody(comptime S: type, x: *const OnWorld) void {
                 var list: [16]c_int = undefined;
                 const k = r.intRangeAtMost(usize, 0, 16);
                 for (list[0..k]) |*l| l.* = r.intRangeLessThan(c_int, 1, a.numareas);
-                log("connected: {d}", .{S.connected(&list, as.c_int(k))});
+                log("connected: {d}", .{S.connected(&list, cast(c_int, k))});
             },
         }
         logWorld("then");
@@ -888,7 +888,7 @@ fn debugStart(x: *const OnWorld) void {
     var prng = std.Random.DefaultPrng.init(x.seed ^ 0xdeb);
     const r = prng.random();
     const a = w();
-    for (0..as.usize(a.reachabilitysize)) |i| if (r.uintLessThan(u32, 50) == 0) {
+    for (0..cast(usize, a.reachabilitysize)) |i| if (r.uintLessThan(u32, 50) == 0) {
         a.reachability[i].areanum = 0;
     };
 }
@@ -926,7 +926,7 @@ fn debugBody(comptime S: type, x: *const OnWorld) void {
                 S.drawArrow(&p1, &p2, color, r.intRangeAtMost(c_int, 0, 5));
             },
             12 => if (0 < a.reachabilitysize) {
-                var re = a.reachability[r.uintLessThan(usize, as.usize(a.reachabilitysize))];
+                var re = a.reachability[r.uintLessThan(usize, cast(usize, a.reachabilitysize))];
                 if (r.uintLessThan(u32, 3) == 0) re.traveltype = switch (r.uintLessThan(u32, 4)) {
                     0 => c.TRAVEL_JUMP,
                     1 => c.TRAVEL_WALKOFFLEDGE,
@@ -968,11 +968,11 @@ const BadIndexes = struct {
         const r = prng.random();
         const a = w();
         if (x.edges) {
-            for (0..as.usize(a.edgeindexsize)) |i| if (r.uintLessThan(u32, 20) == 0) {
+            for (0..cast(usize, a.edgeindexsize)) |i| if (r.uintLessThan(u32, 20) == 0) {
                 a.edgeindex[i] = bad(r, a.numedges);
             };
         } else {
-            for (0..as.usize(a.faceindexsize)) |i| if (r.uintLessThan(u32, 20) == 0) {
+            for (0..cast(usize, a.faceindexsize)) |i| if (r.uintLessThan(u32, 20) == 0) {
                 a.faceindex[i] = bad(r, a.numfaces);
             };
         }
@@ -1157,7 +1157,7 @@ const Ents = struct {
         clearWorld();
         quiet(false);
         u_clear_libvars();
-        u_set_libvar("maxentities", as.f32(x.maxentities));
+        u_set_libvar("maxentities", cast(f32, x.maxentities));
         u_set_libvar("maxclients", 64);
         u_aas_salt(@truncate(x.seed));
     }
@@ -1267,7 +1267,7 @@ const Main = struct {
         clearWorld();
         quiet(false);
         u_clear_libvars();
-        u_file_set("maps/m1.aas", x.world.data.ptr, as.c_int(x.world.data.len));
+        u_file_set("maps/m1.aas", x.world.data.ptr, cast(c_int, x.world.data.len));
         u_set_checksum(x.world.checksum);
         u_aas_entities(x.text.ptr);
         u_aas_salt(@truncate(x.seed));
@@ -1277,8 +1277,8 @@ const Main = struct {
     fn body(comptime S: type, x: *const Main) void {
         var prng = std.Random.DefaultPrng.init(x.seed);
         const r = prng.random();
-        u_set_libvar("maxentities", as.f32(r.intRangeAtMost(c_int, 64, 1024)));
-        u_set_libvar("maxclients", as.f32(r.intRangeAtMost(c_int, 8, 128)));
+        u_set_libvar("maxentities", cast(f32, r.intRangeAtMost(c_int, 64, 1024)));
+        u_set_libvar("maxclients", cast(f32, r.intRangeAtMost(c_int, 8, 128)));
         // (or their defaults)
         if (r.uintLessThan(u32, 4) == 0) u_unset_libvar("maxentities");
         if (r.uintLessThan(u32, 4) == 0) u_unset_libvar("maxclients");
@@ -1309,7 +1309,7 @@ const Main = struct {
             }
             log("loaded {d} initialized {d} time {x}", .{ S.loaded(), S.initialized(), bits(S.time()) });
             var len: c_int = 0;
-            if (u_file_get("maps/m1.aas", &len)) |p| log("file {d} {x}", .{ len, hashOf(p[0..as.usize(len)]) });
+            if (u_file_get("maps/m1.aas", &len)) |p| log("file {d} {x}", .{ len, hashOf(p[0..cast(usize, len)]) });
         }
         logWorld("frames");
         // the models' names
@@ -1539,8 +1539,8 @@ const Many = struct {
             const f = &a.faces[k + 1];
             f.planenum = if (k < n) 2 else 4;
             f.frontarea = 1;
-            f.backarea = if (x.few and k < n) as.c_int(2 + k % 4) else as.c_int(k + 2);
-            a.faceindex[as.usize(fi)] = as.c_int(k + 1);
+            f.backarea = if (x.few and k < n) cast(c_int, 2 + k % 4) else cast(c_int, k + 2);
+            a.faceindex[cast(usize, fi)] = cast(c_int, k + 1);
             fi += 1;
         }
         a.areas[1].numfaces = n + 1;
@@ -1549,7 +1549,7 @@ const Many = struct {
         for (2..numareas) |i| {
             a.areas[i].firstface = fi;
             a.areas[i].numfaces = 1;
-            a.faceindex[as.usize(fi)] = -as.c_int(i - 1);
+            a.faceindex[cast(usize, fi)] = -cast(c_int, i - 1);
             fi += 1;
             a.areasettings[i].areaflags = c.AREA_GROUNDED;
             a.areasettings[i].presencetype = c.PRESENCE_NORMAL;

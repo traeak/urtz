@@ -3,7 +3,7 @@
 //! tr_gpu.h for gpu.zig.  Replaces code/renderer/tr_rhi_gpu.c, which stays in
 //! the tree as the reference of backend_test.zig (test/r_backend_ref.c).
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("renderer_c");
 
 pub export var rhi: c.rhiApi_t = std.mem.zeroes(c.rhiApi_t);
@@ -173,13 +173,13 @@ fn testDepth(num: c_int, points: [*c]const c.rhiDepthTest_t, visible: [*c]c.qboo
     count(c.RHI_CALL_TESTDEPTH);
     const at_once = 64;
     var done: usize = 0;
-    const all: usize = as.usize(@max(num, 0));
+    const all: usize = cast(usize, @max(num, 0));
     while (done < all) {
         const n: usize = @min(all - done, at_once);
         var p: [at_once]c.gpuDepthTest_t = undefined;
         var v: [at_once]c_int = undefined;
         for (p[0..n], points[done..][0..n]) |*to, from| to.* = .{ .x = from.x, .y = from.y, .depth = from.depth };
-        c.UrtGpu_TestDepth(as.c_int(n), &p, &v);
+        c.UrtGpu_TestDepth(cast(c_int, n), &p, &v);
         for (visible[done..][0..n], v[0..n]) |*to, seen| to.* = @intFromBool(seen != 0);
         done += n;
     }
@@ -189,7 +189,7 @@ fn testDepth(num: c_int, points: [*c]const c.rhiDepthTest_t, visible: [*c]c.qboo
 
 fn imageLevel(image: [*c]c.image_t, level: c_int, internal_format: c_int, w: c_int, h: c_int, rgba: [*c]const u8) callconv(.c) void {
     count(c.RHI_CALL_IMAGELEVEL);
-    c.UrtGpu_ImageLevel(number(image), as.c_int(image.*.mipmap), level, @intFromBool(isRgb(internal_format)), w, h, rgba);
+    c.UrtGpu_ImageLevel(number(image), cast(c_int, image.*.mipmap), level, @intFromBool(isRgb(internal_format)), w, h, rgba);
 }
 
 /// Only cinematics change an image, and they have no alpha

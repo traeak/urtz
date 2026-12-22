@@ -12,7 +12,7 @@
 //!  - A list with room for fewer than no entities was written past.
 //!  - A box that isn't a number was left to the processor.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("server_c");
 const toInt = @import("num.zig").toInt;
 
@@ -52,7 +52,7 @@ export fn SV_SectorList_f() void {
         var count: c_int = 0;
         var ent = sector.entities;
         while (ent != null) : (ent = ent.*.nextEntityInWorldSector) count += 1;
-        Com_Printf("sector %i: %i entities\n", as.c_int(i), count);
+        Com_Printf("sector %i: %i entities\n", cast(c_int, i), count);
     }
 }
 
@@ -63,7 +63,7 @@ fn createSector(depth: u32, mins: [3]f32, maxs: [3]f32) *Sector {
     if (depth == depth_max) return sector;
 
     const axis: u1 = if (maxs[1] - mins[1] < maxs[0] - mins[0]) 0 else 1;
-    const dist: f32 = as.f32(0.5 * @as(f64, maxs[axis] + mins[axis]));
+    const dist: f32 = cast(f32, 0.5 * @as(f64, maxs[axis] + mins[axis]));
     sector.axis = axis;
     sector.dist = dist;
     var above = mins;
@@ -152,7 +152,7 @@ export fn SV_LinkEntity(g_ent: *c.sharedEntity_t) void {
     var last_leaf: c_int = undefined;
     const count = c.CM_BoxLeafnums(&r.absmin, &r.absmax, &buffer, buffer.len, &last_leaf);
     if (count == 0) return; // outside the map: not linked
-    const leafs = buffer[0..as.usize(count)];
+    const leafs = buffer[0..cast(usize, count)];
 
     for (leafs) |leaf| {
         const area = c.CM_LeafArea(leaf);
@@ -172,7 +172,7 @@ export fn SV_LinkEntity(g_ent: *c.sharedEntity_t) void {
     for (leafs) |leaf| {
         const cluster = c.CM_LeafCluster(leaf);
         if (cluster == -1) continue;
-        ent.clusternums[as.usize(ent.numClusters)] = cluster;
+        ent.clusternums[cast(usize, ent.numClusters)] = cluster;
         ent.numClusters += 1;
         if (ent.numClusters == c.MAX_ENT_CLUSTERS) {
             ent.lastCluster = c.CM_LeafCluster(last_leaf);
@@ -216,7 +216,7 @@ const Area = struct {
                     Com_Printf("SV_AreaEntities: MAXCOUNT\n");
                     return;
                 }
-                area.list[as.usize(area.count)] = as.c_int(check - @as([*c]c.svEntity_t, &c.sv.svEntities));
+                area.list[cast(usize, area.count)] = cast(c_int, check - @as([*c]c.svEntity_t, &c.sv.svEntities));
                 area.count += 1;
             }
         }
@@ -278,7 +278,7 @@ export fn SV_Trace(results: *c.trace_t, start: [*c]const f32, mins_or_null: [*c]
         if (owner != none) pass_owner = owner;
     }
 
-    for (buffer[0..as.usize(count)]) |num| {
+    for (buffer[0..cast(usize, count)]) |num| {
         if (best.allsolid != 0) return;
         const touch: *c.sharedEntity_t = c.SV_GentityNum(num);
         if (pass_num != none) {
@@ -310,7 +310,7 @@ export fn SV_PointContents(p: [*c]const f32, pass_num: c_int) c_int {
     var contents = c.CM_PointContents(p, 0);
     var buffer: [c.MAX_GENTITIES]c_int = undefined;
     const count = SV_AreaEntities(p, p, &buffer, buffer.len);
-    for (buffer[0..as.usize(count)]) |num| {
+    for (buffer[0..cast(usize, count)]) |num| {
         if (num == pass_num) continue;
         const hit: *c.sharedEntity_t = c.SV_GentityNum(num);
         const handle = SV_ClipHandleForEntity(hit);
@@ -322,5 +322,5 @@ export fn SV_PointContents(p: [*c]const f32, pass_num: c_int) c_int {
 /// for the test: which sector an entity hangs on
 pub fn sectorIndex(p: ?*const anyopaque) c_int {
     const at = @intFromPtr(p orelse return -1) - @intFromPtr(&sectors);
-    return as.c_int(at / @sizeOf(Sector));
+    return cast(c_int, at / @sizeOf(Sector));
 }

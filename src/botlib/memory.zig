@@ -16,7 +16,7 @@
 //!    Such a size gets no block now.
 
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("botlib_c");
 
 const MEM_ID: c_ulong = 0x12345678;
@@ -31,7 +31,7 @@ fn idOf(block: [*]u8) *align(1) c_ulong {
 /// the size for the engine, which takes an int: none past one
 fn engineSize(size: c_ulong) ?c_int {
     if (std.math.maxInt(c_int) - HEADER < size) return null;
-    return as.c_int(size + HEADER);
+    return cast(c_int, size + HEADER);
 }
 
 fn tagged(ptr: ?*anyopaque, id: c_ulong) ?*anyopaque {

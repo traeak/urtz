@@ -20,7 +20,7 @@
 //! BOT_TRAVEL_DUMP=dir both logs of a difference, BOT_AI_ECHO=1 the log as it
 //! goes.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("botlib_c");
 comptime {
     _ = @import("script.zig");
@@ -214,7 +214,7 @@ const Model = struct { mins: V3, maxs: V3, origin: V3 };
 var models: [NMODELS]Model = undefined;
 
 fn point(r: Rng) V3 {
-    return .{ as.f32(r.intRangeAtMost(i32, -600, 600)), as.f32(r.intRangeAtMost(i32, -600, 600)), as.f32(r.intRangeAtMost(i32, -100, 200)) };
+    return .{ cast(f32, r.intRangeAtMost(i32, -600, 600)), cast(f32, r.intRangeAtMost(i32, -600, 600)), cast(f32, r.intRangeAtMost(i32, -100, 200)) };
 }
 
 /// the distances the movement decides by, and about them
@@ -245,7 +245,7 @@ fn placeMover(r: Rng, n: usize) void {
     const m = &models[n];
     m.origin = .{ 0, 0, 0 };
     for (&reaches) |*reach| {
-        if (as.usize(reach.facenum & 0xffff) != n) continue;
+        if (cast(usize, reach.facenum & 0xffff) != n) continue;
         switch (reach.traveltype & c.TRAVELTYPE_MASK) {
             c.TRAVEL_ELEVATOR => {
                 const top = m.maxs[2];
@@ -253,14 +253,14 @@ fn placeMover(r: Rng, n: usize) void {
                     0 => reach.start[2] - top - 1,
                     1 => reach.start[2] - top,
                     2 => reach.end[2] - top - 24,
-                    else => as.f32(r.intRangeAtMost(i32, -100, 100)),
+                    else => cast(f32, r.intRangeAtMost(i32, -100, 100)),
                 };
             },
             c.TRAVEL_FUNCBOB => {
                 const flags = reach.facenum >> 16;
                 const axis: usize = if (flags & 1 != 0) 0 else if (flags & 2 != 0) 1 else 2;
-                const lo = as.f32(reach.edgenum >> 16);
-                const hi = as.f32(@as(i16, @truncate(reach.edgenum)));
+                const lo = cast(f32, reach.edgenum >> 16);
+                const hi = cast(f32, @as(i16, @truncate(reach.edgenum)));
                 const off = ([_]f32{ 0, 0, 8, 15.5, 16, 16.5, 23.5, 24, 24.5, -15.5, -20, 40 })[r.uintLessThan(usize, 12)];
                 m.origin[axis] = (if (r.boolean()) lo else hi) - mid(m)[axis] + off;
             },
@@ -268,22 +268,22 @@ fn placeMover(r: Rng, n: usize) void {
         }
         break;
     }
-    t_ent(as.c_int(MOVER + n), @intFromBool(!rare(r, 12)), 4, as.c_int(n), 0, &m.origin);
+    t_ent(cast(c_int, MOVER + n), @intFromBool(!rare(r, 12)), 4, cast(c_int, n), 0, &m.origin);
 }
 
 fn makeWorld(r: Rng) void {
     t_world(r.int(c_uint), r.intRangeAtMost(c_int, 3, 10), 10);
     for (&models, 0..) |*m, n| {
         const p = point(r);
-        const half = V3{ as.f32(r.intRangeAtMost(i32, 2, 8) * 8), as.f32(r.intRangeAtMost(i32, 2, 8) * 8), as.f32(r.intRangeAtMost(i32, 1, 4) * 4) };
+        const half = V3{ cast(f32, r.intRangeAtMost(i32, 2, 8) * 8), cast(f32, r.intRangeAtMost(i32, 2, 8) * 8), cast(f32, r.intRangeAtMost(i32, 1, 4) * 4) };
         m.* = .{ .mins = .{ p[0] - half[0], p[1] - half[1], p[2] - half[2] }, .maxs = .{ p[0] + half[0], p[1] + half[1], p[2] + half[2] }, .origin = .{ 0, 0, 0 } };
-        t_model(as.c_int(n), &m.mins, &m.maxs);
+        t_model(cast(c_int, n), &m.mins, &m.maxs);
     }
     // (all of one kind now and then, for more of its rare cases)
     const only: ?c_int = if (rare(r, 3)) r.intRangeAtMost(c_int, 2, 19) else null;
     for (&reaches, &froms, 0..) |*reach, *from, k| {
         // (every kind there is, 2 to 19, then any, one not there now and then)
-        var kind: c_int = if (k < 18) as.c_int(k + 2) else r.intRangeAtMost(c_int, 2, 19);
+        var kind: c_int = if (k < 18) cast(c_int, k + 2) else r.intRangeAtMost(c_int, 2, 19);
         if (rare(r, 12)) kind = ([_]c_int{ 0, 1, 20, 300 })[r.uintLessThan(usize, 4)];
         if (only) |o| kind = o;
         if (rare(r, 10)) kind |= c.TRAVELFLAG_NOTTEAM1;
@@ -293,16 +293,16 @@ fn makeWorld(r: Rng) void {
         reach.* = std.mem.zeroes(Reach);
         reach.start = if (k == 0) point(r) else start;
         reach.end = if (rare(r, 4)) near(r, reach.start) else point(r);
-        reach.end[2] += as.f32(r.intRangeAtMost(i32, -40, 40));
+        reach.end[2] += cast(f32, r.intRangeAtMost(i32, -40, 40));
         // along an axis, for distances that come out exactly
-        if (rare(r, 3)) reach.end = .{ reach.start[0] + as.f32(r.intRangeAtMost(i32, -400, 400)), reach.start[1], reach.end[2] };
+        if (rare(r, 3)) reach.end = .{ reach.start[0] + cast(f32, r.intRangeAtMost(i32, -400, 400)), reach.start[1], reach.end[2] };
         reach.traveltype = kind;
         reach.traveltime = r.intRangeAtMost(u16, 0, 60);
         const t = kind & c.TRAVELTYPE_MASK;
         if (t == c.TRAVEL_ELEVATOR or t == c.TRAVEL_FUNCBOB) {
             const at = mid(m);
             reach.start = near(r, at);
-            reach.facenum = as.c_int(n);
+            reach.facenum = cast(c_int, n);
             if (t == c.TRAVEL_FUNCBOB) {
                 const flags = r.intRangeLessThan(c_int, 0, 4);
                 reach.facenum |= flags << 16;
@@ -318,7 +318,7 @@ fn makeWorld(r: Rng) void {
     }
     for (0..NMODELS) |n| placeMover(r, n);
     // the grapple, and others
-    for (1..5) |n| t_ent(as.c_int(n), @intFromBool(r.boolean()), r.intRangeAtMost(c_int, 2, 3), r.intRangeAtMost(c_int, 0, 12), r.intRangeAtMost(c_int, 9, 10), &point(r));
+    for (1..5) |n| t_ent(cast(c_int, n), @intFromBool(r.boolean()), r.intRangeAtMost(c_int, 2, 3), r.intRangeAtMost(c_int, 0, 12), r.intRangeAtMost(c_int, 9, 10), &point(r));
     // a model past the types
     t_ent(5, 1, 0, ([_]c_int{ 256, 300, -1, 100000 })[r.uintLessThan(usize, 4)], 0, &point(r));
     var buf: [32]u8 = undefined;
@@ -327,7 +327,7 @@ fn makeWorld(r: Rng) void {
         var kind: []const u8 = ([_][]const u8{ "func_door", "func_static", "func_plat", "func_bobbing", "func_train" })[r.uintLessThan(usize, 5)];
         for (&reaches) |*reach| {
             const t = reach.traveltype & c.TRAVELTYPE_MASK;
-            if ((t != c.TRAVEL_ELEVATOR and t != c.TRAVEL_FUNCBOB) or as.usize(reach.facenum & 0xffff) != n) continue;
+            if ((t != c.TRAVEL_ELEVATOR and t != c.TRAVEL_FUNCBOB) or cast(usize, reach.facenum & 0xffff) != n) continue;
             if (!rare(r, 8)) kind = if (t == c.TRAVEL_ELEVATOR) "func_plat" else "Func_Bobbing";
             break;
         }
@@ -369,16 +369,16 @@ fn place(r: Rng, S: type, handle: c_int, now: f32, reach_: *Reach, from: c_int, 
     if (rare(r, 12)) under = ([_]c_int{ 1, 2, 5, -1, MOVER + 3, MOVER + 5 })[r.uintLessThan(usize, 6)];
     if ((t == c.TRAVEL_ELEVATOR or t == c.TRAVEL_FUNCBOB) and r.boolean()) {
         // on the platform
-        const n = as.usize(reach_.facenum & 0xffff);
+        const n = cast(usize, reach_.facenum & 0xffff);
         const m = &models[n];
         const p = mid(m);
         at = near(r, .{ p[0] + m.origin[0], p[1] + m.origin[1], m.maxs[2] + m.origin[2] + 24 });
         if (rare(r, 3)) at[2] = reach_.end[2] + ([_]f32{ 0, 31.5, 32, 32.5, 33, -32.5, -33 })[r.uintLessThan(usize, 7)];
-        under = as.c_int(MOVER + n);
+        under = cast(c_int, MOVER + n);
     }
     im.origin = at;
     im.viewoffset = .{ 0, 0, 26 };
-    im.velocity = .{ as.f32(r.intRangeAtMost(i32, -300, 300)), as.f32(r.intRangeAtMost(i32, -300, 300)), ([_]f32{ 0, 0, 49, 50, 200, 249, 250, 270, -100, -400 })[r.uintLessThan(usize, 10)] };
+    im.velocity = .{ cast(f32, r.intRangeAtMost(i32, -300, 300)), cast(f32, r.intRangeAtMost(i32, -300, 300)), ([_]f32{ 0, 0, 49, 50, 200, 249, 250, 270, -100, -400 })[r.uintLessThan(usize, 10)] };
     if (rare(r, 6)) im.velocity = .{ 0, 0, 0 };
     im.entitynum = handle;
     im.client = handle - 1;
@@ -474,17 +474,17 @@ fn travelBody(comptime S: type, r: Rng) void {
                     log("to goal {d} area {d}", .{ hd, goals[b].areanum });
                     // (with no state the C leaves the caller's)
                     logResult(&res);
-                    if (0 < t_watched()) t_log_state(as.c_int(b));
+                    if (0 < t_watched()) t_log_state(cast(c_int, b));
                     if (!grapple and r.boolean()) break;
                     now += if (rare(r, 6)) 0.5 else tick;
                     // (mostly about the reachability it took)
                     const n = t_lastreach();
-                    const on = if (0 < n and n <= NREACH and !rare(r, 4)) as.usize(n - 1) else k;
+                    const on = if (0 < n and n <= NREACH and !rare(r, 4)) cast(usize, n - 1) else k;
                     at = place(r, S, handle, now, &reaches[on], froms[on], frame);
                 }
             },
             25...28 => {
-                var dir = near(r, .{ 0, 0, as.f32(r.intRangeAtMost(i32, -5, 5)) });
+                var dir = near(r, .{ 0, 0, cast(f32, r.intRangeAtMost(i32, -5, 5)) });
                 const speed = ([_]f32{ 400, 200, 0, 100, 400, 320 })[r.uintLessThan(usize, 6)];
                 log("in direction: {d}", .{S.moveInDirection(anyHandle(r, &.{handle}), &dir, speed, r.intRangeLessThan(c_int, 0, 8))});
             },
@@ -522,7 +522,7 @@ fn travelBody(comptime S: type, r: Rng) void {
                     var res = std.mem.zeroes(Result);
                     S.moveToGoal(&res, handle, if (n & 1 == 0) &other else &goals[b], allflags);
                     logResult(&res);
-                    t_log_state(as.c_int(b));
+                    t_log_state(cast(c_int, b));
                     now += if (n < 5) 0.5 else ([_]f32{ 0.5, 5.5, 6 })[r.uintLessThan(usize, 3)];
                     t_time(now);
                 }
@@ -532,7 +532,7 @@ fn travelBody(comptime S: type, r: Rng) void {
                 S.free(bad);
             },
         }
-        t_log_state(as.c_int(b));
+        t_log_state(cast(c_int, b));
     }
     if (r.boolean()) S.free(handles[1]);
     S.shutdown();

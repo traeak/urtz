@@ -2,7 +2,7 @@
 //! sun.  Replaces code/renderer/tr_sky.c, which stays in the tree as the
 //! reference of sky_test.zig (test/r_sky_ref.c).
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("renderer_c");
 
 const Vec3 = [3]f32;
@@ -33,8 +33,8 @@ const Seen = struct {
             const from = std.math.clamp(@floor(min * half), -half, half);
             const to = std.math.clamp(@ceil(max * half), -half, half);
             if (to <= from) return null;
-            to_min.* = as.usize(from + half);
-            to_max.* = as.usize(to + half);
+            to_min.* = cast(usize, from + half);
+            to_max.* = cast(usize, to + half);
         }
         return g;
     }
@@ -145,13 +145,13 @@ fn look() Seen {
 
 /// From -1 to 1, for a point of the grid
 fn fraction(point: usize) f32 {
-    return (as.f32(point) - half) / half;
+    return (cast(f32, point) - half) / half;
 }
 
 /// A point of the box, as far as there is still something to see
 fn boxPoint(side: usize, s: f32, t: f32) Vec3 {
     const from_st = [side_count][3]i8{ .{ 3, -1, 2 }, .{ -3, 1, 2 }, .{ 1, 3, 2 }, .{ -1, -3, 2 }, .{ -2, -1, 3 }, .{ 2, -1, -3 } };
-    const size: f32 = as.f32(@as(f64, backEnd.viewParms.zFar) / 1.75); // sqrt(3)
+    const size: f32 = cast(f32, @as(f64, backEnd.viewParms.zFar) / 1.75); // sqrt(3)
     const b: Vec3 = .{ s * size, t * size, size };
     const axes = from_st[side];
     return .{ along(b, axes[0]), along(b, axes[1]), along(b, axes[2]) };
@@ -175,8 +175,8 @@ fn drawBox(seen: *const Seen, shader: *const c.shader_t) void {
         };
         var n: usize = 0;
         for (0..g.max[1] - g.min[1]) |t| for (0..columns - 1) |s| {
-            const a: c.glIndex_t = as.c_uint(t * columns + s);
-            const b: c.glIndex_t = as.c_uint((t + 1) * columns + s);
+            const a: c.glIndex_t = cast(c_uint, t * columns + s);
+            const b: c.glIndex_t = cast(c_uint, (t + 1) * columns + s);
             indexes[n..][0..6].* = .{ a, b, a + 1, a + 1, b, b + 1 };
             n += 6;
         };
@@ -185,8 +185,8 @@ fn drawBox(seen: *const Seen, shader: *const c.shader_t) void {
         var d = std.mem.zeroes(c.rhiDraw_t);
         d.source = c.RHI_SRC_SKY;
         d.cullType = c.CT_TWO_SIDED;
-        d.numVertexes = as.c_int(verts);
-        d.numIndexes = as.c_int(n);
+        d.numVertexes = cast(c_int, verts);
+        d.numIndexes = cast(c_int, n);
         d.indexes = &indexes;
         d.xyz = &xyz[0];
         d.xyzStride = @sizeOf([4]f32);
@@ -220,7 +220,7 @@ pub export fn R_InitSkyTexCoords(height: f32) void {
             2 * y2 * radius * height + y2 * h2 +
             2 * z2 * radius * height + z2 * h2;
         const root: f64 = 2 * @sqrt(@as(f64, under_root));
-        const p: f32 = as.f32(@as(f64, 1 / (2 * dot(v, v))) * (@as(f64, -2 * v[2] * radius) + root));
+        const p: f32 = cast(f32, @as(f64, 1 / (2 * dot(v, v))) * (@as(f64, -2 * v[2] * radius) + root));
         var hit: Vec3 = .{ v[0] * p, v[1] * p, v[2] * p + radius };
         _ = c.VectorNormalize(&hit);
         st.* = .{ c.Q_acos(hit[0]), c.Q_acos(hit[1]) };
@@ -237,7 +237,7 @@ fn cloudBatch(seen: *const Seen) void {
     const origin = backEnd.viewParms.@"or".origin;
     for (0..side_count - 1) |side| {
         const g = seen.grid(side) orelse continue;
-        const first: usize = as.usize(tess.numVertexes);
+        const first: usize = cast(usize, tess.numVertexes);
         var v = first;
         for (g.min[1]..g.max[1] + 1) |t| for (g.min[0]..g.max[0] + 1) |s| {
             const p = boxPoint(side, fraction(s), fraction(t));
@@ -245,13 +245,13 @@ fn cloudBatch(seen: *const Seen) void {
             tess.texCoords[v][0] = cloud_st[side][t][s];
             v += 1;
         };
-        tess.numVertexes = as.c_int(v);
+        tess.numVertexes = cast(c_int, v);
 
         const columns = g.columns();
         for (0..g.max[1] - g.min[1]) |t| for (0..columns - 1) |s| {
-            const a: c.glIndex_t = as.c_uint(first + t * columns + s);
-            const b: c.glIndex_t = as.c_uint(first + (t + 1) * columns + s);
-            tess.indexes[as.usize(tess.numIndexes)..][0..6].* = .{ a, b, a + 1, b, b + 1, a + 1 };
+            const a: c.glIndex_t = cast(c_uint, first + t * columns + s);
+            const b: c.glIndex_t = cast(c_uint, first + (t + 1) * columns + s);
+            tess.indexes[cast(usize, tess.numIndexes)..][0..6].* = .{ a, b, a + 1, b, b + 1, a + 1 };
             tess.numIndexes += 6;
         };
     }
@@ -302,8 +302,8 @@ pub export fn RB_DrawSun() void {
     if (backEnd.skyRenderedThisView == 0 or c.r_drawSun.*.integer == 0) return;
     aroundViewer(&backEnd.viewParms.world.modelMatrix);
 
-    const dist: f32 = as.f32(@as(f64, backEnd.viewParms.zFar) / 1.75); // sqrt(3)
-    const size: f32 = as.f32(@as(f64, dist) * 0.4);
+    const dist: f32 = cast(f32, @as(f64, backEnd.viewParms.zFar) / 1.75); // sqrt(3)
+    const size: f32 = cast(f32, @as(f64, dist) * 0.4);
     const sun = c.tr.sunDirection;
     var a: Vec3 = undefined;
     c.PerpendicularVector(&a, &sun);

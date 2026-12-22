@@ -10,7 +10,7 @@
 //!   * gamma is applied by the shader that presents the frame, so it
 //!     changes the game's window only and works everywhere.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("c");
 const eng = @import("engine.zig");
 const input = @import("input.zig");
@@ -98,7 +98,7 @@ fn setMode(mode_in: i32, fullscreen_in: bool) ModeResult {
     var pw: c_int = w;
     var ph: c_int = h;
     _ = c.SDL_GetWindowSizeInPixels(win, &pw, &ph);
-    const real_aspect: f32 = as.f32(pw) / as.f32(@max(ph, 1));
+    const real_aspect: f32 = cast(f32, pw) / cast(f32, @max(ph, 1));
     const is_fs = c.SDL_GetWindowFlags(win) & c.SDL_WINDOW_FULLSCREEN != 0;
     eng.print("...drawable {d}x{d} pixels (aspect {d:.3}){s}\n", .{ pw, ph, real_aspect, if (is_fs) " fullscreen" else "" });
     eng.Glue_SetVideoConfig(pw, ph, real_aspect, @intFromBool(is_fs), 24, 24, 8);
@@ -118,15 +118,15 @@ fn createWindow(w: c_int, h: c_int, mode: i32, fullscreen: bool, display: c.SDL_
     window = win;
     const density = c.SDL_GetWindowPixelDensity(win);
     if (!fullscreen and 1.0 < density) {
-        const fw: f32 = as.f32(w);
-        const fh: f32 = as.f32(h);
-        _ = c.SDL_SetWindowSize(win, as.c_int(@round(fw / density)), as.c_int(@round(fh / density)));
+        const fw: f32 = cast(f32, w);
+        const fh: f32 = cast(f32, h);
+        _ = c.SDL_SetWindowSize(win, cast(c_int, @round(fw / density)), cast(c_int, @round(fh / density)));
     }
     if (eng.cvarInt(eng.r_centerWindow) != 0)
         _ = c.SDL_SetWindowPosition(win, windowpos_centered, windowpos_centered);
     if (fullscreen) {
         var closest: c.SDL_DisplayMode = undefined;
-        const refresh: f32 = as.f32(eng.cvarInt(eng.r_displayRefresh));
+        const refresh: f32 = cast(f32, eng.cvarInt(eng.r_displayRefresh));
         if (mode != -2 and c.SDL_GetClosestFullscreenDisplayMode(display, w, h, refresh, false, &closest)) {
             _ = c.SDL_SetWindowFullscreenMode(win, &closest);
         } else {

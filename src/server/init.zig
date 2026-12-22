@@ -23,7 +23,7 @@
 //!  - What clients had missed of the configstrings was looked up for one
 //!    configstring too many, and the last message was taken for a format.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("server_c");
 const slots = @import("slots.zig");
 
@@ -42,7 +42,7 @@ extern const com_dedicatedBuild: c_int;
 
 /// SV_SendConfigstring: in parts, if it doesn't fit in one command
 fn sendConfigstring(client: *c.client_t, index: c_int) void {
-    const string: [*:0]const u8 = c.sv.configstrings[as.usize(index)];
+    const string: [*:0]const u8 = c.sv.configstrings[cast(usize, index)];
     const len = c.strlen(string);
     const max_chunk = c.MAX_STRING_CHARS - 24;
     if (len < max_chunk) {
@@ -70,7 +70,7 @@ fn skips(client: *const c.client_t, index: c_int) bool {
 export fn SV_UpdateConfigstrings(client: *c.client_t) void {
     var index: c_int = 0;
     while (index < c.MAX_CONFIGSTRINGS) : (index += 1) {
-        const updated = &client.csUpdated[as.usize(index)];
+        const updated = &client.csUpdated[cast(usize, index)];
         if (updated.* == 0 or skips(client, index)) continue;
         sendConfigstring(client, index);
         updated.* = c.qfalse;
@@ -80,7 +80,7 @@ export fn SV_UpdateConfigstrings(client: *c.client_t) void {
 export fn SV_SetConfigstring(index: c_int, val: ?[*:0]const u8) void {
     if (index < 0 or c.MAX_CONFIGSTRINGS <= index) Com_Error(c.ERR_DROP, "SV_SetConfigstring: bad index %i\n", index);
     const value = val orelse "";
-    const string = &c.sv.configstrings[as.usize(index)];
+    const string = &c.sv.configstrings[cast(usize, index)];
     if (c.strcmp(value, string.*) == 0) return;
 
     c.Z_Free(string.*);
@@ -90,7 +90,7 @@ export fn SV_SetConfigstring(index: c_int, val: ?[*:0]const u8) void {
     if (c.sv.state != c.SS_GAME and c.sv.restarting == 0) return;
     for (slots.all()) |*client| {
         if (client.state < c.CS_ACTIVE) {
-            if (client.state == c.CS_PRIMED) client.csUpdated[as.usize(index)] = c.qtrue;
+            if (client.state == c.CS_PRIMED) client.csUpdated[cast(usize, index)] = c.qtrue;
             continue;
         }
         if (!skips(client, index)) sendConfigstring(client, index);
@@ -100,7 +100,7 @@ export fn SV_SetConfigstring(index: c_int, val: ?[*:0]const u8) void {
 export fn SV_GetConfigstring(index: c_int, buffer: [*]u8, size: c_int) void {
     if (size < 1) Com_Error(c.ERR_DROP, "SV_GetConfigstring: bufferSize == %i", size);
     if (index < 0 or c.MAX_CONFIGSTRINGS <= index) Com_Error(c.ERR_DROP, "SV_GetConfigstring: bad index %i\n", index);
-    const string = c.sv.configstrings[as.usize(index)];
+    const string = c.sv.configstrings[cast(usize, index)];
     if (string == null) {
         buffer[0] = 0;
     } else {
@@ -114,7 +114,7 @@ export fn SV_GetConfigstring(index: c_int, buffer: [*]u8, size: c_int) void {
 export fn SV_SetUserinfo(index: c_int, val: ?[*:0]const u8) void {
     if (index < 0 or c.svs.numClients <= index) Com_Error(c.ERR_DROP, "SV_SetUserinfo: bad index %i\n", index);
     const value = val orelse "";
-    const client = &c.svs.clients[as.usize(index)];
+    const client = &c.svs.clients[cast(usize, index)];
     c.Q_strncpyz(&client.userinfo, value, client.userinfo.len);
     c.Q_strncpyz(&client.name, c.Info_ValueForKey(value, "name"), client.name.len);
 }
@@ -122,7 +122,7 @@ export fn SV_SetUserinfo(index: c_int, val: ?[*:0]const u8) void {
 export fn SV_GetUserinfo(index: c_int, buffer: [*]u8, size: c_int) void {
     if (size < 1) Com_Error(c.ERR_DROP, "SV_GetUserinfo: bufferSize == %i", size);
     if (index < 0 or c.svs.numClients <= index) Com_Error(c.ERR_DROP, "SV_GetUserinfo: bad index %i\n", index);
-    const client = &c.svs.clients[as.usize(index)];
+    const client = &c.svs.clients[cast(usize, index)];
     // the game calls this whenever it checks for ghosts, so we keep up here
     if (c.sv_gametype.*.integer == c.GT_JUMP) client.ghost = c.SV_IsClientGhost(client);
     c.Q_strncpyz(buffer, &client.userinfo, size);
@@ -139,7 +139,7 @@ export fn SV_CreateBaseline() void {
         const ent: *c.sharedEntity_t = c.SV_GentityNum(num);
         if (ent.r.linked == 0) continue;
         ent.s.number = num;
-        c.sv.svEntities[as.usize(num)].baseline = ent.s;
+        c.sv.svEntities[cast(usize, num)].baseline = ent.s;
     }
 }
 
@@ -187,11 +187,11 @@ export fn SV_ChangeMaxClients() void {
     for (before, 1..) |*client, n| {
         if (c.CS_CONNECTED <= client.state) count = n;
     }
-    SV_BoundMaxClients(as.c_int(count));
+    SV_BoundMaxClients(cast(c_int, count));
     if (c.sv_maxclients.*.integer == c.svs.numClients) return;
 
     // the clients wait on the hunk
-    const saved: [*]c.client_t = @ptrCast(@alignCast(c.Hunk_AllocateTempMemory(as.c_int(count * @sizeOf(c.client_t)))));
+    const saved: [*]c.client_t = @ptrCast(@alignCast(c.Hunk_AllocateTempMemory(cast(c_int, count * @sizeOf(c.client_t)))));
     for (saved[0..count], before[0..count]) |*to, *from| {
         if (c.CS_CONNECTED <= from.state) to.* = from.* else @memset(std.mem.asBytes(to), 0);
     }
@@ -241,7 +241,7 @@ comptime {
 }
 
 fn codeOf(char: u8) ?u8 {
-    return if (std.mem.findScalar(u8, alphabet, char)) |i| as.u8(i) else null;
+    return if (std.mem.findScalar(u8, alphabet, char)) |i| cast(u8, i) else null;
 }
 
 /// The names as they are encoded: after a space, so that the first " ut4_"
@@ -263,7 +263,7 @@ fn encode6Bit(names: [*:0]const u8, buf: []u8) ?usize {
         const code: u8 = for (pieces, alphabet.len..) |piece, code| {
             if (!std.mem.startsWith(u8, text[@min(at, text.len)..], piece)) continue;
             at += piece.len;
-            break as.u8(code);
+            break cast(u8, code);
         } else single: {
             at += 1;
             break :single codeOf(char) orelse {
@@ -322,13 +322,13 @@ const PureText = struct {
 /// empty).  Whether they fit.
 fn makePureList() bool {
     var buf: [c.PURE_COMPRESS_BUFFER]u8 = undefined;
-    const sums: usize = as.usize(c.FS_LoadedPakChecksumsBlob(buf[2..].ptr, buf.len - 2));
+    const sums: usize = cast(usize, c.FS_LoadedPakChecksumsBlob(buf[2..].ptr, buf.len - 2));
     if (sums == 0) {
         Com_Printf("ERROR: Too many pk3 files (size of checksums > buffer)\n");
         return false;
     }
-    Com_DPrintf("CRC SIZE: %d\n", as.c_int(sums));
-    const files: u16 = as.u16(sums / 4);
+    Com_DPrintf("CRC SIZE: %d\n", cast(c_int, sums));
+    const files: u16 = cast(u16, sums / 4);
     std.mem.writeInt(u16, buf[0..2], files, .little);
 
     const names_at = 2 + sums;
@@ -336,15 +336,15 @@ fn makePureList() bool {
     var msg = std.mem.zeroes(c.msg_t);
     msg.data = &buf;
     msg.maxsize = buf.len;
-    msg.cursize = as.c_int(names_at + names_len);
+    msg.cursize = cast(c_int, names_at + names_len);
     Com_Printf("Pure filelist (%d files) size: %d\n", @as(c_int, files), msg.cursize);
-    c.Huff_Compress(&msg, as.c_int(names_at));
+    c.Huff_Compress(&msg, cast(c_int, names_at));
     Com_Printf("Pure filelist compressed size: %d\n", msg.cursize);
 
     var out: PureText = .{};
     var held: u32 = 0;
     var bits: u5 = 0;
-    for (buf[0..as.usize(msg.cursize)]) |byte| {
+    for (buf[0..cast(usize, msg.cursize)]) |byte| {
         held = held << 8 | byte;
         bits += 8;
         while (7 <= bits) {
@@ -356,7 +356,7 @@ fn makePureList() bool {
     if (0 < bits and !out.putBits(@truncate(held << (7 - bits)))) return false;
     if (0 < out.len and !out.store()) return false;
 
-    const len: c_int = as.c_int(out.len);
+    const len: c_int = cast(c_int, out.len);
     Com_Printf("Using %d CS to store pure filelist: encoded using %d chars)\n", out.count + @intFromBool(0 < len), len + out.count * 1024);
     return true;
 }
@@ -391,7 +391,7 @@ fn tellPaks() void {
 }
 
 fn spacesIn(info: [*:0]const u8, key: [*:0]const u8) c_int {
-    return as.c_int(std.mem.countScalar(u8, std.mem.span(@as([*:0]const u8, c.Info_ValueForKey(info, key))), ' '));
+    return cast(c_int, std.mem.countScalar(u8, std.mem.span(@as([*:0]const u8, c.Info_ValueForKey(info, key))), ' '));
 }
 
 // ---------------------------------------------------------------------------
@@ -406,7 +406,7 @@ fn runFrame() void {
 
 /// Takes a client of the last map along to this one, if the game lets it.
 fn bringClient(client: *c.client_t, kill_bots: bool, last_map: [*:0]u8) void {
-    const slot: c_int = as.c_int(client - @as([*]c.client_t, c.svs.clients));
+    const slot: c_int = cast(c_int, client - @as([*]c.client_t, c.svs.clients));
     const bot = client.netchan.remoteAddress.type == c.NA_BOT;
     if (bot and kill_bots) {
         c.SV_DropClient(client, "");

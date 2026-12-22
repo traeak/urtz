@@ -11,7 +11,7 @@
 //!
 //! JPEG_CORPUS=dir also decodes dir/00001.jpg, 00002.jpg, ... both ways.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const jpeg = @import("jpeg.zig");
 
 extern fn ref_decode(data: [*]const u8, width: *c_int, height: *c_int, code: *c_int) ?[*]u8;
@@ -68,8 +68,8 @@ fn compareDecode(data: []const u8) !Outcome {
         std.debug.print("jpeg-6 failed (message {d}), Zig decoded {d}x{d}\n", .{ code, d.width, d.height });
         return error.TestUnexpectedResult;
     }
-    try std.testing.expectEqual(as.u32(w), d.width);
-    try std.testing.expectEqual(as.u32(h), d.height);
+    try std.testing.expectEqual(cast(u32, w), d.width);
+    try std.testing.expectEqual(cast(u32, h), d.height);
     const out = try gpa.alloc(u8, d.width * d.height * 4);
     defer gpa.free(out);
     try d.decode(gpa, out);
@@ -152,19 +152,19 @@ const Inputs = struct {
         const r = it.prng.random();
         const px = try makeImage(r, size[0], size[1], r.int(u8));
         defer gpa.free(px);
-        const len = ref_encode(it.buf.ptr, as.c_int(it.buf.len), q, size[0], size[1], px.ptr, 0, 0, samp.mode, &samp.samp, restart);
+        const len = ref_encode(it.buf.ptr, cast(c_int, it.buf.len), q, size[0], size[1], px.ptr, 0, 0, samp.mode, &samp.samp, restart);
         if (len < 0) {
             // jpeg-6's encoder refuses fractional sampling too: hand the
             // decoders the 2x1 file with the SOF patched
             if (samp.samp[0] != 3) return error.TestUnexpectedResult;
-            const len2 = ref_encode(it.buf.ptr, as.c_int(it.buf.len), q, size[0], size[1], px.ptr, 0, 0, .ycc, &[6]c_int{ 2, 1, 1, 1, 1, 1 }, restart);
-            const f = it.buf[0..as.usize(len2)];
+            const len2 = ref_encode(it.buf.ptr, cast(c_int, it.buf.len), q, size[0], size[1], px.ptr, 0, 0, .ycc, &[6]c_int{ 2, 1, 1, 1, 1, 1 }, restart);
+            const f = it.buf[0..cast(usize, len2)];
             const sof = std.mem.indexOf(u8, f, &.{ 0xFF, 0xC0 }).?;
-            f[sof + 11] = as.u8(samp.samp[0] << 4 | samp.samp[1]);
-            f[sof + 14] = as.u8(samp.samp[2] << 4 | samp.samp[3]);
+            f[sof + 11] = cast(u8, samp.samp[0] << 4 | samp.samp[1]);
+            f[sof + 14] = cast(u8, samp.samp[2] << 4 | samp.samp[3]);
             return .{ f, restart };
         }
-        return .{ it.buf[0..as.usize(len)], restart };
+        return .{ it.buf[0..cast(usize, len)], restart };
     }
 };
 
@@ -266,9 +266,9 @@ test "RGB files decode" {
     const px = try makeImage(r, 37, 21, 1);
     defer gpa.free(px);
     for (0..37 * 21) |i| @memset(px[i * 4 + 1 ..][0..2], px[i * 4]);
-    const len = ref_encode(buf.ptr, as.c_int(buf.len), 100, 37, 21, px.ptr, 0, 0, .ycc, null, 0);
+    const len = ref_encode(buf.ptr, cast(c_int, buf.len), 100, 37, 21, px.ptr, 0, 0, .ycc, null, 0);
     try std.testing.expect(0 < len);
-    const f = buf[0..as.usize(len)];
+    const f = buf[0..cast(usize, len)];
     f[6] = 'X'; // JFIF -> XFIF
     const sof = std.mem.indexOf(u8, f, &.{ 0xFF, 0xC0 }).?;
     const sos = std.mem.indexOf(u8, f, &.{ 0xFF, 0xDA }).?;
@@ -311,12 +311,12 @@ test "encoder matches jpeg-6" {
         const got = try gpa.alloc(u8, size);
         defer gpa.free(got);
         const q = qualities[i % qualities.len];
-        const ref_len = ref_encode(want.ptr, as.c_int(size), q, as.c_int(w), as.c_int(h), px.ptr, 1, 1, .ycc, null, 0);
+        const ref_len = ref_encode(want.ptr, cast(c_int, size), q, cast(c_int, w), cast(c_int, h), px.ptr, 1, 1, .ycc, null, 0);
         if (ref_len <= 0) std.debug.print("ref_encode {d}x{d} q{d}: {d}\n", .{ w, h, q, ref_len });
         try std.testing.expect(0 < ref_len);
-        const len = try jpeg.encode(gpa, got, q, as.u32(w), as.u32(h), px, true);
-        if (!std.mem.eql(u8, want[0..as.usize(ref_len)], got[0..len])) {
-            std.debug.print("{d}x{d} quality {d}: jpeg-6 {d} bytes, Zig {d}, first difference at {?d}\n", .{ w, h, q, ref_len, len, std.mem.indexOfDiff(u8, want[0..as.usize(ref_len)], got[0..len]) });
+        const len = try jpeg.encode(gpa, got, q, cast(u32, w), cast(u32, h), px, true);
+        if (!std.mem.eql(u8, want[0..cast(usize, ref_len)], got[0..len])) {
+            std.debug.print("{d}x{d} quality {d}: jpeg-6 {d} bytes, Zig {d}, first difference at {?d}\n", .{ w, h, q, ref_len, len, std.mem.indexOfDiff(u8, want[0..cast(usize, ref_len)], got[0..len]) });
             return error.TestUnexpectedResult;
         }
         n += 1;
@@ -339,7 +339,7 @@ test "corpus (JPEG_CORPUS=dir)" {
         var len: c_int = 0;
         const buf = ref_load(p, &len) orelse break;
         defer std.c.free(buf);
-        const outcome = compareDecode(buf[0..as.usize(len)]) catch |e| {
+        const outcome = compareDecode(buf[0..cast(usize, len)]) catch |e| {
             std.debug.print("{s}\n", .{p});
             return e;
         };

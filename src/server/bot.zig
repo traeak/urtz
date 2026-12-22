@@ -23,7 +23,7 @@
 //!  - The bot library's commands went to any client's number, which the game
 //!    can give a chat (BOTLIB_AI_SET_CHAT_NAME).  It has to be a client's now.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("server_c");
 const slots = @import("slots.zig");
 
@@ -65,12 +65,12 @@ export fn SV_BotFreeClient(num: c_int) void {
 /// SV_BotGetConsoleMessage: the next command the server sent the bot, if there
 /// is one.  (The game's call has checked the client's number.)
 export fn SV_BotGetConsoleMessage(client: c_int, buf: [*c]u8, size: c_int) c_int {
-    const cl = &c.svs.clients[as.usize(client)];
+    const cl = &c.svs.clients[cast(usize, client)];
     cl.lastPacketTime = c.svs.time;
     if (cl.reliableAcknowledge == cl.reliableSequence) return 0;
 
     cl.reliableAcknowledge +%= 1;
-    const command = &cl.reliableCommands[as.usize(cl.reliableAcknowledge & (c.MAX_RELIABLE_COMMANDS - 1))];
+    const command = &cl.reliableCommands[cast(usize, cl.reliableAcknowledge & (c.MAX_RELIABLE_COMMANDS - 1))];
     if (command[0] == 0) return 0;
     c.Q_strncpyz(buf, command, size);
     return 1;
@@ -78,10 +78,10 @@ export fn SV_BotGetConsoleMessage(client: c_int, buf: [*c]u8, size: c_int) c_int
 
 /// SV_BotGetSnapshotEntity: the number of an entity in the bot's snapshot, or -1
 export fn SV_BotGetSnapshotEntity(client: c_int, sequence: c_int) c_int {
-    const cl = &c.svs.clients[as.usize(client)];
-    const frame = &cl.frames[as.usize(cl.netchan.outgoingSequence & c.PACKET_MASK)];
+    const cl = &c.svs.clients[cast(usize, client)];
+    const frame = &cl.frames[cast(usize, cl.netchan.outgoingSequence & c.PACKET_MASK)];
     if (sequence < 0 or frame.num_entities <= sequence) return -1;
-    return c.svs.snapshotEntities[as.usize(@rem(frame.first_entity +% sequence, c.svs.numSnapshotEntities))].number;
+    return c.svs.snapshotEntities[cast(usize, @rem(frame.first_entity +% sequence, c.svs.numSnapshotEntities))].number;
 }
 
 /// SV_BotFrame: the game's bots think
@@ -111,20 +111,20 @@ var debug_polys: ?[]DebugPoly = null;
 
 fn debugPoly(id: c_int) ?*DebugPoly {
     const polys = debug_polys orelse return null;
-    if (id < 0 or polys.len <= as.usize(id)) return null;
-    return &polys[as.usize(id)];
+    if (id < 0 or polys.len <= cast(usize, id)) return null;
+    return &polys[cast(usize, id)];
 }
 
 fn allocateDebugPolys() void {
     if (debug_polys) |polys| c.Z_Free(polys.ptr);
     debug_polys = null; // (Z_Malloc may not return)
-    const n: usize = as.usize(std.math.clamp(c.Cvar_VariableIntegerValue("bot_maxdebugpolys"), 0, max_debug_polys));
-    const p: [*]DebugPoly = @ptrCast(@alignCast(c.Z_Malloc(as.c_int(n * @sizeOf(DebugPoly))).?));
+    const n: usize = cast(usize, std.math.clamp(c.Cvar_VariableIntegerValue("bot_maxdebugpolys"), 0, max_debug_polys));
+    const p: [*]DebugPoly = @ptrCast(@alignCast(c.Z_Malloc(cast(c_int, n * @sizeOf(DebugPoly))).?));
     debug_polys = p[0..n];
 }
 
 fn setDebugPoly(poly: *DebugPoly, color: c_int, num_points: c_int, points: [*c]const c.vec3_t) void {
-    const n: usize = as.usize(num_points);
+    const n: usize = cast(usize, num_points);
     poly.in_use = true;
     poly.color = color;
     poly.num_points = num_points;
@@ -134,11 +134,11 @@ fn setDebugPoly(poly: *DebugPoly, color: c_int, num_points: c_int, points: [*c]c
 /// BotImport_DebugPolygonCreate: its number, or 0
 export fn BotImport_DebugPolygonCreate(color: c_int, num_points: c_int, points: [*c]c.vec3_t) c_int {
     const polys = debug_polys orelse return 0;
-    if (num_points < 0 or polys.len == 0 or polys[0].points.len < as.usize(num_points)) return 0;
+    if (num_points < 0 or polys.len == 0 or polys[0].points.len < cast(usize, num_points)) return 0;
     for (polys[1..], 1..) |*poly, i| {
         if (poly.in_use) continue;
         setDebugPoly(poly, color, num_points, points);
-        return as.c_int(i);
+        return cast(c_int, i);
     }
     return 0;
 }

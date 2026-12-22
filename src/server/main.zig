@@ -25,7 +25,7 @@
 //! packet, which with a host name means a DNS lookup per packet; a log line
 //! past 999 minutes into a level has its time cut short.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const builtin = @import("builtin");
 const c = @import("server_c");
 const slots = @import("slots.zig");
@@ -115,7 +115,7 @@ const heartbeat_msec = 300 * 1000;
 const heartbeat_game = "QuakeArena-1";
 
 fn slotOf(client: *const c.client_t) c_int {
-    return as.c_int(client - svs.clients);
+    return cast(c_int, client - svs.clients);
 }
 
 // ---- the log, saved positions and votes ---------------------------------
@@ -143,7 +143,7 @@ export fn SV_LogPrintString(text: [*:0]const u8) void {
     @memcpy(buffer[7..][0..n], text[0..n]);
     buffer[7 + n] = 0;
 
-    _ = c.FS_Write(&buffer, as.c_int(std.mem.len(@as([*:0]u8, @ptrCast(&buffer)))), file);
+    _ = c.FS_Write(&buffer, cast(c_int, std.mem.len(@as([*:0]u8, @ptrCast(&buffer)))), file);
     c.FS_FCloseFile(file);
 }
 
@@ -166,7 +166,7 @@ export fn SV_LoadPositionFromFile(cl: *c.client_t, mapname: [*c]u8) void {
     var buffer: [c.MAX_STRING_CHARS]u8 = undefined;
     const len = c.FS_Read(&buffer, buffer.len - 1, file);
     if (0 < len) {
-        buffer[as.usize(len)] = 0;
+        buffer[cast(usize, len)] = 0;
         _ = c.sscanf(&buffer, "%f,%f,%f,%f,%f,%f", &cl.savedPosition[0], &cl.savedPosition[1], &cl.savedPosition[2], &cl.savedPositionAngle[0], &cl.savedPositionAngle[1], &cl.savedPositionAngle[2]);
     }
     c.FS_FCloseFile(file);
@@ -184,7 +184,7 @@ export fn SV_SavePositionToFile(cl: *c.client_t, mapname: [*c]u8) void {
 
     var buffer: [c.MAX_STRING_CHARS]u8 = undefined;
     _ = c.Com_sprintf(&buffer, buffer.len, "%f,%f,%f,%f,%f,%f", @as(f64, cl.savedPosition[0]), @as(f64, cl.savedPosition[1]), @as(f64, cl.savedPosition[2]), @as(f64, cl.savedPositionAngle[0]), @as(f64, cl.savedPositionAngle[1]), @as(f64, cl.savedPositionAngle[2]));
-    _ = c.FS_Write(&buffer, as.c_int(std.mem.len(@as([*:0]u8, @ptrCast(&buffer)))), file);
+    _ = c.FS_Write(&buffer, cast(c_int, std.mem.len(@as([*:0]u8, @ptrCast(&buffer)))), file);
     c.FS_FCloseFile(file);
 }
 
@@ -297,13 +297,13 @@ export fn SV_AddServerCommand(client: *c.client_t, cmd: [*c]const u8) void {
         Com_Printf("===== pending server commands =====\n");
         var i = client.reliableAcknowledge +% 1;
         while (i <= client.reliableSequence) : (i +%= 1) {
-            Com_Printf("cmd %5d: %s\n", i, &client.reliableCommands[as.usize(i & (c.MAX_RELIABLE_COMMANDS - 1))]);
+            Com_Printf("cmd %5d: %s\n", i, &client.reliableCommands[cast(usize, i & (c.MAX_RELIABLE_COMMANDS - 1))]);
         }
         Com_Printf("cmd %5d: %s\n", i, cmd);
         c.SV_DropClient(client, "Server command overflow");
         return;
     }
-    const index: usize = as.usize(client.reliableSequence & (c.MAX_RELIABLE_COMMANDS - 1));
+    const index: usize = cast(usize, client.reliableSequence & (c.MAX_RELIABLE_COMMANDS - 1));
     c.Q_strncpyz(&client.reliableCommands[index], cmd, @sizeOf(@TypeOf(client.reliableCommands[index])));
 }
 
@@ -368,7 +368,7 @@ export fn SV_MasterShutdown() void {
 // ---- packets without a connection ----------------------------------------
 
 fn singlePlayer() bool {
-    return c.Cvar_VariableValue("g_gametype") == as.f32(c.GT_SINGLE_PLAYER);
+    return c.Cvar_VariableValue("g_gametype") == cast(f32, c.GT_SINGLE_PLAYER);
 }
 
 /// getstatus: the serverinfo and the players, with the asker's challenge
@@ -385,7 +385,7 @@ export fn SVC_Status(from: c.netadr_t) void {
     var length: usize = 0;
     for (slots.all(), 0..) |*cl, i| {
         if (cl.state < c.CS_CONNECTED) continue;
-        const ps = c.SV_GameClientNum(as.c_int(i));
+        const ps = c.SV_GameClientNum(cast(c_int, i));
         var player: [1024]u8 = undefined;
         _ = c.Com_sprintf(&player, player.len, "%i %i \"%s\"\n", ps.*.persistant[c.PERS_SCORE], cl.ping, &cl.name);
         const n = c.strlen(&player);
@@ -406,7 +406,7 @@ export fn SVC_Info(from: c.netadr_t) void {
     var count: c_int = 0;
     var bots: c_int = 0;
     const all = slots.all();
-    const first: usize = as.usize(std.math.clamp(sv_privateClients.*.integer, 0, as.c_int(all.len)));
+    const first: usize = cast(usize, std.math.clamp(sv_privateClients.*.integer, 0, cast(c_int, all.len)));
     for (all[first..]) |*cl| {
         if (cl.state < c.CS_CONNECTED) continue;
         count += 1;
@@ -680,7 +680,7 @@ export fn SV_CalcPings() void {
             cl.ping = @min(@divTrunc(total, count), 999);
         }
         // for the game too
-        c.SV_GameClientNum(as.c_int(i)).*.ping = cl.ping;
+        c.SV_GameClientNum(cast(c_int, i)).*.ping = cl.ping;
     }
 }
 
@@ -698,7 +698,7 @@ export fn SV_CheckTimeouts() void {
 
         if (cl.state == c.CS_ZOMBIE and cl.lastPacketTime < zombiepoint) {
             // by number: the name is gone by now
-            Com_DPrintf("Going from CS_ZOMBIE to CS_FREE for client %d\n", as.c_int(i));
+            Com_DPrintf("Going from CS_ZOMBIE to CS_FREE for client %d\n", cast(c_int, i));
             cl.state = c.CS_FREE;
             continue;
         }
@@ -765,10 +765,10 @@ export fn SV_Frame(msec: c_int) void {
     if (SV_CheckPaused() != 0) return;
 
     if (sv_fps.*.integer < 1) c.Cvar_Set("sv_fps", "10");
-    var frame_msec = toInt(as.f32(@divTrunc(1000, sv_fps.*.integer)) * c.com_timescale.*.value);
+    var frame_msec = toInt(cast(f32, @divTrunc(1000, sv_fps.*.integer)) * c.com_timescale.*.value);
     // never under 1 ms
     if (frame_msec < 1) {
-        c.Cvar_Set("timescale", va("%f", @as(f64, as.f32(sv_fps.*.integer) / 1000.0)));
+        c.Cvar_Set("timescale", va("%f", @as(f64, cast(f32, sv_fps.*.integer) / 1000.0)));
         frame_msec = 1;
     }
 

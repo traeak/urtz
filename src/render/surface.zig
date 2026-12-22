@@ -10,7 +10,7 @@
 //! end).  Triangles whose indexes are not in threes are copied as they are
 //! (the C read on).
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("renderer_c");
 
 const tess = &c.tess;
@@ -23,16 +23,16 @@ extern fn cos(x: f64) f64;
 
 /// C's (int) as x86 does it: what doesn't fit, and NaN, is the lowest int.
 fn toInt(x: f32) c_int {
-    return if (-2147483648.0 <= x and x < 2147483648.0) as.c_int(x) else std.math.minInt(c_int);
+    return if (-2147483648.0 <= x and x < 2147483648.0) cast(c_int, x) else std.math.minInt(c_int);
 }
 
 inline fn at(n: c_int) usize {
-    return as.usize(n);
+    return cast(usize, n);
 }
 
 /// A count, with nothing for one below 0
 inline fn many(n: c_int) usize {
-    return as.usize(@max(n, 0));
+    return cast(usize, @max(n, 0));
 }
 
 fn dot(a: Vec3, b: Vec3) f32 {
@@ -94,16 +94,16 @@ export fn RB_CheckOverflow(verts: c_int, indexes: c_int) void {
 
 /// Two triangles for the four vertexes from `first` on
 fn addQuadIndexes(first: c_int, comptime order: [6]u8) void {
-    const n: c_uint = as.c_uint(first);
+    const n: c_uint = cast(c_uint, first);
     for (tess.indexes[at(tess.numIndexes)..][0..6], order) |*to, k| to.* = n + k;
     tess.numIndexes += 6;
 }
 
 /// Copies indexes into the batch, for vertexes that will follow those there
 inline fn addIndexes(from: anytype) void {
-    const first: c_uint = as.c_uint(tess.numVertexes);
+    const first: c_uint = cast(c_uint, tess.numVertexes);
     for (tess.indexes[at(tess.numIndexes)..][0..from.len], from) |*to, index| to.* = first +% @as(c_uint, @bitCast(index));
-    tess.numIndexes += as.c_int(from.len);
+    tess.numIndexes += cast(c_int, from.len);
 }
 
 export fn RB_AddQuadStampExt(origin: *const Vec3, left: *const Vec3, up: *const Vec3, color: *const [4]u8, s1: f32, t1: f32, s2: f32, t2: f32) void {
@@ -148,11 +148,11 @@ fn polychain(p: *const c.srfPoly_t) void {
         color.* = v.modulate;
     }
     for (0..n -| 2) |i| {
-        const k: c_uint = as.c_uint(first + i);
-        tess.indexes[at(tess.numIndexes)..][0..3].* = .{ as.c_uint(first), k + 1, k + 2 };
+        const k: c_uint = cast(c_uint, first + i);
+        tess.indexes[at(tess.numIndexes)..][0..3].* = .{ cast(c_uint, first), k + 1, k + 2 };
         tess.numIndexes += 3;
     }
-    tess.numVertexes += as.c_int(n);
+    tess.numVertexes += cast(c_int, n);
 }
 
 /// A vertex of a map's triangles or curves, as the batch's number i
@@ -246,8 +246,8 @@ fn mesh(surface: *align(1) const c.md3Surface_t) void {
     const out_normal = tess.normal[first..][0..n];
 
     const unit = 1.0 / 64.0; // MD3_XYZ_SCALE
-    const new_normal_scale: f32 = as.f32(1.0 - @as(f64, backlerp));
-    const new_scale: f32 = as.f32(unit * (1.0 - @as(f64, backlerp)));
+    const new_normal_scale: f32 = cast(f32, 1.0 - @as(f64, backlerp));
+    const new_scale: f32 = cast(f32, unit * (1.0 - @as(f64, backlerp)));
     if (backlerp == 0) {
         for (new, out_xyz, out_normal) |v, *xyz, *normal| {
             xyz[0..3].* = first3(meshXyz(v, new_scale));
@@ -296,11 +296,11 @@ fn usedLines(table: *[c.MAX_GRID_SIZE]u8, size: c_int, errors: [*]const f32, all
     const end = many(size - 1);
     for (1..end) |i| {
         if (errors[i] <= allowed) {
-            table[n] = as.u8(i);
+            table[n] = cast(u8, i);
             n += 1;
         }
     }
-    table[n] = as.u8(end);
+    table[n] = cast(u8, end);
     return table[0 .. n + 1];
 }
 
@@ -347,14 +347,14 @@ fn grid(cv: *const c.srfGridMesh_t) void {
         for (0..rows - 1) |row| {
             for (0..w - 1) |column| {
                 // vertex order to be recognized as tristrips
-                const v2: c_uint = as.c_uint(first + row * w + column);
-                const v3: c_uint = v2 + as.c_uint(w);
+                const v2: c_uint = cast(c_uint, first + row * w + column);
+                const v3: c_uint = v2 + cast(c_uint, w);
                 tess.indexes[index..][0..6].* = .{ v2, v3, v2 + 1, v2 + 1, v3, v3 + 1 };
                 index += 6;
             }
         }
-        tess.numIndexes = as.c_int(index);
-        tess.numVertexes = as.c_int(i);
+        tess.numIndexes = cast(c_int, index);
+        tess.numVertexes = cast(c_int, i);
         used += rows - 1;
     }
 }
@@ -367,9 +367,9 @@ fn sprite(e: *const c.refEntity_t) void {
     var left = scaled(view.axis[1], radius);
     var up = scaled(view.axis[2], radius);
     if (e.rotation != 0) {
-        const angle: f32 = as.f32(std.math.pi * @as(f64, e.rotation) / 180);
-        const s: f32 = as.f32(sin(angle));
-        const co: f32 = as.f32(cos(angle));
+        const angle: f32 = cast(f32, std.math.pi * @as(f64, e.rotation) / 180);
+        const s: f32 = cast(f32, sin(angle));
+        const co: f32 = cast(f32, cos(angle));
         left = along(scaled(view.axis[1], co * radius), -s * radius, view.axis[2]);
         up = along(scaled(view.axis[2], co * radius), s * radius, view.axis[1]);
     }
@@ -391,7 +391,7 @@ fn beam(e: *const c.refEntity_t) void {
     var xyz: [segments * 2 + 2][4]f32 = undefined;
     for (0..segments) |i| {
         var start: Vec3 = undefined;
-        c.RotatePointAroundVector(&start, &dir, &perpendicular, (360 / segments) * as.f32(i));
+        c.RotatePointAroundVector(&start, &dir, &perpendicular, (360 / segments) * cast(f32, i));
         xyz[i * 2] = start ++ [1]f32{0};
         xyz[i * 2 + 1] = add(start, direction) ++ [1]f32{0};
     }
@@ -399,7 +399,7 @@ fn beam(e: *const c.refEntity_t) void {
 
     var indexes: [segments * 2][3]c.glIndex_t = undefined;
     for (&indexes, 0..) |*tri, n| {
-        const i: c_uint = as.c_uint(n);
+        const i: c_uint = cast(c_uint, n);
         tri.* = if (i & 1 != 0) .{ i + 1, i, i + 2 } else .{ i, i + 1, i + 2 };
     }
 
@@ -430,7 +430,7 @@ fn railCore(start: Vec3, end: Vec3, up: Vec3, len: c_int, width: f32) void {
     RB_CheckOverflow(4, 6);
     const e = &c.backEnd.currentEntity.*.e;
     const first = tess.numVertexes;
-    const t = as.f32(len) / 256;
+    const t = cast(f32, len) / 256;
     const rgb = e.shaderRGBA[0..3].*;
     // dark at one corner
     putRailVertex(along(start, width, up), .{ 0, 0 }, .{ rgb[0] >> 2, rgb[1] >> 2, rgb[2] >> 2 });
@@ -455,16 +455,16 @@ fn railRings(e: *const c.refEntity_t) void {
     c.MakeNormalVectors(&dir, &right, &up);
 
     const segment = c.r_railSegmentLength.*.value;
-    var num = @max(toInt(as.f32(len) / segment), 1);
+    var num = @max(toInt(cast(f32, len) / segment), 1);
     if (1 < num) num -= 1;
     const step = scaled(dir, segment);
 
-    const width: f32 = as.f32(c.r_railWidth.*.integer);
+    const width: f32 = cast(f32, c.r_railWidth.*.integer);
     var corners: [4]Vec3 = undefined;
     for (&corners, 0..) |*corner, i| {
-        const angle = (45 + as.f64(i) * 90) * std.math.pi / 180;
-        const co: f32 = as.f32(cos(angle));
-        const s: f32 = as.f32(sin(angle));
+        const angle = (45 + cast(f64, i) * 90) * std.math.pi / 180;
+        const co: f32 = cast(f32, cos(angle));
+        const s: f32 = cast(f32, sin(angle));
         for (corner, 0..) |*to, k| to.* = start[k] + (right[k] * co + up[k] * s) * 0.25 * width;
         // offset by 1 segment if we're doing a long distance shot
         if (1 < num) corner.* = add(corner.*, step);
@@ -485,7 +485,7 @@ fn railRings(e: *const c.refEntity_t) void {
 fn railCoreEntity(e: *const c.refEntity_t) void {
     var dir = sub(e.origin, e.oldorigin);
     const len = toInt(c.VectorNormalize(&dir));
-    railCore(e.oldorigin, e.origin, sideOf(e.oldorigin, e.origin), len, as.f32(c.r_railCoreWidth.*.integer));
+    railCore(e.oldorigin, e.origin, sideOf(e.oldorigin, e.origin), len, cast(f32, c.r_railCoreWidth.*.integer));
 }
 
 /// Four cores across each other

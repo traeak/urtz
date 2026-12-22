@@ -33,7 +33,7 @@
 //! cvars are registered only for the menus and configs that name them.
 //! CL_RefPrintf stays in C (code/client/cl_refprintf.c).
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("client_c");
 const milliseconds = @import("syscall.zig").milliseconds;
 
@@ -299,7 +299,7 @@ fn aviFrame(msec: c_int) c_int {
     c.CL_TakeVideoFrame();
     if (!(duration < 1000000)) return msec; // timescale 0 makes it infinite
     const whole: c_int = @trunc(duration);
-    clc.aviVideoFrameRemainder = duration - as.f32(whole);
+    clc.aviVideoFrameRemainder = duration - cast(f32, whole);
     return whole;
 }
 
@@ -350,7 +350,7 @@ export fn CL_Frame(frame_msec: c_int) void {
     cls.frametime = msec;
     cls.realtime +%= cls.frametime;
 
-    if (c.cl_timegraph.*.integer != 0) c.SCR_DebugGraph(as.f32(cls.realFrametime) * 0.25, 0);
+    if (c.cl_timegraph.*.integer != 0) c.SCR_DebugGraph(cast(f32, cls.realFrametime) * 0.25, 0);
 
     c.CL_CheckUserinfo();
     c.CL_CheckTimeout(); // no packet for a long time: drops the connection
@@ -420,7 +420,7 @@ fn refMalloc(size: c_int) callconv(.c) ?*anyopaque {
 
 /// CL_ScaledMilliseconds
 export fn CL_ScaledMilliseconds() c_int {
-    return std.math.lossyCast(c_int, as.f32(milliseconds()) * c.com_timescale.*.value);
+    return std.math.lossyCast(c_int, cast(f32, milliseconds()) * c.com_timescale.*.value);
 }
 
 /// CL_InitRef: the renderer's calls, for ours

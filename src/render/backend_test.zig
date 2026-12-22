@@ -6,7 +6,7 @@
 //! R_BACKEND_FUZZ=n: n random games of some frames (4000).  R_BACKEND_BENCH=1
 //! times both.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("renderer_c");
 const backend = @import("backend.zig");
 const rhi = @import("rhi.zig");
@@ -114,12 +114,12 @@ fn newState(r: std.Random) c_ulong {
 
 fn newDraw(r: std.Random) c.rhiDraw_t {
     var d = std.mem.zeroes(c.rhiDraw_t);
-    d.source = as.c_uint(pick(r, c.RHI_SRC_COUNT));
+    d.source = cast(c_uint, pick(r, c.RHI_SRC_COUNT));
     d.primitive = if (chance(r, 5)) c.RHI_PRIM_LINES else c.RHI_PRIM_TRIANGLES;
-    d.stencil = as.c_uint(if (chance(r, 3)) pick(r, 4) else 0);
+    d.stencil = cast(c_uint, if (chance(r, 3)) pick(r, 4) else 0);
     d.stateBits = newState(r);
-    d.cullType = as.c_int(pick(r, 4));
-    d.polygonOffset = as.c_uint(if (chance(r, 4)) 1 + pick(r, 2) else 0);
+    d.cullType = cast(c_int, pick(r, 4));
+    d.polygonOffset = cast(c_uint, if (chance(r, 4)) 1 + pick(r, 2) else 0);
     for (&d.color) |*x| x.* = num(r, 1);
     if (!chance(r, 5)) d.image[0] = &images[pick(r, image_count)];
     if (chance(r, 3)) d.image[1] = &images[pick(r, image_count)];
@@ -153,16 +153,16 @@ const List = struct {
         const d = &cmd.refdef;
         d.time = r.int(c_int);
         d.floatTime = num(r, 100);
-        d.rdflags = as.c_int(([_]usize{ 0, 0, 0, c.RDF_NOWORLDMODEL, c.RDF_HYPERSPACE })[pick(r, 5)]);
+        d.rdflags = cast(c_int, ([_]usize{ 0, 0, 0, c.RDF_NOWORLDMODEL, c.RDF_HYPERSPACE })[pick(r, 5)]);
         d.entities = &entities;
         d.num_entities = entities.len;
         d.dlights = &dlights;
-        d.num_dlights = as.c_int(pick(r, 5));
+        d.num_dlights = cast(c_int, pick(r, 5));
         const v = &cmd.viewParms;
-        v.viewportX = as.c_int(pick(r, 50));
-        v.viewportY = as.c_int(pick(r, 50));
-        v.viewportWidth = as.c_int(pick(r, 800));
-        v.viewportHeight = as.c_int(pick(r, 600));
+        v.viewportX = cast(c_int, pick(r, 50));
+        v.viewportY = cast(c_int, pick(r, 50));
+        v.viewportWidth = cast(c_int, pick(r, 800));
+        v.viewportHeight = cast(c_int, pick(r, 600));
         v.projectionMatrix = matrix(r);
         v.world.modelMatrix = matrix(r);
         v.world.origin = vec(r, 900);
@@ -176,7 +176,7 @@ const List = struct {
         const n = if (chance(r, 8)) 0 else if (chance(r, 9)) draw_surfs.len else pick(r, 30);
         const first = pick(r, draw_surfs.len - n + 1);
         cmd.drawSurfs = draw_surfs[first..].ptr;
-        cmd.numDrawSurfs = as.c_int(n);
+        cmd.numDrawSurfs = cast(c_int, n);
         l.add(c.drawSurfsCommand_t, cmd);
     }
 };
@@ -193,15 +193,15 @@ const Game = struct {
         set(.offset_factor, num(r, 2));
         set(.offset_units, num(r, 2));
         u_start(@intFromBool(S == C));
-        c.glConfig.vidWidth = as.c_int(1 + pick(r, 3000));
-        c.glConfig.vidHeight = as.c_int(1 + pick(r, 2000));
+        c.glConfig.vidWidth = cast(c_int, 1 + pick(r, 3000));
+        c.glConfig.vidHeight = cast(c_int, 1 + pick(r, 2000));
         tr.registered = @intFromBool(!chance(r, 30));
         tr.identityLight = ([_]f32{ 1, 0.5 })[pick(r, 2)];
-        tr.frameCount = as.c_int(pick(r, 1000));
+        tr.frameCount = cast(c_int, pick(r, 1000));
         tr.numImages = image_count;
         for (&images, 0..) |*image, i| {
             image.* = std.mem.zeroes(c.image_t);
-            image.texnum = as.c_uint(i + 1);
+            image.texnum = cast(c_uint, i + 1);
             image.mipmap = @intFromBool(r.boolean());
             image.width = @as(c_int, 1) << @intCast(pick(r, 9));
             image.height = @as(c_int, 1) << @intCast(pick(r, 9));
@@ -229,7 +229,7 @@ const Game = struct {
             l.* = std.mem.zeroes(c.dlight_t);
             l.origin = vec(r, 900);
         }
-        for (&surfaces, 0..) |*s, i| s.* = as.c_uint(i);
+        for (&surfaces, 0..) |*s, i| s.* = cast(c_uint, i);
         var sort: c_uint = 0;
         for (&draw_surfs) |*s| {
             // often the same but for one thing
@@ -237,7 +237,7 @@ const Game = struct {
                 0 => sort = sort & ~@as(c_uint, 3) | r.int(u2),
                 1 => sort = sort & ~@as(c_uint, 0xc) | @as(c_uint, r.int(u2)) << 2,
                 2 => sort = sort & ~@as(c_uint, 0x70) | @as(c_uint, r.int(u3)) << 4,
-                3, 4 => sort = sort & 0xff | as.c_uint(if (chance(r, 3)) c.ENTITYNUM_WORLD else pick(r, entities.len)) << 8,
+                3, 4 => sort = sort & 0xff | cast(c_uint, if (chance(r, 3)) c.ENTITYNUM_WORLD else pick(r, entities.len)) << 8,
                 else => {},
             }
             s.* = .{ .sort = sort, .surface = &surfaces[pick(r, 7)] };
@@ -246,7 +246,7 @@ const Game = struct {
         if (smp) set(.smp, 1);
 
         for (0..1 + pick(r, 4)) |_| {
-            u_flares = as.c_int(if (chance(r, 3)) pick(r, 200) else 0);
+            u_flares = cast(c_int, if (chance(r, 3)) pick(r, 200) else 0);
             const buffer = if (chance(r, 3)) pick(r, 2) else 0;
             const start: [*]u8 = &backend.backEndData[buffer].*.commands.cmds;
             frame(r, start);
@@ -299,29 +299,29 @@ const Game = struct {
     /// What isn't in the list
     fn between(comptime S: type, r: std.Random) void {
         const size = [2]c_int{ @as(c_int, 1) << @intCast(pick(r, 9)), @as(c_int, 1) << @intCast(pick(r, 9)) };
-        const client: c_int = as.c_int(pick(r, 3));
+        const client: c_int = cast(c_int, pick(r, 3));
         switch (pick(r, 7)) {
             0, 1 => {
                 const cols = if (chance(r, 40)) ([_]c_int{ 0, -4, 3, std.math.minInt(c_int), std.math.maxInt(c_int), 1 << 30 })[pick(r, 6)] else size[0];
-                const x = if (chance(r, 30)) std.math.maxInt(c_int) else as.c_int(pick(r, 90));
-                for (0..1 + pick(r, 3)) |_| S.raw(x, 7, as.c_int(pick(r, 800)), 99, cols, size[1], &pixels, client, @intFromBool(r.boolean()));
+                const x = if (chance(r, 30)) std.math.maxInt(c_int) else cast(c_int, pick(r, 90));
+                for (0..1 + pick(r, 3)) |_| S.raw(x, 7, cast(c_int, pick(r, 800)), 99, cols, size[1], &pixels, client, @intFromBool(r.boolean()));
             },
             2 => S.upload(1, 1, size[0], size[1], &pixels, client, @intFromBool(r.boolean())),
             3 => {
                 const color = [4]f32{ num(r, 1), num(r, 1), num(r, 1), 1 };
                 for (lines_xyz[0..10]) |*p| p.* = vec(r, 99) ++ [1]f32{0};
-                S.lines(as.c_int(if (chance(r, 9)) 990 + pick(r, 20) else pick(r, 9)), &lines_xyz, &color, newState(r));
+                S.lines(cast(c_int, if (chance(r, 9)) 990 + pick(r, 20) else pick(r, 9)), &lines_xyz, &color, newState(r));
             },
             4 => {
                 const api = &rhi.rhi;
                 const image = &images[pick(r, image_count)];
                 const formats = [_]c_int{ 3, 4, c.GL_RGB, c.GL_RGB4, c.GL_RGB5, c.GL_RGB8, c.GL_RGB_S3TC, c.GL_RGB4_S3TC, c.GL_RGBA4, c.GL_RGBA8 };
-                api.ImageLevel.?(image, as.c_int(pick(r, 5)), formats[pick(r, formats.len)], 4, 8, &pixels);
-                api.ImageFilter.?(image, c.GL_NEAREST, c.GL_LINEAR, as.c_int(pick(r, 9)));
+                api.ImageLevel.?(image, cast(c_int, pick(r, 5)), formats[pick(r, formats.len)], 4, 8, &pixels);
+                api.ImageFilter.?(image, c.GL_NEAREST, c.GL_LINEAR, cast(c_int, pick(r, 9)));
                 api.ImageWrap.?(image, if (r.boolean()) c.GL_REPEAT else c.GL_CLAMP);
                 api.ImageSetFilter.?(image, c.GL_LINEAR, c.GL_NEAREST);
                 api.ReadPixels.?(1, 2, 3, 4, 3, &pixels);
-                api.Clear.?(as.c_int(([_]usize{ 0, 1, c.GL_STENCIL_BUFFER_BIT, 0xffff })[pick(r, 4)]), &[4]f32{ 1, 2, 3, 4 });
+                api.Clear.?(cast(c_int, ([_]usize{ 0, 1, c.GL_STENCIL_BUFFER_BIT, 0xffff })[pick(r, 4)]), &[4]f32{ 1, 2, 3, 4 });
                 pixels[0] = 1;
             },
             5 => if (chance(r, 5)) rhi.rhi.DeleteAllImages.?(),
@@ -407,7 +407,7 @@ fn ready(comptime S: type) List {
     tr.registered = c.qtrue;
     for (&images, 0..) |*image, i| {
         image.* = std.mem.zeroes(c.image_t);
-        image.texnum = as.c_uint(i + 1);
+        image.texnum = cast(c_uint, i + 1);
     }
     tr.defaultImage = &images[0];
     for (&tr.scratchImage) |*s| s.* = &images[2];
@@ -416,7 +416,7 @@ fn ready(comptime S: type) List {
         d.* = std.mem.zeroes(c.rhiDraw_t);
     }
     for (&entities) |*e| e.* = std.mem.zeroes(c.trRefEntity_t);
-    for (&surfaces, 0..) |*s, i| s.* = as.c_uint(i);
+    for (&surfaces, 0..) |*s, i| s.* = cast(c_uint, i);
     return .{ .p = &backend.backEndData[0].*.commands.cmds };
 }
 
@@ -464,7 +464,7 @@ test "pictures before a cinematic are under it" {
 fn now() u64 {
     var t: std.c.timespec = undefined;
     _ = std.c.clock_gettime(.MONOTONIC, &t);
-    return as.u64(t.sec) * 1_000_000_000 + as.u64(t.nsec);
+    return cast(u64, t.sec) * 1_000_000_000 + cast(u64, t.nsec);
 }
 
 test "speed" {
@@ -482,7 +482,7 @@ test "speed" {
             switch (kind) {
                 .pictures => for (0..n) |_| l.pic(r, 1),
                 .surfaces => {
-                    for (&draw_surfs, 0..) |*d, i| d.* = .{ .sort = as.c_uint((i / 4 % 30) << 8 | (i / 8 % 8) << 4), .surface = &surfaces[2] };
+                    for (&draw_surfs, 0..) |*d, i| d.* = .{ .sort = cast(c_uint, (i / 4 % 30) << 8 | (i / 8 % 8) << 4), .surface = &surfaces[2] };
                     l.view(r);
                     const cmd: *align(1) c.drawSurfsCommand_t = @ptrCast(l.p - @sizeOf(c.drawSurfsCommand_t));
                     cmd.drawSurfs = &draw_surfs;
@@ -502,8 +502,8 @@ test "speed" {
         };
         const per: f64 = if (kind == .surfaces) draw_surfs.len else n;
         std.debug.print("{s:<10} C {d:>8.2} ns   Zig {d:>8.2} ns   {d:.2}\n", .{
-            @tagName(kind),        as.f64(best[0]) / per,
-            as.f64(best[1]) / per, as.f64(best[1]) / as.f64(best[0]),
+            @tagName(kind),           cast(f64, best[0]) / per,
+            cast(f64, best[1]) / per, cast(f64, best[1]) / cast(f64, best[0]),
         });
     }
 }

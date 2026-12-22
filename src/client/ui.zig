@@ -31,7 +31,7 @@
 //! the client, as VM_ArgBlock hands 0 back as NULL; and a buffer length
 //! below 1 where Q_strncpyz copies is its ERR_FATAL.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("client_c");
 
 extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
@@ -96,7 +96,7 @@ fn list(source: c_int) ?List {
 fn serverPtr(source: c_int, n: c_int) ?*c.serverInfo_t {
     const l = list(source) orelse return null;
     if (n < 0 or l.max <= n) return null;
-    return &l.servers[as.usize(n)];
+    return &l.servers[cast(usize, n)];
 }
 
 /// A count from servercache.dat, or 0 for one that doesn't fit its list
@@ -153,7 +153,7 @@ export fn LAN_SaveServersToCache() void {
 /// LAN_ResetPings
 fn resetPings(source: c_int) void {
     const l = list(source) orelse return;
-    for (l.servers[0..as.usize(l.max)]) |*s| s.ping = -1;
+    for (l.servers[0..cast(usize, l.max)]) |*s| s.ping = -1;
 }
 
 /// LAN_AddServer: 1 added, 0 already there, -1 no room (or no such list,
@@ -163,7 +163,7 @@ fn addServer(source: c_int, name: [*c]const u8, address: [*c]const u8) c_int {
     if (l.count.* < 0 or l.max <= l.count.*) return -1;
     var adr: c.netadr_t = undefined;
     _ = c.NET_StringToAdr(address, &adr);
-    const n: usize = as.usize(l.count.*);
+    const n: usize = cast(usize, l.count.*);
     for (l.servers[0..n]) |s| {
         if (c.NET_CompareAdr(s.adr, adr) != 0) return 0;
     }
@@ -182,10 +182,10 @@ fn removeServer(source: c_int, addr: [*c]const u8) void {
     _ = c.NET_StringToAdr(addr, &comp);
     var i: c_int = 0;
     while (i < l.count.*) : (i += 1) {
-        if (c.NET_CompareAdr(comp, l.servers[as.usize(i)].adr) != 0) {
+        if (c.NET_CompareAdr(comp, l.servers[cast(usize, i)].adr) != 0) {
             var j = i;
             while (j < l.count.* - 1) : (j += 1) {
-                _ = c.Com_Memcpy(&l.servers[as.usize(j)], &l.servers[as.usize(j + 1)], @sizeOf(c.serverInfo_t));
+                _ = c.Com_Memcpy(&l.servers[cast(usize, j)], &l.servers[cast(usize, j + 1)], @sizeOf(c.serverInfo_t));
             }
             l.count.* -= 1;
             return;
@@ -271,7 +271,7 @@ fn compareServers(source: c_int, sortKey: c_int, sortDir: c_int, s1: c_int, s2: 
 fn markServerVisible(source: c_int, n: c_int, visible: c.qboolean) void {
     if (n == -1) {
         const l = list(source) orelse return;
-        for (l.servers[0..as.usize(l.max)]) |*s| s.visible = visible;
+        for (l.servers[0..cast(usize, l.max)]) |*s| s.visible = visible;
     } else if (serverPtr(source, n)) |s| {
         s.visible = visible;
     }
@@ -345,12 +345,12 @@ fn setCDKey(buf: [*c]const u8) void {
 /// GetConfigString
 fn getConfigString(index: c_int, buf: [*c]u8, sz: c_int) c_int {
     if (index < 0 or c.MAX_CONFIGSTRINGS <= index) return 0;
-    const offset = c.cl.gameState.stringOffsets[as.usize(index)];
+    const offset = c.cl.gameState.stringOffsets[cast(usize, index)];
     if (offset == 0) {
         if (sz != 0) buf[0] = 0;
         return 0;
     }
-    c.Q_strncpyz(buf, &c.cl.gameState.stringData[as.usize(offset)], sz);
+    c.Q_strncpyz(buf, &c.cl.gameState.stringData[cast(usize, offset)], sz);
     return 1;
 }
 

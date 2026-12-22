@@ -9,7 +9,7 @@
 //! wraps as an int after the tenth.
 
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("botlib_c");
 
 export var libvarlist: ?*c.libvar_t = null;
@@ -29,13 +29,13 @@ export fn LibVarStringValue(string: [*c]const u8) f32 {
             s += 1;
             if (s[0] == 0) break;
         }
-        const d: f32 = as.f32(@as(c_int, @as(i8, @bitCast(s[0]))) - '0');
+        const d: f32 = cast(f32, @as(c_int, @as(i8, @bitCast(s[0]))) - '0');
         if (dotfound != 0) {
-            value = value + d / as.f32(dotfound);
+            value = value + d / cast(f32, dotfound);
             dotfound *%= 10;
         } else {
             // (value * 10.0 is a double in the C)
-            value = as.f32(@as(f64, value) * 10.0 + d);
+            value = cast(f32, @as(f64, value) * 10.0 + d);
         }
         s += 1;
     }
@@ -44,7 +44,7 @@ export fn LibVarStringValue(string: [*c]const u8) f32 {
 
 fn copy(s: [*c]const u8) [*c]u8 {
     const len = std.mem.len(s);
-    const p: [*]u8 = @ptrCast(c.GetMemory(as.c_ulong(len + 1)));
+    const p: [*]u8 = @ptrCast(c.GetMemory(cast(c_ulong, len + 1)));
     @memcpy(p[0 .. len + 1], s[0 .. len + 1]);
     return p;
 }

@@ -16,7 +16,7 @@
 //! PK3_CORPUS=dir also compares every dir/*.pk3 (UrT's, say) whole, and
 //! damages the smaller ones.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const pk3 = @import("pk3.zig");
 const flate = std.compress.flate;
 const testing = std.testing;
@@ -94,10 +94,10 @@ fn readRef(uf: Unz, e: RefEntry, steps: []const usize) !Outcome {
     var k: usize = 0;
     while (done < size) : (k += 1) {
         const want = @min(steps[k % steps.len], size - done);
-        const n = unzReadCurrentFile(uf, data[done..].ptr, as.c_uint(want));
+        const n = unzReadCurrentFile(uf, data[done..].ptr, cast(c_uint, want));
         if (n <= 0) break;
-        done += as.usize(n);
-        try testing.expectEqual(as.c_long(done), unztell(uf));
+        done += cast(usize, n);
+        try testing.expectEqual(cast(c_long, done), unztell(uf));
     }
     return .{ .ok = done == size, .data = data };
 }
@@ -337,12 +337,12 @@ fn deflate(data: []const u8) ![]u8 {
 
 fn put16(l: *std.ArrayList(u8), v: anytype) !void {
     var b: [2]u8 = undefined;
-    std.mem.writeInt(u16, &b, as.u16(v), .little);
+    std.mem.writeInt(u16, &b, cast(u16, v), .little);
     try l.appendSlice(gpa, &b);
 }
 fn put32(l: *std.ArrayList(u8), v: anytype) !void {
     var b: [4]u8 = undefined;
-    std.mem.writeInt(u32, &b, as.u32(v), .little);
+    std.mem.writeInt(u32, &b, cast(u32, v), .little);
     try l.appendSlice(gpa, &b);
 }
 
@@ -465,7 +465,7 @@ const Archives = struct {
 
 fn makeSets(rng: std.Random, a: *Archives) !void {
     const long_name = try gpa.alloc(u8, 300);
-    for (long_name, 0..) |*c, i| c.* = 'a' + as.u8(i % 26);
+    for (long_name, 0..) |*c, i| c.* = 'a' + cast(u8, i % 26);
     try a.names.append(gpa, long_name);
     const exact = try gpa.alloc(u8, 256);
     @memset(exact, 'q');
@@ -611,7 +611,7 @@ test "files of one archive read independently" {
     }
     // the C entry points
     try testing.expectEqual(@as(c_int, 0), pk3.PK3_Read(f1, &buf, buf.len));
-    try testing.expectEqual(as.c_long(want[0].len), pk3.PK3_Tell(f1));
+    try testing.expectEqual(cast(c_long, want[0].len), pk3.PK3_Tell(f1));
     pk3.PK3_Rewind(f1);
     try testing.expectEqual(@as(c_int, buf.len), pk3.PK3_Read(f1, &buf, buf.len));
     try testing.expectEqualSlices(u8, want[0][0..buf.len], &buf);
@@ -695,7 +695,7 @@ test "speed (PK3_BENCH=dir)" {
             _ = unzSetCurrentFileInfoPosition(uf, r.pos);
             _ = unzOpenCurrentFile(uf);
             const n: u32 = @truncate(r.info.uncompressed_size);
-            try testing.expectEqual(as.c_int(n), if (n == 0) 0 else unzReadCurrentFile(uf, buf.ptr, n));
+            try testing.expectEqual(cast(c_int, n), if (n == 0) 0 else unzReadCurrentFile(uf, buf.ptr, n));
             _ = unzCloseCurrentFile(uf);
             bytes += n;
         }
@@ -706,7 +706,7 @@ test "speed (PK3_BENCH=dir)" {
         for (0..arc.entries.len) |i| {
             const f = try pk3.openFile(arc, i);
             const n = arc.entries[i].uncompressed;
-            try testing.expectEqual(as.c_int(n), pk3.PK3_Read(f, buf.ptr, as.c_int(n)));
+            try testing.expectEqual(cast(c_int, n), pk3.PK3_Read(f, buf.ptr, cast(c_int, n)));
             pk3.closeFile(f);
         }
         pk3.close(arc);

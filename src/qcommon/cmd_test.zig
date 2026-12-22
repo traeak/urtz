@@ -23,7 +23,7 @@
 //! first scenario) and QC_VERBOSE (1: the stats, 2: each operation, 3: each
 //! call).
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 
 comptime {
     _ = @import("cmd.zig");
@@ -46,11 +46,11 @@ test "cmd, cvar: Zig and C do the same" {
     const verbose = envInt("QC_VERBOSE", 0);
     var why: [512]u8 = @splat(0);
     for (first..runs) |run| {
-        const seed: u32 = as.u32(run * 7919 + 1);
+        const seed: u32 = cast(u32, run * 7919 + 1);
         if (0 < verbose) std.debug.print("scenario {d}\n", .{run});
         // the trace of the last scenario only (1 and up)
         const v = if (run + 1 == runs or verbose < 2) verbose else 0;
-        const r = cmd_run(seed, as.c_int(nops), as.c_int(v), &why, why.len);
+        const r = cmd_run(seed, cast(c_int, nops), cast(c_int, v), &why, why.len);
         if (r != 0) {
             std.debug.print("scenario {d}, operation {d}: {s}\n", .{ run, r - 1, std.mem.sliceTo(&why, 0) });
             return error.Differs;
@@ -59,7 +59,7 @@ test "cmd, cvar: Zig and C do the same" {
     const full = 60 <= runs - first and 1000 <= nops;
     var missing = false;
     for (cmd_stats, 0..) |n, i| {
-        const name = cmd_stat_name(as.c_int(i)) orelse continue;
+        const name = cmd_stat_name(cast(c_int, i)) orelse continue;
         if (full and n == 0) {
             std.debug.print("never tested: {s}\n", .{name});
             missing = true;

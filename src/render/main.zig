@@ -8,7 +8,7 @@
 //! list of surfaces doesn't run over its end, and the plane of a triangle
 //! without an area has a distance.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("renderer_c");
 
 const Vec3 = [3]f32;
@@ -31,15 +31,15 @@ var entity_surface: c.surfaceType_t = c.SF_ENTITY;
 
 /// C's (int) as x86 does it: what doesn't fit, and NaN, is the lowest int.
 fn toInt(x: f64) c_int {
-    return if (-2147483649.0 < x and x < 2147483648.0) as.c_int(x) else std.math.minInt(c_int);
+    return if (-2147483649.0 < x and x < 2147483648.0) cast(c_int, x) else std.math.minInt(c_int);
 }
 
 inline fn float(n: c_int) f32 {
-    return as.f32(n);
+    return cast(f32, n);
 }
 
 inline fn at(n: anytype) usize {
-    return as.usize(n);
+    return cast(usize, n);
 }
 
 fn dot(a: Vec3, b: Vec3) f32 {
@@ -253,9 +253,9 @@ pub fn setupProjection() void {
     const near = c.r_znear.*.value;
     const far = tr.viewParms.zFar;
 
-    const ymax: f32 = as.f32(near * tan(@as(f64, tr.refdef.fov_y) * std.math.pi / 360));
+    const ymax: f32 = cast(f32, near * tan(@as(f64, tr.refdef.fov_y) * std.math.pi / 360));
     const ymin = -ymax;
-    const xmax: f32 = as.f32(near * tan(@as(f64, tr.refdef.fov_x) * std.math.pi / 360));
+    const xmax: f32 = cast(f32, near * tan(@as(f64, tr.refdef.fov_x) * std.math.pi / 360));
     const xmin = -xmax;
     const width = xmax - xmin;
     const height = ymax - ymin;
@@ -274,9 +274,9 @@ pub fn setupFrustum() void {
     const view = &tr.viewParms;
     const o = &view.@"or";
     for ([2]f32{ view.fovX, view.fovY }, 0..) |fov, i| {
-        const angle: f32 = as.f32(@as(f64, fov / 180) * std.math.pi * 0.5);
-        const s: f32 = as.f32(sin(angle));
-        const co: f32 = as.f32(cos(angle));
+        const angle: f32 = cast(f32, @as(f64, fov / 180) * std.math.pi * 0.5);
+        const s: f32 = cast(f32, sin(angle));
+        const co: f32 = cast(f32, cos(angle));
         const ahead = scaled(o.axis[0], s);
         view.frustum[i * 2].normal = along(ahead, co, o.axis[i + 1]);
         view.frustum[i * 2 + 1].normal = along(ahead, -co, o.axis[i + 1]);
@@ -400,7 +400,7 @@ pub fn portalOrientations(surf: *const DrawSurf, entity_num: c_int, surface: *c.
             turn(camera, float(tr.refdef.time) / 1000 * float(e.frame));
         } else {
             // to and fro, around skinNum
-            const swing: f32 = as.f32(sin(float(tr.refdef.time) * 0.003));
+            const swing: f32 = cast(f32, sin(float(tr.refdef.time) * 0.003));
             turn(camera, float(e.skinNum) + swing * 4);
         }
     } else if (e.skinNum != 0) {
@@ -500,10 +500,10 @@ pub export fn R_AddDrawSurf(surface: *c.surfaceType_t, shader: *const c.shader_t
 }
 
 pub export fn R_DecomposeSort(sort: c_uint, entity_num: *c_int, shader: *[*c]c.shader_t, fog_num: *c_int, dlight_map: *c_int) void {
-    fog_num.* = as.c_int(sort >> c.QSORT_FOGNUM_SHIFT & 31);
+    fog_num.* = cast(c_int, sort >> c.QSORT_FOGNUM_SHIFT & 31);
     shader.* = tr.sortedShaders[sort >> c.QSORT_SHADERNUM_SHIFT & (c.MAX_SHADERS - 1)];
-    entity_num.* = as.c_int(sort >> c.QSORT_ENTITYNUM_SHIFT & 1023);
-    dlight_map.* = as.c_int(sort & 3);
+    entity_num.* = cast(c_int, sort >> c.QSORT_ENTITYNUM_SHIFT & 1023);
+    dlight_map.* = cast(c_int, sort & 3);
 }
 
 var sort_scratch: [c.MAX_DRAWSURFS]DrawSurf = undefined;
@@ -638,14 +638,14 @@ pub fn debugPolygon(color: c_int, num_points: c_int, points: [*c]f32) callconv(.
     const p: [*]const Vec3 = @ptrCast(points);
 
     var indexes: [max_debug_points - 2][3]c.glIndex_t = undefined;
-    for (indexes[0 .. n - 2], 0..) |*tri, i| tri.* = .{ 0, as.c_uint(i + 1), as.c_uint(i + 2) };
+    for (indexes[0 .. n - 2], 0..) |*tri, i| tri.* = .{ 0, cast(c_uint, i + 1), cast(c_uint, i + 2) };
     const state = c.GLS_DEPTHMASK_TRUE | c.GLS_SRCBLEND_ONE | c.GLS_DSTBLEND_ONE;
     var d = std.mem.zeroes(c.rhiDraw_t);
     d.source = c.RHI_SRC_DEBUG;
     d.stateBits = state;
     d.cullType = c.CT_FRONT_SIDED;
-    d.numVertexes = as.c_int(n);
-    d.numIndexes = as.c_int((n - 2) * 3);
+    d.numVertexes = cast(c_int, n);
+    d.numIndexes = cast(c_int, (n - 2) * 3);
     d.indexes = &indexes[0];
     d.xyz = points;
     d.xyzStride = @sizeOf(Vec3);
@@ -659,7 +659,7 @@ pub fn debugPolygon(color: c_int, num_points: c_int, points: [*c]f32) callconv(.
     for (lines[0..n], 0..) |*line, i| line.* = .{ p[i] ++ [1]f32{0}, p[(i + 1) % n] ++ [1]f32{0} };
     const white = [4]f32{ 1, 1, 1, 1 };
     c.rhi.SetDepthRange.?(0, 0);
-    c.RB_DrawDebugLines(as.c_int(n), &lines[0][0], &white, state);
+    c.RB_DrawDebugLines(cast(c_int, n), &lines[0][0], &white, state);
     c.rhi.SetDepthRange.?(0, 1);
 }
 

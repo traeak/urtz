@@ -23,7 +23,7 @@
 //! (for AddressSanitizer), BOT_GOAL_DUMP=dir both logs of a difference,
 //! BOT_AI_ECHO=1 the log as it goes.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("botlib_c");
 comptime {
     _ = @import("script.zig");
@@ -224,7 +224,7 @@ const Text = struct {
         t.len += n;
     }
     fn file(t: *Text, name: []const u8) void {
-        u_file_add(cz(name), &t.buf, as.c_int(t.len));
+        u_file_add(cz(name), &t.buf, cast(c_int, t.len));
         t.len = 0;
     }
     /// the file, now and then cut short
@@ -308,10 +308,10 @@ fn weightsFile(t: *Text, r: Rng) void {
 /// a point: on a grid of 8 now and then off it, now and then in solid
 fn point(r: Rng) [3]f32 {
     var p: [3]f32 = undefined;
-    p[0] = as.f32(r.intRangeAtMost(i32, -128, 128) * 8);
-    p[1] = as.f32(r.intRangeAtMost(i32, -128, 128) * 8);
-    p[2] = as.f32(r.intRangeAtMost(i32, -12, 60) * 8);
-    if (rare(r, 4)) p[0] += 0.5 * as.f32(r.intRangeAtMost(i32, -3, 3));
+    p[0] = cast(f32, r.intRangeAtMost(i32, -128, 128) * 8);
+    p[1] = cast(f32, r.intRangeAtMost(i32, -128, 128) * 8);
+    p[2] = cast(f32, r.intRangeAtMost(i32, -12, 60) * 8);
+    if (rare(r, 4)) p[0] += 0.5 * cast(f32, r.intRangeAtMost(i32, -3, 3));
     if (rare(r, 30)) p[2] = -5000;
     return p;
 }
@@ -363,7 +363,7 @@ fn setEnt(n: usize) void {
     const e = &ents[n];
     var last = e.origin;
     if (!e.still) last[0] += 1;
-    g_ent(as.c_int(n), @intFromBool(e.valid), e.type, e.model, &e.origin, &last, e.ltime);
+    g_ent(cast(c_int, n), @intFromBool(e.valid), e.type, e.model, &e.origin, &last, e.ltime);
 }
 
 fn changeEnts(r: Rng, now: f32) void {
@@ -374,7 +374,7 @@ fn changeEnts(r: Rng, now: f32) void {
             0, 1 => {
                 e.* = .{ .valid = true, .type = if (rare(r, 6)) 1 else 2, .model = r.intRangeLessThan(c_int, 0, 7), .still = !rare(r, 5), .ltime = now };
                 e.origin = if (0 < numOrigins and r.boolean()) origins[r.uintLessThan(usize, numOrigins)] else point(r);
-                if (rare(r, 3)) e.origin[0] += as.f32(r.intRangeAtMost(i32, -40, 40));
+                if (rare(r, 3)) e.origin[0] += cast(f32, r.intRangeAtMost(i32, -40, 40));
                 if (rare(r, 4)) e.origin[r.uintLessThan(usize, 3)] += switch (r.uintLessThan(u32, 4)) {
                     0 => @as(f32, 30),
                     1 => -30,
@@ -410,8 +410,8 @@ fn madeGoal(r: Rng) Goal {
     var g: Goal = undefined;
     g.origin = point(r);
     g.areanum = r.intRangeAtMost(c_int, 0, 40);
-    g.mins = .{ -as.f32(r.uintLessThan(u32, 20)), -8, -as.f32(r.uintLessThan(u32, 20)) };
-    g.maxs = .{ as.f32(r.uintLessThan(u32, 20)), 8, as.f32(r.uintLessThan(u32, 30)) };
+    g.mins = .{ -cast(f32, r.uintLessThan(u32, 20)), -8, -cast(f32, r.uintLessThan(u32, 20)) };
+    g.maxs = .{ cast(f32, r.uintLessThan(u32, 20)), 8, cast(f32, r.uintLessThan(u32, 30)) };
     g.entitynum = r.intRangeAtMost(c_int, -1, 70);
     g.number = r.intRangeAtMost(c_int, 0, 60);
     g.flags = r.intRangeAtMost(c_int, 0, 7);
@@ -444,7 +444,7 @@ fn ops(comptime S: type, r: Rng, states: []c_int, names: []const []const u8) voi
         const gs = handle(r, states);
         switch (r.uintLessThan(u32, 31)) {
             0, 1 => {
-                now += as.f32(r.uintLessThan(u32, 20));
+                now += cast(f32, r.uintLessThan(u32, 20));
                 if (rare(r, 10)) now += 40;
                 g_time(now);
                 changeEnts(r, now);
@@ -464,8 +464,8 @@ fn ops(comptime S: type, r: Rng, states: []c_int, names: []const []const u8) voi
                     0 => std.math.nan(f32),
                     1 => -1,
                     2 => 1e9,
-                    3 => as.f32(100 * r.intRangeAtMost(u32, 1, 30)),
-                    else => as.f32(r.uintLessThan(u32, 3000)),
+                    3 => cast(f32, 100 * r.intRangeAtMost(u32, 1, 30)),
+                    else => cast(f32, r.uintLessThan(u32, 3000)),
                 };
                 const lt: ?*Goal = if (rare(r, 3)) null else &ltgGoal;
                 log("nbg {d}: {d}", .{ gs, S.nbg(gs, &p, &inv, 0x2, lt, maxtime) });
@@ -510,7 +510,7 @@ fn ops(comptime S: type, r: Rng, states: []c_int, names: []const []const u8) voi
                     0 => -1,
                     1 => std.math.nan(f32),
                     2 => 0,
-                    else => as.f32(r.uintLessThan(u32, 60)),
+                    else => cast(f32, r.uintLessThan(u32, 60)),
                 };
                 S.setAvoidTime(gs, number, t);
                 log("avoid {d} {d}: {x}", .{ gs, number, bits(S.avoidTime(gs, number)) });
@@ -544,7 +544,7 @@ fn ops(comptime S: type, r: Rng, states: []c_int, names: []const []const u8) voi
             21 => {
                 g = if (r.boolean()) ltgGoal else madeGoal(r);
                 var p = if (r.boolean()) g.origin else point(r);
-                if (rare(r, 2)) p[0] += as.f32(r.intRangeAtMost(i32, -40, 40));
+                if (rare(r, 2)) p[0] += cast(f32, r.intRangeAtMost(i32, -40, 40));
                 log("touching: {d}", .{S.touching(&p, &g)});
             },
             22 => {

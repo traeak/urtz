@@ -9,7 +9,7 @@
 //! Not ported, as nothing calls them: EA_Tell, EA_UseItem, EA_DropItem,
 //! EA_UseInv, EA_DropInv.
 
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("botlib_c");
 
 const MAX_USERMOVE = 400;
@@ -23,8 +23,8 @@ fn str(comptime s: []const u8) [*c]u8 {
 }
 
 fn inputOf(client: c_int) ?*c.bot_input_t {
-    if (client < 0 or botinputs.len <= as.usize(client)) return null;
-    return &botinputs[as.usize(client)];
+    if (client < 0 or botinputs.len <= cast(usize, client)) return null;
+    return &botinputs[cast(usize, client)];
 }
 
 fn press(client: c_int, action: c_int) void {
@@ -139,8 +139,8 @@ export fn EA_ResetInput(client: c_int) void {
 }
 
 export fn EA_Setup() c_int {
-    const n = as.usize(@max(@as(c_int, 0), c.botlibglobals.maxclients));
-    const block = c.GetClearedHunkMemory(as.c_ulong(n * @sizeOf(c.bot_input_t)));
+    const n = cast(usize, @max(@as(c_int, 0), c.botlibglobals.maxclients));
+    const block = c.GetClearedHunkMemory(cast(c_ulong, n * @sizeOf(c.bot_input_t)));
     botinputs = if (block) |p| @as([*]c.bot_input_t, @ptrCast(@alignCast(p)))[0..n] else &.{};
     return c.BLERR_NOERROR;
 }

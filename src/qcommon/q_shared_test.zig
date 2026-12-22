@@ -8,7 +8,7 @@
 //! scenario) and QT_VERBOSE (1: the stats, 2: each operation, 3: each result)
 //! are read from the environment.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 
 comptime {
     _ = @import("q_shared.zig");
@@ -32,7 +32,7 @@ test "q_shared: Zig and C do the same" {
     for (first..runs) |run| {
         // the trace of the last scenario only (2 and up)
         const v = if (run + 1 == runs or verbose < 2) verbose else 0;
-        const r = qt_run(as.u32(run * 7919 + 1), as.c_int(nops), as.c_int(v), &why, why.len);
+        const r = qt_run(cast(u32, run * 7919 + 1), cast(c_int, nops), cast(c_int, v), &why, why.len);
         if (r != 0) {
             std.debug.print("scenario {d}, operation {d}: {s}\n", .{ run, r - 1, std.mem.sliceTo(&why, 0) });
             return error.Differs;
@@ -41,7 +41,7 @@ test "q_shared: Zig and C do the same" {
     const full = 60 <= runs - first and 3000 <= nops;
     var missing = false;
     for (qt_stats, 0..) |n, i| {
-        const name = qt_stat_name(as.c_int(i)) orelse continue;
+        const name = qt_stat_name(cast(c_int, i)) orelse continue;
         if (full and n == 0) {
             std.debug.print("never tested: {s}\n", .{name});
             missing = true;

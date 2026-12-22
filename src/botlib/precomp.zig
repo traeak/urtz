@@ -31,7 +31,7 @@
 //!    zero past the end of the UI's or cgame's pc_token_t, and at the end of
 //!    the scripts it copied a token it hadn't set.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("botlib_c");
 const script = @import("script.zig");
 
@@ -163,7 +163,7 @@ fn unreadSourceToken(source: *Source, token: *const Token) void {
 
 /// The arguments read so far, when they couldn't all be read (the C left them)
 fn freeParms(parms: []TokenPtr, numparms: c_int) void {
-    for (parms[0..as.usize(numparms)]) |*p| {
+    for (parms[0..cast(usize, numparms)]) |*p| {
         freeList(p.*);
         p.* = null;
     }
@@ -177,10 +177,10 @@ fn readDefineParms(source: *Source, define: *Define, parms: []TokenPtr) bool {
         return false;
     }
     if (parms.len < define.numparms) {
-        err(source, "define with more than %d parameters", .{as.c_int(parms.len)});
+        err(source, "define with more than %d parameters", .{cast(c_int, parms.len)});
         return false;
     }
-    for (parms[0..as.usize(define.numparms)]) |*p| p.* = null;
+    for (parms[0..cast(usize, define.numparms)]) |*p| p.* = null;
     if (!is(&token.string, "(")) {
         unreadSourceToken(source, &token);
         err(source, "define %s missing parms", .{define.name});
@@ -221,7 +221,7 @@ fn readDefineParms(source: *Source, define: *Define, parms: []TokenPtr) bool {
             } else if (is(&token.string, ")")) {
                 indent -= 1;
                 if (indent <= 0) {
-                    if (parms[as.usize(define.numparms - 1)] == null) warn(source, "too few define parms", .{});
+                    if (parms[cast(usize, define.numparms - 1)] == null) warn(source, "too few define parms", .{});
                     done = true;
                     break;
                 }
@@ -339,7 +339,7 @@ fn freeDefine(define: *Define) void {
 
 fn newName(name: [*c]const u8) [*c]u8 {
     const s = str(name);
-    const copy: [*]u8 = @ptrCast(c.GetMemory(as.c_ulong(s.len + 1)).?);
+    const copy: [*]u8 = @ptrCast(c.GetMemory(cast(c_ulong, s.len + 1)).?);
     @memcpy(copy[0 .. s.len + 1], name[0 .. s.len + 1]);
     return copy;
 }
@@ -371,7 +371,7 @@ fn expandBuiltinDefine(source: *Source, deftoken: *Token, define: *Define, first
         c.BUILTIN_LINE => {
             _ = snprintf(&token.string, MAX_TOKEN, "%d", deftoken.line);
             token.intvalue = @bitCast(@as(c_long, deftoken.line));
-            token.floatvalue = as.f64(deftoken.line);
+            token.floatvalue = cast(f64, deftoken.line);
             token.type = c.TT_NUMBER;
             token.subtype = c.TT_DECIMAL | c.TT_INTEGER;
         },
@@ -379,7 +379,7 @@ fn expandBuiltinDefine(source: *Source, deftoken: *Token, define: *Define, first
             const name = str(&source.scriptstack.*.filename);
             @memcpy(token.string[0 .. name.len + 1], source.scriptstack.*.filename[0 .. name.len + 1]);
             token.type = c.TT_NAME;
-            token.subtype = as.c_int(name.len);
+            token.subtype = cast(c_int, name.len);
         },
         c.BUILTIN_DATE, c.BUILTIN_TIME => {
             // "Mmm dd yyyy" or "hh:mm:ss" from ctime's "Www Mmm dd hh:mm:ss yyyy\n"
@@ -395,7 +395,7 @@ fn expandBuiltinDefine(source: *Source, deftoken: *Token, define: *Define, first
             }
             w.writeAll("\"\x00") catch {};
             token.type = c.TT_NAME;
-            token.subtype = as.c_int(str(&token.string).len);
+            token.subtype = cast(c_int, str(&token.string).len);
         },
         else => {
             first.* = null;
@@ -427,7 +427,7 @@ fn expandDefine(source: *Source, deftoken: *Token, define: *Define, firsttoken: 
         var parmnum: c_int = -1;
         if (dt.*.type == c.TT_NAME) parmnum = findDefineParm(define, text(dt));
         if (0 <= parmnum) {
-            var pt = parms[as.usize(parmnum)];
+            var pt = parms[cast(usize, parmnum)];
             while (pt != null) : (pt = pt.*.next) append(&first, &last, copyToken(pt));
             continue;
         }
@@ -441,7 +441,7 @@ fn expandDefine(source: *Source, deftoken: *Token, define: *Define, firsttoken: 
             }
             dt = dt.*.next;
             var token = std.mem.zeroes(Token);
-            stringizeTokens(parms[as.usize(parmnum)], &token);
+            stringizeTokens(parms[cast(usize, parmnum)], &token);
             t = copyToken(&token);
         } else {
             t = copyToken(dt);
@@ -459,7 +459,7 @@ fn expandDefine(source: *Source, deftoken: *Token, define: *Define, firsttoken: 
                     err(source, "can't merge %s with %s", .{ text(t), text(t2) });
                     // (the C left the expansion and the arguments)
                     freeList(first);
-                    for (parms[0..as.usize(define.numparms)]) |p| freeList(p);
+                    for (parms[0..cast(usize, define.numparms)]) |p| freeList(p);
                     return false;
                 }
                 freeToken(next);
@@ -473,7 +473,7 @@ fn expandDefine(source: *Source, deftoken: *Token, define: *Define, firsttoken: 
     }
     firsttoken.* = first;
     lasttoken.* = last;
-    for (parms[0..as.usize(define.numparms)]) |p| freeList(p);
+    for (parms[0..cast(usize, define.numparms)]) |p| freeList(p);
     return true;
 }
 
@@ -708,7 +708,7 @@ fn directiveDefine(source: *Source) bool {
 }
 
 fn defineFromString(string: [*c]u8) DefinePtr {
-    const s = c.LoadScriptMemory(string, as.c_int(str(string).len), @constCast("*extern"));
+    const s = c.LoadScriptMemory(string, cast(c_int, str(string).len), @constCast("*extern"));
     var src = std.mem.zeroes(Source);
     @memcpy(src.filename[0..8], "*extern\x00");
     src.scriptstack = s;
@@ -887,7 +887,7 @@ fn truth(b: bool) c_long {
 }
 
 fn ftruth(b: bool) f64 {
-    return as.f64(@intFromBool(b));
+    return cast(f64, @intFromBool(b));
 }
 
 /// The value of an #if's or a $eval's expression
@@ -1341,7 +1341,7 @@ fn unreadSignToken(source: *Source) void {
 /// abs() of the int that C's abs took of the long
 fn absInt(value: c_long) i32 {
     const i: i32 = @truncate(value);
-    return if (i == std.math.minInt(i32)) i else as.i32(@abs(i));
+    return if (i == std.math.minInt(i32)) i else cast(i32, @abs(i));
 }
 
 /// The value as a number token, and a - before it if it is negative
@@ -1353,10 +1353,10 @@ fn unreadInteger(source: *Source, value: c_long, dollar: bool) void {
     token.subtype = c.TT_INTEGER | c.TT_LONG | c.TT_DECIMAL;
     if (dollar) {
         token.intvalue = @bitCast(value);
-        token.floatvalue = as.f64(value);
+        token.floatvalue = cast(f64, value);
     } else {
         token.intvalue = @bitCast(@as(c_long, a));
-        token.floatvalue = as.f64(a);
+        token.floatvalue = cast(f64, a);
     }
     unreadSourceToken(source, &token);
     if (value < 0) unreadSignToken(source);
@@ -1662,18 +1662,18 @@ export fn PC_LoadSourceHandle(filename: [*c]const u8) c_int {
     c.PS_SetBaseFolder(@constCast(""));
     const source = LoadSourceFile(filename) orelse return 0;
     sourceFiles[i] = source;
-    return as.c_int(i);
+    return cast(c_int, i);
 }
 
 fn handleSource(handle: c_int) ?*Source {
     if (handle < 1 or MAX_SOURCEFILES <= handle) return null;
-    return sourceFiles[as.usize(handle)];
+    return sourceFiles[cast(usize, handle)];
 }
 
 export fn PC_FreeSourceHandle(handle: c_int) c_int {
     const source = handleSource(handle) orelse return 0;
     FreeSource(source);
-    sourceFiles[as.usize(handle)] = null;
+    sourceFiles[cast(usize, handle)] = null;
     return 1;
 }
 
@@ -1690,7 +1690,7 @@ export fn PC_ReadTokenHandle(handle: c_int, pc_token: *c.pc_token_t) c_int {
     pc_token.type = token.type;
     pc_token.subtype = token.subtype;
     pc_token.intvalue = @truncate(@as(c_long, @bitCast(token.intvalue)));
-    pc_token.floatvalue = as.f32(token.floatvalue);
+    pc_token.floatvalue = cast(f32, token.floatvalue);
     if (pc_token.type == c.TT_STRING) c.StripDoubleQuotes(&pc_token.string);
     return ret;
 }

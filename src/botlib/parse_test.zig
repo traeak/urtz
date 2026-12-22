@@ -22,7 +22,7 @@
 //! lengths' and the corpus' tests: only the k-th macro call, and the tokens of
 //! each file.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("botlib_c");
 comptime {
     _ = @import("script.zig");
@@ -141,7 +141,7 @@ fn shown(s: anytype) Shown(1100) {
 
 fn white(p: [*c]const u8, q: [*c]const u8) i64 {
     if (p == null or q == null) return -1 - @as(i64, @intFromBool(p == null)) - 2 * @as(i64, @intFromBool(q == null));
-    return as.i64(@intFromPtr(q)) - as.i64(@intFromPtr(p));
+    return cast(i64, @intFromPtr(q)) - cast(i64, @intFromPtr(p));
 }
 
 fn logToken(what: []const u8, r: c_int, t: *const Token) void {
@@ -174,12 +174,12 @@ const exprs = [_][]const u8{ "+", "-", "*", "/", "%", "<<", ">>", "&", "|", "^",
 fn genName(r: std.Random, out: *std.ArrayList(u8)) !void {
     if (chance(r, 300)) {
         const n = 1000 + pick(r, 40);
-        for (0..n) |_| try out.append(gpa, 'a' + as.u8(pick(r, 26)));
+        for (0..n) |_| try out.append(gpa, 'a' + cast(u8, pick(r, 26)));
         return;
     }
     if (chance(r, 4)) {
         const n = 1 + pick(r, 8);
-        for (0..n) |i| try out.append(gpa, if (i != 0 and chance(r, 4)) '0' + as.u8(pick(r, 10)) else 'a' + as.u8(pick(r, 26)));
+        for (0..n) |i| try out.append(gpa, if (i != 0 and chance(r, 4)) '0' + cast(u8, pick(r, 10)) else 'a' + cast(u8, pick(r, 26)));
         return;
     }
     try out.appendSlice(gpa, oneOf(r, &names));
@@ -192,9 +192,9 @@ fn genString(r: std.Random, out: *std.ArrayList(u8), quote: u8) !void {
         switch (pick(r, 14)) {
             0 => try out.appendSlice(gpa, oneOf(r, &.{ "\\n", "\\t", "\\\\", "\\\"", "\\'", "\\?", "\\a", "\\v", "\\x41", "\\x4142", "\\xzz", "\\x", "\\65", "\\999", "\\0", "\\q", "\\1234567890123" })),
             1 => if (chance(r, 20)) try out.append(gpa, '\n') else try out.append(gpa, ' '),
-            2 => try out.append(gpa, 0x80 + as.u8(pick(r, 128))),
+            2 => try out.append(gpa, 0x80 + cast(u8, pick(r, 128))),
             3 => if (chance(r, 3)) try out.append(gpa, quote),
-            else => try out.append(gpa, ' ' + 1 + as.u8(pick(r, 94))),
+            else => try out.append(gpa, ' ' + 1 + cast(u8, pick(r, 94))),
         }
     }
     if (!chance(r, 40)) try out.append(gpa, quote);
@@ -298,7 +298,7 @@ fn genText(r: std.Random, out: *std.ArrayList(u8), files: []const []const u8) !v
             7 => try genString(r, out, '\''),
             8, 9, 10 => try out.appendSlice(gpa, oneOf(r, &puncts)),
             11, 12, 13 => try out.appendSlice(gpa, oneOf(r, &.{ " ", " ", "\t", "\n", "\r\n", "\n\n", "// note\n", "/* a\nb */", "/**/", "/*", "//", "\\\n", "\x01", "\x7f" })),
-            14 => try out.append(gpa, 0x80 + as.u8(pick(r, 128))),
+            14 => try out.append(gpa, 0x80 + cast(u8, pick(r, 128))),
             15, 16, 17 => try genDirective(r, out, files),
             18 => {
                 try out.appendSlice(gpa, oneOf(r, &.{ "F(", "G(", "FOO(", "A(", "H (" }));
@@ -372,7 +372,7 @@ fn cstr(r: std.Random, list: []const [:0]const u8) [*c]u8 {
 }
 
 fn typeArg(r: std.Random) [2]c_int {
-    const t: c_int = as.c_int(pick(r, 7));
+    const t: c_int = cast(c_int, pick(r, 7));
     const subs = [_]c_int{ 0, c.TT_DECIMAL, c.TT_HEX, c.TT_INTEGER, c.TT_FLOAT, c.TT_LONG | c.TT_UNSIGNED, c.TT_OCTAL | c.TT_BINARY, c.P_PARENTHESESOPEN, c.P_BRACEOPEN, -1, 60 };
     return .{ t, subs[pick(r, subs.len)] };
 }
@@ -453,7 +453,7 @@ fn runHandles(comptime S: type, p: *const Program, r: std.Random) void {
 
 fn runSource(comptime S: type, p: *const Program, r: std.Random) void {
     S.pcSetBaseFolder(cstr(r, &folders));
-    const src = if (chance(r, 2)) S.loadSourceMemory(p.files[0].ptr, as.c_int(p.files[0].len), @constCast("mem.menu")) else S.loadSourceFile("main.menu");
+    const src = if (chance(r, 2)) S.loadSourceMemory(p.files[0].ptr, cast(c_int, p.files[0].len), @constCast("mem.menu")) else S.loadSourceFile("main.menu");
     log("source {d}", .{@intFromBool(src != null)});
     if (src == null) return;
     var last: Token = std.mem.zeroes(Token);
@@ -520,11 +520,11 @@ fn runSource(comptime S: type, p: *const Program, r: std.Random) void {
 
 fn runScript(comptime S: type, p: *const Program, r: std.Random) void {
     S.setBaseFolder(cstr(r, &folders));
-    const s = if (chance(r, 2)) S.loadScriptMemory(p.files[0].ptr, as.c_int(p.files[0].len), @constCast("mem.txt")) else S.loadScriptFile(cstr(r, &.{ "main.menu", "a.h", "b.h" }));
+    const s = if (chance(r, 2)) S.loadScriptMemory(p.files[0].ptr, cast(c_int, p.files[0].len), @constCast("mem.txt")) else S.loadScriptFile(cstr(r, &.{ "main.menu", "a.h", "b.h" }));
     log("script {d}", .{@intFromBool(s != null)});
     if (s == null) return;
     var table = smallTable();
-    if (chance(r, 4)) S.setFlags(s, as.c_int(pick(r, 128)));
+    if (chance(r, 4)) S.setFlags(s, cast(c_int, pick(r, 128)));
     var last: Token = std.mem.zeroes(Token);
     var steps: usize = 0;
     while (steps < 1500) : (steps += 1) {
@@ -549,10 +549,10 @@ fn runScript(comptime S: type, p: *const Program, r: std.Random) void {
             9 => log("int {d}", .{S.signedInt(s)}),
             10 => log("float {x}", .{@as(u64, @bitCast(S.signedFloat(s)))}),
             11 => if (chance(r, 3)) S.setPunctuations(s, if (chance(r, 2)) &table else null),
-            12 => S.setFlags(s, as.c_int(pick(r, 128))),
+            12 => S.setFlags(s, cast(c_int, pick(r, 128))),
             13 => log("flags {d}", .{S.getFlags(s)}),
             14 => if (chance(r, 10)) S.reset(s),
-            15 => log("punct '{f}'", .{shown(S.punctuationFromNum(s, as.c_int(pick(r, 60))))}),
+            15 => log("punct '{f}'", .{shown(S.punctuationFromNum(s, cast(c_int, pick(r, 60))))}),
             16 => {
                 var copy = last.string;
                 if (chance(r, 2)) S.stripDouble(&copy) else S.stripSingle(&copy);
@@ -578,7 +578,7 @@ fn both(p: *const Program) !void {
     for (p.files, p.file_names) |f, n| {
         var z: [64]u8 = undefined;
         const name = try std.fmt.bufPrintSentinel(&z, "{s}", .{n}, 0);
-        u_file_add(name.ptr, f.ptr, as.c_int(f.len));
+        u_file_add(name.ptr, f.ptr, cast(c_int, f.len));
     }
     u_log_clear();
     u_side(0);
@@ -633,7 +633,7 @@ test "random programs" {
             u_files_clear();
             for (p.files, p.file_names) |f, fname| {
                 var z: [64]u8 = undefined;
-                u_file_add((try std.fmt.bufPrintSentinel(&z, "{s}", .{fname}, 0)).ptr, f.ptr, as.c_int(f.len));
+                u_file_add((try std.fmt.bufPrintSentinel(&z, "{s}", .{fname}, 0)).ptr, f.ptr, cast(c_int, f.len));
             }
             const side = std.c.getenv("BOT_PARSE_SIDE") orelse "c";
             if (side[0] == 'z') run(Z, &p) else run(C, &p);
@@ -645,7 +645,7 @@ test "random programs" {
 
 fn readRaw(comptime S: type, data: []u8) void {
     const blocks = u_blocks();
-    const src = S.loadSourceMemory(data.ptr, as.c_int(data.len), @constCast("raw.menu"));
+    const src = S.loadSourceMemory(data.ptr, cast(c_int, data.len), @constCast("raw.menu"));
     if (src == null) return;
     var t: Token = undefined;
     while (true) {
@@ -681,7 +681,7 @@ test "lengths near a token's" {
         try out.appendSlice(gpa, "\"\n");
         // read through the handles, as the menus are, and as raw tokens
         u_files_clear();
-        u_file_add("main.menu", out.items.ptr, as.c_int(out.items.len));
+        u_file_add("main.menu", out.items.ptr, cast(c_int, out.items.len));
         u_log_clear();
         u_side(0);
         _ = readAll(C, "main.menu");
@@ -808,11 +808,11 @@ test "corpus (BOT_CORPUS=dir, BOT_CORPUS_LIST=file)" {
         }
         times[i] = best;
     }
-    std.debug.print("bench: C {d} us, Zig {d} us, Zig/C {d:.2}\n", .{ times[0] / 1000, times[1] / 1000, as.f64(times[1]) / as.f64(times[0]) });
+    std.debug.print("bench: C {d} us, Zig {d} us, Zig/C {d:.2}\n", .{ times[0] / 1000, times[1] / 1000, cast(f64, times[1]) / cast(f64, times[0]) });
 }
 
 fn now() u64 {
     var t: std.c.timespec = undefined;
     _ = std.c.clock_gettime(.MONOTONIC, &t);
-    return as.u64(t.sec) * 1_000_000_000 + as.u64(t.nsec);
+    return cast(u64, t.sec) * 1_000_000_000 + cast(u64, t.nsec);
 }

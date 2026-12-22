@@ -21,7 +21,7 @@
 //! ProjectPointOnPlane's assert, of a normal that isn't 0, is left out: it
 //! only was there in debug builds; others gave NaN, as this does.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 
 extern fn sin(x: f64) f64;
 extern fn cos(x: f64) f64;
@@ -275,7 +275,7 @@ fn clear(out: V) void {
 
 /// Truncated; INT_MIN for what no int holds and NaN, as x86 does
 fn toInt(f: f64) i32 {
-    if (-2147483649.0 < f and f < 2147483648.0) return as.i32(f);
+    if (-2147483649.0 < f and f < 2147483648.0) return cast(i32, f);
     return std.math.minInt(i32);
 }
 
@@ -291,19 +291,19 @@ export fn Q_rand(seed: *c_int) c_int {
 }
 
 export fn Q_random(seed: *c_int) f32 {
-    return as.f32(Q_rand(seed) & 0xffff) / 0x10000;
+    return cast(f32, Q_rand(seed) & 0xffff) / 0x10000;
 }
 
 export fn Q_crandom(seed: *c_int) f32 {
-    return as.f32(2.0 * (@as(f64, Q_random(seed)) - 0.5));
+    return cast(f32, 2.0 * (@as(f64, Q_random(seed)) - 0.5));
 }
 
 export fn ClampChar(i: c_int) i8 {
-    return as.i8(std.math.clamp(i, -128, 127));
+    return cast(i8, std.math.clamp(i, -128, 127));
 }
 
 export fn ClampShort(i: c_int) c_short {
-    return as.c_short(std.math.clamp(i, -32768, 32767));
+    return cast(c_short, std.math.clamp(i, -32768, 32767));
 }
 
 export fn Q_log2(val: c_int) c_int {
@@ -338,7 +338,7 @@ export fn DirToByte(dir: Cv) c_int {
         const d = dot(dir, b);
         if (bestd < d) {
             bestd = d;
-            best = as.c_int(i);
+            best = cast(c_int, i);
         }
     }
     return best;
@@ -346,7 +346,7 @@ export fn DirToByte(dir: Cv) c_int {
 
 export fn ByteToDir(b: c_int, dir: V) void {
     if (b < 0 or bytedirs.len <= b) return copy(&vec3_origin, dir);
-    copy(&bytedirs[as.usize(b)], dir);
+    copy(&bytedirs[cast(usize, b)], dir);
 }
 
 /// The bytes in memory's order
@@ -443,12 +443,12 @@ export fn RotatePointAroundVector(dst: V, dir: Cv, point: Cv, degrees: f32) void
     var m: [3][3]f32 = undefined;
     for (&m, 0..) |*row, i| row.* = .{ vr[i], vup[i], vf[i] };
 
-    const rad: f32 = as.f32((degrees * pi) / 180.0);
+    const rad: f32 = cast(f32, (degrees * pi) / 180.0);
     const s = sin(rad);
-    const co: f32 = as.f32(cos(rad));
+    const co: f32 = cast(f32, cos(rad));
     const zrot = [3][3]f32{
-        .{ co, as.f32(s), 0 },
-        .{ as.f32(-s), co, 0 },
+        .{ co, cast(f32, s), 0 },
+        .{ cast(f32, -s), co, 0 },
         .{ 0, 0, 1 },
     };
 
@@ -477,14 +477,14 @@ export fn vectoangles(value1: Cv, angles: V) void {
         p = if (0 < value1[2]) 90 else 270;
     } else {
         if (value1[0] != 0) {
-            y = as.f32(atan2(value1[1], value1[0]) * 180 / pi);
+            y = cast(f32, atan2(value1[1], value1[0]) * 180 / pi);
         } else {
             y = if (0 < value1[1]) 90 else 270;
         }
         if (y < 0) y += 360;
 
         const forward = @sqrt(value1[0] * value1[0] + value1[1] * value1[1]);
-        p = as.f32(atan2(value1[2], forward) * 180 / pi);
+        p = cast(f32, atan2(value1[2], forward) * 180 / pi);
         if (p < 0) p += 360;
     }
     angles[pitch] = -p;
@@ -541,15 +541,15 @@ export fn MatrixMultiply(in1: [*c]const [3]f32, in2: [*c]const [3]f32, out: Axis
 
 /// Any of the three may be null
 export fn AngleVectors(angles: Cv, forward: V, right: V, up: V) void {
-    var angle: f32 = as.f32(angles[yaw] * (pi * 2 / 360));
-    const sy: f32 = as.f32(sin(angle));
-    const cy: f32 = as.f32(cos(angle));
-    angle = as.f32(angles[pitch] * (pi * 2 / 360));
-    const sp: f32 = as.f32(sin(angle));
-    const cp: f32 = as.f32(cos(angle));
-    angle = as.f32(angles[roll] * (pi * 2 / 360));
-    const sr: f32 = as.f32(sin(angle));
-    const cr: f32 = as.f32(cos(angle));
+    var angle: f32 = cast(f32, angles[yaw] * (pi * 2 / 360));
+    const sy: f32 = cast(f32, sin(angle));
+    const cy: f32 = cast(f32, cos(angle));
+    angle = cast(f32, angles[pitch] * (pi * 2 / 360));
+    const sp: f32 = cast(f32, sin(angle));
+    const cp: f32 = cast(f32, cos(angle));
+    angle = cast(f32, angles[roll] * (pi * 2 / 360));
+    const sr: f32 = cast(f32, sin(angle));
+    const cr: f32 = cast(f32, cos(angle));
 
     if (forward != null) {
         forward[0] = cp * cy;
@@ -614,8 +614,8 @@ export fn AngleMod(a: f32) f32 {
 
 /// 0 to 360, in steps of 1/65536 of a turn
 export fn AngleNormalize360(angle: f32) f32 {
-    const steps: f64 = as.f64(toInt(angle * @as(f64, 65536.0 / 360.0)) & 65535);
-    return as.f32(@as(f64, 360.0 / 65536.0) * steps);
+    const steps: f64 = cast(f64, toInt(angle * @as(f64, 65536.0 / 360.0)) & 65535);
+    return cast(f32, @as(f64, 360.0 / 65536.0) * steps);
 }
 
 /// -180 (not itself) to 180

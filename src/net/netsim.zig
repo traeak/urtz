@@ -10,7 +10,7 @@
 //!     packet is due, instead of releasing it up to a whole server tick late.
 //! All the controlling cvars are CVAR_CHEAT, as before.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 
 pub const NetAdr = extern struct {
     type: c_int,
@@ -43,7 +43,7 @@ var last_release_us: i64 = 0;
 var prng: std.Random.DefaultPrng = .init(0x7e57_ab1e);
 
 fn sendNow(p: *const Packet) void {
-    Sys_SendPacket(as.c_int(p.data.len), p.data.ptr, p.to);
+    Sys_SendPacket(cast(c_int, p.data.len), p.data.ptr, p.to);
 }
 
 fn popFront() void {
@@ -55,7 +55,7 @@ fn popFront() void {
 /// Queue a packet for delayed sending. Falls back to sending immediately if
 /// the queue is full or out of memory (never silently drops).
 export fn NetSim_Queue(length: c_int, data: *const anyopaque, to: *const NetAdr, delay_ms: c_int, jitter_ms: c_int) void {
-    const len: usize = as.usize(@max(length, 0));
+    const len: usize = cast(usize, @max(length, 0));
     const src: [*]const u8 = @ptrCast(data);
     if (count == capacity) {
         Sys_SendPacket(length, data, to.*);
@@ -92,7 +92,7 @@ export fn NetSim_MsUntilNext() c_int {
     if (count == 0) return -1;
     const dt = ring[head].release_us - nowMicros();
     if (dt <= 0) return 0;
-    return as.c_int(@min(@divTrunc(dt + 999, 1000), 1000));
+    return cast(c_int, @min(@divTrunc(dt + 999, 1000), 1000));
 }
 
 test "ordering is preserved under jitter" {
@@ -101,7 +101,7 @@ test "ordering is preserved under jitter" {
     var last: i64 = 0;
     var r: std.Random.DefaultPrng = .init(1);
     for (0..10_000) |i| {
-        const now: i64 = as.i64(i * 500);
+        const now: i64 = cast(i64, i * 500);
         var rel = now + 40_000 + r.random().intRangeAtMost(i64, 0, 30_000);
         if (rel < last) rel = last;
         last = rel;

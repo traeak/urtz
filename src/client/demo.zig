@@ -25,7 +25,7 @@
 //!  - The extension of a name shorter than one was looked for before the
 //!    name's start.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("client_c");
 const milliseconds = @import("syscall.zig").milliseconds;
 
@@ -52,7 +52,7 @@ fn readLong() ?c_int {
 /// A message's length and contents, then its length again, for playing
 /// backwards
 fn writeMessage(sequence: c_int, data: []const u8) void {
-    const len: c_int = as.c_int(data.len);
+    const len: c_int = cast(c_int, data.len);
     writeLong(sequence);
     writeLong(len);
     _ = c.FS_Write(data.ptr, len, c.clc.demofile);
@@ -63,7 +63,7 @@ fn writeMessage(sequence: c_int, data: []const u8) void {
 
 /// The message just received, without the packet's header
 export fn CL_WriteDemoMessage(msg: *c.msg_t, headerBytes: c_int) void {
-    writeMessage(c.clc.serverMessageSequence, msg.data[as.usize(headerBytes)..as.usize(msg.cursize)]);
+    writeMessage(c.clc.serverMessageSequence, msg.data[cast(usize, headerBytes)..cast(usize, msg.cursize)]);
 }
 
 export fn CL_StopRecord_f() void {
@@ -98,7 +98,7 @@ fn gametypeName(num: c_int) [*:0]const u8 {
 
 fn configstring(i: usize) [*c]u8 {
     const gs = &c.cl.gameState;
-    return @as([*]u8, &gs.stringData) + as.usize(gs.stringOffsets[i]);
+    return @as([*]u8, &gs.stringData) + cast(usize, gs.stringOffsets[i]);
 }
 
 /// A name no demo has yet, of the date, player, map and gametype; and its file
@@ -156,8 +156,8 @@ export fn CL_Record_f() void {
 
     // the header: the version of the mod, of the format, and two zeros
     const modversion = std.mem.span(@as([*:0]const u8, @ptrCast(c.Info_ValueForKey(configstring(c.CS_SERVERINFO), "g_modversion"))));
-    writeLong(as.c_int(modversion.len));
-    _ = c.FS_Write(modversion.ptr, as.c_int(modversion.len), clc.demofile);
+    writeLong(cast(c_int, modversion.len));
+    _ = c.FS_Write(modversion.ptr, cast(c_int, modversion.len), clc.demofile);
     writeLong(c.DEMO_VERSION);
     writeLong(0);
     writeLong(0);
@@ -170,7 +170,7 @@ export fn CL_Record_f() void {
 
     var data: [c.MAX_MSGLEN]u8 = undefined;
     const buf = gamestate(&data);
-    writeMessage(clc.serverMessageSequence -% 1, data[0..as.usize(buf.cursize)]);
+    writeMessage(clc.serverMessageSequence -% 1, data[0..cast(usize, buf.cursize)]);
 }
 
 /// The gamestate, as the server would send it now
@@ -185,7 +185,7 @@ fn gamestate(data: *[c.MAX_MSGLEN]u8) c.msg_t {
     for (c.cl.gameState.stringOffsets, 0..) |offset, i| {
         if (offset == 0) continue;
         c.MSG_WriteByte(&buf, c.svc_configstring);
-        c.MSG_WriteShort(&buf, as.c_int(i));
+        c.MSG_WriteShort(&buf, cast(c_int, i));
         c.MSG_WriteBigString(&buf, configstring(i));
     }
     var nullstate = std.mem.zeroes(c.entityState_t);
@@ -210,7 +210,7 @@ fn demoCompleted() void {
         const t = milliseconds() -% c.clc.timeDemoStart;
         if (0 < t) {
             const frames = c.clc.timeDemoFrames;
-            Com_Printf("%i frames, %3.1f seconds: %3.1f fps\n", frames, as.f64(t) / 1000.0, as.f64(frames) * 1000.0 / as.f64(t));
+            Com_Printf("%i frames, %3.1f seconds: %3.1f fps\n", frames, cast(f64, t) / 1000.0, cast(f64, frames) * 1000.0 / cast(f64, t));
         }
     }
     c.CL_Disconnect(c.qtrue);

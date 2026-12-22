@@ -6,7 +6,7 @@
 //! runs each through all of them and compares the result, the whole data
 //! segment and the system-call log.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const builtin = @import("builtin");
 const t = @import("types.zig");
 const Op = t.Op;
@@ -49,10 +49,10 @@ const Gen = struct {
     }
     fn newLabel(g: *Gen) !u16 {
         try g.labels.append(g.gpa, null);
-        return as.u16(g.labels.items.len - 1);
+        return cast(u16, g.labels.items.len - 1);
     }
     fn place(g: *Gen, l: u16) void {
-        g.labels.items[l] = as.u32(g.code.items.len);
+        g.labels.items[l] = cast(u32, g.code.items.len);
     }
 
     fn constant(g: *Gen) i32 {
@@ -60,7 +60,7 @@ const Gen = struct {
         return switch (g.r.uintLessThan(u8, 4)) {
             0 => specials[g.r.uintLessThan(usize, specials.len)],
             1 => g.r.intRangeAtMost(i32, -100, 100),
-            2 => @bitCast(as.f32(g.r.intRangeAtMost(i32, -1000, 1000)) / 7.0),
+            2 => @bitCast(cast(f32, g.r.intRangeAtMost(i32, -1000, 1000)) / 7.0),
             else => g.r.int(i32),
         };
     }
@@ -121,7 +121,7 @@ const Gen = struct {
                 const n = g.r.uintLessThan(u8, 4);
                 for (0..n) |a| {
                     try g.expr(depth - 1);
-                    try g.emit(.arg, 8 + 4 * as.i32(a));
+                    try g.emit(.arg, 8 + 4 * cast(i32, a));
                 }
                 try g.code.append(g.gpa, .{ .op = .@"const", .label = g.func2_label });
                 if (g.r.boolean()) { // a computed target
@@ -134,7 +134,7 @@ const Gen = struct {
                 const n = g.r.uintLessThan(u8, MAX_ARGS);
                 for (0..n) |a| {
                     try g.expr(depth - 1);
-                    try g.emit(.arg, 8 + 4 * as.i32(a));
+                    try g.emit(.arg, 8 + 4 * cast(i32, a));
                 }
                 try g.emit(.@"const", -1 - @as(i32, g.r.uintLessThan(u8, 4)));
                 if (g.r.boolean()) { // a computed number
@@ -289,10 +289,10 @@ const Gen = struct {
         defer code.deinit(g.gpa);
         for (g.code.items) |ins| {
             try code.append(g.gpa, @backingInt(ins.op));
-            const v: i32 = if (ins.label) |l| as.i32(g.labels.items[l].?) else ins.arg;
+            const v: i32 = if (ins.label) |l| cast(i32, g.labels.items[l].?) else ins.arg;
             switch (ins.op.operandSize()) {
                 4 => try code.appendSlice(g.gpa, std.mem.asBytes(&std.mem.nativeToLittle(i32, v))),
-                1 => try code.append(g.gpa, as.u8(v)),
+                1 => try code.append(g.gpa, cast(u8, v)),
                 else => {},
             }
         }
@@ -301,11 +301,11 @@ const Gen = struct {
         const h: *t.Header = @ptrCast(img.ptr);
         h.* = .{
             .vmMagic = t.VM_MAGIC_VER2,
-            .instructionCount = as.c_int(g.code.items.len),
+            .instructionCount = cast(c_int, g.code.items.len),
             .codeOffset = hdr_len,
-            .codeLength = as.c_int(code.items.len),
-            .dataOffset = as.c_int(hdr_len + code.items.len),
-            .dataLength = as.c_int(data.len),
+            .codeLength = cast(c_int, code.items.len),
+            .dataOffset = cast(c_int, hdr_len + code.items.len),
+            .dataLength = cast(c_int, data.len),
             .litLength = 0,
             .bssLength = 0,
             .jtrgLength = 0,
@@ -375,11 +375,11 @@ fn run(gpa: std.mem.Allocator, impl: Impl, img: []align(4) u8) !Result {
     vm.systemCall = syscall;
     const data = try gpa.alloc(u8, DATA_SIZE + 4);
     @memset(data, 0);
-    const dl: usize = as.usize(h.dataLength);
-    @memcpy(data[0..dl], img[as.usize(h.dataOffset)..][0..dl]);
+    const dl: usize = cast(usize, h.dataLength);
+    @memcpy(data[0..dl], img[cast(usize, h.dataOffset)..][0..dl]);
     vm.dataBase = data.ptr;
     vm.dataMask = DATA_SIZE - 1;
-    const ips = try gpa.alloc(c_int, as.usize(h.instructionCount));
+    const ips = try gpa.alloc(c_int, cast(usize, h.instructionCount));
     defer gpa.free(ips);
     vm.instructionPointers = ips.ptr;
     vm.instructionPointersLength = h.instructionCount * 4;
@@ -399,7 +399,7 @@ fn run(gpa: std.mem.Allocator, impl: Impl, img: []align(4) u8) !Result {
     cur_log = &res.log;
     log_gpa = gpa;
     for (0..3) |n| {
-        var a = [_]c_int{ as.c_int(n), 11, -22, 33, 44, 55, 66, 77, 88, 99, 0 };
+        var a = [_]c_int{ cast(c_int, n), 11, -22, 33, 44, 55, 66, 77, 88, 99, 0 };
         res.ret[n] = impl.call(vm, &a);
     }
     res.programStack = vm.programStack;
@@ -495,7 +495,7 @@ fn runCatching(gpa: std.mem.Allocator, impl: Impl, build: *const fn (*Gen) anyer
     @memset(data, 0);
     vm.dataBase = data.ptr;
     vm.dataMask = DATA_SIZE - 1;
-    const ips = try gpa.alloc(c_int, as.usize(h.instructionCount));
+    const ips = try gpa.alloc(c_int, cast(usize, h.instructionCount));
     defer gpa.free(ips);
     vm.instructionPointers = ips.ptr;
     vm.instructionPointersLength = h.instructionCount * 4;
@@ -660,7 +660,7 @@ fn argCheck(vm: *t.Vm, a: [*]const c_int) callconv(.c) c_int {
         3 => vmargs.stringN(vm, 7, a[1], a[2]),
         else => return vmargs.room(vm, 7, a[1]),
     };
-    return if (p) |q| as.c_int(@intFromPtr(q) - base) else -1;
+    return if (p) |q| cast(c_int, @intFromPtr(q) - base) else -1;
 }
 
 /// The offset the check returns, or null when it raised ERR_DROP.

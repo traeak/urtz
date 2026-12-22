@@ -30,7 +30,7 @@
 //!   * stages without an image are skipped where tr_shader.c followed them
 //!     (the flare shader, and the 3Dfx multitexture check).
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 
 const MAX_QPATH = 64;
 const MAX_TOKEN_CHARS = 1024;
@@ -398,7 +398,7 @@ fn token(text: *?[*:0]u8, line_breaks: bool) [:0]const u8 {
 }
 
 fn number(t: [*:0]const u8) f32 {
-    return as.f32(atof(t));
+    return cast(f32, atof(t));
 }
 
 fn upper(c: u8) u8 {
@@ -445,11 +445,11 @@ fn hashValue(fname: [*:0]const u8, size: c_long) usize {
         if (c == '.') break;
         if (c == '\\') c = '/';
         const letter: c_char = @bitCast(c);
-        hash +%= @as(c_long, letter) *% as.c_long(i + 119);
+        hash +%= @as(c_long, letter) *% cast(c_long, i + 119);
     }
     hash = hash ^ (hash >> 10) ^ (hash >> 20);
     hash &= size - 1;
-    return as.usize(hash);
+    return cast(usize, hash);
 }
 
 /// A shader's name (always terminated).
@@ -465,14 +465,14 @@ fn upperToLower(c: u8) u8 {
 /// then the low byte): what tr_shader.c's colors out of range came to there.
 fn toByte(x: f64) u8 {
     if (!(-2147483649.0 < x and x < 2147483648.0)) return 0;
-    const i: i32 = as.i32(@trunc(x));
+    const i: i32 = cast(i32, @trunc(x));
     return @truncate(@as(u32, @bitCast(i)));
 }
 
 fn alloc(comptime T: type, n: usize) [*]T {
     const size = @sizeOf(T) * n;
     if (std.math.maxInt(c_int) < size) fail("R_InitShaders: out of memory", .{});
-    const p = R_ShaderAlloc(as.c_int(size)) orelse fail("R_InitShaders: out of memory", .{});
+    const p = R_ShaderAlloc(cast(c_int, size)) orelse fail("R_InitShaders: out of memory", .{});
     return @ptrCast(@alignCast(p));
 }
 
@@ -589,7 +589,7 @@ fn parseTexMod(buffer: [*:0]u8, stage: *Stage) void {
         fail("ERROR: too many tcMod stages in shader '{s}'\n", .{name()});
     }
 
-    const tmi = &bundle.texMods.?[as.usize(bundle.numTexMods)];
+    const tmi = &bundle.texMods.?[cast(usize, bundle.numTexMods)];
     bundle.numTexMods += 1;
 
     var t = token(&text, false);
@@ -697,7 +697,7 @@ fn parseStage(stage: *Stage, text: *?[*:0]u8) bool {
                 if (t.len == 0) break;
                 const num = bundle.numImageAnimations;
                 if (num < MAX_IMAGE_ANIMATIONS) {
-                    const i: usize = as.usize(num);
+                    const i: usize = cast(usize, num);
                     bundle.image[i] = findImage(t, false);
                     if (bundle.image[i] == null) {
                         warn("WARNING: R_FindImageFile could not find '{s}' in shader '{s}'\n", .{ t, name() });
@@ -937,7 +937,7 @@ fn parseDeform(text: *?[*:0]u8) void {
 
     if (shader.numDeforms == MAX_SHADER_DEFORMS) return warn("WARNING: MAX_SHADER_DEFORMS in '{s}'\n", .{name()});
 
-    const ds = &shader.deforms[as.usize(shader.numDeforms)];
+    const ds = &shader.deforms[cast(usize, shader.numDeforms)];
     shader.numDeforms += 1;
 
     if (eql(t, "projectionShadow")) {
@@ -967,7 +967,7 @@ fn parseDeform(text: *?[*:0]u8) void {
         t = token(text, false);
         if (t.len == 0) return warn("WARNING: missing deformVertexes parm in shader '{s}'\n", .{name()});
         if (atof(t) != 0) {
-            ds.deformationSpread = as.f32(1.0 / atof(t));
+            ds.deformationSpread = cast(f32, 1.0 / atof(t));
         } else {
             ds.deformationSpread = 100.0;
             warn("WARNING: illegal div value of 0 in deformVertexes command for shader '{s}'\n", .{name()});
@@ -1360,13 +1360,13 @@ fn collapseMultitexture() bool {
 fn sortNewShader() void {
     const shaders = R_ShaderTable(0);
     const sorted = R_ShaderTable(1);
-    const n: usize = as.usize(R_ShaderCount().*);
+    const n: usize = cast(usize, R_ShaderCount().*);
     const new = shaders[n - 1].?;
     const sort = new.sort;
 
-    var i: isize = as.isize(n) - 2;
+    var i: isize = cast(isize, n) - 2;
     while (0 <= i) : (i -= 1) {
-        const at: usize = as.usize(i);
+        const at: usize = cast(usize, i);
         if (sorted[at].?.sort <= sort) break;
         sorted[at + 1] = sorted[at];
         sorted[at + 1].?.sortedIndex += 1;
@@ -1374,10 +1374,10 @@ fn sortNewShader() void {
 
     // Arnout: fix rendercommandlist
     // https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=493
-    R_ShaderFixCommands(as.c_int(i + 1));
+    R_ShaderFixCommands(cast(c_int, i + 1));
 
-    new.sortedIndex = as.c_int(i + 1);
-    sorted[as.usize(i + 1)] = new;
+    new.sortedIndex = cast(c_int, i + 1);
+    sorted[cast(usize, i + 1)] = new;
 }
 
 fn generatePermanentShader() *Shader {
@@ -1396,20 +1396,20 @@ fn generatePermanentShader() *Shader {
         new.fogPass = FP_LE;
     }
 
-    const n: usize = as.usize(count.*);
+    const n: usize = cast(usize, count.*);
     R_ShaderTable(0)[n] = new;
     new.index = count.*;
     R_ShaderTable(1)[n] = new;
     new.sortedIndex = count.*;
     count.* += 1;
 
-    for (0..as.usize(@max(new.numUnfoggedPasses, 0))) |i| {
+    for (0..cast(usize, @max(new.numUnfoggedPasses, 0))) |i| {
         if (MAX_SHADER_STAGES <= i or stages[i].active == 0) break;
         const stage = &alloc(Stage, 1)[0];
         stage.* = stages[i];
         new.stages[i] = stage;
         for (&stage.bundle) |*b| {
-            const mods: usize = as.usize(b.numTexMods);
+            const mods: usize = cast(usize, b.numTexMods);
             const copy = alloc(TexModInfo, mods);
             if (0 < mods) @memcpy(copy[0..mods], b.texMods.?[0..mods]);
             b.texMods = copy;
@@ -1573,7 +1573,7 @@ fn finishShader() *Shader {
     }
 
     // compute number of passes
-    shader.numUnfoggedPasses = as.c_int(stage);
+    shader.numUnfoggedPasses = cast(c_int, stage);
 
     // fogonly shaders don't have any normal passes
     if (stage == 0 and shader.isSky == 0) shader.sort = SS.fog;
@@ -1835,7 +1835,7 @@ export fn R_GetShaderByHandle(handle: c_int) *Shader {
         warn("R_GetShaderByHandle: out of range hShader '{d}'\n", .{handle});
         return R_ShaderSpecial(0).*.?;
     }
-    return R_ShaderTable(0)[as.usize(handle)].?;
+    return R_ShaderTable(0)[cast(usize, handle)].?;
 }
 
 export fn R_RemapShader(shader_name: [*:0]const u8, new_shader_name: [*:0]const u8, time_offset: ?[*:0]const u8) void {
@@ -1869,7 +1869,7 @@ export fn R_RemapShader(shader_name: [*:0]const u8, new_shader_name: [*:0]const 
 export fn R_ShaderList_f() void {
     print(PRINT_ALL, "-----------------------\n", .{});
 
-    const n: usize = as.usize(R_ShaderCount().*);
+    const n: usize = cast(usize, R_ShaderCount().*);
     var count: usize = 0;
     for (0..n) |i| {
         const sh = R_ShaderTable(@intFromBool(1 < R_ShaderArgc()))[i].?;
@@ -1924,7 +1924,7 @@ fn scanAndLoadShaderFiles() void {
         R_ShaderFreeFileList(files);
         return;
     }
-    const n: usize = @min(as.usize(listed), MAX_SHADER_FILES);
+    const n: usize = @min(cast(usize, listed), MAX_SHADER_FILES);
 
     // load and parse shader files
     var sum: i64 = 0;
@@ -1939,13 +1939,13 @@ fn scanAndLoadShaderFiles() void {
     }
 
     // build single large buffer
-    const size = sum + 2 * as.i64(n);
+    const size = sum + 2 * cast(i64, n);
     if (std.math.maxInt(c_int) < size or size < 1) {
         freeBuffers(n);
         R_ShaderFreeFileList(files);
         fail("R_InitShaders: too much shader text", .{});
     }
-    const text = alloc(u8, as.usize(size));
+    const text = alloc(u8, cast(usize, size));
     var at: usize = 0;
 
     // free in reverse order, so the temp files are all dumped
@@ -1958,7 +1958,7 @@ fn scanAndLoadShaderFiles() void {
         text[at + len] = 0;
         R_ShaderFreeFile(b);
         buffers[i] = null;
-        at += as.usize(COM_Compress(@ptrCast(text + at)));
+        at += cast(usize, COM_Compress(@ptrCast(text + at)));
         text[at] = '\n';
         at += 1;
         text[at] = 0;
@@ -2038,7 +2038,7 @@ fn createExternalShaders() void {
     // Hack to make fogging work correctly on flares. Fog colors are calculated
     // in tr_flare.c already.
     if (flare.defaultShader == 0) {
-        for (0..as.usize(@max(flare.numUnfoggedPasses, 0))) |i| {
+        for (0..cast(usize, @max(flare.numUnfoggedPasses, 0))) |i| {
             if (MAX_SHADER_STAGES <= i) break;
             const stage = flare.stages[i] orelse continue;
             stage.adjustColorsForFog = ACFF_NONE;

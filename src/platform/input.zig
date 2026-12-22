@@ -11,7 +11,7 @@
 //!     it works on non-US layouts;
 //!   * the mouse wheel is its own event and is turned into press+release.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("c");
 const eng = @import("engine.zig");
 const video = @import("video.zig");
@@ -37,7 +37,7 @@ pub fn noGrab() bool {
 }
 
 fn k(key: anytype) c_int {
-    return as.c_int(key);
+    return cast(c_int, key);
 }
 
 fn setRelative(on: bool) void {
@@ -117,7 +117,7 @@ export fn Sys_SendKeyEvents() void {
 fn translateKey(sym: c.SDL_Keycode, scancode: c.SDL_Scancode) c_int {
     // Console key by physical position, independent of keyboard layout.
     if (scancode == c.SDL_SCANCODE_GRAVE) return '`';
-    if (' ' <= sym and sym <= '~') return as.c_int(sym);
+    if (' ' <= sym and sym <= '~') return cast(c_int, sym);
 
     return switch (sym) {
         c.SDLK_PAGEUP => k(c.K_PGUP),
@@ -183,7 +183,7 @@ fn translateKey(sym: c.SDL_Keycode, scancode: c.SDL_Scancode) c_int {
         c.SDLK_NUMLOCKCLEAR => k(c.K_KP_NUMLOCK),
         c.SDLK_CAPSLOCK => k(c.K_CAPSLOCK),
         // Latin-1 "world" keys keep their legacy K_WORLD_n numbering.
-        160...255 => k(c.K_WORLD_0) + as.c_int(sym - 160),
+        160...255 => k(c.K_WORLD_0) + cast(c_int, sym - 160),
         else => 0,
     };
 }
@@ -196,7 +196,7 @@ fn controlChar(sym: c.SDL_Keycode, mod: c.SDL_Keymod) c_int {
         c.SDLK_RETURN, c.SDLK_KP_ENTER => '\r',
         c.SDLK_TAB => '\t',
         c.SDLK_ESCAPE => 0x1b,
-        'a'...'z' => if (mod & c.SDL_KMOD_CTRL != 0) as.c_int(sym - 'a' + 1) else 0,
+        'a'...'z' => if (mod & c.SDL_KMOD_CTRL != 0) cast(c_int, sym - 'a' + 1) else 0,
         else => 0,
     };
 }
@@ -206,7 +206,7 @@ fn queueText(text: [*:0]const u8) void {
     var it = (std.unicode.Utf8View.init(s) catch return).iterator();
     while (it.nextCodepoint()) |cp| {
         // The console font and protocol are ASCII.
-        if (' ' <= cp and cp < 0x7f) eng.Glue_QueChar(as.c_int(cp));
+        if (' ' <= cp and cp < 0x7f) eng.Glue_QueChar(cast(c_int, cp));
     }
 }
 
@@ -219,7 +219,7 @@ fn mouseButtonKey(button: u8) c_int {
         c.SDL_BUTTON_RIGHT => k(c.K_MOUSE2),
         c.SDL_BUTTON_X1 => k(c.K_MOUSE4),
         c.SDL_BUTTON_X2 => k(c.K_MOUSE5),
-        else => k(c.K_AUX1) + as.c_int((button -% 6) % 16),
+        else => k(c.K_AUX1) + cast(c_int, (button -% 6) % 16),
     };
 }
 
@@ -257,10 +257,10 @@ fn handleEvents() void {
             c.SDL_EVENT_MOUSE_MOTION => if (mouse_active) {
                 rel_x += e.motion.xrel;
                 rel_y += e.motion.yrel;
-                const dx: c_int = as.c_int(@trunc(rel_x));
-                const dy: c_int = as.c_int(@trunc(rel_y));
-                rel_x -= as.f32(dx);
-                rel_y -= as.f32(dy);
+                const dx: c_int = cast(c_int, @trunc(rel_x));
+                const dy: c_int = cast(c_int, @trunc(rel_y));
+                rel_x -= cast(f32, dx);
+                rel_y -= cast(f32, dy);
                 if (dx != 0 or dy != 0) eng.Glue_QueMouse(dx, dy);
             },
             c.SDL_EVENT_MOUSE_BUTTON_DOWN, c.SDL_EVENT_MOUSE_BUTTON_UP => {
@@ -345,7 +345,7 @@ pub export fn IN_StartupJoystick() void {
         eng.dprint("No joystick opened.\n", .{});
         return;
     }
-    const s = c.SDL_OpenJoystick(ids[as.usize(n)]) orelse {
+    const s = c.SDL_OpenJoystick(ids[cast(usize, n)]) orelse {
         eng.dprint("No joystick opened.\n", .{});
         return;
     };
@@ -388,18 +388,18 @@ pub export fn IN_JoyMove() void {
         }
     }
 
-    const nbuttons: usize = as.usize(@min(@max(c.SDL_GetNumJoystickButtons(s), 0), stick_buttons.len));
+    const nbuttons: usize = cast(usize, @min(@max(c.SDL_GetNumJoystickButtons(s), 0), stick_buttons.len));
     for (0..nbuttons) |i| {
-        const pressed = c.SDL_GetJoystickButton(s, as.c_int(i));
+        const pressed = c.SDL_GetJoystickButton(s, cast(c_int, i));
         if (pressed != stick_buttons[i]) {
-            eng.Glue_QueKey(k(c.K_JOY1) + as.c_int(i), @intFromBool(pressed));
+            eng.Glue_QueKey(k(c.K_JOY1) + cast(c_int, i), @intFromBool(pressed));
             stick_buttons[i] = pressed;
         }
     }
 
     var hats = [4]u8{ 0, 0, 0, 0 };
-    const nhats: usize = as.usize(@min(@max(c.SDL_GetNumJoystickHats(s), 0), 4));
-    for (0..nhats) |i| hats[i] = c.SDL_GetJoystickHat(s, as.c_int(i));
+    const nhats: usize = cast(usize, @min(@max(c.SDL_GetNumJoystickHats(s), 0), 4));
+    for (0..nhats) |i| hats[i] = c.SDL_GetJoystickHat(s, cast(c_int, i));
     for (0..4) |i| {
         if (hats[i] != stick_old_hats[i]) {
             hatKeys(stick_old_hats[i], 4 * i, 0);
@@ -409,10 +409,10 @@ pub export fn IN_JoyMove() void {
     stick_old_hats = hats;
 
     var axes: u32 = 0;
-    const naxes: usize = as.usize(@min(@max(c.SDL_GetNumJoystickAxes(s), 0), 16));
+    const naxes: usize = cast(usize, @min(@max(c.SDL_GetNumJoystickAxes(s), 0), 16));
     const threshold = eng.cvarFloat(joy_threshold);
     for (0..naxes) |i| {
-        const f = as.f32(c.SDL_GetJoystickAxis(s, as.c_int(i))) / 32767.0;
+        const f = cast(f32, c.SDL_GetJoystickAxis(s, cast(c_int, i))) / 32767.0;
         const shift: u5 = @intCast(i * 2);
         if (f < -threshold) {
             axes |= @as(u32, 1) << shift;

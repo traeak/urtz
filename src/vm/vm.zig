@@ -8,7 +8,7 @@
 //! URT_VMTRACE=<file> logs every VM entry and system call (first arguments
 //! and result) to compare VM implementations call by call.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const t = @import("types.zig");
 const vmargs = @import("args.zig");
 const Vm = t.Vm;
@@ -204,12 +204,12 @@ fn loadSymbols(vm: *Vm) void {
             break;
         }
         const chars = std.mem.len(token);
-        const sym: *t.Symbol = @ptrCast(@alignCast(t.Hunk_Alloc(as.c_int(@sizeOf(t.Symbol) + chars), t.h_high).?));
+        const sym: *t.Symbol = @ptrCast(@alignCast(t.Hunk_Alloc(cast(c_int, @sizeOf(t.Symbol) + chars), t.h_high).?));
         prev.* = sym;
         prev = &sym.next;
         sym.next = null;
         // convert value from an instruction number to a code offset
-        if (0 <= value and value < n_instructions) value = vm.instructionPointers.?[as.usize(value)];
+        if (0 <= value and value < n_instructions) value = vm.instructionPointers.?[cast(usize, value)];
         sym.symValue = value;
         sym.profileCount = 0;
         @memcpy(symName(sym)[0 .. chars + 1], token[0 .. chars + 1]);
@@ -266,19 +266,19 @@ fn loadQvm(vm: *Vm, alloc: bool) ?*t.Header {
         vm.dataBase = @ptrCast(t.Hunk_Alloc(data_len + 4, t.h_high).?);
         vm.dataMask = data_len - 1;
     } else {
-        @memset(vm.dataBase.?[0..as.usize(data_len + 4)], 0);
+        @memset(vm.dataBase.?[0..cast(usize, data_len + 4)], 0);
     }
 
     const file_bytes: [*]const u8 = @ptrCast(header);
-    const init_len: usize = as.usize(header.dataLength + header.litLength);
-    const data_off: usize = as.usize(header.dataOffset);
+    const init_len: usize = cast(usize, header.dataLength + header.litLength);
+    const data_off: usize = cast(usize, header.dataOffset);
     @memcpy(vm.dataBase.?[0..init_len], file_bytes[data_off..][0..init_len]);
-    swapWords(vm.dataBase.?, as.usize(header.dataLength));
+    swapWords(vm.dataBase.?, cast(usize, header.dataLength));
 
     if (header.vmMagic == t.VM_MAGIC_VER2) {
         vm.numJumpTableTargets = header.jtrgLength >> 2;
         print("Loading {d} jump table targets\n", .{vm.numJumpTableTargets});
-        const jlen: usize = as.usize(header.jtrgLength);
+        const jlen: usize = cast(usize, header.jtrgLength);
         if (alloc) {
             vm.jumpTableTargets = @ptrCast(t.Hunk_Alloc(header.jtrgLength, t.h_high).?);
         } else {
@@ -413,7 +413,7 @@ fn argPtr(vm: *Vm, v: isize) ?*anyopaque {
     // a native module has no data segment (dataBase 0): its arguments are
     // real pointers
     const base = @intFromPtr(vm.dataBase);
-    const off: usize = if (vm.entryPoint != null) @bitCast(v) else @as(usize, @bitCast(v)) & as.usize(vm.dataMask);
+    const off: usize = if (vm.entryPoint != null) @bitCast(v) else @as(usize, @bitCast(v)) & cast(usize, vm.dataMask);
     return @ptrFromInt(base +% off);
 }
 
@@ -485,13 +485,13 @@ fn vmProfile() callconv(.c) void {
     const vm = lastVM orelse return;
     if (vm.numSymbols == 0) return;
     const gpa = std.heap.c_allocator;
-    const sorted = gpa.alloc(*t.Symbol, as.usize(vm.numSymbols)) catch return;
+    const sorted = gpa.alloc(*t.Symbol, cast(usize, vm.numSymbols)) catch return;
     defer gpa.free(sorted);
     var total: f64 = 0;
     var sym = vm.symbols;
     for (sorted) |*s| {
         s.* = sym.?;
-        total += as.f64(s.*.profileCount);
+        total += cast(f64, s.*.profileCount);
         sym = s.*.next;
     }
     std.sort.pdq(*t.Symbol, sorted, {}, struct {
@@ -500,7 +500,7 @@ fn vmProfile() callconv(.c) void {
         }
     }.lt);
     for (sorted) |s| {
-        const perc: c_int = if (0 < total) as.c_int(100.0 * as.f64(s.profileCount) / total) else 0;
+        const perc: c_int = if (0 < total) cast(c_int, 100.0 * cast(f64, s.profileCount) / total) else 0;
         print("{d:>2}% {d:>9} {s}\n", .{ @as(u32, @bitCast(perc)), @as(u32, @bitCast(s.profileCount)), std.mem.span(symName(s)) });
         s.profileCount = 0;
     }
@@ -534,5 +534,5 @@ export fn VM_LogSyscalls(args: [*]c_int) void {
     const f = S.f orelse return;
     S.callnum += 1;
     const base: [*]c_int = @ptrCast(@alignCast(currentVM.?.dataBase.?));
-    _ = fprintf(f, "%i: %p (%i) = %i %i %i %i\n", S.callnum, @as(?*anyopaque, @ptrFromInt(as.usize(@intFromPtr(args) - @intFromPtr(base)) / 4)), args[0], args[1], args[2], args[3], args[4]);
+    _ = fprintf(f, "%i: %p (%i) = %i %i %i %i\n", S.callnum, @as(?*anyopaque, @ptrFromInt(cast(usize, @intFromPtr(args) - @intFromPtr(base)) / 4)), args[0], args[1], args[2], args[3], args[4]);
 }

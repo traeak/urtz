@@ -22,7 +22,7 @@
 //! What it does with a char of 128 or more is what x86's signed char gives
 //! everywhere (white space outside strings), also where char is unsigned.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("botlib_c");
 
 const MAX_TOKEN: usize = c.MAX_TOKEN;
@@ -43,14 +43,14 @@ fn same(a: [*c]const u8, b: [*c]const u8) bool {
 /// The unsigned long C converts a double to, where it can
 pub fn ulongOf(f: f64) c_ulong {
     if (std.math.isNan(f)) return 0;
-    const top: f64 = comptime as.f64(@as(u128, std.math.maxInt(c_ulong)) + 1);
+    const top: f64 = comptime cast(f64, @as(u128, std.math.maxInt(c_ulong)) + 1);
     if (top <= f) return std.math.maxInt(c_ulong);
     if (f < 0) {
-        const bottom: f64 = comptime as.f64(std.math.minInt(c_long));
+        const bottom: f64 = comptime cast(f64, std.math.minInt(c_long));
         if (f <= bottom) return @bitCast(@as(c_long, std.math.minInt(c_long)));
-        return @bitCast(as.c_long(f));
+        return @bitCast(cast(c_long, f));
     }
-    return as.c_ulong(f);
+    return cast(c_ulong, f);
 }
 
 /// A block of the bot library's memory as a T.  The blocks are aligned as an
@@ -310,7 +310,7 @@ fn readString(s: *c.script_t, token: *c.token_t, quote: u8) bool {
     token.string[len] = quote;
     len += 1;
     token.string[len] = 0;
-    token.subtype = as.c_int(len);
+    token.subtype = cast(c_int, len);
     return true;
 }
 
@@ -332,7 +332,7 @@ fn readName(s: *c.script_t, token: *c.token_t) bool {
         if (!isNameChar(s.script_p[0])) break;
     }
     token.string[len] = 0;
-    token.subtype = as.c_int(len);
+    token.subtype = cast(c_int, len);
     return true;
 }
 
@@ -350,9 +350,9 @@ pub fn numberValue(string: [*c]const u8, subtype: c_int, intvalue: *c_ulong, flo
                 s += 1;
                 if (s[0] == 0) break;
             }
-            const d: f64 = as.f64(@as(i32, sch(s[0])) - '0');
+            const d: f64 = cast(f64, @as(i32, sch(s[0])) - '0');
             if (dotfound != 0) {
-                floatvalue.* = floatvalue.* + d / as.f64(dotfound);
+                floatvalue.* = floatvalue.* + d / cast(f64, dotfound);
                 dotfound *%= 10;
             } else {
                 floatvalue.* = floatvalue.* * 10.0 + d;
@@ -362,7 +362,7 @@ pub fn numberValue(string: [*c]const u8, subtype: c_int, intvalue: *c_ulong, flo
         intvalue.* = ulongOf(floatvalue.*);
     } else if (subtype & c.TT_DECIMAL != 0) {
         while (s[0] != 0) : (s += 1) intvalue.* = intvalue.* *% 10 +% digit(s[0]);
-        floatvalue.* = as.f64(intvalue.*);
+        floatvalue.* = cast(f64, intvalue.*);
     } else if (subtype & c.TT_HEX != 0) {
         s += 2;
         while (s[0] != 0) : (s += 1) {
@@ -371,15 +371,15 @@ pub fn numberValue(string: [*c]const u8, subtype: c_int, intvalue: *c_ulong, flo
             const d: c_ulong = if ('a' <= ch and ch <= 'f') ch - 'a' + 10 else if ('A' <= ch and ch <= 'F') ch - 'A' + 10 else digit(ch);
             intvalue.* +%= d;
         }
-        floatvalue.* = as.f64(intvalue.*);
+        floatvalue.* = cast(f64, intvalue.*);
     } else if (subtype & c.TT_OCTAL != 0) {
         s += 1;
         while (s[0] != 0) : (s += 1) intvalue.* = (intvalue.* << 3) +% digit(s[0]);
-        floatvalue.* = as.f64(intvalue.*);
+        floatvalue.* = cast(f64, intvalue.*);
     } else if (subtype & c.TT_BINARY != 0) {
         s += 2;
         while (s[0] != 0) : (s += 1) intvalue.* = (intvalue.* << 1) +% digit(s[0]);
-        floatvalue.* = as.f64(intvalue.*);
+        floatvalue.* = cast(f64, intvalue.*);
     }
 }
 
@@ -736,13 +736,13 @@ export fn EndOfScript(script: *c.script_t) c_int {
 
 /// The script and its text in one block of the bot library's memory
 fn newScript(name: [*c]const u8, length: usize) *c.script_t {
-    const block: [*]u8 = @ptrCast(c.GetClearedMemory(as.c_ulong(@sizeOf(c.script_t) + length + 1)).?);
+    const block: [*]u8 = @ptrCast(c.GetClearedMemory(cast(c_ulong, @sizeOf(c.script_t) + length + 1)).?);
     const script = memory(c.script_t, block);
     script.* = std.mem.zeroes(c.script_t);
     c.Q_strncpyz(&script.filename, name, script.filename.len);
     script.buffer = block + @sizeOf(c.script_t);
     script.buffer[length] = 0;
-    script.length = as.c_int(length);
+    script.length = cast(c_int, length);
     script.script_p = script.buffer;
     script.lastscript_p = script.buffer;
     script.end_p = script.buffer + length;
@@ -763,7 +763,7 @@ export fn LoadScriptFile(filename: [*c]const u8) ?*c.script_t {
     var fp: c.fileHandle_t = 0;
     const length = c.botimport.FS_FOpenFile.?(&pathname, &fp, c.FS_READ);
     if (fp == 0) return null;
-    const script = newScript(filename, as.usize(length));
+    const script = newScript(filename, cast(usize, length));
     _ = c.botimport.FS_Read.?(script.buffer, length, fp);
     c.botimport.FS_FCloseFile.?(fp);
     // (the end stays where it was)
@@ -772,7 +772,7 @@ export fn LoadScriptFile(filename: [*c]const u8) ?*c.script_t {
 }
 
 export fn LoadScriptMemory(ptr: [*c]u8, length: c_int, name: [*c]u8) ?*c.script_t {
-    const n: usize = as.usize(length);
+    const n: usize = cast(usize, length);
     const script = newScript(name, n);
     @memcpy(script.buffer[0..n], ptr[0..n]);
     return script;

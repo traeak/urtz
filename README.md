@@ -1888,16 +1888,16 @@ the file it replaces and checked against it by a differential test:
 | `src/net/timesync.zig` | decision logic of `CL_AdjustTimeDelta` (`cl_timeSync`) |
 | `src/net/netstats.zig` | new: `cl_netstats` / `sv_netstats` telemetry |
 
-### Numeric conversions: `as`
+### Numeric conversions: `cast`
 
-`src/as.zig` is imported as `const as = @import("as");` by every module
-`build.zig` makes of `src/` (`zmod`). `as.c_int(x)`, `as.f32(x)`, `as.usize(x)` and
-the rest (f32, f64, i8 to i64, u8 to u64, usize, isize, c_int, c_uint,
-c_short, c_ushort, c_long, c_ulong) are `@intCast`, `@floatCast`,
-`@floatFromInt` or `@intFromFloat` to that type, whichever fits, with the
-type written where the conversion is. Bare casts stay where the type isn't
-one of these (shift amounts, bit fields, vectors) or differs from one OS or
-CPU to another. `src/game/` doesn't use it yet.
+`src/cast.zig` is imported as `const cast = @import("cast").cast;` by the
+modules `build.zig` makes of `src/` (`zmod`). `cast(c_int, x)` converts any
+integer or float to any integer or float type, of any width: `@intCast`,
+`@floatCast`, `@floatFromInt` or `@intFromFloat`, whichever fits, with the
+type written where the conversion is. A value the type can't hold panics in
+the safe modes, as with those. Bare casts stay where the type comes from the
+context (shift amounts, bit fields) or is a vector. `src/game/` doesn't use it
+yet.
 
 ### Renderer: SDL3 GPU
 

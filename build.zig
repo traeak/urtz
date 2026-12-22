@@ -124,15 +124,16 @@ const unix_client_src = [_][]const u8{
     "code/unix/plat_glue.c",
 };
 
-/// as.zig, the numeric conversions (as.c_int(x) for @intCast(x) and the
-/// like): one module, which takes the target of what imports it.
-var as_module: ?*std.Build.Module = null;
+/// cast.zig, the numeric conversions (cast(c_int, x) for @as(c_int,
+/// @intCast(x)) and the like): one module, which takes the target of what
+/// imports it.
+var cast_module: ?*std.Build.Module = null;
 
-/// A module of src/, with as.zig to import as "as".
+/// A module of src/, with cast.zig to import as "cast".
 fn zmod(b: *std.Build, options: std.Build.Module.CreateOptions) *std.Build.Module {
     const m = b.createModule(options);
-    if (as_module == null) as_module = b.createModule(.{ .root_source_file = b.path("src/as.zig") });
-    m.addImport("as", as_module.?);
+    if (cast_module == null) cast_module = b.createModule(.{ .root_source_file = b.path("src/cast.zig") });
+    m.addImport("cast", cast_module.?);
     return m;
 }
 
@@ -336,13 +337,13 @@ pub fn build(b: *std.Build) void {
     qvmtables_step.dependOn(&qvmtables_run.step);
 
     const test_step = b.step("test", "Run Zig-vs-C differential tests");
-    // as.zig's own tests (the conversions every module imports as "as")
-    const as_test = b.addTest(.{ .root_module = b.createModule(.{
-        .root_source_file = b.path("src/as.zig"),
+    // cast.zig's own tests (the conversions every module imports as "cast")
+    const cast_test = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/cast.zig"),
         .target = target,
         .optimize = optimize,
     }) });
-    test_step.dependOn(&b.addRunArtifact(as_test).step);
+    test_step.dependOn(&b.addRunArtifact(cast_test).step);
     test_step.dependOn(&run_tests.step);
 
     // Trap name table (phase 0 of the recorder harness).

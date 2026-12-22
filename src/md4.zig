@@ -7,7 +7,7 @@
 //!   * the message length is a 32-bit byte count, so the bit length is
 //!     truncated to 32 bits (upper length word is always zero).
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 
 const Md4 = struct {
     a: u32 = 0x67452301,
@@ -93,7 +93,7 @@ pub fn blockChecksum(data: []const u8) u32 {
 export fn Com_BlockChecksum(buffer: ?*const anyopaque, length: c_int) c_uint {
     if (length <= 0 or buffer == null) return blockChecksum(&.{});
     const p: [*]const u8 = @ptrCast(buffer.?);
-    return blockChecksum(p[0..as.usize(length)]);
+    return blockChecksum(p[0..cast(usize, length)]);
 }
 
 // ---------------------------------------------------------------------------
@@ -109,10 +109,10 @@ test "bit-identical to legacy md4.c" {
 
     var len: usize = 0;
     while (len <= 300) : (len += 1) {
-        try std.testing.expectEqual(ref_Com_BlockChecksum(&buf, as.c_int(len)), Com_BlockChecksum(&buf, as.c_int(len)));
+        try std.testing.expectEqual(ref_Com_BlockChecksum(&buf, cast(c_int, len)), Com_BlockChecksum(&buf, cast(c_int, len)));
     }
     for (0..200) |_| {
         const l = rand.uintLessThan(usize, buf.len + 1);
-        try std.testing.expectEqual(ref_Com_BlockChecksum(&buf, as.c_int(l)), Com_BlockChecksum(&buf, as.c_int(l)));
+        try std.testing.expectEqual(ref_Com_BlockChecksum(&buf, cast(c_int, l)), Com_BlockChecksum(&buf, cast(c_int, l)));
     }
 }

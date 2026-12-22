@@ -20,7 +20,7 @@
 //! Test showed, which was compiled out (DEBUG): it returns 0.
 
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("botlib_c");
 const toInt = @import("weap.zig").toInt;
 
@@ -37,7 +37,7 @@ fn str(comptime s: []const u8) [*c]u8 {
 }
 
 export fn Sys_MilliSeconds() c_int {
-    return @truncate(@divTrunc(as.i64(c.clock()) * 1000, c.CLOCKS_PER_SEC));
+    return @truncate(@divTrunc(cast(i64, c.clock()) * 1000, c.CLOCKS_PER_SEC));
 }
 
 fn isSetup(name: [*c]u8) bool {
@@ -117,7 +117,7 @@ fn varSet(name: [*c]u8, value: [*c]u8) callconv(.c) c_int {
 
 fn varGet(name: [*c]u8, value: [*c]u8, size: c_int) callconv(.c) c_int {
     if (size <= 0) return c.BLERR_NOERROR;
-    const n = as.usize(size) - 1;
+    const n = cast(usize, size) - 1;
     _ = c.strncpy(value, c.LibVarGetString(name), n);
     value[n] = 0;
     return c.BLERR_NOERROR;

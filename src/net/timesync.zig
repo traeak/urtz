@@ -15,7 +15,7 @@
 //!   enough to stop extrapolating. Movement toward the target is smooth
 //!   (fractional ms) instead of the legacy integer sawtooth.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 
 pub const Kind = enum(c_int) { reset = 0, fast = 1, up = 2, down = 3, none = 4, smooth = 5 };
 
@@ -102,7 +102,7 @@ pub fn jitterAware(st: *State, snap_time: i32, realtime: i32, delta: i32, frame_
     const dd = @abs(offset -% delta);
     if (reset_ms < dd or !st.have_f) {
         // Same reset as legacy, then let the controller settle.
-        st.delta_f = as.f64(offset);
+        st.delta_f = cast(f64, offset);
         st.have_f = true;
         st.n_off = 0;
         st.i_off = 0;
@@ -112,7 +112,7 @@ pub fn jitterAware(st: *State, snap_time: i32, realtime: i32, delta: i32, frame_
     if (!timescale_is_1) return .{ .delta = delta, .kind = .none };
     if (st.n_off < 8 or st.n_gap < 4) {
         // Not enough history: behave like legacy so startup is unchanged.
-        st.delta_f = as.f64(delta);
+        st.delta_f = cast(f64, delta);
         return legacy(snap_time, realtime, delta, false, true);
     }
 
@@ -124,12 +124,12 @@ pub fn jitterAware(st: *State, snap_time: i32, realtime: i32, delta: i32, frame_
     const gap = State.percentile(st.gaps[0..st.n_gap], 50);
     const frame: i32 = std.math.clamp(State.percentile(st.frames[0..st.n_fr], 50), 0, gap);
     const hold = gap - frame;
-    var target: f64 = as.f64(late - hold) - pad_ms;
-    const floor: f64 = as.f64(early - hold - max_backoff_ms) - pad_ms;
+    var target: f64 = cast(f64, late - hold) - pad_ms;
+    const floor: f64 = cast(f64, early - hold - max_backoff_ms) - pad_ms;
     if (target < floor) target = floor;
 
     // Engine may have clamped/modified delta since last call; follow it.
-    if (1.0 <= @abs(st.delta_f - as.f64(delta))) st.delta_f = as.f64(delta);
+    if (1.0 <= @abs(st.delta_f - cast(f64, delta))) st.delta_f = cast(f64, delta);
 
     const err = target - st.delta_f;
     var kind: Kind = .smooth;
@@ -142,7 +142,7 @@ pub fn jitterAware(st: *State, snap_time: i32, realtime: i32, delta: i32, frame_
         const up: f64 = if (10.0 < err) @max(1.0, err * 0.2) else 1.0;
         st.delta_f += std.math.clamp(err * 0.25, -2.0, up);
     }
-    return .{ .delta = as.i32(@round(st.delta_f)), .kind = kind };
+    return .{ .delta = cast(i32, @round(st.delta_f)), .kind = kind };
 }
 
 var state: State = .{};
@@ -255,11 +255,11 @@ fn simulate(mode: u1, cfg: SimCfg) SimOut {
         if (5000 < t) { // skip warm-up
             frames += 1;
             if (m < 0) extrap_frames += 1;
-            sum += as.f64(m);
+            sum += cast(f64, m);
             minm = @min(minm, m);
         }
         if (23_500 < t and t < 26_500) {
-            post_sum += as.f64(m);
+            post_sum += cast(f64, m);
             post_n += 1;
         }
         if (got_new) {
@@ -272,10 +272,10 @@ fn simulate(mode: u1, cfg: SimCfg) SimOut {
         }
     }
     return .{
-        .extrap_pct = 100.0 * as.f64(extrap_frames) / as.f64(frames),
-        .mean_margin = sum / as.f64(frames),
+        .extrap_pct = 100.0 * cast(f64, extrap_frames) / cast(f64, frames),
+        .mean_margin = sum / cast(f64, frames),
         .min_margin = minm,
-        .post_spike_margin = if (post_n == 0) 0 else post_sum / as.f64(post_n),
+        .post_spike_margin = if (post_n == 0) 0 else post_sum / cast(f64, post_n),
     };
 }
 

@@ -3,7 +3,7 @@
 //! with a history, which gives way to what is printed; or, when that is no
 //! terminal, lines from a pipe, which a dedicated server obeys.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const builtin = @import("builtin");
 const c = @import("server_c");
 
@@ -35,7 +35,7 @@ pub fn put(fd: c_int, text: []const u8) void {
     while (rest.len != 0) {
         const n = std.c.write(fd, rest.ptr, rest.len);
         if (n <= 0) return; // (a terminal that is held up loses it: the game goes on)
-        rest = rest[as.usize(n)..];
+        rest = rest[cast(usize, n)..];
     }
 }
 
@@ -52,7 +52,7 @@ pub fn setBlocking(blocking: bool) void {
 pub fn hide() void {
     if (!on) return;
     if (hidden == 0) {
-        for (0..as.usize(@max(0, line.cursor))) |_| put(1, "\x08 \x08");
+        for (0..cast(usize, @max(0, line.cursor))) |_| put(1, "\x08 \x08");
     }
     hidden += 1;
 }
@@ -61,7 +61,7 @@ pub fn hide() void {
 pub fn show() void {
     if (!on) return;
     hidden -= 1;
-    if (hidden == 0) put(1, line.buffer[0..as.usize(@max(0, line.cursor))]);
+    if (hidden == 0) put(1, line.buffer[0..cast(usize, @max(0, line.cursor))]);
 }
 
 fn replace(new: ?*const Field) void {
@@ -99,7 +99,7 @@ fn typed() ?[]const u8 {
     if (key == erase or key == 127 or key == 8) {
         if (0 < line.cursor) {
             line.cursor -= 1;
-            line.buffer[as.usize(line.cursor)] = 0;
+            line.buffer[cast(usize, line.cursor)] = 0;
             put(1, "\x08 \x08");
         }
         return null;
@@ -147,8 +147,8 @@ fn typed() ?[]const u8 {
         flush();
         return null;
     }
-    if (line.buffer.len - 1 <= as.usize(line.cursor)) return null; // full
-    line.buffer[as.usize(line.cursor)] = @bitCast(key);
+    if (line.buffer.len - 1 <= cast(usize, line.cursor)) return null; // full
+    line.buffer[cast(usize, line.cursor)] = @bitCast(key);
     line.cursor += 1;
     put(1, &.{@bitCast(key)});
     return null;
@@ -171,7 +171,7 @@ fn piped() ?[]const u8 {
     if (!ended and 0 < std.c.poll(&fds, 1, 0)) {
         const n = std.c.read(0, pending[pending_len..].ptr, pending.len - pending_len);
         if (n == 0) ended = true;
-        if (0 < n) pending_len += as.usize(n);
+        if (0 < n) pending_len += cast(usize, n);
     }
     const len = if (std.mem.findScalarLast(u8, pending[0..pending_len], '\n')) |end|
         end + 1
@@ -200,8 +200,8 @@ pub fn input() ?[]const u8 {
 pub fn init() void {
     // in the background, touching the terminal would stop the process
     const ignore: ?*const anyopaque = @ptrFromInt(1); // SIG_IGN
-    _ = signal(as.c_int(@backingInt(std.c.SIG.TTIN)), ignore);
-    _ = signal(as.c_int(@backingInt(std.c.SIG.TTOU)), ignore);
+    _ = signal(cast(c_int, @backingInt(std.c.SIG.TTIN)), ignore);
+    _ = signal(cast(c_int, @backingInt(std.c.SIG.TTOU)), ignore);
 
     on = false;
     const ttycon = c.Cvar_Get("ttycon", "1", 0);

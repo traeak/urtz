@@ -3,7 +3,7 @@
 //! window, lines from the terminal, packets from the network, each with the
 //! time it came.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("server_c");
 const builtin = @import("builtin");
 const windows = builtin.os.tag == .windows;
@@ -63,7 +63,7 @@ export fn Sys_GetEvent() Event {
     Sys_SendKeyEvents(); // (the window's)
 
     if (console.input()) |line| {
-        const len: c_int = as.c_int(line.len + 1);
+        const len: c_int = cast(c_int, line.len + 1);
         const copy: [*]u8 = @ptrCast(c.Z_Malloc(len));
         @memcpy(copy[0..line.len], line);
         copy[line.len] = 0;
@@ -77,12 +77,12 @@ export fn Sys_GetEvent() Event {
     c.MSG_Init(&message, &packet, packet.len);
     if (Sys_GetPacket(&from, &message) != 0) {
         // who it is from, then what it says
-        const size: usize = as.usize(message.cursize);
+        const size: usize = cast(usize, message.cursize);
         const len = @sizeOf(c.netadr_t) + size;
-        const copy: [*]u8 = @ptrCast(c.Z_Malloc(as.c_int(len)));
+        const copy: [*]u8 = @ptrCast(c.Z_Malloc(cast(c_int, len)));
         @memcpy(copy[0..@sizeOf(c.netadr_t)], std.mem.asBytes(&from));
         @memcpy(copy[@sizeOf(c.netadr_t)..len], message.data[0..size]);
-        Sys_QueEvent(0, c.SE_PACKET, 0, 0, as.c_int(len), copy);
+        Sys_QueEvent(0, c.SE_PACKET, 0, 0, cast(c_int, len), copy);
     }
 
     if (next()) |event| return event;

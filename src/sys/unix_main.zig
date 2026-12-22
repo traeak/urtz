@@ -30,7 +30,7 @@
 //! Sys_AppActivate, Sys_EndProfiling, Sys_MonkeyShouldBeSpanked; nor
 //! Sys_ConfigureFPU, which was for 32 bit x86.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const builtin = @import("builtin");
 const c = @import("server_c");
 const terminal = @import("terminal.zig");
@@ -244,7 +244,7 @@ fn printVersion(binary: []const u8) void {
 
 /// main (sys_varargs.c)
 export fn Sys_Main(argc: c_int, argv: [*]const [*:0]const u8) c_int {
-    const args = argv[0..as.usize(argc)];
+    const args = argv[0..cast(usize, argc)];
     var buffer: [c.MAX_OSPATH]u8 = undefined;
     const binary = binaryPath(args[0], &buffer);
     if (args.len == 2) {

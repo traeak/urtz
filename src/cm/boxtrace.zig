@@ -14,7 +14,7 @@
 //! unit normal (Debug builds only) is left out: a damaged map can break it.
 //! With no cm_noCurves cvar yet it reads 0 rather than dereferencing NULL.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const load = @import("load.zig");
 const query = @import("query.zig");
 
@@ -121,7 +121,7 @@ fn half(x: f32) f32 {
 }
 
 fn idx(i: c_int) usize {
-    return as.usize(i);
+    return cast(usize, i);
 }
 
 fn rotatePoint(point: *vec3, matrix: [3]vec3) void {
@@ -401,7 +401,7 @@ pub fn traceThroughBrush(tw: *TraceWork, brush: *const load.Brush) void {
 
         // Crosses the face.
         if (d2 < d1) { // enter
-            var f: f32 = as.f32((@as(f64, d1) - SURFACE_CLIP_EPSILON) / @as(f64, d1 - d2));
+            var f: f32 = cast(f32, (@as(f64, d1) - SURFACE_CLIP_EPSILON) / @as(f64, d1 - d2));
             if (f < 0) f = 0;
             if (enterFrac < f) {
                 enterFrac = f;
@@ -409,7 +409,7 @@ pub fn traceThroughBrush(tw: *TraceWork, brush: *const load.Brush) void {
                 leadside = side;
             }
         } else { // leave
-            var f: f32 = as.f32((@as(f64, d1) + SURFACE_CLIP_EPSILON) / @as(f64, d1 - d2));
+            var f: f32 = cast(f32, (@as(f64, d1) + SURFACE_CLIP_EPSILON) / @as(f64, d1 - d2));
             if (1 < f) f = 1;
             if (f < leaveFrac) leaveFrac = f;
         }
@@ -636,14 +636,14 @@ fn traceThroughTree(tw: *TraceWork, num: c_int, p1f: f32, p2f: f32, p1: vec3, p2
     var frac: f32 = 1;
     var frac2: f32 = 0;
     if (t1 < t2) {
-        const idist: f32 = as.f32(1.0 / @as(f64, t1 - t2));
+        const idist: f32 = cast(f32, 1.0 / @as(f64, t1 - t2));
         side = 1;
-        frac2 = as.f32((@as(f64, t1 + offset) + SURFACE_CLIP_EPSILON) * idist);
-        frac = as.f32((@as(f64, t1 - offset) + SURFACE_CLIP_EPSILON) * idist);
+        frac2 = cast(f32, (@as(f64, t1 + offset) + SURFACE_CLIP_EPSILON) * idist);
+        frac = cast(f32, (@as(f64, t1 - offset) + SURFACE_CLIP_EPSILON) * idist);
     } else if (t2 < t1) {
-        const idist: f32 = as.f32(1.0 / @as(f64, t1 - t2));
-        frac2 = as.f32((@as(f64, t1 - offset) - SURFACE_CLIP_EPSILON) * idist);
-        frac = as.f32((@as(f64, t1 + offset) + SURFACE_CLIP_EPSILON) * idist);
+        const idist: f32 = cast(f32, 1.0 / @as(f64, t1 - t2));
+        frac2 = cast(f32, (@as(f64, t1 - offset) - SURFACE_CLIP_EPSILON) * idist);
+        frac = cast(f32, (@as(f64, t1 + offset) + SURFACE_CLIP_EPSILON) * idist);
     }
 
     // Up to the node.
@@ -711,8 +711,8 @@ fn trace(results: *Trace, start: *const vec3, end: *const vec3, mins_in: ?*const
         const hi = if (tw.start[i] < tw.end[i]) tw.end[i] else tw.start[i];
         if (tw.sphere.use != 0) {
             const off: f64 = @abs(tw.sphere.offset[i]);
-            tw.bounds[0][i] = as.f32(@as(f64, lo) - off - @as(f64, tw.sphere.radius));
-            tw.bounds[1][i] = as.f32(@as(f64, hi) + off + @as(f64, tw.sphere.radius));
+            tw.bounds[0][i] = cast(f32, @as(f64, lo) - off - @as(f64, tw.sphere.radius));
+            tw.bounds[1][i] = cast(f32, @as(f64, hi) + off + @as(f64, tw.sphere.radius));
         } else {
             tw.bounds[0][i] = lo + tw.size[0][i];
             tw.bounds[1][i] = hi + tw.size[1][i];

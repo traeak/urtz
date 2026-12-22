@@ -13,21 +13,21 @@
 //! as with VM_ArgPtr: many handlers take optional pointers.  A native
 //! module (dll) passes real pointers, which are returned unchecked.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const t = @import("types.zig");
 const Vm = t.Vm;
 
 /// The segment's size; the masked offsets are below it.
 fn segment(vm: *const Vm) usize {
-    return as.usize(vm.dataMask) + 1;
+    return cast(usize, vm.dataMask) + 1;
 }
 
 fn offset(vm: *const Vm, addr: isize) usize {
-    return @as(usize, @bitCast(addr)) & as.usize(vm.dataMask);
+    return @as(usize, @bitCast(addr)) & cast(usize, vm.dataMask);
 }
 
 fn fail(vm: *const Vm, call: isize, what: [*:0]const u8, addr: isize, len: isize) noreturn {
-    t.Com_Error(t.ERR_DROP, "%s: system call %d passed %s at 0x%x (%lld bytes) outside its data segment (%u bytes)", @as([*:0]const u8, @ptrCast(&vm.name)), @as(c_int, @truncate(call)), what, @as(c_uint, @truncate(@as(usize, @bitCast(addr)))), @as(c_longlong, len), as.c_uint(segment(vm)));
+    t.Com_Error(t.ERR_DROP, "%s: system call %d passed %s at 0x%x (%lld bytes) outside its data segment (%u bytes)", @as([*:0]const u8, @ptrCast(&vm.name)), @as(c_int, @truncate(call)), what, @as(c_uint, @truncate(@as(usize, @bitCast(addr)))), @as(c_longlong, len), cast(c_uint, segment(vm)));
 }
 
 /// [addr, addr + len) within the data segment, or ERR_DROP.
@@ -35,7 +35,7 @@ pub fn block(vm: *Vm, call: isize, addr: isize, len: isize) ?*anyopaque {
     if (addr == 0) return null;
     if (vm.entryPoint != null) return @ptrFromInt(@as(usize, @bitCast(addr)));
     const off = offset(vm, addr);
-    if (len < 0 or segment(vm) - off < as.usize(len)) fail(vm, call, "a block", addr, len);
+    if (len < 0 or segment(vm) - off < cast(usize, len)) fail(vm, call, "a block", addr, len);
     return vm.dataBase.? + off;
 }
 
@@ -54,7 +54,7 @@ pub fn string(vm: *Vm, call: isize, addr: isize) ?[*:0]const u8 {
     if (vm.entryPoint != null) return @ptrFromInt(@as(usize, @bitCast(addr)));
     const off = offset(vm, addr);
     const rest = vm.dataBase.?[off..segment(vm)];
-    if (std.mem.indexOfScalar(u8, rest, 0) == null) fail(vm, call, "a string", addr, as.isize(rest.len));
+    if (std.mem.indexOfScalar(u8, rest, 0) == null) fail(vm, call, "a string", addr, cast(isize, rest.len));
     return @ptrCast(rest.ptr);
 }
 
@@ -66,7 +66,7 @@ pub fn stringN(vm: *Vm, call: isize, addr: isize, n: isize) ?[*]const u8 {
     if (n < 0) fail(vm, call, "a string", addr, n);
     const off = offset(vm, addr);
     const rest = vm.dataBase.?[off..segment(vm)];
-    if (rest.len < as.usize(n) and std.mem.indexOfScalar(u8, rest, 0) == null) fail(vm, call, "a string", addr, n);
+    if (rest.len < cast(usize, n) and std.mem.indexOfScalar(u8, rest, 0) == null) fail(vm, call, "a string", addr, n);
     return rest.ptr;
 }
 

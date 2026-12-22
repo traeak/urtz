@@ -25,7 +25,7 @@
 //! map's items can share their numbers; "counldn't load".
 
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("botlib_c");
 const toInt = @import("weap.zig").toInt;
 
@@ -146,7 +146,7 @@ fn stateFromHandle(handle: c_int) ?*GoalState {
         print(c.PRT_FATAL, "goal state handle %d out of range\n", .{handle});
         return null;
     }
-    return botgoalstates[as.usize(handle)] orelse {
+    return botgoalstates[cast(usize, handle)] orelse {
         print(c.PRT_FATAL, "invalid goal state %d\n", .{handle});
         return null;
     };
@@ -193,8 +193,8 @@ fn loadItemConfig(filename: [*c]u8) ?*ItemConfig {
     };
     // (in 64 bits: where an unsigned long is 32, the C's size wrapped to a
     // small block; past an int there is none)
-    const size: u64 = @sizeOf(ItemConfig) + as.u64(max_iteminfo) * @sizeOf(ItemInfo);
-    const got = if (std.math.maxInt(c_int) < size) null else c.GetClearedHunkMemory(as.c_ulong(size));
+    const size: u64 = @sizeOf(ItemConfig) + cast(u64, max_iteminfo) * @sizeOf(ItemInfo);
+    const got = if (std.math.maxInt(c_int) < size) null else c.GetClearedHunkMemory(cast(c_ulong, size));
     const block: [*]u8 = @ptrCast(got orelse {
         // (the C wrote to the block it didn't get)
         print(c.PRT_ERROR, "no memory for %d item info\n", .{max_iteminfo});
@@ -217,7 +217,7 @@ fn loadItemConfig(filename: [*c]u8) ?*ItemConfig {
             c.FreeSource(source);
             return null;
         }
-        const ii = &ic.iteminfo[as.usize(ic.numiteminfo)];
+        const ii = &ic.iteminfo[cast(usize, ic.numiteminfo)];
         ii.* = std.mem.zeroes(ItemInfo);
         if (c.PC_ExpectTokenType(source, c.TT_STRING, 0, &token) == 0) {
             c.FreeMemory(ic);
@@ -244,11 +244,11 @@ fn loadItemConfig(filename: [*c]u8) ?*ItemConfig {
 
 /// for each item info the number of its weight in the weights
 fn itemWeightIndex(iwc: *c.weightconfig_t, ic: *ItemConfig) [*]c_int {
-    const n = as.usize(ic.numiteminfo);
-    const index: [*]c_int = @ptrCast(@alignCast(c.GetClearedMemory(as.c_ulong(@sizeOf(c_int) * n))));
+    const n = cast(usize, ic.numiteminfo);
+    const index: [*]c_int = @ptrCast(@alignCast(c.GetClearedMemory(cast(c_ulong, @sizeOf(c_int) * n))));
     for (0..n) |i| {
         index[i] = c.FindFuzzyWeight(iwc, &ic.iteminfo[i].classname);
-        if (index[i] < 0) c.Log_Write(str("item info %d \"%s\" has no fuzzy weight\r\n"), as.c_int(i), &ic.iteminfo[i].classname);
+        if (index[i] < 0) c.Log_Write(str("item info %d \"%s\" has no fuzzy weight\r\n"), cast(c_int, i), &ic.iteminfo[i].classname);
     }
     return index;
 }
@@ -261,10 +261,10 @@ fn initLevelItemHeap() void {
     // (with none, or none to be had, the C wrote before the block or to
     // address 0)
     if (max_levelitems <= 0) return;
-    const size: u64 = as.u64(max_levelitems) * @sizeOf(LevelItem);
+    const size: u64 = cast(u64, max_levelitems) * @sizeOf(LevelItem);
     if (std.math.maxInt(c_int) < size) return;
-    const heap: [*]LevelItem = @ptrCast(@alignCast(c.GetClearedMemory(as.c_ulong(size)) orelse return));
-    const n = as.usize(max_levelitems);
+    const heap: [*]LevelItem = @ptrCast(@alignCast(c.GetClearedMemory(cast(c_ulong, size)) orelse return));
+    const n = cast(usize, max_levelitems);
     for (0..n - 1) |i| heap[i].next = &heap[i + 1];
     heap[n - 1].next = null;
     levelitemheap = heap;
@@ -363,7 +363,7 @@ export fn BotInitLevelItems() void {
     numlevelitems = 0;
     const ic = itemconfig orelse return;
     if (c.AAS_Loaded() == 0) return;
-    const items = ic.iteminfo[0..as.usize(ic.numiteminfo)];
+    const items = ic.iteminfo[0..cast(usize, ic.numiteminfo)];
     for (items) |*ii| {
         if (ii.modelindex == 0) c.Log_Write(str("item %s has modelindex 0"), &ii.classname);
     }
@@ -420,7 +420,7 @@ export fn BotInitLevelItems() void {
                 print(c.PRT_MESSAGE, "%s in solid at (%1.1f %1.1f %1.1f)\n", .{ &classname, @as(f64, origin[0]), @as(f64, origin[1]), @as(f64, origin[2]) });
             }
         }
-        li.iteminfo = as.c_int(i);
+        li.iteminfo = cast(c_int, i);
         li.origin = origin;
         if (goalareanum != 0) {
             li.goalareanum = goalareanum;
@@ -445,11 +445,11 @@ export fn BotGoalName(number: c_int, name: [*c]u8, size: c_int) void {
         name[0] = 0;
         return;
     };
-    const n = as.usize(size);
+    const n = cast(usize, size);
     var li = levelitems;
     while (li) |l| : (li = l.next) {
         if (l.number == number) {
-            _ = c.strncpy(name, &ic.iteminfo[as.usize(l.iteminfo)].name, n - 1);
+            _ = c.strncpy(name, &ic.iteminfo[cast(usize, l.iteminfo)].name, n - 1);
             name[n - 1] = 0;
             return;
         }
@@ -526,7 +526,7 @@ export fn BotSetAvoidGoalTime(goalstate: c_int, number: c_int, avoidtime: f32) v
     var li = levelitems;
     while (li) |l| : (li = l.next) {
         if (l.number == number) {
-            addToAvoidGoals(gs, number, respawnAvoidTime(&ic.iteminfo[as.usize(l.iteminfo)]));
+            addToAvoidGoals(gs, number, respawnAvoidTime(&ic.iteminfo[cast(usize, l.iteminfo)]));
             return;
         }
     }
@@ -553,7 +553,7 @@ export fn BotGetLevelItemGoal(index: c_int, name: [*c]u8, goal: *c.bot_goal_t) c
     while (li) |l| : (li = l.next) {
         if (notInGame(l)) continue;
         if (l.flags & IFL_NOTBOT != 0) continue;
-        const ii = &ic.iteminfo[as.usize(l.iteminfo)];
+        const ii = &ic.iteminfo[cast(usize, l.iteminfo)];
         if (c.Q_stricmp(name, &ii.name) == 0) {
             goal.areanum = l.goalareanum;
             goal.origin = l.goalorigin;
@@ -646,7 +646,7 @@ export fn BotUpdateEntityItems() void {
         li = levelitems;
         while (li) |l| : (li = l.next) {
             if (l.entitynum == 0 or l.entitynum != ent) continue;
-            const ii = &ic.iteminfo[as.usize(l.iteminfo)];
+            const ii = &ic.iteminfo[cast(usize, l.iteminfo)];
             if (ii.modelindex != modelindex) {
                 removeLevelItemFromList(l);
                 freeLevelItem(l);
@@ -662,7 +662,7 @@ export fn BotUpdateEntityItems() void {
         while (li) |l| : (li = l.next) {
             if (l.entitynum != 0) continue;
             if (notInGame(l)) continue;
-            const ii = &ic.iteminfo[as.usize(l.iteminfo)];
+            const ii = &ic.iteminfo[cast(usize, l.iteminfo)];
             if (ii.modelindex == modelindex and near(l, &entinfo)) {
                 l.entitynum = ent;
                 moveTo(l, ii, &entinfo);
@@ -672,14 +672,14 @@ export fn BotUpdateEntityItems() void {
         }
         if (found) continue;
         // a new level item, if the model is a known item's
-        const items = ic.iteminfo[0..as.usize(ic.numiteminfo)];
+        const items = ic.iteminfo[0..cast(usize, ic.numiteminfo)];
         const i = for (items, 0..) |*ii, k| {
             if (ii.modelindex == modelindex) break k;
         } else continue;
         const l = allocLevelItem() orelse continue;
         l.entitynum = ent;
         l.number = numlevelitems + ent;
-        l.iteminfo = as.c_int(i);
+        l.iteminfo = cast(c_int, i);
         l.origin = entinfo.origin;
         l.goalareanum = c.AAS_BestReachableArea(&l.origin, &items[i].mins, &items[i].maxs, &l.goalorigin);
         // never one dropped into a jump pad
@@ -698,7 +698,7 @@ export fn BotDumpGoalStack(goalstate: c_int) void {
     const gs = stateFromHandle(goalstate) orelse return;
     var i: c_int = 1;
     while (i <= gs.goalstacktop) : (i += 1) {
-        BotGoalName(gs.goalstack[as.usize(i)].number, &name, 32);
+        BotGoalName(gs.goalstack[cast(usize, i)].number, &name, 32);
         c.Log_Write(str("%d: %s"), i, &name);
     }
 }
@@ -711,7 +711,7 @@ export fn BotPushGoal(goalstate: c_int, goal: *const c.bot_goal_t) void {
         return;
     }
     gs.goalstacktop += 1;
-    gs.goalstack[as.usize(gs.goalstacktop)] = goal.*;
+    gs.goalstack[cast(usize, gs.goalstacktop)] = goal.*;
 }
 
 export fn BotPopGoal(goalstate: c_int) void {
@@ -727,14 +727,14 @@ export fn BotEmptyGoalStack(goalstate: c_int) void {
 export fn BotGetTopGoal(goalstate: c_int, goal: *c.bot_goal_t) c_int {
     const gs = stateFromHandle(goalstate) orelse return c.qfalse;
     if (gs.goalstacktop == 0) return c.qfalse;
-    goal.* = gs.goalstack[as.usize(gs.goalstacktop)];
+    goal.* = gs.goalstack[cast(usize, gs.goalstacktop)];
     return c.qtrue;
 }
 
 export fn BotGetSecondGoal(goalstate: c_int, goal: *c.bot_goal_t) c_int {
     const gs = stateFromHandle(goalstate) orelse return c.qfalse;
     if (gs.goalstacktop <= 1) return c.qfalse;
-    goal.* = gs.goalstack[as.usize(gs.goalstacktop - 1)];
+    goal.* = gs.goalstack[cast(usize, gs.goalstacktop - 1)];
     return c.qtrue;
 }
 
@@ -754,8 +754,8 @@ fn itemWeight(gs: *GoalState, ic: *ItemConfig, li: *const LevelItem, inventory: 
     if (li.goalareanum == 0) return null;
     // (items that never spawned into the game)
     if (li.entitynum == 0 and li.flags & IFL_ROAM == 0) return null;
-    const ii = &ic.iteminfo[as.usize(li.iteminfo)];
-    const weightnum = gs.itemweightindex.?[as.usize(ii.number)];
+    const ii = &ic.iteminfo[cast(usize, li.iteminfo)];
+    const weightnum = gs.itemweightindex.?[cast(usize, ii.number)];
     if (weightnum < 0) return null;
     // (undecided: be_interface.h has RANDOMIZE, which the C has as
     // UNDECIDEDFUZZY; a balance's weight is a random one between its ends)
@@ -768,12 +768,12 @@ fn itemWeight(gs: *GoalState, ic: *ItemConfig, li: *const LevelItem, inventory: 
 
 /// the weight over the travel time, in double as the C has it
 fn overTime(weight: f32, t: c_int) f32 {
-    return as.f32(@as(f64, weight) / (@as(f64, as.f32(t)) * TRAVELTIME_SCALE));
+    return cast(f32, @as(f64, weight) / (@as(f64, cast(f32, t)) * TRAVELTIME_SCALE));
 }
 
 /// the goal of the level item pushed, and avoided for a while
 fn pushItemGoal(goalstate: c_int, gs: *GoalState, ic: *ItemConfig, best: *const LevelItem) void {
-    const ii = &ic.iteminfo[as.usize(best.iteminfo)];
+    const ii = &ic.iteminfo[cast(usize, best.iteminfo)];
     var goal = std.mem.zeroes(c.bot_goal_t);
     goal.origin = best.goalorigin;
     goal.mins = ii.mins;
@@ -793,7 +793,7 @@ fn pushItemGoal(goalstate: c_int, gs: *GoalState, ic: *ItemConfig, best: *const 
 /// whether the item won't have respawned when the bot gets there
 fn avoided(goalstate: c_int, li: *const LevelItem, t: c_int) bool {
     const avoidtime = BotAvoidGoalTime(goalstate, li.number);
-    return 0 < @as(f64, avoidtime) - @as(f64, @floatFromInt(t)) * 0.009;
+    return 0 < @as(f64, avoidtime) - cast(f64, t) * 0.009;
 }
 
 export fn BotChooseLTGItem(goalstate: c_int, origin: [*c]f32, inventory: [*c]c_int, travelflags: c_int) c_int {
@@ -835,7 +835,7 @@ export fn BotChooseNBGItem(goalstate: c_int, origin: [*c]f32, inventory: [*c]c_i
         var weight = itemWeight(gs, ic, l, inventory) orelse continue;
         if (!(0 < weight)) continue;
         var t = c.AAS_AreaTravelTimeToGoalArea(areanum, origin, l.goalareanum, travelflags);
-        if (t <= 0 or !(as.f32(t) < maxtime)) continue;
+        if (t <= 0 or !(cast(f32, t) < maxtime)) continue;
         if (avoided(goalstate, l, t)) continue;
         weight = overTime(weight, t);
         if (bestweight < weight) {
@@ -874,7 +874,7 @@ export fn BotItemGoalInVisButNotVisible(viewer: c_int, eye: [*c]f32, viewangles:
     var middle: [3]f32 = undefined;
     if (goal.flags & c.GFL_ITEM == 0) return c.qfalse;
     // (the C took mins + mins)
-    for (0..3) |i| middle[i] = goal.origin[i] + as.f32(@as(f64, goal.mins[i] + goal.maxs[i]) * 0.5);
+    for (0..3) |i| middle[i] = goal.origin[i] + cast(f32, @as(f64, goal.mins[i] + goal.maxs[i]) * 0.5);
     const trace = c.AAS_Trace(eye, null, null, &middle, viewer, c.CONTENTS_SOLID);
     if (1 <= trace.fraction) {
         if (goal.entitynum <= 0) return c.qfalse;
@@ -923,7 +923,7 @@ export fn BotAllocGoalState(client: c_int) c_int {
             const gs: *GoalState = @ptrCast(@alignCast(c.GetClearedMemory(@sizeOf(GoalState))));
             gs.client = client;
             s.* = gs;
-            return as.c_int(i);
+            return cast(c_int, i);
         }
     }
     return 0;
@@ -934,13 +934,13 @@ export fn BotFreeGoalState(handle: c_int) void {
         print(c.PRT_FATAL, "goal state handle %d out of range\n", .{handle});
         return;
     }
-    const gs = botgoalstates[as.usize(handle)] orelse {
+    const gs = botgoalstates[cast(usize, handle)] orelse {
         print(c.PRT_FATAL, "invalid goal state handle %d\n", .{handle});
         return;
     };
     freeItemWeights(gs);
     c.FreeMemory(gs);
-    botgoalstates[as.usize(handle)] = null;
+    botgoalstates[cast(usize, handle)] = null;
 }
 
 export fn BotSetupGoalAI() c_int {
@@ -965,6 +965,6 @@ export fn BotShutdownGoalAI() void {
     numlevelitems = 0;
     freeInfoEntities();
     for (botgoalstates[1..], 1..) |s, i| {
-        if (s != null) BotFreeGoalState(as.c_int(i));
+        if (s != null) BotFreeGoalState(cast(c_int, i));
     }
 }

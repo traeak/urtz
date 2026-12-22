@@ -5,7 +5,7 @@
 //!
 //! R_SKY_FUZZ=n: n random games (2000).  R_SKY_BENCH=1 times both.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("renderer_c");
 comptime {
     _ = @import("sky.zig");
@@ -101,10 +101,10 @@ fn newView(r: std.Random, scene: c_int, portal: bool) void {
     const v = &backEnd.viewParms;
     v.frameSceneNum = scene;
     v.isPortal = @intFromBool(portal);
-    v.viewportX = as.c_int(pick(r, 50));
-    v.viewportY = as.c_int(pick(r, 50));
-    v.viewportWidth = as.c_int(100 + pick(r, 1900));
-    v.viewportHeight = as.c_int(100 + pick(r, 1000));
+    v.viewportX = cast(c_int, pick(r, 50));
+    v.viewportY = cast(c_int, pick(r, 50));
+    v.viewportWidth = cast(c_int, 100 + pick(r, 1900));
+    v.viewportHeight = cast(c_int, 100 + pick(r, 1000));
     v.zFar = 500 + r.float(f32) * 9000;
     v.@"or".origin = vec(r, 900);
     v.world.modelMatrix = identity;
@@ -135,15 +135,15 @@ fn newBatch(r: std.Random, triangles: usize, size: f32) void {
     // neighbours share edges, the other way around
     for (0..triangles) |i| {
         const t = tess.indexes[i * 3 ..][0..3];
-        for (t) |*index| index.* = as.c_uint(pick(r, verts));
+        for (t) |*index| index.* = cast(c_uint, pick(r, verts));
         if (i != 0 and !chance(r, 4)) {
             const before = tess.indexes[(i - 1) * 3 ..][0..3];
             t[0] = before[1];
             t[1] = before[0];
         }
     }
-    tess.numVertexes = as.c_int(verts);
-    tess.numIndexes = as.c_int(triangles * 3);
+    tess.numVertexes = cast(c_int, verts);
+    tess.numIndexes = cast(c_int, triangles * 3);
 }
 
 const Game = struct {
@@ -165,7 +165,7 @@ const Game = struct {
 
         for (&images, 0..) |*image, i| {
             image.* = std.mem.zeroes(c.image_t);
-            image.texnum = as.c_uint(i + 1);
+            image.texnum = cast(c_uint, i + 1);
         }
         for (&shaders) |*s| s.* = std.mem.zeroes(c.shader_t);
         tr.defaultImage = &images[0];
@@ -175,7 +175,7 @@ const Game = struct {
         tr.identityLight = ([_]f32{ 1, 0.5 })[pick(r, 2)];
         tr.sunDirection = vec(r, 1);
         world = std.mem.zeroes(c.world_t);
-        world.numfogs = as.c_int(1 + pick(r, 4));
+        world.numfogs = cast(c_int, 1 + pick(r, 4));
         if (!chance(r, 5)) tr.world = &world;
         const sky = &shaders[2];
         sky.isSky = c.qtrue;
@@ -189,18 +189,18 @@ const Game = struct {
             .point = .{ num(r, 300), num(r, 300), -1 - r.float(f32) * 900 },
             .color = .{ r.float(f32), r.float(f32), if (chance(r, 6)) num(r, 900) else r.float(f32) },
             .normal = if (chance(r, 3)) @splat(0) else vec(r, 1),
-            .fog = as.c_int(pick(r, 5)),
+            .fog = cast(c_int, pick(r, 5)),
         };
         // some have more than fit
         const light_count = if (chance(r, 6)) lights.len else pick(r, 20);
 
-        backEnd.refdef.time = as.c_int(pick(r, 100000));
-        backEnd.viewParms.frameCount = as.c_int(pick(r, 100));
+        backEnd.refdef.time = cast(c_int, pick(r, 100000));
+        backEnd.viewParms.frameCount = cast(c_int, pick(r, 100));
         for (0..1 + pick(r, 12)) |_| {
-            backEnd.refdef.time += as.c_int(pick(r, 150));
+            backEnd.refdef.time += cast(c_int, pick(r, 150));
             backEnd.viewParms.frameCount += if (chance(r, 15)) 3 else 1;
             for (0..1 + pick(r, 3)) |scene| {
-                newView(r, as.c_int(scene), chance(r, 4));
+                newView(r, cast(c_int, scene), chance(r, 4));
                 const views_lights = pick(r, light_count + 1);
                 for (lights[0..if (chance(r, 4)) views_lights else light_count]) |*l|
                     S.addFlare(l, l.fog, &l.point, &l.color, if (chance(r, 9)) null else &l.normal);
@@ -384,7 +384,7 @@ test "a flare that is too bright isn't dark" {
 fn now() u64 {
     var t: std.c.timespec = undefined;
     _ = std.c.clock_gettime(.MONOTONIC, &t);
-    return as.u64(t.sec) * 1_000_000_000 + as.u64(t.nsec);
+    return cast(u64, t.sec) * 1_000_000_000 + cast(u64, t.nsec);
 }
 
 test "speed" {
@@ -432,7 +432,7 @@ test "speed" {
             best[k] = @min(best[k], now() - from);
         };
         std.debug.print("{s:<10} C {d:>8} ns   Zig {d:>8} ns   {d:.2}\n", .{
-            @tagName(kind), best[0], best[1], as.f64(best[1]) / as.f64(best[0]),
+            @tagName(kind), best[0], best[1], cast(f64, best[1]) / cast(f64, best[0]),
         });
     }
 }

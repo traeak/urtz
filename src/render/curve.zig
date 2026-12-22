@@ -9,7 +9,7 @@
 //! sizes it read past (even ones, or below 3), as collision loading always
 //! did, so they never reach here.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const bsp = @import("bsp");
 
 pub const DrawVert = bsp.DrawVert;
@@ -38,12 +38,12 @@ pub const GridMesh = extern struct {
 
     pub fn vertsSlice(g: *GridMesh) []DrawVert {
         const p: [*]DrawVert = @ptrCast(&g.verts);
-        return p[0..as.usize(g.width * g.height)];
+        return p[0..cast(usize, g.width * g.height)];
     }
 
     /// The bytes of a grid of that many vertexes, as tr_curve.c counts them.
     pub fn size(width: c_int, height: c_int) usize {
-        return as.usize((@as(i64, width) * height - 1) * @sizeOf(DrawVert) + @sizeOf(GridMesh));
+        return cast(usize, (@as(i64, width) * height - 1) * @sizeOf(DrawVert) + @sizeOf(GridMesh));
     }
 };
 
@@ -72,7 +72,7 @@ fn lengthSquared(v: vec3) f32 {
 
 /// VectorLength: the sum in float, its square root in double.
 fn length(v: vec3) f32 {
-    return as.f32(@sqrt(@as(f64, lengthSquared(v))));
+    return cast(f32, @sqrt(@as(f64, lengthSquared(v))));
 }
 
 fn cross(v1: vec3, v2: vec3) vec3 {
@@ -88,7 +88,7 @@ fn lerpDrawVert(a: *const DrawVert, b: *const DrawVert) DrawVert {
     for (0..3) |k| out.xyz[k] = 0.5 * (a.xyz[k] + b.xyz[k]);
     for (0..2) |k| out.st[k] = 0.5 * (a.st[k] + b.st[k]);
     for (0..2) |k| out.lightmap[k] = 0.5 * (a.lightmap[k] + b.lightmap[k]);
-    for (0..4) |k| out.color[k] = as.u8((@as(u16, a.color[k]) + b.color[k]) >> 1);
+    for (0..4) |k| out.color[k] = cast(u8, (@as(u16, a.color[k]) + b.color[k]) >> 1);
     // (tr_curve.c left the normal as it was; every normal is made afresh
     // before a grid is kept)
     out.normal = a.normal;
@@ -125,8 +125,8 @@ const neighbors = [8][2]i32{ .{ 0, 1 }, .{ 1, 1 }, .{ 1, 0 }, .{ 1, -1 }, .{ 0, 
 
 /// Handles all the complicated wrapping and degenerate cases.
 fn makeMeshNormals(width_u: usize, height_u: usize, ctrl: *Ctrl) void {
-    const width: i32 = as.i32(width_u);
-    const height: i32 = as.i32(height_u);
+    const width: i32 = cast(i32, width_u);
+    const height: i32 = cast(i32, height_u);
 
     var wrap_width = true;
     for (0..height_u) |i| {
@@ -153,8 +153,8 @@ fn makeMeshNormals(width_u: usize, height_u: usize, ctrl: *Ctrl) void {
                 around[k] = .{ 0, 0, 0 };
                 var dist: i32 = 1;
                 while (dist <= 3) : (dist += 1) {
-                    var x = as.i32(i) + neighbors[k][0] * dist;
-                    var y = as.i32(j) + neighbors[k][1] * dist;
+                    var x = cast(i32, i) + neighbors[k][0] * dist;
+                    var y = cast(i32, j) + neighbors[k][1] * dist;
                     if (wrap_width) {
                         if (x < 0) {
                             x = width - 1 + x;
@@ -170,7 +170,7 @@ fn makeMeshNormals(width_u: usize, height_u: usize, ctrl: *Ctrl) void {
                         }
                     }
                     if (x < 0 or width <= x or y < 0 or height <= y) break; // edge of patch
-                    var temp = sub(ctrl[as.usize(y)][as.usize(x)].xyz, base);
+                    var temp = sub(ctrl[cast(usize, y)][cast(usize, x)].xyz, base);
                     if (VectorNormalize2(&temp, &temp) == 0) continue; // degenerate edge, get more dist
                     good[k] = true;
                     around[k] = temp;
@@ -223,13 +223,13 @@ fn putPointsOnCurve(ctrl: *Ctrl, width: usize, height: usize) void {
 }
 
 fn alloc(n: usize) [*]u8 {
-    return @ptrCast(R_CurveMalloc(as.c_int(n)).?);
+    return @ptrCast(R_CurveMalloc(cast(c_int, n)).?);
 }
 
 fn createSurfaceGridMesh(width: usize, height: usize, ctrl: *const Ctrl, table: *const ErrorTable) *GridMesh {
     // copy the results out to a grid
-    const w: c_int = as.c_int(width);
-    const h: c_int = as.c_int(height);
+    const w: c_int = cast(c_int, width);
+    const h: c_int = cast(c_int, height);
     const n = GridMesh.size(w, h);
     const mem = alloc(n);
     @memset(mem[0..n], 0);
@@ -275,8 +275,8 @@ pub export fn R_FreeSurfaceGridMesh(grid: *GridMesh) callconv(.c) void {
 var ctrl_buf: Ctrl = undefined;
 
 pub export fn R_SubdividePatchToGrid(width_in: c_int, height_in: c_int, points: [*]const DrawVert) callconv(.c) *GridMesh {
-    var width: usize = as.usize(width_in);
-    var height: usize = as.usize(height_in);
+    var width: usize = cast(usize, width_in);
+    var height: usize = cast(usize, height_in);
     const ctrl = &ctrl_buf;
     var table: ErrorTable = undefined;
 
@@ -289,8 +289,8 @@ pub export fn R_SubdividePatchToGrid(width_in: c_int, height_in: c_int, points: 
 
         // horizontal subdivisions
         var j: isize = 0;
-        while (j + 2 < as.isize(width)) : (j += 2) {
-            const ju: usize = as.usize(j);
+        while (j + 2 < cast(isize, width)) : (j += 2) {
+            const ju: usize = cast(usize, j);
             // check subdivided midpoints against control points
             var max_len: f32 = 0;
             for (0..height) |i| {
@@ -308,7 +308,7 @@ pub export fn R_SubdividePatchToGrid(width_in: c_int, height_in: c_int, points: 
                 const len = lengthSquared(sub(mid, projected)); // the sqrt later
                 if (max_len < len) max_len = len;
             }
-            max_len = as.f32(@sqrt(@as(f64, max_len)));
+            max_len = cast(f32, @sqrt(@as(f64, max_len)));
 
             // if all the points are on the lines, remove the entire columns
             if (max_len < 0.1) {
@@ -392,21 +392,21 @@ pub export fn R_SubdividePatchToGrid(width_in: c_int, height_in: c_int, points: 
 pub export fn R_GridInsertColumn(grid: *GridMesh, column: c_int, row: c_int, point_in: *const vec3, loderror: f32) callconv(.c) ?*GridMesh {
     // (the point may lie in the grid, which is freed below)
     const point = point_in.*;
-    const old_w: usize = as.usize(grid.width);
+    const old_w: usize = cast(usize, grid.width);
     const width = old_w + 1;
     if (MAX_GRID_SIZE < width) return null;
-    const height: usize = as.usize(grid.height);
+    const height: usize = cast(usize, grid.height);
     const ctrl = &ctrl_buf;
     var table: ErrorTable = undefined;
     const verts = grid.vertsSlice();
 
     var oldwidth: usize = 0;
     for (0..width) |i| {
-        if (i == as.usize(column)) {
+        if (i == cast(usize, column)) {
             //insert new column
             for (0..height) |j| {
                 ctrl[j][i] = lerpDrawVert(&verts[j * old_w + i - 1], &verts[j * old_w + i]);
-                if (j == as.usize(row)) ctrl[j][i].xyz = point;
+                if (j == cast(usize, row)) ctrl[j][i].xyz = point;
             }
             table[0][i] = loderror;
             continue;
@@ -434,8 +434,8 @@ pub export fn R_GridInsertColumn(grid: *GridMesh, column: c_int, row: c_int, poi
 /// `point`; null if that would be too high. The old grid is freed.
 pub export fn R_GridInsertRow(grid: *GridMesh, row: c_int, column: c_int, point_in: *const vec3, loderror: f32) callconv(.c) ?*GridMesh {
     const point = point_in.*;
-    const width: usize = as.usize(grid.width);
-    const old_h: usize = as.usize(grid.height);
+    const width: usize = cast(usize, grid.width);
+    const old_h: usize = cast(usize, grid.height);
     const height = old_h + 1;
     if (MAX_GRID_SIZE < height) return null;
     const ctrl = &ctrl_buf;
@@ -444,11 +444,11 @@ pub export fn R_GridInsertRow(grid: *GridMesh, row: c_int, column: c_int, point_
 
     var oldheight: usize = 0;
     for (0..height) |i| {
-        if (i == as.usize(row)) {
+        if (i == cast(usize, row)) {
             //insert new row
             for (0..width) |j| {
                 ctrl[i][j] = lerpDrawVert(&verts[(i - 1) * width + j], &verts[i * width + j]);
-                if (j == as.usize(column)) ctrl[i][j].xyz = point;
+                if (j == cast(usize, column)) ctrl[i][j].xyz = point;
             }
             table[1][i] = loderror;
             continue;

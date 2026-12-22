@@ -19,7 +19,7 @@
 //! C (for AddressSanitizer), BOT_CHAT_DUMP=dir both logs of a difference,
 //! BOT_AI_ECHO=1 the log as it goes.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("botlib_c");
 comptime {
     _ = @import("script.zig");
@@ -230,7 +230,7 @@ const Text = struct {
         t.len += n;
     }
     fn file(t: *Text, name: []const u8) void {
-        u_file_add(cz(name), &t.buf, as.c_int(t.len));
+        u_file_add(cz(name), &t.buf, cast(c_int, t.len));
         t.len = 0;
     }
     /// the file, now and then cut short
@@ -624,7 +624,7 @@ fn calls(comptime S: type, r: Rng, ops: usize, files: []const []const u8, chats:
                 const size = s.len + 1 + ([_]usize{ 0, 1, 5, 30, 200 })[r.uintLessThan(usize, 5)];
                 const p = room(s, size);
                 defer drop(p);
-                S.synonyms(p, as.c_int(size), ([_]c_ulong{ 1, 2, 3, 7, 0, ~@as(c_ulong, 0) })[r.uintLessThan(usize, 6)]);
+                S.synonyms(p, cast(c_int, size), ([_]c_ulong{ 1, 2, 3, 7, 0, ~@as(c_ulong, 0) })[r.uintLessThan(usize, 6)]);
                 show("synonyms", p);
             },
             34 => {
@@ -681,7 +681,7 @@ fn chatScenario(comptime S: type, r: Rng) void {
     if (rare(r, 25)) {
         // every state, and one more
         for (0..c.MAX_CLIENTS + 1) |_| log("state {d}", .{S.alloc()});
-        if (r.boolean()) for (1..c.MAX_CLIENTS + 1) |h| S.free(as.c_int(h));
+        if (r.boolean()) for (1..c.MAX_CLIENTS + 1) |h| S.free(cast(c_int, h));
     }
     if (rare(r, 25)) {
         // more chat files than are kept

@@ -17,7 +17,7 @@
 //! Bytes from 128 up count as spaces between tokens, as they did with the
 //! C on x86 (char is signed there); on arm64 the C took them as letters.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const builtin = @import("builtin");
 const c = @import("server_c");
 const cvar = @import("cvar.zig");
@@ -207,12 +207,12 @@ var cmd_cmd: [c.BIG_INFO_STRING]u8 = @splat(0); // the line as it came, cut to f
 var cmd_functions: ?*CmdFunction = null;
 
 pub export fn Cmd_Argc() c_int {
-    return as.c_int(cmd_argc);
+    return cast(c_int, cmd_argc);
 }
 
 pub export fn Cmd_Argv(arg: c_int) [*c]u8 {
     if (cmd_argc <= @as(c_uint, @bitCast(arg))) return @constCast("");
-    return cmd_argv[as.usize(arg)];
+    return cmd_argv[cast(usize, arg)];
 }
 
 /// For the VMs, which can't be given a pointer
@@ -234,15 +234,15 @@ var cmd_args_from: [c.BIG_INFO_STRING]u8 = undefined;
 /// Every argument from arg, with a space between each two (cut to fit)
 export fn Cmd_ArgsFrom(arg: c_int) [*c]u8 {
     cmd_args_from[0] = 0;
-    join(&cmd_args_from, as.usize(@max(arg, 0)));
+    join(&cmd_args_from, cast(usize, @max(arg, 0)));
     return &cmd_args_from;
 }
 
 fn join(buf: []u8, from: usize) void {
     var i = from;
     while (i < cmd_argc) : (i += 1) {
-        c.Q_strcat(buf.ptr, as.c_int(buf.len), cmd_argv[i]);
-        if (i != cmd_argc - 1) c.Q_strcat(buf.ptr, as.c_int(buf.len), " ");
+        c.Q_strcat(buf.ptr, cast(c_int, buf.len), cmd_argv[i]);
+        if (i != cmd_argc - 1) c.Q_strcat(buf.ptr, cast(c_int, buf.len), " ");
     }
 }
 
@@ -251,7 +251,7 @@ var cmd_args_raw: [c.BIG_INFO_STRING]u8 = undefined;
 /// The line as it came from argument arg on: its quotes and spacing kept
 export fn Cmd_ArgsFromRaw(arg_in: c_int) [*c]u8 {
     cmd_args_raw[0] = 0;
-    const arg: usize = as.usize(@max(arg_in, 0));
+    const arg: usize = cast(usize, @max(arg_in, 0));
     var argc: usize = 0;
     var t: [*]const u8 = &cmd_cmd;
     while (true) {
@@ -478,8 +478,8 @@ fn testReset() callconv(.c) void {
 }
 fn testState(data: *[*]u8, size: *c_int, max: *c_int, wait: *c_int, pushed_: *c_int) callconv(.c) void {
     data.* = &cmd_text_buf;
-    size.* = as.c_int(cmd_size);
-    max.* = as.c_int(cmd_max);
+    size.* = cast(c_int, cmd_size);
+    max.* = cast(c_int, cmd_max);
     wait.* = cmd_wait;
     pushed_.* = @intFromBool(pushed);
 }

@@ -4,7 +4,7 @@
 //! compared (every vertex, bound, origin, radius and LoD error; NaN by
 //! class). CURVE_CASES=n sets the number of patches (3,000).
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const testing = std.testing;
 const curve = @import("curve.zig");
 
@@ -63,8 +63,8 @@ fn compareGrids(c: *GridMesh, z: *GridMesh) !void {
     if (!sameFloat(c.meshRadius, z.meshRadius)) return error.GridsDiffer;
     if (!sameFloats(&c.lodOrigin, &z.lodOrigin)) return error.GridsDiffer;
     if (!sameFloat(c.lodRadius, z.lodRadius)) return error.GridsDiffer;
-    const w: usize = as.usize(c.width);
-    const h: usize = as.usize(c.height);
+    const w: usize = cast(usize, c.width);
+    const h: usize = cast(usize, c.height);
     if (!sameFloats(c.widthLodError.?[0..w], z.widthLodError.?[0..w])) return error.GridsDiffer;
     if (!sameFloats(c.heightLodError.?[0..h], z.heightLodError.?[0..h])) return error.GridsDiffer;
     for (c.vertsSlice(), z.vertsSlice(), 0..) |a, b, i| {
@@ -121,8 +121,8 @@ fn makePatch(r: std.Random, mode: Mode, buf: []DrawVert) struct { w: usize, h: u
     for (0..h) |j| {
         for (0..w) |i| {
             var v = std.mem.zeroes(DrawVert);
-            const fi: f32 = as.f32(i);
-            const fj: f32 = as.f32(j);
+            const fi: f32 = cast(f32, i);
+            const fj: f32 = cast(f32, j);
             switch (mode) {
                 .smooth, .whole, .wild, .degenerate => {
                     v.xyz = .{ base[0] + fi * scale, base[1] + fj * scale, base[2] };
@@ -140,7 +140,7 @@ fn makePatch(r: std.Random, mode: Mode, buf: []DrawVert) struct { w: usize, h: u
                     // around an axis, the first column the same as the
                     // last (or, for a tube, the first row as the last)
                     const along: f32 = if (mode == .cylinder) fj else fi;
-                    const around_n: f32 = as.f32((if (mode == .cylinder) w else h) - 1);
+                    const around_n: f32 = cast(f32, (if (mode == .cylinder) w else h) - 1);
                     const at: f32 = if (mode == .cylinder) fi else fj;
                     const a = at / around_n * 2 * std.math.pi;
                     v.xyz = .{ base[0] + radius * @cos(a), base[1] + radius * @sin(a), base[2] + along * scale };
@@ -194,8 +194,8 @@ test "generated patches subdivide and take inserts as tr_curve.c" {
         });
         const size = makePatch(r, mode, &points);
         errdefer std.debug.print("case {d} ({s}, {d}x{d})\n", .{ n, @tagName(mode), size.w, size.h });
-        var c = c_subdivide(1, as.c_int(size.w), as.c_int(size.h), &points);
-        var z = c_subdivide(0, as.c_int(size.w), as.c_int(size.h), &points);
+        var c = c_subdivide(1, cast(c_int, size.w), cast(c_int, size.h), &points);
+        var z = c_subdivide(0, cast(c_int, size.w), cast(c_int, size.h), &points);
         try compareGrids(c, z);
         seen.grids += 1;
         if (c.width == curve.MAX_GRID_SIZE or c.height == curve.MAX_GRID_SIZE) seen.full += 1;
@@ -218,7 +218,7 @@ test "generated patches subdivide and take inserts as tr_curve.c" {
                 z2 = c_insert_own(0, @intFromBool(column), z, at, across, vert, err);
                 seen.own += 1;
             } else {
-                const p: [3]f32 = if (mode == .wild) .{ wildFloat(r), wildFloat(r), wildFloat(r) } else c.vertsSlice()[r.uintLessThan(usize, as.usize(c.width * c.height))].xyz;
+                const p: [3]f32 = if (mode == .wild) .{ wildFloat(r), wildFloat(r), wildFloat(r) } else c.vertsSlice()[r.uintLessThan(usize, cast(usize, c.width * c.height))].xyz;
                 c2 = c_insert(1, @intFromBool(column), c, at, across, &p, err);
                 z2 = c_insert(0, @intFromBool(column), z, at, across, &p, err);
             }

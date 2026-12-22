@@ -19,7 +19,7 @@
 //! cm.leafbrushes and cm.leafsurfaces (after the box hull's slot) rather
 //! than in blocks of their own reached by index arithmetic across the hunk.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const bsp = @import("bsp");
 
 // ---- code/qcommon/cm_local.h ------------------------------------------------
@@ -183,7 +183,7 @@ var box_brush: ?*Brush = null;
 fn alloc(comptime T: type, n: usize) [*]T {
     const bytes = std.math.mul(usize, n, @sizeOf(T)) catch tooLarge();
     if (std.math.maxInt(c_int) < bytes) tooLarge();
-    return @ptrCast(@alignCast(Hunk_Alloc(as.c_int(bytes), h_high)));
+    return @ptrCast(@alignCast(Hunk_Alloc(cast(c_int, bytes), h_high)));
 }
 
 fn tooLarge() noreturn {
@@ -195,7 +195,7 @@ var map_name: [64:0]u8 = @splat(0);
 
 fn count(n: usize) c_int {
     if (std.math.maxInt(c_int) < n) tooLarge();
-    return as.c_int(n);
+    return cast(c_int, n);
 }
 
 const Loader = struct {
@@ -238,7 +238,7 @@ const Loader = struct {
             if (cm.numClusters <= d.cluster) cm.numClusters = d.cluster + 1;
             if (cm.numAreas <= d.area) cm.numAreas = d.area + 1;
         }
-        const areas: usize = as.usize(cm.numAreas);
+        const areas: usize = cast(usize, cm.numAreas);
         cm.areas = alloc(Area, areas);
         cm.areaPortals = alloc(c_int, areas * areas);
     }
@@ -250,7 +250,7 @@ const Loader = struct {
         for (0..in.len()) |i| cm.leafbrushes.?[i] = in.get(i);
         for (leafSlice(), 0..) |leaf, i| {
             if (!inRange(leaf.firstLeafBrush, leaf.numLeafBrushes, cm.numLeafBrushes)) {
-                Com_Error(ERR_DROP, "CMod_LoadLeafBrushes: leaf %i has bad brushes", as.c_int(i));
+                Com_Error(ERR_DROP, "CMod_LoadLeafBrushes: leaf %i has bad brushes", cast(c_int, i));
             }
         }
     }
@@ -262,7 +262,7 @@ const Loader = struct {
         for (0..in.len()) |i| cm.leafsurfaces.?[i] = in.get(i);
         for (leafSlice(), 0..) |leaf, i| {
             if (!inRange(leaf.firstLeafSurface, leaf.numLeafSurfaces, cm.numLeafSurfaces)) {
-                Com_Error(ERR_DROP, "CMod_LoadLeafSurfaces: leaf %i has bad surfaces", as.c_int(i));
+                Com_Error(ERR_DROP, "CMod_LoadLeafSurfaces: leaf %i has bad surfaces", cast(c_int, i));
             }
         }
     }
@@ -291,9 +291,9 @@ const Loader = struct {
                 Com_Error(ERR_DROP, "CMod_LoadBrushSides: bad planeNum: %i", d.plane_num);
             }
             cm.brushsides.?[i] = .{
-                .plane = &cm.planes.?[as.usize(d.plane_num)],
+                .plane = &cm.planes.?[cast(usize, d.plane_num)],
                 .shaderNum = d.shader_num,
-                .surfaceFlags = cm.shaders.?[as.usize(d.shader_num)].surface_flags,
+                .surfaceFlags = cm.shaders.?[cast(usize, d.shader_num)].surface_flags,
             };
         }
     }
@@ -311,12 +311,12 @@ const Loader = struct {
             if (!inRange(d.first_side, @max(d.num_sides, 6), cm.numBrushSides)) {
                 Com_Error(ERR_DROP, "CMod_LoadBrushes: bad sides: %i, %i", d.first_side, d.num_sides);
             }
-            const sides = cm.brushsides.? + as.usize(d.first_side);
+            const sides = cm.brushsides.? + cast(usize, d.first_side);
             cm.brushes.?[i] = .{
                 .sides = sides,
                 .numsides = d.num_sides,
                 .shaderNum = d.shader_num,
-                .contents = cm.shaders.?[as.usize(d.shader_num)].content_flags,
+                .contents = cm.shaders.?[cast(usize, d.shader_num)].content_flags,
                 .bounds = .{
                     .{ -sides[0].plane.?.dist, -sides[2].plane.?.dist, -sides[4].plane.?.dist },
                     .{ sides[1].plane.?.dist, sides[3].plane.?.dist, sides[5].plane.?.dist },
@@ -324,7 +324,7 @@ const Loader = struct {
                 .checkcount = 0,
             };
         }
-        for (0..as.usize(cm.numLeafBrushes)) |i| {
+        for (0..cast(usize, cm.numLeafBrushes)) |i| {
             const b = cm.leafbrushes.?[i];
             if (b < 0 or cm.numBrushes <= b) Com_Error(ERR_DROP, "CMod_LoadBrushes: bad leaf brush: %i", b);
         }
@@ -344,17 +344,17 @@ const Loader = struct {
         for (1..in.len()) |i| {
             const d = in.get(i);
             if (!inRange(d.first_brush, d.num_brushes, cm.numBrushes) or d.num_brushes < 0) {
-                Com_Error(ERR_DROP, "CMod_LoadSubmodels: model %i has bad brushes", as.c_int(i));
+                Com_Error(ERR_DROP, "CMod_LoadSubmodels: model %i has bad brushes", cast(c_int, i));
             }
             // Surfaces are checked against their lump with the patches.
             if (d.num_surfaces < 0 or d.first_surface < 0 or std.math.maxInt(i32) - d.num_surfaces < d.first_surface) {
-                Com_Error(ERR_DROP, "CMod_LoadSubmodels: model %i has bad surfaces", as.c_int(i));
+                Com_Error(ERR_DROP, "CMod_LoadSubmodels: model %i has bad surfaces", cast(c_int, i));
             }
-            brush_lists += as.usize(d.num_brushes);
-            surface_lists += as.usize(d.num_surfaces);
+            brush_lists += cast(usize, d.num_brushes);
+            surface_lists += cast(usize, d.num_surfaces);
         }
-        const nlb: usize = as.usize(cm.numLeafBrushes);
-        const nls: usize = as.usize(cm.numLeafSurfaces);
+        const nlb: usize = cast(usize, cm.numLeafBrushes);
+        const nls: usize = cast(usize, cm.numLeafSurfaces);
         const lb = alloc(c_int, nlb + BOX_BRUSHES + brush_lists);
         @memcpy(lb[0..nlb], cm.leafbrushes.?[0..nlb]);
         cm.leafbrushes = lb;
@@ -377,13 +377,13 @@ const Loader = struct {
             if (i == 0) continue; // the world model needs no more
             // A "leaf" just to hold the model's brushes and surfaces.
             out.leaf.numLeafBrushes = d.num_brushes;
-            out.leaf.firstLeafBrush = as.c_int(next_brush);
-            for (0..as.usize(d.num_brushes)) |j| lb[next_brush + j] = d.first_brush + as.c_int(j);
-            next_brush += as.usize(d.num_brushes);
+            out.leaf.firstLeafBrush = cast(c_int, next_brush);
+            for (0..cast(usize, d.num_brushes)) |j| lb[next_brush + j] = d.first_brush + cast(c_int, j);
+            next_brush += cast(usize, d.num_brushes);
             out.leaf.numLeafSurfaces = d.num_surfaces;
-            out.leaf.firstLeafSurface = as.c_int(next_surface);
-            for (0..as.usize(d.num_surfaces)) |j| ls[next_surface + j] = d.first_surface + as.c_int(j);
-            next_surface += as.usize(d.num_surfaces);
+            out.leaf.firstLeafSurface = cast(c_int, next_surface);
+            for (0..cast(usize, d.num_surfaces)) |j| ls[next_surface + j] = d.first_surface + cast(c_int, j);
+            next_surface += cast(usize, d.num_surfaces);
         }
     }
 
@@ -401,7 +401,7 @@ const Loader = struct {
                 const ok = if (0 <= c) c < cm.numNodes else -1 - c < cm.numLeafs;
                 if (!ok) Com_Error(ERR_DROP, "CMod_LoadNodes: bad child: %i", c);
             }
-            cm.nodes.?[i] = .{ .plane = &cm.planes.?[as.usize(d.plane_num)], .children = d.children };
+            cm.nodes.?[i] = .{ .plane = &cm.planes.?[cast(usize, d.plane_num)], .children = d.children };
         }
         checkTree();
     }
@@ -418,8 +418,8 @@ const Loader = struct {
     fn visibility(l: Loader) void {
         const v = l.lump(.visibility);
         if (v.len == 0) {
-            const bytes: usize = as.usize((cm.numClusters + 31) & ~@as(c_int, 31));
-            cm.clusterBytes = as.c_int(bytes);
+            const bytes: usize = cast(usize, (cm.numClusters + 31) & ~@as(c_int, 31));
+            cm.clusterBytes = cast(c_int, bytes);
             cm.visibility = alloc(u8, bytes);
             @memset(cm.visibility.?[0..bytes], 255);
             return;
@@ -434,7 +434,7 @@ const Loader = struct {
         const clusters = cm.numClusters;
         const bytes = cm.clusterBytes;
         if (clusters < 0 or bytes < 0 or bytes < @divFloor(@as(i64, clusters) + 7, 8) or
-            v.len - 8 < as.u64(clusters) * as.u64(bytes))
+            v.len - 8 < cast(u64, clusters) * cast(u64, bytes))
         {
             Com_Error(ERR_DROP, "CMod_LoadVisibility: bad size: %i clusters of %i bytes", clusters, bytes);
         }
@@ -449,15 +449,15 @@ const Loader = struct {
         cm.surfaces = alloc(?*Patch, in.len());
         const verts = l.table(bsp.DrawVert, .draw_verts, "MOD_LoadBmodel: funny lump size");
 
-        for (0..as.usize(cm.numLeafSurfaces)) |i| {
+        for (0..cast(usize, cm.numLeafSurfaces)) |i| {
             const s = cm.leafsurfaces.?[i];
             if (s < 0 or cm.numSurfaces <= s) Com_Error(ERR_DROP, "CMod_LoadPatches: bad leaf surface: %i", s);
         }
-        for (1..as.usize(cm.numSubModels)) |i| {
+        for (1..cast(usize, cm.numSubModels)) |i| {
             const leaf = cm.cmodels.?[i].leaf;
-            const first = cm.leafsurfaces.?[as.usize(leaf.firstLeafSurface)..];
+            const first = cm.leafsurfaces.?[cast(usize, leaf.firstLeafSurface)..];
             if (0 < leaf.numLeafSurfaces and !inRange(first[0], leaf.numLeafSurfaces, cm.numSurfaces)) {
-                Com_Error(ERR_DROP, "CMod_LoadSubmodels: model %i has bad surfaces", as.c_int(i));
+                Com_Error(ERR_DROP, "CMod_LoadSubmodels: model %i has bad surfaces", cast(c_int, i));
             }
         }
 
@@ -473,15 +473,15 @@ const Loader = struct {
             const c = @as(i64, width) * height;
             if (MAX_PATCH_VERTS < c) Com_Error(ERR_DROP, "ParseMesh: MAX_PATCH_VERTS");
             if (0 < c) {
-                if (!inRange(d.first_vert, as.c_int(c), count(verts.len()))) {
-                    Com_Error(ERR_DROP, "CMod_LoadPatches: surface %i has bad vertexes", as.c_int(i));
+                if (!inRange(d.first_vert, cast(c_int, c), count(verts.len()))) {
+                    Com_Error(ERR_DROP, "CMod_LoadPatches: surface %i has bad vertexes", cast(c_int, i));
                 }
-                for (0..as.usize(c)) |j| points[j] = verts.get(as.usize(d.first_vert) + j).xyz;
+                for (0..cast(usize, c)) |j| points[j] = verts.get(cast(usize, d.first_vert) + j).xyz;
             }
             if (d.shader_num < 0 or cm.numShaders <= d.shader_num) {
                 Com_Error(ERR_DROP, "CMod_LoadPatches: bad shaderNum: %i", d.shader_num);
             }
-            const shader = cm.shaders.?[as.usize(d.shader_num)];
+            const shader = cm.shaders.?[cast(usize, d.shader_num)];
             patch[0].contents = shader.content_flags;
             patch[0].surfaceFlags = shader.surface_flags;
             // The facets; CM_GeneratePatchCollide refuses bad sizes.
@@ -491,7 +491,7 @@ const Loader = struct {
 };
 
 fn leafSlice() []const Leaf {
-    return cm.leafs.?[0..as.usize(cm.numLeafs)];
+    return cm.leafs.?[0..cast(usize, cm.numLeafs)];
 }
 
 /// first ..< first + n lies within 0 ..< len (an empty range anywhere).
@@ -507,7 +507,7 @@ fn checkTree() void {
             return cm.nodes.?[i].children;
         }
     }.f;
-    const err = bsp.checkTree(as.usize(cm.numNodes), {}, children) orelse return;
+    const err = bsp.checkTree(cast(usize, cm.numNodes), {}, children) orelse return;
     Com_Error(ERR_DROP, "%s", @as([*:0]const u8, switch (err) {
         .loops => "CMod_LoadNodes: the node tree loops",
         .two_parents => "CMod_LoadNodes: a node has two parents",
@@ -562,7 +562,7 @@ pub export fn CM_LoadMap(name: ?[*:0]const u8, clientload: c_int, checksum: *c_i
     last_checksum = Com_BlockChecksum(base, length);
     checksum.* = @bitCast(last_checksum);
 
-    const len: usize = as.usize(@max(length, 0));
+    const len: usize = cast(usize, @max(length, 0));
     map_name = @splat(0);
     @memcpy(map_name[0..@min(span.len, map_name.len)], span[0..@min(span.len, map_name.len)]);
     const file = bsp.File.init(base[0..len]) orelse Com_Error(ERR_DROP, "CM_LoadMap: %s is too short to be a map", n);
@@ -605,7 +605,7 @@ export fn CM_ClearMap() void {
 
 pub export fn CM_ClipHandleToModel(handle: c_int) *Model {
     if (handle < 0) Com_Error(ERR_DROP, "CM_ClipHandleToModel: bad handle %i", handle);
-    if (handle < cm.numSubModels) return &cm.cmodels.?[as.usize(handle)];
+    if (handle < cm.numSubModels) return &cm.cmodels.?[cast(usize, handle)];
     if (handle == BOX_MODEL_HANDLE) return &box_model;
     if (handle < MAX_SUBMODELS) {
         Com_Error(ERR_DROP, "CM_ClipHandleToModel: bad handle %i < %i < %i", cm.numSubModels, handle, @as(c_int, MAX_SUBMODELS));
@@ -632,21 +632,21 @@ export fn CM_EntityString() ?[*]u8 {
 
 export fn CM_LeafCluster(leafnum: c_int) c_int {
     if (leafnum < 0 or cm.numLeafs <= leafnum) Com_Error(ERR_DROP, "CM_LeafCluster: bad number");
-    return cm.leafs.?[as.usize(leafnum)].cluster;
+    return cm.leafs.?[cast(usize, leafnum)].cluster;
 }
 
 export fn CM_LeafArea(leafnum: c_int) c_int {
     if (leafnum < 0 or cm.numLeafs <= leafnum) Com_Error(ERR_DROP, "CM_LeafArea: bad number");
-    return cm.leafs.?[as.usize(leafnum)].area;
+    return cm.leafs.?[cast(usize, leafnum)].area;
 }
 
 /// The planes and brush of a box, so that a box can be clipped against as
 /// a brush model; CM_TempBoxModel sets its size.
 export fn CM_InitBoxHull() void {
-    const np: usize = as.usize(cm.numPlanes);
-    const nb: usize = as.usize(cm.numBrushes);
-    const ns: usize = as.usize(cm.numBrushSides);
-    const nlb: usize = as.usize(cm.numLeafBrushes);
+    const np: usize = cast(usize, cm.numPlanes);
+    const nb: usize = cast(usize, cm.numBrushes);
+    const ns: usize = cast(usize, cm.numBrushSides);
+    const nlb: usize = cast(usize, cm.numLeafBrushes);
     const planes = cm.planes.? + np;
     box_planes = planes;
     const brush = &cm.brushes.?[nb];
@@ -666,13 +666,13 @@ export fn CM_InitBoxHull() void {
         s.surfaceFlags = 0;
 
         var p = &planes[i * 2];
-        p.type = as.u8(i >> 1);
+        p.type = cast(u8, i >> 1);
         p.signbits = 0;
         p.normal = .{ 0, 0, 0 };
         p.normal[i >> 1] = 1;
 
         p = &planes[i * 2 + 1];
-        p.type = as.u8(3 + (i >> 1));
+        p.type = cast(u8, 3 + (i >> 1));
         p.signbits = 0;
         p.normal = .{ 0, 0, 0 };
         p.normal[i >> 1] = -1;

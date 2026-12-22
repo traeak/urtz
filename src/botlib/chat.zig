@@ -35,7 +35,7 @@
 //! BotResetChatAI.
 
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("botlib_c");
 const toInt = @import("weap.zig").toInt;
 const random = @import("weight.zig").random;
@@ -171,11 +171,11 @@ fn libVar(comptime name: []const u8) bool {
 }
 /// one of n, by random() (which can be 1); -1 of none
 fn oneOf(n: c_int) c_int {
-    return @min(toInt(random() * as.f32(n)), n - 1);
+    return @min(toInt(random() * cast(f32, n)), n - 1);
 }
 
 fn hunk(T: type, extra: usize) *T {
-    return @ptrCast(@alignCast(c.GetClearedHunkMemory(as.c_ulong(@sizeOf(T) + extra)).?));
+    return @ptrCast(@alignCast(c.GetClearedHunkMemory(cast(c_ulong, @sizeOf(T) + extra)).?));
 }
 /// a T with a string after it
 fn hunkWithString(T: type, comptime field: []const u8, s: []const u8) *T {
@@ -249,7 +249,7 @@ fn fromHandle(handle: c_int) ?*ChatState {
         c.botimport.Print.?(c.PRT_FATAL, str("chat state handle %d out of range\n"), handle);
         return null;
     }
-    return botchatstates[as.usize(handle)] orelse {
+    return botchatstates[cast(usize, handle)] orelse {
         c.botimport.Print.?(c.PRT_FATAL, str("invalid chat state %d\n"), handle);
         return null;
     };
@@ -263,8 +263,8 @@ fn initConsoleMessageHeap() void {
     freeconsolemessages = null;
     const max = toInt(c.LibVarValue(str("max_messages"), str("1024")));
     if (max < 1 or std.math.maxInt(c_int) / @sizeOf(ConsoleMessage) <= max) return;
-    const n = as.usize(max);
-    const block = c.GetClearedHunkMemory(as.c_ulong(n * @sizeOf(ConsoleMessage))) orelse return;
+    const n = cast(usize, max);
+    const block = c.GetClearedHunkMemory(cast(c_ulong, n * @sizeOf(ConsoleMessage))) orelse return;
     const heap: [*]ConsoleMessage = @ptrCast(@alignCast(block));
     for (0..n) |i| {
         heap[i].prev = if (i == 0) null else &heap[i - 1];
@@ -384,7 +384,7 @@ fn startsWith(text: []const u8, s: []const u8) bool {
 export fn StringContains(str1: [*c]u8, str2: [*c]u8, casesensitive: c_int) c_int {
     if (str1 == null or str2 == null) return -1;
     const at = if (casesensitive != 0) std.mem.find(u8, span(str1), span(str2)) else find(span(str1), span(str2));
-    return if (at) |i| as.c_int(i) else -1;
+    return if (at) |i| cast(c_int, i) else -1;
 }
 fn find(text: []const u8, s: []const u8) ?usize {
     if (text.len < s.len) return null;
@@ -449,7 +449,7 @@ fn loadSynonyms(filename: [*c]u8) ?*SynonymList {
     var list: ?*SynonymList = null;
     var block: Block = .{};
     for (0..2) |pass| {
-        if (pass != 0) block = .{ .base = if (block.size == 0) null else @ptrCast(c.GetClearedHunkMemory(as.c_ulong(block.size))) };
+        if (pass != 0) block = .{ .base = if (block.size == 0) null else @ptrCast(c.GetClearedHunkMemory(cast(c_ulong, block.size))) };
         const source = load(filename) orelse return null;
         defer c.FreeSource(source);
         list = parseSynonyms(source, &block) catch return null;
@@ -522,7 +522,7 @@ fn parseSynonymList(source: Source, block: *Block, list: ?*SynonymList) Bad!void
         try expectType(source, c.TT_NUMBER, 0, &token);
         try expect(source, ")");
         if (synonym) |syn| {
-            syn.* = .{ .string = string.?, .weight = as.f32(token.floatvalue), .next = null };
+            syn.* = .{ .string = string.?, .weight = cast(f32, token.floatvalue), .next = null };
             if (last) |l| l.next = syn else list.?.first = syn;
             last = syn;
             list.?.totalweight += syn.weight;
@@ -544,7 +544,7 @@ export fn BotReplaceSynonyms(string: [*c]u8, size: c_int, context: c_ulong) void
         if (list.context & context == 0) continue;
         const first = list.first.?;
         var other = first.next;
-        while (other) |s| : (other = s.next) replaceWords(@ptrCast(string), as.usize(size), span(s.string), span(first.string));
+        while (other) |s| : (other = s.next) replaceWords(@ptrCast(string), cast(usize, size), span(s.string), span(first.string));
     }
 }
 
@@ -642,7 +642,7 @@ fn loadRandomStrings(filename: [*c]u8) ?*RandomList {
     var list: ?*RandomList = null;
     var block: Block = .{};
     for (0..2) |pass| {
-        if (pass != 0) block = .{ .base = if (block.size == 0) null else @ptrCast(c.GetClearedHunkMemory(as.c_ulong(block.size))) };
+        if (pass != 0) block = .{ .base = if (block.size == 0) null else @ptrCast(c.GetClearedHunkMemory(cast(c_ulong, block.size))) };
         const source = load(filename) orelse return null;
         defer c.FreeSource(source);
         list = parseRandomStrings(source, &block) catch return null;
@@ -838,19 +838,19 @@ fn stringsMatch(pieces: ?*MatchPiece, match: *Match) bool {
                 if (s.len == 0) break at;
                 const i = find(text[at..], s) orelse continue;
                 if (open) |v| {
-                    v.length = as.c_int(at + i) - offsetOf(v);
+                    v.length = cast(c_int, at + i) - offsetOf(v);
                     open = null;
                     break at + i + s.len;
                 }
                 if (i == 0) break at + s.len;
             } else return false;
         } else if (piece.type == MT_VARIABLE) {
-            open = &match.variables[as.usize(piece.variable)];
+            open = &match.variables[cast(usize, piece.variable)];
             open.?.offset = @bitCast(@as(u8, @truncate(at)));
         }
     }
     if (open) |v| {
-        v.length = as.c_int(text.len) - offsetOf(v);
+        v.length = cast(c_int, text.len) - offsetOf(v);
         return true;
     }
     return at == text.len;
@@ -884,10 +884,10 @@ export fn BotMatchVariable(match: *Match, variable: c_int, buf: [*c]u8, size: c_
         return;
     }
     // (the match may come from the game: read inside its string)
-    const v = &match.variables[as.usize(variable)];
+    const v = &match.variables[cast(usize, variable)];
     const offset = offsetOf(v);
     if (offset == NOMATCH or v.length < 0) return;
-    const n = @min(as.usize(size) - 1, as.usize(v.length), MAX_MESSAGE - 1 - @as(usize, offset));
+    const n = @min(cast(usize, size) - 1, cast(usize, v.length), MAX_MESSAGE - 1 - @as(usize, offset));
     _ = c.strncpy(buf, &match.string[offset], n);
     buf[n] = 0;
 }
@@ -919,7 +919,7 @@ fn checkIntegrity(message: Str, missing: *?*Missing) void {
                 @memcpy(buf[0..name.len], name);
                 buf[name.len] = 0;
                 c.Log_Write(str("%s = {\"%s\"} //MISSING RANDOM\r\n"), &buf, &buf);
-                const block: [*]u8 = @ptrCast(c.GetClearedMemory(as.c_ulong(@sizeOf(Missing) + name.len + 1)).?);
+                const block: [*]u8 = @ptrCast(c.GetClearedMemory(cast(c_ulong, @sizeOf(Missing) + name.len + 1)).?);
                 const m: *Missing = @ptrCast(@alignCast(block));
                 @memcpy(block[@sizeOf(Missing)..][0..name.len], name);
                 m.* = .{ .string = @ptrCast(block + @sizeOf(Missing)), .next = missing.* };
@@ -1080,7 +1080,7 @@ fn parseReplyChats(source: Source, chats: *?*ReplyChat) Bad!void {
         checkKeys(source, chat.keys);
         try expect(source, "=");
         try expectType(source, c.TT_NUMBER, 0, &token);
-        chat.priority = as.f32(token.floatvalue);
+        chat.priority = cast(f32, token.floatvalue);
         try expect(source, "{");
         while (!check(source, "}")) {
             const m = hunkWithString(ChatMessage, "text", try loadChatMessage(source, &message));
@@ -1134,7 +1134,7 @@ fn parseKey(source: Source, key: *ReplyKey) Bad!void {
 }
 
 fn hunkString(s: []const u8) Str {
-    const p: [*]u8 = @ptrCast(c.GetClearedHunkMemory(as.c_ulong(s.len + 1)).?);
+    const p: [*]u8 = @ptrCast(c.GetClearedHunkMemory(cast(c_ulong, s.len + 1)).?);
     @memcpy(p[0..s.len], s);
     return @ptrCast(p);
 }
@@ -1147,7 +1147,7 @@ fn loadInitialChat(chatfile: [*c]u8, chatname: [*c]u8) ?*Chat {
     var block: Block = .{};
     var found = false;
     for (0..2) |pass| {
-        if (pass != 0) block = .{ .base = @ptrCast(c.GetClearedMemory(as.c_ulong(block.size)).?) };
+        if (pass != 0) block = .{ .base = @ptrCast(c.GetClearedMemory(cast(c_ulong, block.size)).?) };
         {
             const source = load(chatfile) orelse return null;
             defer c.FreeSource(source);
@@ -1310,12 +1310,12 @@ fn expandMessage(cs: *ChatState, message: Str, mcontext: c_ulong, match: *Match,
                     print(c.PRT_ERROR, str("BotConstructChat: message %s variable %d out of range\n"), message, num);
                     return false;
                 }
-                const v = &match.variables[as.usize(num)];
+                const v = &match.variables[cast(usize, num)];
                 const offset = offsetOf(v);
                 if (offset == NOMATCH) continue;
                 // (its length may be of an earlier match)
                 const value = span(@as([*c]const u8, &match.string) + offset);
-                const n = @min(value.len, as.usize(@max(@as(c_int, 0), v.length)));
+                const n = @min(value.len, cast(usize, @max(@as(c_int, 0), v.length)));
                 var buf: [MAX_MESSAGE]u8 = undefined;
                 @memcpy(buf[0..n], value[0..n]);
                 buf[n] = 0;
@@ -1433,7 +1433,7 @@ fn appendVariables(match: *Match, vars: [c.MAX_MATCHVARIABLES][*c]u8) void {
         c.Q_strcat(&match.string, MAX_MESSAGE, value);
         v.offset = @bitCast(@as(u8, @truncate(at)));
         const end = span(&match.string).len;
-        v.length = as.c_int(end - at);
+        v.length = cast(c_int, end - at);
         at = end;
     }
 }
@@ -1491,7 +1491,7 @@ export fn BotReplyChat(chatstate: c_int, message: [*c]u8, mcontext: c_int, vcont
     var at = replychats;
     while (at) |chat| : (at = chat.next) {
         if (!replyFits(cs, chat, message, &match)) continue;
-        if (chat.priority <= as.f32(bestpriority)) continue;
+        if (chat.priority <= cast(f32, bestpriority)) continue;
         const m = chooseMessage(chat.first, numUnused(chat.first)) orelse continue;
         bestmatch = match;
         best = chat;
@@ -1518,7 +1518,7 @@ export fn BotReplyChat(chatstate: c_int, message: [*c]u8, mcontext: c_int, vcont
 
 export fn BotChatLength(chatstate: c_int) c_int {
     const cs = fromHandle(chatstate) orelse return 0;
-    return as.c_int(span(&cs.message).len);
+    return cast(c_int, span(&cs.message).len);
 }
 
 export fn BotEnterChat(chatstate: c_int, clientto: c_int, sendto: c_int) void {
@@ -1539,7 +1539,7 @@ export fn BotGetChatMessage(chatstate: c_int, buf: [*c]u8, size: c_int) void {
     const cs = fromHandle(chatstate) orelse return;
     if (size <= 0) return;
     removeTildes(@ptrCast(&cs.message));
-    const n = as.usize(size - 1);
+    const n = cast(usize, size - 1);
     _ = c.strncpy(buf, &cs.message, n);
     buf[n] = 0;
     cs.message[0] = 0;
@@ -1566,7 +1566,7 @@ export fn BotAllocChatState() c_int {
     for (botchatstates[1..], 1..) |*cs, i| {
         if (cs.* != null) continue;
         cs.* = @ptrCast(@alignCast(c.GetClearedMemory(@sizeOf(ChatState))));
-        return as.c_int(i);
+        return cast(c_int, i);
     }
     return 0;
 }
@@ -1579,7 +1579,7 @@ export fn BotFreeChatState(handle: c_int) void {
         freeConsoleMessage(m);
     }
     c.FreeMemory(cs);
-    botchatstates[as.usize(handle)] = null;
+    botchatstates[cast(usize, handle)] = null;
 }
 
 export fn BotSetupChatAI() c_int {
@@ -1595,7 +1595,7 @@ export fn BotSetupChatAI() c_int {
 
 export fn BotShutdownChatAI() void {
     for (botchatstates, 0..) |cs, i| {
-        if (cs != null) BotFreeChatState(as.c_int(i));
+        if (cs != null) BotFreeChatState(cast(c_int, i));
     }
     for (&kept) |*k| {
         const known = k.* orelse continue;

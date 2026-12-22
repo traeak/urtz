@@ -12,7 +12,7 @@
 //! only the C (for a sanitizer to watch), BOT_IFACE_DUMP=dir writes both logs
 //! of a difference.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("botlib_c");
 comptime {
     _ = @import("script.zig");
@@ -104,7 +104,7 @@ fn logGlobals() void {
 // ---- files ----
 
 fn put(name: [:0]const u8, data: []const u8) void {
-    u_file_add(name.ptr, data.ptr, as.c_int(data.len));
+    u_file_add(name.ptr, data.ptr, cast(c_int, data.len));
 }
 
 /// a map of two areas on either side of x = 0
@@ -114,7 +114,7 @@ fn makeMap(version: c_int, checksum: c_int) []const u8 {
         var len: usize = 0;
         var header: c.aas_header_t = undefined;
         fn lump(n: usize, bytes: []const u8) void {
-            header.lumps[n] = .{ .fileofs = as.c_int(len), .filelen = as.c_int(bytes.len) };
+            header.lumps[n] = .{ .fileofs = cast(c_int, len), .filelen = cast(c_int, bytes.len) };
             @memcpy(buf[len..][0..bytes.len], bytes);
             len += bytes.len;
         }
@@ -135,19 +135,19 @@ fn makeMap(version: c_int, checksum: c_int) []const u8 {
     var areas = std.mem.zeroes([3]c.aas_area_t);
     var settings = std.mem.zeroes([3]c.aas_areasettings_t);
     for (1..3) |i| {
-        areas[i].areanum = as.c_int(i);
+        areas[i].areanum = cast(c_int, i);
         areas[i].mins = .{ if (i == 1) 0 else -64, -64, -64 };
         areas[i].maxs = .{ if (i == 1) 64 else 0, 64, 64 };
         settings[i].presencetype = c.PRESENCE_NORMAL | c.PRESENCE_CROUCH;
         settings[i].areaflags = c.AREA_GROUNDED;
         settings[i].cluster = 1;
-        settings[i].clusterareanum = as.c_int(i - 1);
+        settings[i].clusterareanum = cast(c_int, i - 1);
         settings[i].numreachableareas = 1;
-        settings[i].firstreachablearea = as.c_int(i);
+        settings[i].firstreachablearea = cast(c_int, i);
     }
     var reach = std.mem.zeroes([3]c.aas_reachability_t);
     for (1..3) |i| {
-        reach[i].areanum = as.c_int(3 - i);
+        reach[i].areanum = cast(c_int, 3 - i);
         reach[i].traveltype = c.TRAVEL_WALK;
         reach[i].traveltime = 10;
     }
@@ -235,7 +235,7 @@ fn call(t: *c.botlib_export_t, r: Rng) void {
             // into a block of its size, for a sanitizer to watch
             const names = [_][:0]const u8{ "maxclients", "homedir", "nowhere", "gamedir", "bot_developer" };
             const size = r.intRangeAtMost(c_int, if (rare(r, 4)) -3 else 0, 12);
-            const n = as.usize(@max(size, 0));
+            const n = cast(usize, @max(size, 0));
             const buf: [*]u8 = @ptrCast(c.malloc(n + 1).?);
             defer c.free(buf);
             @memset(buf[0 .. n + 1], '#');
@@ -247,7 +247,7 @@ fn call(t: *c.botlib_export_t, r: Rng) void {
             log("load map {d}", .{t.BotLibLoadMap.?(maps[r.uintLessThan(usize, maps.len)])});
         },
         4, 5 => {
-            const time: f32 = as.f32(r.uintLessThan(u32, 100)) / 10;
+            const time: f32 = cast(f32, r.uintLessThan(u32, 100)) / 10;
             log("frame {d}, time {x}", .{ t.BotLibStartFrame.?(time), @as(u32, @bitCast(t.aas.AAS_Time.?())) });
         },
         6, 7, 8 => {
@@ -262,7 +262,7 @@ fn call(t: *c.botlib_export_t, r: Rng) void {
             var state = std.mem.zeroes(c.bot_entitystate_t);
             state.solid = if (r.boolean()) c.SOLID_BBOX else c.SOLID_BSP;
             state.modelindex = 1;
-            state.origin = .{ as.f32(r.intRangeAtMost(i32, -32, 32)), 0, 0 };
+            state.origin = .{ cast(f32, r.intRangeAtMost(i32, -32, 32)), 0, 0 };
             state.mins = .{ -8, -8, -8 };
             state.maxs = .{ 8, 8, 8 };
             log("entity {d}: {d}", .{ ent, t.BotLibUpdateEntity.?(ent, if (rare(r, 5)) null else &state) });
@@ -337,7 +337,7 @@ fn scenario(comptime S: type, r: Rng) void {
         log("shutdown {d}", .{t.BotLibShutdown.?()});
         logGlobals();
         if (rare(r, 10)) log("again {d}", .{t.BotLibShutdown.?()});
-        for (1..64) |h| _ = t.PC_FreeSourceHandle.?(as.c_int(h));
+        for (1..64) |h| _ = t.PC_FreeSourceHandle.?(cast(c_int, h));
         u_hunk_clear();
         // (loaded without a setup, and so never given back)
         c.BotShutdownChatAI();

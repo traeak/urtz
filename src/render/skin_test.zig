@@ -3,7 +3,7 @@
 //! was allocated or read. BSP_CORPUS=dir also loads every .skin of
 //! dir/*.pk3 and checks it against a plain reading of the file.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const testing = std.testing;
 const pk3 = @import("pk3");
 
@@ -19,7 +19,7 @@ extern fn s_dump(h: c_int) [*:0]const u8;
 const gpa = testing.allocator;
 
 fn file(name: [:0]const u8, data: []const u8) void {
-    s_file(name.ptr, data.ptr, as.c_int(data.len));
+    s_file(name.ptr, data.ptr, cast(c_int, data.len));
 }
 
 fn dump(h: c_int) []const u8 {

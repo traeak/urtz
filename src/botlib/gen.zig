@@ -9,7 +9,7 @@
 //!    bits were all set), and read its ranking past the array.
 
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("botlib_c");
 const random = @import("weight.zig").random;
 
@@ -18,7 +18,7 @@ fn str(comptime s: []const u8) [*c]u8 {
 }
 
 fn select(numranks: c_int, rankings: [*c]const f32) c_int {
-    const n: usize = as.usize(@max(numranks, 0));
+    const n: usize = cast(usize, @max(numranks, 0));
     var sum: f32 = 0;
     for (rankings[0..n]) |r| {
         if (r < 0) continue;
@@ -31,15 +31,15 @@ fn select(numranks: c_int, rankings: [*c]const f32) c_int {
             if (r < 0) continue;
             // (the C took from sum: the last ranked one)
             left -= r;
-            if (left <= 0) return as.c_int(i);
+            if (left <= 0) return cast(c_int, i);
         }
     }
     // any one
-    var index: c_int = as.c_int(random() * as.f32(numranks));
+    var index: c_int = cast(c_int, random() * cast(f32, numranks));
     // (random() can be 1)
     if (0 < numranks and numranks <= index) index = numranks - 1;
     for (0..n) |_| {
-        if (0 <= rankings[as.usize(index)]) return index;
+        if (0 <= rankings[cast(usize, index)]) return index;
         index = @rem(index + 1, numranks);
     }
     return 0;
@@ -54,7 +54,7 @@ export fn GeneticParentsAndChildSelection(numranks: c_int, ranks: [*c]f32, paren
         child.* = 0;
         return c.qfalse;
     }
-    const n: usize = as.usize(@max(numranks, 0));
+    const n: usize = cast(usize, @max(numranks, 0));
     var max: f32 = 0;
     for (ranks[0..n]) |r| {
         if (r < 0) continue;
@@ -69,9 +69,9 @@ export fn GeneticParentsAndChildSelection(numranks: c_int, ranks: [*c]f32, paren
     }
     @memcpy(rankings[0..n], ranks[0..n]);
     parent1.* = select(numranks, &rankings);
-    rankings[as.usize(parent1.*)] = -1;
+    rankings[cast(usize, parent1.*)] = -1;
     parent2.* = select(numranks, &rankings);
-    rankings[as.usize(parent2.*)] = -1;
+    rankings[cast(usize, parent2.*)] = -1;
     // the worse ranked, the likelier the child
     max = 0;
     for (rankings[0..n]) |r| {

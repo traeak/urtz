@@ -20,7 +20,7 @@
 //!  - With a net_ip that can't be found the server listened on all addresses
 //!    and didn't say so (now it does).
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const builtin = @import("builtin");
 const c = @import("server_c");
 
@@ -286,7 +286,7 @@ export fn Sys_GetPacket(from: *c.netadr_t, msg: *c.msg_t) c.qboolean {
     }
     @memmove(all[0..data.len], data);
     msg.readcount = 0;
-    msg.cursize = as.c_int(data.len);
+    msg.cursize = cast(c_int, data.len);
     return c.qtrue;
 }
 
@@ -302,7 +302,7 @@ export fn Sys_SendPacket(length: c_int, data: ?*const anyopaque, to: c.netadr_t)
             Com_Printf("NET_SendPacket: %i bytes are too many\n", length);
             return;
         }
-        const n: usize = as.usize(length);
+        const n: usize = cast(usize, length);
         socks_buffer[0..4].* = .{ 0, 0, 0, 1 };
         socks_buffer[4..8].* = to.ip;
         socks_buffer[8..10].* = @bitCast(to.port);
@@ -411,9 +411,9 @@ fn socksHandshake(port: c_int) bool {
         2 => {
             var request: [3 + 255 + 255]u8 = undefined;
             request[0] = 1; // the version of this part
-            request[1] = as.u8(user.len);
+            request[1] = cast(u8, user.len);
             @memcpy(request[2..][0..user.len], user);
-            request[2 + user.len] = as.u8(password.len);
+            request[2 + user.len] = cast(u8, password.len);
             @memcpy(request[3 + user.len ..][0..password.len], password);
             if (!socksSend(request[0 .. 3 + user.len + password.len])) return false;
             n = socksRecv(buf[0..2]) orelse return false;
@@ -475,10 +475,10 @@ fn open() void {
     const port = c.Cvar_Get("net_port", va("%i", @as(c_int, c.PORT_SERVER)), c.CVAR_LATCH).*.integer;
     // the next free port, so several servers can be started
     for (0..10) |i| {
-        const p = port +% as.c_int(i);
+        const p = port +% cast(c_int, i);
         ip_socket = openSocket(ip.*.string, p);
         if (ip_socket == no_socket) continue;
-        c.Cvar_SetValue("net_port", as.f32(p));
+        c.Cvar_SetValue("net_port", cast(f32, p));
         if (net_socksEnabled.*.integer != 0) openSocks(p);
         findLocalIps();
         return;

@@ -59,7 +59,7 @@
 //! Still as the C: with com_timescale 0 the clock stands still, and
 //! "cinematic" waits for a first frame forever.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const builtin = @import("builtin");
 
 const MAXSIZE = 8;
@@ -150,11 +150,11 @@ extern fn Cmd_Argv(i: c_int) [*:0]u8;
 const client = @import("client_c");
 
 fn clsState() c_int {
-    return as.c_int(client.cls.state);
+    return cast(c_int, client.cls.state);
 }
 
 fn setClsState(state: c_int) void {
-    client.cls.state = as.c_uint(state);
+    client.cls.state = cast(c_uint, state);
 }
 
 /// rage pro is very slow at 512 wide textures, voodoo can't do it at all
@@ -167,11 +167,11 @@ fn closeMenu() void {
 }
 
 fn drawStretchRaw(x: c_int, y: c_int, w: c_int, h: c_int, cols: c_int, rows: c_int, data: [*]const u8, handle: c_int, dirty: c_int) void {
-    client.re.DrawStretchRaw.?(x, y, w, h, cols, rows, data, handle, as.c_uint(dirty));
+    client.re.DrawStretchRaw.?(x, y, w, h, cols, rows, data, handle, cast(c_uint, dirty));
 }
 
 fn uploadCinematic(w: c_int, h: c_int, cols: c_int, rows: c_int, data: [*]const u8, handle: c_int, dirty: c_int) void {
-    client.re.UploadCinematic.?(w, h, cols, rows, data, handle, as.c_uint(dirty));
+    client.re.UploadCinematic.?(w, h, cols, rows, data, handle, cast(c_uint, dirty));
 }
 
 extern var com_timescale: *Cvar;
@@ -182,12 +182,12 @@ extern var s_soundtime: c_int;
 // ---- float conversions as x86-64 does them ---------------------------------
 
 fn toInt(f: f32) c_int {
-    if (-2147483648.0 <= f and f < 2147483648.0) return as.c_int(f);
+    if (-2147483648.0 <= f and f < 2147483648.0) return cast(c_int, f);
     return std.math.minInt(c_int);
 }
 
 fn toI64(f: f32) i64 {
-    if (-9223372036854775808.0 <= f and f < 9223372036854775808.0) return as.i64(f);
+    if (-9223372036854775808.0 <= f and f < 9223372036854775808.0) return cast(i64, f);
     return std.math.minInt(i64);
 }
 
@@ -199,7 +199,7 @@ fn toU32(f: f32) u32 {
 /// CL_ScaledMilliseconds()*com_timescale->value, as the C (an int times
 /// a float).
 fn scaledNow() f32 {
-    return as.f32(CL_ScaledMilliseconds()) * com_timescale.value;
+    return cast(f32, CL_ScaledMilliseconds()) * com_timescale.value;
 }
 
 // ---- state -----------------------------------------------------------------
@@ -309,7 +309,7 @@ var CL_handle: c_int = -1;
 var roqRestarts: c_int = 0;
 
 fn cur() *Slot {
-    return &cinTable[as.usize(currentHandle)];
+    return &cinTable[cast(usize, currentHandle)];
 }
 
 fn validHandle(handle: c_int) bool {
@@ -324,20 +324,20 @@ fn bufPtr(c: *const Slot) [*]u8 {
 
 pub export fn CIN_CloseAllVideos() void {
     for (0..MAX_VIDEO_HANDLES) |i| {
-        if (cinTable[i].open()) _ = CIN_StopCinematic(as.c_int(i));
+        if (cinTable[i].open()) _ = CIN_StopCinematic(cast(c_int, i));
     }
 }
 
 fn handleForVideo() c_int {
     for (0..MAX_VIDEO_HANDLES) |i| {
-        if (!cinTable[i].open()) return as.c_int(i);
+        if (!cinTable[i].open()) return cast(c_int, i);
     }
     Com_Error(ERR_DROP, "CIN_HandleForVideo: none free");
 }
 
 fn rllSetupTable() void {
     for (0..128) |z| {
-        cin.sqrTable[z] = as.i16(z * z);
+        cin.sqrTable[z] = cast(i16, z * z);
         cin.sqrTable[z + 128] = -cin.sqrTable[z];
     }
 }
@@ -347,10 +347,10 @@ fn rllDecodeMonoToStereo(from: []const u8, to: []i16, size: u32, flag: u16) c_in
     var prev: i32 = flag;
     for (0..size) |z| {
         prev = @as(i16, @truncate(prev + cin.sqrTable[from[z]]));
-        to[z * 2 + 0] = as.i16(prev);
-        to[z * 2 + 1] = as.i16(prev);
+        to[z * 2 + 0] = cast(i16, prev);
+        to[z * 2 + 1] = cast(i16, prev);
     }
-    return as.c_int(size);
+    return cast(c_int, size);
 }
 
 /// A stereo chunk (size bytes at from, rounded up to a pair) to size/2
@@ -364,10 +364,10 @@ fn rllDecodeStereoToStereo(from: []const u8, to: []i16, size: u32, flag: u16) c_
         prevL = @as(i16, @truncate(prevL + cin.sqrTable[from[zz]]));
         prevR = @as(i16, @truncate(prevR + cin.sqrTable[from[zz + 1]]));
         zz += 2;
-        to[z + 0] = as.i16(prevL);
-        to[z + 1] = as.i16(prevR);
+        to[z + 0] = cast(i16, prevL);
+        to[z + 1] = cast(i16, prevR);
     }
-    return as.c_int(size >> 1);
+    return cast(c_int, size >> 1);
 }
 
 // ---- the VQ decoder --------------------------------------------------------
@@ -394,9 +394,9 @@ fn blit(src: []const u8, dst: usize, spl: usize, comptime size: usize) void {
 /// The offset in cin.linbuf of the motion compensated source of a block
 /// at dst, null when it isn't all there.
 fn mcompSource(dst: usize, mc: c_int, spl: usize, comptime size: usize) ?usize {
-    const off: i64 = as.i64(dst) + mc;
-    if (off < 0 or cin.linbuf.len < off + as.i64((size - 1) * spl + size * 4)) return null;
-    return as.usize(off);
+    const off: i64 = cast(i64, dst) + mc;
+    if (off < 0 or cin.linbuf.len < off + cast(i64, (size - 1) * spl + size * 4)) return null;
+    return cast(usize, off);
 }
 
 /// blitVQQuad32fs: a VQ chunk's data, at cin.file[at..], onto the quads.
@@ -406,7 +406,7 @@ fn blitVQQuad32fs(status: []const Quad, at: usize) void {
     var index: usize = 0;
     var d = at;
     const data = &cin.file;
-    const spl: usize = as.usize(cur().samplesPerLine);
+    const spl: usize = cast(usize, cur().samplesPerLine);
     const v2 = vqBytes(&vq2);
     const v4 = vqBytes(&vq4);
     const v8 = vqBytes(&vq8);
@@ -479,12 +479,12 @@ fn genYUVTables() void {
     const t_ug: f32 = (0.34414 / 2.0) * @as(f32, 1 << 6) + 0.5;
     const t_vg: f32 = (0.71414 / 2.0) * @as(f32, 1 << 6) + 0.5;
     for (0..256) |i| {
-        const x: f32 = as.f32(2 * as.i32(i) - 255);
-        ROQ_UB_tab[i] = as.i32((t_ub * x) + (1 << 5));
-        ROQ_VR_tab[i] = as.i32((t_vr * x) + (1 << 5));
-        ROQ_UG_tab[i] = as.i32(-t_ug * x);
-        ROQ_VG_tab[i] = as.i32((-t_vg * x) + (1 << 5));
-        ROQ_YY_tab[i] = as.i32((i << 6) | (i >> 2));
+        const x: f32 = cast(f32, 2 * cast(i32, i) - 255);
+        ROQ_UB_tab[i] = cast(i32, (t_ub * x) + (1 << 5));
+        ROQ_VR_tab[i] = cast(i32, (t_vr * x) + (1 << 5));
+        ROQ_UG_tab[i] = cast(i32, -t_ug * x);
+        ROQ_VG_tab[i] = cast(i32, (-t_vg * x) + (1 << 5));
+        ROQ_YY_tab[i] = cast(i32, (i << 6) | (i >> 2));
     }
 }
 
@@ -493,7 +493,7 @@ fn yuvToRgb24(y: u8, u: u8, v: u8) u32 {
     const r = std.math.clamp((YY + ROQ_VR_tab[v]) >> 6, 0, 255);
     const g = std.math.clamp((YY + ROQ_UG_tab[u] + ROQ_VG_tab[v]) >> 6, 0, 255);
     const b = std.math.clamp((YY + ROQ_UB_tab[u]) >> 6, 0, 255);
-    const rgba: u32 = as.u32(r) | as.u32(g) << 8 | as.u32(b) << 16 | 255 << 24;
+    const rgba: u32 = cast(u32, r) | cast(u32, g) << 8 | cast(u32, b) << 16 | 255 << 24;
     return std.mem.nativeToLittle(u32, rgba);
 }
 
@@ -564,9 +564,9 @@ fn recurseQuad(startX: i64, startY: i64, quadSize_: i64, xOff: i64, yOff: i64) v
     if (lowx <= startX and startX + quadSize <= bigx and startY + quadSize <= bigy and lowy <= startY and quadSize <= MAXSIZE) {
         const useY = startY;
         const scroff = (useY + ((c.CIN_HEIGHT - bigy) >> 1) + yOff) * c.samplesPerLine + (startX + xOff) * c.samplesPerPixel;
-        const n: usize = as.usize(c.onQuad);
-        cin.qStatus[0][n] = as.u32(scroff + 1);
-        cin.qStatus[1][n] = as.u32(scroff + offset + 1);
+        const n: usize = cast(usize, c.onQuad);
+        cin.qStatus[0][n] = cast(u32, scroff + 1);
+        cin.qStatus[1][n] = cast(u32, scroff + offset + 1);
         c.onQuad += 1;
     }
 
@@ -600,7 +600,7 @@ fn setupQuad(xOff: i64, yOff: i64) void {
         while (x < c.xsize) : (x += 16) recurseQuad(x, y, 16, xOff, yOff);
     }
 
-    var i: usize = as.usize(numQuadCels - 64);
+    var i: usize = cast(usize, numQuadCels - 64);
     while (i < numQuadCels) : (i += 1) {
         cin.qStatus[0][i] = 0; // eoq
         cin.qStatus[1][i] = 0; // eoq
@@ -624,8 +624,8 @@ fn readQuadInfo(q: []const u8) bool {
     c.maxsize = @as(u32, q[4]) + @as(u32, q[5]) * 256;
     c.minsize = @as(u32, q[6]) + @as(u32, q[7]) * 256;
 
-    c.CIN_HEIGHT = as.c_int(c.ysize);
-    c.CIN_WIDTH = as.c_int(c.xsize);
+    c.CIN_HEIGHT = cast(c_int, c.ysize);
+    c.CIN_WIDTH = cast(c_int, c.xsize);
 
     c.samplesPerLine = c.CIN_WIDTH * c.samplesPerPixel;
     c.screenDelta = c.CIN_HEIGHT * c.samplesPerLine;
@@ -658,10 +658,10 @@ fn roqPrepMcomp(xoff: i64, yoff: i64) void {
         i = i + i;
     }
     for (0..16) |y| {
-        const temp2 = (as.i64(y) + yoff - 8) * i;
+        const temp2 = (cast(i64, y) + yoff - 8) * i;
         for (0..16) |x| {
-            const temp = (as.i64(x) + xoff - 8) * j;
-            cin.mcomp[(x * 16) + y] = as.c_int(c.normalBuffer0 - (temp2 + temp));
+            const temp = (cast(i64, x) + xoff - 8) * j;
+            cin.mcomp[(x * 16) + y] = cast(c_int, c.normalBuffer0 - (temp2 + temp));
         }
     }
 }
@@ -705,7 +705,7 @@ fn roqInterrupt() void {
         c.status = FMV_EOF;
         return;
     }
-    _ = Sys_StreamedRead(&cin.file, as.c_int(c.RoQFrameSize + 8), 1, c.iFile);
+    _ = Sys_StreamedRead(&cin.file, cast(c_int, c.RoQFrameSize + 8), 1, c.iFile);
     if (c.ROQSize <= c.RoQPlayed) {
         atEnd(c);
         return;
@@ -718,18 +718,18 @@ fn roqInterrupt() void {
             ROQ_QUAD_VQ => vq: {
                 // not before a QUAD_INFO has laid out the quads
                 if (!c.vqReady or cin.qStatus[0][0] == 0) break :vq;
-                c.normalBuffer0 = c.t[as.usize(c.numQuads & 1)];
+                c.normalBuffer0 = c.t[cast(usize, c.numQuads & 1)];
                 roqPrepMcomp(c.roqF0, c.roqF1);
                 if (c.numQuads & 1 != 0) {
                     blitVQQuad32fs(&cin.qStatus[1], fd);
-                    c.buf = as.u32(c.screenDelta + 1);
+                    c.buf = cast(u32, c.screenDelta + 1);
                 } else {
                     blitVQQuad32fs(&cin.qStatus[0], fd);
                     c.buf = 1;
                 }
                 if (c.numQuads == 0) { // first frame
-                    const n: usize = as.usize(c.samplesPerLine * c.ysize);
-                    const sd: usize = as.usize(c.screenDelta);
+                    const n: usize = cast(usize, c.samplesPerLine * c.ysize);
+                    const sd: usize = cast(usize, c.screenDelta);
                     @memcpy(cin.linbuf[sd..][0..n], cin.linbuf[0..n]);
                 }
                 c.numQuads += 1;
@@ -758,7 +758,7 @@ fn roqInterrupt() void {
                 if (c.numQuads != 1) c.numQuads = 0;
             },
             ROQ_PACKET => {
-                c.inMemory = as.c_int(c.roq_flags);
+                c.inMemory = cast(c_int, c.roq_flags);
                 c.RoQFrameSize = 0; // for header
             },
             ROQ_QUAD_HANG => c.RoQFrameSize = 0,
@@ -856,7 +856,7 @@ fn roqShutdown() void {
 }
 
 pub export fn CIN_StopCinematic(handle: c_int) c_int {
-    if (!validHandle(handle) or cinTable[as.usize(handle)].status == FMV_EOF) return FMV_EOF;
+    if (!validHandle(handle) or cinTable[cast(usize, handle)].status == FMV_EOF) return FMV_EOF;
     currentHandle = handle;
     const c = cur();
 
@@ -875,8 +875,8 @@ pub export fn CIN_StopCinematic(handle: c_int) c_int {
 
 /// Fetch and decompress the pending frame.
 pub export fn CIN_RunCinematic(handle: c_int) c_int {
-    if (!validHandle(handle) or cinTable[as.usize(handle)].status == FMV_EOF) return FMV_EOF;
-    const slot = &cinTable[as.usize(handle)];
+    if (!validHandle(handle) or cinTable[cast(usize, handle)].status == FMV_EOF) return FMV_EOF;
+    const slot = &cinTable[cast(usize, handle)];
 
     if (cin.currentHandle != handle) {
         currentHandle = handle;
@@ -905,14 +905,14 @@ pub export fn CIN_RunCinematic(handle: c_int) c_int {
         }
     }
     // we need to use CL_ScaledMilliseconds because of the smp mode calls from the renderer
-    c.tfps = toI64(((scaledNow() - as.f32(c.startTime)) * 3) / 100);
+    c.tfps = toI64(((scaledNow() - cast(f32, c.startTime)) * 3) / 100);
 
     var start: c_int = @bitCast(c.startTime);
     while (c.tfps != c.numQuads and c.status == FMV_PLAY) {
         roqInterrupt();
         if (@as(u32, @bitCast(start)) != c.startTime) {
             // we need to use CL_ScaledMilliseconds because of the smp mode calls from the renderer
-            c.tfps = toI64(((scaledNow() - as.f32(c.startTime)) * 3) / 100);
+            c.tfps = toI64(((scaledNow() - cast(f32, c.startTime)) * 3) / 100);
             start = @bitCast(c.startTime);
         }
     }
@@ -941,7 +941,7 @@ pub export fn CIN_PlayCinematic(arg: [*:0]const u8, x: c_int, y: c_int, w: c_int
 
     if (systemBits & CIN_system == 0) {
         for (0..MAX_VIDEO_HANDLES) |i| {
-            if (std.mem.eql(u8, std.mem.sliceTo(&cinTable[i].fileName, 0), nm)) return as.c_int(i);
+            if (std.mem.eql(u8, std.mem.sliceTo(&cinTable[i].fileName, 0), nm)) return cast(c_int, i);
         }
     }
 
@@ -1021,8 +1021,8 @@ pub export fn CIN_PlayCinematic(arg: [*:0]const u8, x: c_int, y: c_int, w: c_int
 }
 
 pub export fn CIN_SetExtents(handle: c_int, x: c_int, y: c_int, w: c_int, h: c_int) void {
-    if (!validHandle(handle) or cinTable[as.usize(handle)].status == FMV_EOF) return;
-    const c = &cinTable[as.usize(handle)];
+    if (!validHandle(handle) or cinTable[cast(usize, handle)].status == FMV_EOF) return;
+    const c = &cinTable[cast(usize, handle)];
     c.xpos = x;
     c.ypos = y;
     c.width = w;
@@ -1031,28 +1031,28 @@ pub export fn CIN_SetExtents(handle: c_int, x: c_int, y: c_int, w: c_int, h: c_i
 }
 
 pub export fn CIN_SetLooping(handle: c_int, loop: c_int) void {
-    if (!validHandle(handle) or cinTable[as.usize(handle)].status == FMV_EOF) return;
-    cinTable[as.usize(handle)].looping = loop != 0;
+    if (!validHandle(handle) or cinTable[cast(usize, handle)].status == FMV_EOF) return;
+    cinTable[cast(usize, handle)].looping = loop != 0;
 }
 
 /// The 256x256 copy of a bigger frame for old cards.
 var small: [256 * 256]u32 = @splat(0);
 
 pub export fn CIN_DrawCinematic(handle: c_int) void {
-    if (!validHandle(handle) or cinTable[as.usize(handle)].status == FMV_EOF) return;
-    const c = &cinTable[as.usize(handle)];
+    if (!validHandle(handle) or cinTable[cast(usize, handle)].status == FMV_EOF) return;
+    const c = &cinTable[cast(usize, handle)];
     if (c.buf == 0) return;
 
-    var x: f32 = as.f32(c.xpos);
-    var y: f32 = as.f32(c.ypos);
-    var w: f32 = as.f32(c.width);
-    var h: f32 = as.f32(c.height);
+    var x: f32 = cast(f32, c.xpos);
+    var y: f32 = cast(f32, c.ypos);
+    var w: f32 = cast(f32, c.width);
+    var h: f32 = cast(f32, c.height);
     const buf = c.buf - 1;
     SCR_AdjustFrom640(&x, &y, &w, &h);
 
     if (c.dirty and (c.CIN_WIDTH != c.drawX or c.CIN_HEIGHT != c.drawY)) {
-        const xm: usize = as.usize(@divTrunc(c.CIN_WIDTH, 256));
-        const ym: usize = as.usize(@divTrunc(c.CIN_HEIGHT, 256));
+        const xm: usize = cast(usize, @divTrunc(c.CIN_WIDTH, 256));
+        const ym: usize = cast(usize, @divTrunc(c.CIN_HEIGHT, 256));
         const ll: std.math.Log2Int(usize) = if (c.CIN_WIDTH == 512) 9 else 8;
         const bc3 = cin.linbuf[buf..];
         const bc2 = std.mem.sliceAsBytes(&small);
@@ -1096,7 +1096,7 @@ pub export fn CIN_DrawCinematic(handle: c_int) void {
         return;
     }
 
-    drawStretchRaw(toInt(x), toInt(y), toInt(w), toInt(h), as.c_int(c.drawX), as.c_int(c.drawY), cin.linbuf[buf..].ptr, handle, @intFromBool(c.dirty));
+    drawStretchRaw(toInt(x), toInt(y), toInt(w), toInt(h), cast(c_int, c.drawX), cast(c_int, c.drawY), cin.linbuf[buf..].ptr, handle, @intFromBool(c.dirty));
     c.dirty = false;
 }
 
@@ -1144,7 +1144,7 @@ pub export fn SCR_StopCinematic() void {
 
 pub export fn CIN_UploadCinematic(handle: c_int) void {
     if (!validHandle(handle)) return;
-    const c = &cinTable[as.usize(handle)];
+    const c = &cinTable[cast(usize, handle)];
     if (c.buf == 0) return;
     if (c.playonwalls <= 0 and c.dirty) {
         if (c.playonwalls == 0) {

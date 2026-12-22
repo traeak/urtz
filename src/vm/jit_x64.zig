@@ -9,7 +9,7 @@
 //! rax, rcx, rdx, r11 and xmm0/xmm1 are scratch.  A QVM call is a native
 //! call; OP_LEAVE is `ret`.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const builtin = @import("builtin");
 const jit = @import("jit.zig");
 const Op = @import("types.zig").Op;
@@ -57,7 +57,7 @@ const Asm = struct {
         try a.bytes(&std.mem.toBytes(std.mem.nativeToLittle(u64, v)));
     }
     fn pos(a: *Asm) u32 {
-        return as.u32(a.buf.items.len);
+        return cast(u32, a.buf.items.len);
     }
 
     fn rex(a: *Asm, w: bool, reg: u4, index: u4, base: u4) !void {
@@ -75,7 +75,7 @@ const Asm = struct {
         const mod: u8 = if (m.disp == 0 and (b & 7) != 5) 0 else if (-128 <= m.disp and m.disp <= 127) 1 else 2;
         try a.byte(mod << 6 | @as(u8, reg & 7) << 3 | (if (need_sib) 4 else @as(u8, b & 7)));
         if (need_sib) try a.byte(@as(u8, m.scale) << 6 | @as(u8, if (m.index) |i| @backingInt(i) & 7 else 4) << 3 | @as(u8, b & 7));
-        if (mod == 1) try a.byte(@bitCast(as.i8(m.disp))) else if (mod == 2) try a.imm32(m.disp);
+        if (mod == 1) try a.byte(@bitCast(cast(i8, m.disp))) else if (mod == 2) try a.imm32(m.disp);
     }
     /// [prefix] [REX] opcode ModRM with a register operand (rm).
     fn rr(a: *Asm, pfx: ?u8, w: bool, op: []const u8, reg: u4, rm: u4) !void {
@@ -122,7 +122,7 @@ const Asm = struct {
     }
     /// add/sub bl, n: move the operand stack index.
     fn spAdd(a: *Asm, n: i8) !void {
-        if (0 < n) try a.bytes(&.{ 0x80, 0xC3, as.u8(n) }) else if (n < 0) try a.bytes(&.{ 0x80, 0xEB, as.u8(-@as(i16, n)) });
+        if (0 < n) try a.bytes(&.{ 0x80, 0xC3, cast(u8, n) }) else if (n < 0) try a.bytes(&.{ 0x80, 0xEB, cast(u8, -@as(i16, n)) });
     }
     fn push(a: *Asm, v: union(enum) { imm: i32, reg: R }) !void {
         try a.spAdd(1);
@@ -162,7 +162,7 @@ const Asm = struct {
         return a.pos();
     }
     fn here(a: *Asm, from: u32) void {
-        a.buf.items[from - 1] = as.u8(a.pos() - from);
+        a.buf.items[from - 1] = cast(u8, a.pos() - from);
         std.debug.assert(a.pos() - from <= 127); // rel8
     }
     /// Call a C function: rax = fn, its arguments already in A[...].
@@ -249,7 +249,7 @@ pub fn compile(gpa: std.mem.Allocator, p: *const jit.Program) !Output {
                 try a.store(slot(0), .rax);
                 const done = try a.jcc8(null);
                 a.here(to_vm);
-                try a.cmpImm(.rax, as.i32(p.count));
+                try a.cmpImm(.rax, cast(i32, p.count));
                 try a.jcc(.ae, a.label(.err_call));
                 try a.rr(null, true, &.{0x3B}, @backingInt(R.rsp), @backingInt(R.r15)); // cmp rsp, r15
                 try a.jcc(.b, a.label(.err_overflow));
@@ -269,7 +269,7 @@ pub fn compile(gpa: std.mem.Allocator, p: *const jit.Program) !Output {
             .jump => {
                 try a.load(.rax, slot(0));
                 try a.spAdd(-1);
-                try a.cmpImm(.rax, as.i32(p.count));
+                try a.cmpImm(.rax, cast(i32, p.count));
                 try a.jcc(.ae, a.label(.err_jump));
                 try a.bytes(&.{ 0x48, 0x8D, 0x0D }); // lea rcx, [rip + table]
                 try a.table_refs.append(gpa, a.pos());
@@ -293,7 +293,7 @@ pub fn compile(gpa: std.mem.Allocator, p: *const jit.Program) !Output {
                     .geu => .ae,
                     else => unreachable,
                 };
-                try a.jcc(cc, as.u32(arg));
+                try a.jcc(cc, cast(u32, arg));
             },
             .eqf, .nef, .ltf, .lef, .gtf, .gef => {
                 // r1 in xmm0, r0 in xmm1; ucomiss: unordered sets ZF, PF, CF,
@@ -306,15 +306,15 @@ pub fn compile(gpa: std.mem.Allocator, p: *const jit.Program) !Output {
                 switch (op) {
                     .eqf => {
                         const skip = try a.jcc8(.p);
-                        try a.jcc(.e, as.u32(arg));
+                        try a.jcc(.e, cast(u32, arg));
                         a.here(skip);
                     },
                     .nef => {
-                        try a.jcc(.p, as.u32(arg));
-                        try a.jcc(.ne, as.u32(arg));
+                        try a.jcc(.p, cast(u32, arg));
+                        try a.jcc(.ne, cast(u32, arg));
                     },
-                    .ltf, .gtf => try a.jcc(.a, as.u32(arg)),
-                    .lef, .gef => try a.jcc(.ae, as.u32(arg)),
+                    .ltf, .gtf => try a.jcc(.a, cast(u32, arg)),
+                    .lef, .gef => try a.jcc(.ae, cast(u32, arg)),
                     else => unreachable,
                 }
             },
@@ -440,7 +440,7 @@ pub fn compile(gpa: std.mem.Allocator, p: *const jit.Program) !Output {
     // ---- shared stubs ----
     inline for (.{ .{ Label.err_call, jit.Status.bad_call }, .{ Label.err_jump, jit.Status.bad_jump }, .{ Label.err_div, jit.Status.div }, .{ Label.err_overflow, jit.Status.overflow } }) |e| {
         offs[a.label(e[0])] = a.pos();
-        try a.movImm(.rax, as.i32(@backingInt(e[1])));
+        try a.movImm(.rax, cast(i32, @backingInt(e[1])));
         try a.jmp(a.label(.exit));
     }
     // C call with rax = function: realign the stack (QVM calls leave it
@@ -458,7 +458,7 @@ pub fn compile(gpa: std.mem.Allocator, p: *const jit.Program) !Output {
 
     for (a.fixups.items) |fx| {
         const rel: i64 = @as(i64, offs[fx.target]) - (@as(i64, fx.pos) + 4);
-        std.mem.writeInt(i32, a.buf.items[fx.pos..][0..4], as.i32(rel), .little);
+        std.mem.writeInt(i32, a.buf.items[fx.pos..][0..4], cast(i32, rel), .little);
     }
     return .{
         .code = try a.buf.toOwnedSlice(gpa),
@@ -472,7 +472,7 @@ pub fn compile(gpa: std.mem.Allocator, p: *const jit.Program) !Output {
 pub fn linkTable(mem: [*]u8, code_len: usize, table_off: usize, refs: []const u32) void {
     _ = code_len;
     for (refs) |r| {
-        const rel: i64 = as.i64(table_off) - (@as(i64, r) + 4);
-        std.mem.writeInt(i32, mem[r..][0..4], as.i32(rel), .little);
+        const rel: i64 = cast(i64, table_off) - (@as(i64, r) + 4);
+        std.mem.writeInt(i32, mem[r..][0..4], cast(i32, rel), .little);
     }
 }

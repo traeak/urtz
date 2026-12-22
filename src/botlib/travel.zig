@@ -25,7 +25,7 @@
 //! number; a travel's result replaces the flags set before it.
 
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("botlib_c");
 const toInt = @import("weap.zig").toInt;
 const crandom = @import("weight.zig").crandom;
@@ -195,14 +195,14 @@ export fn BotAllocMoveState() c_int {
     for (botmovestates[1..], 1..) |*ms, i| {
         if (ms.* != null) continue;
         ms.* = @ptrCast(@alignCast(c.GetClearedMemory(@sizeOf(MoveState))));
-        return as.c_int(i);
+        return cast(c_int, i);
     }
     return 0;
 }
 
 export fn BotFreeMoveState(handle: c_int) void {
     c.FreeMemory(stateFromHandle(handle) orelse return);
-    botmovestates[as.usize(handle)] = null;
+    botmovestates[cast(usize, handle)] = null;
 }
 
 fn stateFromHandle(handle: c_int) ?*MoveState {
@@ -210,7 +210,7 @@ fn stateFromHandle(handle: c_int) ?*MoveState {
         print(c.PRT_FATAL, "move state handle %d out of range\n", .{handle});
         return null;
     }
-    return botmovestates[as.usize(handle)] orelse {
+    return botmovestates[cast(usize, handle)] orelse {
         print(c.PRT_FATAL, "invalid move state %d\n", .{handle});
         return null;
     };
@@ -265,7 +265,7 @@ export fn BotAddAvoidSpot(movestate: c_int, origin: Vec, radius: f32, kind: c_in
         return;
     }
     if (c.MAX_AVOIDSPOTS <= ms.numavoidspots) return;
-    ms.avoidspots[as.usize(ms.numavoidspots)] = .{ .origin = vec(origin), .radius = radius, .type = kind };
+    ms.avoidspots[cast(usize, ms.numavoidspots)] = .{ .origin = vec(origin), .radius = radius, .type = kind };
     ms.numavoidspots += 1;
 }
 
@@ -307,7 +307,7 @@ export fn BotFuzzyPointReachabilityArea(origin: Vec) c_int {
     var end = vec(origin);
     end[2] += 4;
     const above = c.AAS_TraceAreas(origin, &end, &areas, &points, 10);
-    for (areas[0..as.usize(above)]) |a| if (c.AAS_AreaReachability(a) != 0) return a;
+    for (areas[0..cast(usize, above)]) |a| if (c.AAS_AreaReachability(a) != 0) return a;
     // around the point: the closest area with reachabilities
     var bestdist: f32 = 999999;
     var bestareanum: c_int = 0;
@@ -316,7 +316,7 @@ export fn BotFuzzyPointReachabilityArea(origin: Vec) c_int {
             for ([_]f32{ 1, 0, -1 }) |y| {
                 end = add(vec(origin), .{ x * 8, y * 8, z * 12 });
                 const n = c.AAS_TraceAreas(origin, &end, &areas, &points, 10);
-                for (areas[0..as.usize(n)], points[0..as.usize(n)]) |a, p| {
+                for (areas[0..cast(usize, n)], points[0..cast(usize, n)]) |a, p| {
                     if (c.AAS_AreaReachability(a) != 0) {
                         const dist = length(sub(p, vec(origin)));
                         if (dist < bestdist) {
@@ -336,7 +336,7 @@ export fn BotFuzzyPointReachabilityArea(origin: Vec) c_int {
 fn modelType(modelnum: c_int) ModelType {
     // (the C read past the types)
     if (modelnum < 0 or c.MAX_MODELS <= modelnum) return .none;
-    return modeltypes[as.usize(modelnum)];
+    return modeltypes[cast(usize, modelnum)];
 }
 
 export fn BotReachabilityArea(origin: Vec, client: c_int) c_int {
@@ -425,8 +425,8 @@ fn moverBottomCenter(reach: *const Reach) V3 {
     if (c.AAS_OriginOfMoverWithModelNum(modelnum, &origin) == 0) print(c.PRT_MESSAGE, "no entity with model %d\n", .{modelnum});
     const mids = add(mins, maxs);
     return .{
-        as.f32(as.f64(origin[0]) + as.f64(mids[0]) * 0.5),
-        as.f32(as.f64(origin[1]) + as.f64(mids[1]) * 0.5),
+        cast(f32, cast(f64, origin[0]) + cast(f64, mids[0]) * 0.5),
+        cast(f32, cast(f64, origin[1]) + cast(f64, mids[1]) * 0.5),
         reach.start[2],
     };
 }
@@ -451,8 +451,8 @@ fn bobStartEnd(reach: *const Reach) Bob {
     const spawnflags = reach.facenum >> 16;
     const axis: usize = if (spawnflags & 1 != 0) 0 else if (spawnflags & 2 != 0) 1 else 2;
     var bob = Bob{ .start = mid, .end = mid, .origin = mid };
-    bob.start[axis] = as.f32(reach.edgenum >> 16);
-    bob.end[axis] = as.f32(@as(i16, @truncate(reach.edgenum)));
+    bob.start[axis] = cast(f32, reach.edgenum >> 16);
+    bob.end[axis] = cast(f32, @as(i16, @truncate(reach.edgenum)));
     bob.origin[axis] = origin[axis] + mid[axis];
     return bob;
 }
@@ -475,7 +475,7 @@ export fn BotSetBrushModelTypes() void {
             .{ "func_bobbing", .bob }, .{ "func_plat", .plat }, .{ "func_door", .door }, .{ "func_static", .static },
         };
         for (names) |n| {
-            if (c.Q_stricmp(&classname, n[0]) == 0) modeltypes[as.usize(modelnum)] = n[1];
+            if (c.Q_stricmp(&classname, n[0]) == 0) modeltypes[cast(usize, modelnum)] = n[1];
         }
     }
 }
@@ -580,7 +580,7 @@ export fn BotGetReachabilityToGoal(
         travelflags |= c.TFL_DONOTENTER;
         movetravelflags |= c.TFL_DONOTENTER;
     }
-    const spots: []const c.bot_avoidspot_t = if (0 < numavoidspots) avoidspots[0..as.usize(numavoidspots)] else &.{};
+    const spots: []const c.bot_avoidspot_t = if (0 < numavoidspots) avoidspots[0..cast(usize, numavoidspots)] else &.{};
     var besttime: c_int = 0;
     var bestreachnum: c_int = 0;
     var reachnum = c.AAS_NextAreaReachability(areanum, 0);
@@ -724,10 +724,10 @@ fn barrierJump(ms: *MoveState, dir: V3, speed: f32) bool {
     var hordir = V3{ dir[0], dir[1], 0 };
     _ = normalize(&hordir);
     // along (in doubles, as in the C)
-    const far = as.f64(ms.thinktime * speed) * 0.5;
+    const far = cast(f64, ms.thinktime * speed) * 0.5;
     const along = clientTrace(up.endpos, .{
-        as.f32(as.f64(at[0]) + as.f64(hordir[0]) * far),
-        as.f32(as.f64(at[1]) + as.f64(hordir[1]) * far),
+        cast(f32, cast(f64, at[0]) + cast(f64, hordir[0]) * far),
+        cast(f32, cast(f64, at[1]) + cast(f64, hordir[1]) * far),
         up.endpos[2],
     }, c.PRESENCE_NORMAL, ms.entitynum);
     if (along.startsolid != 0) return false;
@@ -782,7 +782,7 @@ fn walkInDirection(ms: *MoveState, dir: V3, speed: f32, kind_in: c_int) bool {
         if (0 < BotGapDistance(&predicted.endpos, &hordir, ms.entitynum)) return false;
     }
     // blocked by something
-    if (as.f64(length(level(ms.origin, predicted.endpos))) < as.f64(speed * ms.thinktime) * 0.5) return false;
+    if (cast(f64, length(level(ms.origin, predicted.endpos))) < cast(f64, speed * ms.thinktime) * 0.5) return false;
     if (jump) c.EA_Jump(ms.client);
     if (kind & c.MOVE_CROUCH != 0) c.EA_Crouch(ms.client);
     move(ms, hordir, speed);
@@ -810,7 +810,7 @@ fn checkBlocked(ms: *const MoveState, dir: V3, checkbottom: bool, result: *Resul
     var mins: V3 = undefined;
     var maxs: V3 = undefined;
     c.AAS_PresenceTypeBoundingBox(ms.presencetype, &mins, &maxs);
-    if (@abs(as.f64(dot(dir, .{ 0, 0, 1 }))) < 0.7) {
+    if (@abs(cast(f64, dot(dir, .{ 0, 0, 1 }))) < 0.7) {
         mins[2] += vars.maxstep.value; // what the bot can step on
         maxs[2] -= 10; // a little lower to avoid low ceilings
     }
@@ -902,7 +902,7 @@ fn travelWaterJump(ms: *MoveState, reach: *const Reach) Result {
     var result = noresult;
     var dir = sub(reach.end, ms.origin);
     var hordir = V3{ dir[0], dir[1], 0 };
-    dir[2] = as.f32(as.f64(dir[2]) + (15 + crandom() * 40));
+    dir[2] = cast(f32, cast(f64, dir[2]) + (15 + crandom() * 40));
     _ = normalize(&dir);
     const dist = normalize(&hordir);
     c.EA_MoveForward(ms.client);
@@ -922,9 +922,9 @@ fn finishWaterJump(ms: *MoveState, reach: *const Reach) Result {
     pnt[2] -= 32;
     if (c.AAS_PointContents(&pnt) & (c.CONTENTS_LAVA | c.CONTENTS_SLIME | c.CONTENTS_WATER) == 0) return result;
     var dir = sub(reach.end, ms.origin);
-    dir[0] = as.f32(as.f64(dir[0]) + crandom() * 10);
-    dir[1] = as.f32(as.f64(dir[1]) + crandom() * 10);
-    dir[2] = as.f32(as.f64(dir[2]) + (70 + crandom() * 10));
+    dir[0] = cast(f32, cast(f64, dir[0]) + crandom() * 10);
+    dir[1] = cast(f32, cast(f64, dir[1]) + crandom() * 10);
+    dir[2] = cast(f32, cast(f64, dir[2]) + (70 + crandom() * 10));
     _ = normalize(&dir);
     move(ms, dir, 400);
     c.vectoangles(&dir, &result.ideal_viewangles);
@@ -968,9 +968,9 @@ const Air = struct { dir: V3, speed: f32 };
 fn airControl(origin: V3, velocity: V3, goal: V3) ?Air {
     var org = origin;
     var vel: V3 = undefined;
-    for (&vel, velocity) |*v, u| v.* = as.f32(as.f64(u) * 0.1);
+    for (&vel, velocity) |*v, u| v.* = cast(f32, cast(f64, u) * 0.1);
     for (0..50) |_| {
-        vel[2] = as.f32(as.f64(vel[2]) - as.f64(vars.gravity.value) * 0.01);
+        vel[2] = cast(f32, cast(f64, vel[2]) - cast(f64, vars.gravity.value) * 0.01);
         // going down, and below the goal next
         if (vel[2] < 0 and org[2] + vel[2] < goal[2]) {
             const s = (goal[2] - org[2]) / vel[2];
@@ -1022,7 +1022,7 @@ fn travelJump(ms: *MoveState, reach: *Reach) Result {
     var dir2 = level(runstart, ms.origin);
     const dist2 = normalize(&dir2);
     // between where the run starts and the jump, or at the run's start
-    if (as.f64(dot(dir1, dir2)) < -0.8 or dist2 < 5) {
+    if (cast(f64, dot(dir1, dir2)) < -0.8 or dist2 < 5) {
         hordir = level(ms.origin, reach.end);
         _ = normalize(&hordir);
         if (dist1 < 24) c.EA_Jump(ms.client) else if (dist1 < 32) c.EA_DelayedJump(ms.client);
@@ -1087,7 +1087,7 @@ fn travelPlatform(comptime kind: enum { elevator, bobbing }, ms: *MoveState, rea
             // (a whole number, as in the C)
             .elevator => at: {
                 const d = toInt(ms.origin[2] - reach.end[2]);
-                break :at as.f32(if (d < 0) -%d else d) < vars.maxbarrier.value;
+                break :at cast(f32, if (d < 0) -%d else d) < vars.maxbarrier.value;
             },
             .bobbing => length(sub(bob.origin, bob.end)) < 24,
         };
@@ -1243,7 +1243,7 @@ fn travelGrapple(ms: *MoveState, reach: *Reach) Result {
         const done = if (state != .none and dist < 48)
             ms.lastgrappledist - dist < 1
         else if (state == .none or (state == .hooked and ms.lastgrappledist - 2 < dist))
-            as.f64(ms.grapplevisible_time) < as.f64(c.AAS_Time()) - 0.4
+            cast(f64, ms.grapplevisible_time) < cast(f64, c.AAS_Time()) - 0.4
         else seen: {
             ms.grapplevisible_time = c.AAS_Time();
             break :seen false;
@@ -1503,7 +1503,7 @@ fn findJumpPad(ms: *MoveState, goal: *const Goal, travelflags: c_int) void {
     var found = false;
     var areas: [16]c_int = undefined;
     var end = ma(ms.origin, -2 * ms.thinktime, ms.velocity);
-    var i = as.usize(c.AAS_TraceAreas(&ms.origin, &end, &areas, null, areas.len));
+    var i = cast(usize, c.AAS_TraceAreas(&ms.origin, &end, &areas, null, areas.len));
     search: while (0 < i) {
         i -= 1;
         const area = areas[i];

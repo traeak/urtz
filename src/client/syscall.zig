@@ -2,7 +2,7 @@
 //! ui.zig): the arguments a VM passes, checked against its memory (VMB,
 //! VMS and the like, src/vm/args.zig), and C's conversions.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("client_c");
 
 pub const Args = [*c]isize;
@@ -26,14 +26,14 @@ pub fn uret(v: c_uint) isize {
 /// INT_MIN, where Zig's @intFromFloat would be undefined.
 pub fn toInt(f: f32) c_int {
     if (f != f or !(-2147483648.0 <= f and f < 2147483648.0)) return std.math.minInt(c_int);
-    return as.c_int(f);
+    return cast(c_int, f);
 }
 
 /// C's (unsigned) of a float on x86-64, as clang does it: through a
 /// 64-bit cvttss2si, NaN and out of range giving 0.
 pub fn toUint(f: f32) c_uint {
     if (f != f or !(-9223372036854775808.0 <= f and f < 9223372036854775808.0)) return 0;
-    const v: i64 = as.i64(f);
+    const v: i64 = cast(i64, f);
     return @truncate(@as(u64, @bitCast(v)));
 }
 
@@ -94,5 +94,5 @@ pub fn size(n: isize) usize {
 
 /// FloatAsInt: a float's bits as the call's result
 pub fn floatAsInt(f: f64) isize {
-    return @as(i32, @bitCast(as.f32(f)));
+    return @as(i32, @bitCast(cast(f32, f)));
 }

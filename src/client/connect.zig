@@ -29,7 +29,7 @@
 //!    (cl_guid is still made of that one, or it would be another.)
 //!  - connectResponse from a wrong address printed one address twice.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("client_c");
 const toInt = @import("syscall.zig").toInt;
 
@@ -80,7 +80,7 @@ fn isChat(cmd: []const u8) bool {
 
 fn putReliableCommand(cmd: [*c]const u8) void {
     c.clc.reliableSequence +%= 1;
-    const slot = &c.clc.reliableCommands[as.usize(c.clc.reliableSequence & (max_commands - 1))];
+    const slot = &c.clc.reliableCommands[cast(usize, c.clc.reliableSequence & (max_commands - 1))];
     c.Q_strncpyz(slot, cmd, slot.len);
 }
 
@@ -297,7 +297,7 @@ export fn CL_Connect_f() void {
         const s = std.fmt.bufPrint(&guid, "{d}.{d}.{d}.{d}:{d}", .{ to.ip[0], to.ip[1], to.ip[2], to.ip[3], @as(i16, @bitCast(port)) }) catch unreachable;
         const len = @min(s.len, 21);
         guid[len] = 0;
-        CL_UpdateGUID(&guid, as.c_int(len));
+        CL_UpdateGUID(&guid, cast(c_int, len));
     } else {
         CL_UpdateGUID(null, 0);
     }
@@ -338,7 +338,7 @@ export fn CL_Rcon_f() void {
         _ = c.NET_StringToAdr(rconAddress.string, &to);
         if (to.port == 0) to.port = netPort(c.PORT_SERVER);
     }
-    c.NET_SendPacket(c.NS_CLIENT, as.c_int(std.mem.sliceTo(&message, 0).len + 1), &message, to);
+    c.NET_SendPacket(c.NS_CLIENT, cast(c_int, std.mem.sliceTo(&message, 0).len + 1), &message, to);
 }
 
 /// The handshake's request, again when it isn't answered
@@ -367,7 +367,7 @@ export fn CL_CheckForResend() void {
     _ = c.Info_SetValueForKey(info, "challenge", va("%i", clc.challenge));
     const len = start.len + std.mem.sliceTo(info, 0).len;
     data[len] = '"';
-    c.NET_OutOfBandData(c.NS_CLIENT, clc.serverAddress, &data, as.c_int(len + 1));
+    c.NET_OutOfBandData(c.NS_CLIENT, clc.serverAddress, &data, cast(c_int, len + 1));
     // it has the newest userinfo
     c.cvar_modifiedFlags &= ~@as(c_int, c.CVAR_USERINFO);
 }
@@ -467,7 +467,7 @@ fn connectionlessPacket(from: c.netadr_t, msg: *c.msg_t) void {
 export fn CL_PacketEvent(from: c.netadr_t, msg: *c.msg_t) void {
     // only the server's own packets keep the connection from timing out,
     // not its telling us that it doesn't know us
-    const size: usize = as.usize(msg.cursize);
+    const size: usize = cast(usize, msg.cursize);
     if (4 <= size and std.mem.readInt(u32, msg.data[0..4], .native) == 0xffffffff) return connectionlessPacket(from, msg);
     const clc = &c.clc;
     if (!connected()) return; // can't be one of the server's
@@ -496,7 +496,7 @@ export fn CL_CheckTimeout() void {
     const silent = c.cls.realtime -% c.clc.lastPacketTime;
     if ((CL_CheckPaused() == 0 or c.sv_paused.*.integer == 0) and
         connected() and c.cls.state != c.CA_CINEMATIC and
-        cl_timeout.value * 1000 < as.f32(silent))
+        cl_timeout.value * 1000 < cast(f32, silent))
     {
         // not at once: the packets may be there, after a long frame
         c.cl.timeoutcount += 1;
@@ -670,7 +670,7 @@ export fn CL_Configstrings_f() void {
     }
     const gs = &c.cl.gameState;
     for (gs.stringOffsets, 0..) |offset, i| {
-        if (offset != 0) Com_Printf("%4i: %s\n", as.c_int(i), &gs.stringData[as.usize(offset)]);
+        if (offset != 0) Com_Printf("%4i: %s\n", cast(c_int, i), &gs.stringData[cast(usize, offset)]);
     }
 }
 

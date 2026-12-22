@@ -12,7 +12,7 @@
 //! no length that hits an entity.
 
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("botlib_c");
 
 const Vec = [*c]f32;
@@ -38,7 +38,7 @@ export var numaaslinks: c_int = 0;
 // ---- aasworld's arrays, with their lengths ------------------------------
 
 fn idx(i: anytype) usize {
-    return as.usize(i);
+    return cast(usize, i);
 }
 
 fn w() *c.aas_t {
@@ -109,7 +109,7 @@ fn dot(a: anytype, b: anytype) f32 {
 /// q_shared.h's VectorLength (a float's sum, sqrt in double)
 fn length(v: [3]f32) f32 {
     const sum = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-    return as.f32(@sqrt(@as(f64, sum)));
+    return cast(f32, @sqrt(@as(f64, sum)));
 }
 
 fn copy(from: anytype, to: anytype) void {
@@ -142,7 +142,7 @@ pub export fn AAS_PresenceTypeBoundingBox(presencetype: c_int, mins: Vec, maxs: 
 
 /// (int) of a float as x86's cvttss2si: past an int (or NaN) it is INT_MIN
 fn toInt(f: f32) c_int {
-    if (-2147483648.0 <= f and f < 2147483648.0) return as.c_int(f);
+    if (-2147483648.0 <= f and f < 2147483648.0) return cast(c_int, f);
     return std.math.minInt(c_int);
 }
 
@@ -153,7 +153,7 @@ export fn AAS_InitAASLinkHeap() void {
         max_aaslinks = toInt(c.LibVarValue(@constCast("max_aaslinks"), @constCast("6144")));
         if (max_aaslinks < 0) max_aaslinks = 0;
         w().linkheapsize = max_aaslinks;
-        w().linkheap = @ptrCast(@alignCast(c.GetHunkMemory(as.c_ulong(idx(max_aaslinks) * @sizeOf(Link)))));
+        w().linkheap = @ptrCast(@alignCast(c.GetHunkMemory(cast(c_ulong, idx(max_aaslinks) * @sizeOf(Link)))));
     }
     numaaslinks = max_aaslinks;
     // no links: none free (the C wrote the first and the one before it)
@@ -203,7 +203,7 @@ export fn AAS_DeAllocAASLink(link: LinkP) void {
 export fn AAS_InitAASLinkedEntities() void {
     if (w().loaded == 0) return;
     if (w().arealinkedentities != null) c.FreeMemory(@ptrCast(w().arealinkedentities));
-    w().arealinkedentities = @ptrCast(@alignCast(c.GetClearedHunkMemory(as.c_ulong(idx(w().numareas) * @sizeOf(LinkP)))));
+    w().arealinkedentities = @ptrCast(@alignCast(c.GetClearedHunkMemory(cast(c_ulong, idx(w().numareas) * @sizeOf(LinkP)))));
 }
 
 export fn AAS_FreeAASLinkedEntities() void {
@@ -331,7 +331,7 @@ fn hit(trace: *Trace, s: *TraceStack, start: Vec, end: Vec, areanum: c_int) void
         const v2 = sub(&s.start, start);
         const len = length(v2);
         trace.fraction = len / c.VectorNormalize(&v1);
-        for (0..3) |i| s.start[i] = as.f32(@as(f64, s.start[i]) + @as(f64, v1[i]) * -0.125);
+        for (0..3) |i| s.start[i] = cast(f32, @as(f64, s.start[i]) + @as(f64, v1[i]) * -0.125);
     }
     copy(s.start, &trace.endpos);
     trace.ent = 0;
@@ -421,9 +421,9 @@ pub export fn AAS_TraceClientBBox(start: Vec, end: Vec, presencetype: c_int, pas
             // the split point, TRACEPLANE_EPSILON on the near side
             const fb: f64 = front - back;
             var frac: f32 = if (front < 0)
-                as.f32((@as(f64, front) + TRACEPLANE_EPSILON) / fb)
+                cast(f32, (@as(f64, front) + TRACEPLANE_EPSILON) / fb)
             else
-                as.f32((@as(f64, front) - TRACEPLANE_EPSILON) / fb);
+                cast(f32, (@as(f64, front) - TRACEPLANE_EPSILON) / fb);
             if (frac < 0) {
                 frac = 0.001;
             } else if (1 < frac) {

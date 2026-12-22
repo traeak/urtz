@@ -27,7 +27,7 @@
 //! reliable command from clc.reliableAcknowledge, which the server's
 //! message parsing keeps within MAX_RELIABLE_COMMANDS of the sequence.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("client_c");
 
 extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
@@ -75,11 +75,11 @@ fn toInt(f: f32) c_int {
     if (std.math.isNan(f)) return 0;
     if (2147483648.0 <= f) return std.math.maxInt(c_int);
     if (f < -2147483648.0) return std.math.minInt(c_int);
-    return as.c_int(f);
+    return cast(c_int, f);
 }
 
 fn float(i: anytype) f32 {
-    return as.f32(i);
+    return cast(f32, i);
 }
 
 // ---- the key buttons -------------------------------------------------------
@@ -176,15 +176,15 @@ export fn CL_KeyState(key: *c.kbutton_t) f32 {
 }
 
 export fn IN_CenterView() callconv(.c) void {
-    c.cl.viewangles[PITCH] = as.f32(-(as.f64(c.cl.snap.ps.delta_angles[PITCH]) * (360.0 / 65536.0)));
+    c.cl.viewangles[PITCH] = cast(f32, -(cast(f64, c.cl.snap.ps.delta_angles[PITCH]) * (360.0 / 65536.0)));
 }
 
 // ---- the usercmd ----------------------------------------------------------
 
 /// The turn a frame of keys or joystick makes at speed 1
 fn angleSpeed() f32 {
-    const t = 0.001 * as.f64(c.cls.frametime);
-    return as.f32(if (in_speed.active != 0) t * cl_anglespeedkey.*.value else t);
+    const t = 0.001 * cast(f64, c.cls.frametime);
+    return cast(f32, if (in_speed.active != 0) t * cl_anglespeedkey.*.value else t);
 }
 
 /// CL_AdjustAngles: turns the view by the keys
@@ -243,7 +243,7 @@ export fn CL_MouseEvent(dx: c_int, dy: c_int, time: c_int) void {
     } else if (c.cls.keyCatchers & c.KEYCATCH_CGAME != 0) {
         _ = c.VM_Call(c.cgvm, c.CG_MOUSE_EVENT, dx, dy);
     } else {
-        const i: usize = as.usize(c.cl.mouseIndex);
+        const i: usize = cast(usize, c.cl.mouseIndex);
         c.cl.mouseDx[i] +%= dx;
         c.cl.mouseDy[i] +%= dy;
     }
@@ -253,7 +253,7 @@ export fn CL_MouseEvent(dx: c_int, dy: c_int, time: c_int) void {
 export fn CL_JoystickEvent(axis: c_int, value: c_int, time: c_int) void {
     _ = time;
     if (axis < 0 or c.MAX_JOYSTICK_AXIS <= axis) Com_Error(c.ERR_DROP, "CL_JoystickEvent: bad axis %i", axis);
-    c.cl.joystickAxis[as.usize(axis)] = value;
+    c.cl.joystickAxis[cast(usize, axis)] = value;
 }
 
 /// CL_JoystickMove
@@ -283,12 +283,12 @@ fn mouseMove(cmd: *c.usercmd_t) void {
         mx = float(c.cl.mouseDx[0] +% c.cl.mouseDx[1]) * 0.5;
         my = float(c.cl.mouseDy[0] +% c.cl.mouseDy[1]) * 0.5;
     } else {
-        const i: usize = as.usize(c.cl.mouseIndex);
+        const i: usize = cast(usize, c.cl.mouseIndex);
         mx = float(c.cl.mouseDx[i]);
         my = float(c.cl.mouseDy[i]);
     }
     c.cl.mouseIndex ^= 1;
-    const i: usize = as.usize(c.cl.mouseIndex);
+    const i: usize = cast(usize, c.cl.mouseIndex);
     c.cl.mouseDx[i] = 0;
     c.cl.mouseDy[i] = 0;
 
@@ -299,7 +299,7 @@ fn mouseMove(cmd: *c.usercmd_t) void {
     const fm: f64 = float(frame_msec);
     if (accel != 0.0) {
         if (c.cl_mouseAccelStyle.*.integer == 0) {
-            const rate: f32 = as.f32(sqrt(mx * mx + my * my) / fm);
+            const rate: f32 = cast(f32, sqrt(mx * mx + my * my) / fm);
             const accelSensitivity = sens + rate * accel;
             mx *= accelSensitivity;
             my *= accelSensitivity;
@@ -308,7 +308,7 @@ fn mouseMove(cmd: *c.usercmd_t) void {
         } else {
             // the sensitivity stays much the same at low speeds
             const offset = c.cl_mouseAccelOffset.*.value;
-            const rate = [2]f32{ as.f32(@abs(@as(f64, mx)) / fm), as.f32(@abs(@as(f64, my)) / fm) };
+            const rate = [2]f32{ cast(f32, @abs(@as(f64, mx)) / fm), cast(f32, @abs(@as(f64, my)) / fm) };
             var power: [2]f32 = undefined;
             if (c.cl_mouseAccelStyle.*.integer == 1) {
                 // cl_mouseAccel shapes the curve as a power;
@@ -408,7 +408,7 @@ fn createNewCommands() void {
     if (200 < frame_msec) frame_msec = 200;
     old_com_frameTime = c.com_frameTime;
     c.cl.cmdNumber +%= 1;
-    c.cl.cmds[as.usize(c.cl.cmdNumber & c.CMD_MASK)] = createCmd();
+    c.cl.cmds[cast(usize, c.cl.cmdNumber & c.CMD_MASK)] = createCmd();
 }
 
 /// CL_ReadyToSendPacket: false while over cl_maxpackets (the commands go in
@@ -429,7 +429,7 @@ fn readyToSendPacket() bool {
     } else if (125 < c.cl_maxpackets.*.integer) {
         c.Cvar_Set("cl_maxpackets", "125");
     }
-    const old: usize = as.usize((c.clc.netchan.outgoingSequence -% 1) & c.PACKET_MASK);
+    const old: usize = cast(usize, (c.clc.netchan.outgoingSequence -% 1) & c.PACKET_MASK);
     const delta = c.cls.realtime -% c.cl.outPackets[old].p_realtime;
     return @divTrunc(1000, c.cl_maxpackets.*.integer) <= delta;
 }
@@ -459,7 +459,7 @@ export fn CL_WritePacket() void {
     while (i <= c.clc.reliableSequence) : (i += 1) {
         c.MSG_WriteByte(&buf, c.clc_clientCommand);
         c.MSG_WriteLong(&buf, i);
-        c.MSG_WriteString(&buf, &c.clc.reliableCommands[as.usize(i & (c.MAX_RELIABLE_COMMANDS - 1))]);
+        c.MSG_WriteString(&buf, &c.clc.reliableCommands[cast(usize, i & (c.MAX_RELIABLE_COMMANDS - 1))]);
     }
 
     // the usercmds of the last few packets too, so a couple lost in a row
@@ -469,7 +469,7 @@ export fn CL_WritePacket() void {
     } else if (5 < c.cl_packetdup.*.integer) {
         c.Cvar_Set("cl_packetdup", "5");
     }
-    const oldPacketNum: usize = as.usize((c.clc.netchan.outgoingSequence -% 1 -% c.cl_packetdup.*.integer) & c.PACKET_MASK);
+    const oldPacketNum: usize = cast(usize, (c.clc.netchan.outgoingSequence -% 1 -% c.cl_packetdup.*.integer) & c.PACKET_MASK);
     var count = c.cl.cmdNumber -% c.cl.outPackets[oldPacketNum].p_cmdNumber;
     if (c.MAX_PACKET_USERCMDS < count) {
         count = c.MAX_PACKET_USERCMDS;
@@ -488,16 +488,16 @@ export fn CL_WritePacket() void {
         // the key: the checksum feed, the message acknowledged and the last
         // server command acknowledged
         const key = c.clc.checksumFeed ^ c.clc.serverMessageSequence ^
-            c.Com_HashKey(&c.clc.serverCommands[as.usize(c.clc.serverCommandSequence & (c.MAX_RELIABLE_COMMANDS - 1))], 32);
+            c.Com_HashKey(&c.clc.serverCommands[cast(usize, c.clc.serverCommandSequence & (c.MAX_RELIABLE_COMMANDS - 1))], 32);
         var n: c_int = 0;
         while (n < count) : (n += 1) {
-            const cmd = &c.cl.cmds[as.usize((c.cl.cmdNumber -% count +% n +% 1) & c.CMD_MASK)];
+            const cmd = &c.cl.cmds[cast(usize, (c.cl.cmdNumber -% count +% n +% 1) & c.CMD_MASK)];
             c.MSG_WriteDeltaUsercmdKey(&buf, key, oldcmd, cmd);
             oldcmd = cmd;
         }
     }
 
-    const packet = &c.cl.outPackets[as.usize(c.clc.netchan.outgoingSequence & c.PACKET_MASK)];
+    const packet = &c.cl.outPackets[cast(usize, c.clc.netchan.outgoingSequence & c.PACKET_MASK)];
     packet.p_realtime = c.cls.realtime;
     packet.p_serverTime = oldcmd.serverTime;
     packet.p_cmdNumber = c.cl.cmdNumber;

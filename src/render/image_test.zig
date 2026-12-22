@@ -6,7 +6,7 @@
 //! R_IMAGE_FUZZ=n runs n random scenarios (300).  IMAGE_CORPUS=dir also finds
 //! every image of dir/*.pk3 both ways.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const pk3 = @import("pk3");
 comptime {
     _ = @import("image.zig");
@@ -49,13 +49,13 @@ fn set(v: Cvar, value: f32) void {
 
 fn defaults() void {
     i_files_clear();
-    for ([_]f32{ 0, 1, 0, 1, 0, 0, 1, 1, 16 }, 0..) |v, i| i_cvar(as.c_int(i), v);
+    for ([_]f32{ 0, 1, 0, 1, 0, 0, 1, 1, 16 }, 0..) |v, i| i_cvar(cast(c_int, i), v);
     i_config(8192, 24, 1, 0, 0, 1, 16);
     i_reset();
 }
 
 fn one(ref: c_int, op: Op, x: Args) []const u8 {
-    i_call(ref, op, x.name, if (x.pic) |p| p.ptr else null, if (x.pic) |p| as.c_int(p.len) else 0, x.a, x.b, x.c, x.d, x.e, if (x.f) |f| f.ptr else null);
+    i_call(ref, op, x.name, if (x.pic) |p| p.ptr else null, if (x.pic) |p| cast(c_int, p.len) else 0, x.a, x.b, x.c, x.d, x.e, if (x.f) |f| f.ptr else null);
     var len: usize = 0;
     const p = i_log(&len);
     return p[0..len];
@@ -113,7 +113,7 @@ fn tga(r: std.Random, w: u16, h: u16) ![]u8 {
     d[2] = 2;
     std.mem.writeInt(u16, d[12..14], w, .little);
     std.mem.writeInt(u16, d[14..16], h, .little);
-    d[16] = as.u8(bytes * 8);
+    d[16] = cast(u8, bytes * 8);
     d[17] = if (r.uintLessThan(u32, 8) == 0) 0x20 else 0; // says it is top-down
     return d;
 }
@@ -123,8 +123,8 @@ fn jpg(r: std.Random, w: u16, h: u16) ![]u8 {
     defer gpa.free(p);
     const buf = try gpa.alloc(u8, @as(usize, w) * h * 4 + 4096);
     defer gpa.free(buf);
-    const n = JPG_Encode(buf.ptr, as.c_int(buf.len), 90, w, h, p.ptr);
-    return gpa.dupe(u8, buf[0..as.usize(n)]);
+    const n = JPG_Encode(buf.ptr, cast(c_int, buf.len), 90, w, h, p.ptr);
+    return gpa.dupe(u8, buf[0..cast(usize, n)]);
 }
 
 fn bmp(r: std.Random, w: u16, h: u16) ![]u8 {
@@ -133,7 +133,7 @@ fn bmp(r: std.Random, w: u16, h: u16) ![]u8 {
     r.bytes(d);
     @memset(d[0..54], 0);
     d[0..2].* = "BM".*;
-    std.mem.writeInt(u32, d[2..6], as.u32(size), .little);
+    std.mem.writeInt(u32, d[2..6], cast(u32, size), .little);
     d[10] = 54;
     d[14] = 40;
     std.mem.writeInt(u32, d[18..22], w, .little);
@@ -151,7 +151,7 @@ const exts = [_][]const u8{ "tga", "jpg", "jpeg", "png", "pcx", "bmp" };
 fn halvedAway(size: [2]c_int, picmip: f32, down: bool, limit: c_int) bool {
     var s: [2]u32 = undefined;
     for (&s, size) |*v, n| {
-        const up = std.math.ceilPowerOfTwoAssert(u32, as.u32(n));
+        const up = std.math.ceilPowerOfTwoAssert(u32, cast(u32, n));
         v.* = if (down and n < up) up >> 1 else up;
     }
     const resized = s[0] != size[0] or s[1] != size[1];
@@ -172,19 +172,19 @@ test "sizes and settings" {
         .{ 2049, 3 },  .{ 4096, 1 }, .{ 3, 5000 }, .{ 4097, 2 },  .{ 2, 8192 },
     };
     for (sizes) |size| {
-        const pic = try pixels(r, as.usize(size[0] * size[1]));
+        const pic = try pixels(r, cast(usize, size[0] * size[1]));
         defer gpa.free(pic);
         for ([_]f32{ 0, 1, 2, 5, 16 }) |picmip| for ([_]c_int{ 8192, 64, 1 }) |limit| for (0..32) |bits| {
             defaults();
             set(.picmip, picmip);
-            set(.round_down, as.f32(bits & 1));
-            set(.simple_mips, as.f32(bits >> 1 & 1));
-            set(.color_mips, as.f32(bits >> 2 & 1));
+            set(.round_down, cast(f32, bits & 1));
+            set(.simple_mips, cast(f32, bits >> 1 & 1));
+            set(.color_mips, cast(f32, bits >> 2 & 1));
             set(.intensity, 1.4);
             set(.gamma, 1.3);
-            i_config(limit, 24, as.c_int(bits >> 3 & 1), 0, 0, 1, 16);
+            i_config(limit, 24, cast(c_int, bits >> 3 & 1), 0, 0, 1, 16);
             _ = try both(.colors, .{});
-            const x: Args = .{ .name = "a.tga", .pic = pic, .a = size[0], .b = size[1], .c = as.c_int(bits >> 4 & 1), .d = 1, .e = wraps[1] };
+            const x: Args = .{ .name = "a.tga", .pic = pic, .a = size[0], .b = size[1], .c = cast(c_int, bits >> 4 & 1), .d = 1, .e = wraps[1] };
             if (halvedAway(size, picmip, bits & 1 != 0, limit)) {
                 try has(one(0, .create, x), "image a.tga"); // the C never returns
             } else {
@@ -208,7 +208,7 @@ test "brightness" {
                 set(.gamma, gamma);
                 set(.intensity, intensity);
                 set(.overbright, over);
-                i_config(8192, bits, as.c_int(ramps), 0, 0, 0, 0);
+                i_config(8192, bits, cast(c_int, ramps), 0, 0, 0, 0);
                 _ = try both(.colors, .{});
                 var all: [256 * 4]u8 = undefined;
                 for (&all, 0..) |*v, i| v.* = @truncate(if (i % 4 == 3) 255 else i / 4);
@@ -252,7 +252,7 @@ test "filters, the list, the sum, and too many" {
     _ = try both(.init, .{});
     const names = [_][*:0]const u8{ "GL_NEAREST", "gl_linear", "GL_NEAREST_MIPMAP_NEAREST", "GL_LINEAR_MIPMAP_NEAREST", "GL_NEAREST_MIPMAP_LINEAR", "GL_LINEAR_MIPMAP_LINEAR", "", "GL_CUBIC" };
     for (0..2) |voodoo| {
-        i_config(8192, 24, 1, 0, as.c_int(voodoo), 1, 4);
+        i_config(8192, 24, 1, 0, cast(c_int, voodoo), 1, 4);
         for (names) |n| {
             _ = try both(.mode, .{ .name = n });
             _ = try both(.create, .{ .name = n, .pic = &(@as([64]u8, @splat(7))), .a = 4, .b = 4, .c = 1, .e = wraps[2] });
@@ -289,7 +289,7 @@ test "long names" {
         _ = try both(.find, .{ .name = name, .e = wraps[1] });
         var cut: [80]u8 = undefined;
         i_files_clear();
-        i_file(try std.fmt.bufPrintSentinel(&cut, "{s}.tga", .{q[0..@min(n, 63)]}, 0), data.ptr, as.c_int(data.len));
+        i_file(try std.fmt.bufPrintSentinel(&cut, "{s}.tga", .{q[0..@min(n, 63)]}, 0), data.ptr, cast(c_int, data.len));
         _ = try both(.find, .{ .name = name, .e = wraps[1] });
     };
 }
@@ -328,15 +328,15 @@ test "random scenarios" {
         var arena: std.heap.ArenaAllocator = .init(gpa);
         defer arena.deinit();
         defaults();
-        set(.picmip, as.f32(r.uintLessThan(u32, 5)));
-        set(.round_down, as.f32(r.uintLessThan(u32, 2)));
-        set(.color_mips, as.f32(r.uintLessThan(u32, 4) / 3));
-        set(.simple_mips, as.f32(r.uintLessThan(u32, 2)));
-        set(.texture_bits, as.f32(r.uintLessThan(u32, 3) * 16));
-        set(.overbright, as.f32(r.uintLessThan(u32, 4)));
+        set(.picmip, cast(f32, r.uintLessThan(u32, 5)));
+        set(.round_down, cast(f32, r.uintLessThan(u32, 2)));
+        set(.color_mips, cast(f32, r.uintLessThan(u32, 4) / 3));
+        set(.simple_mips, cast(f32, r.uintLessThan(u32, 2)));
+        set(.texture_bits, cast(f32, r.uintLessThan(u32, 3) * 16));
+        set(.overbright, cast(f32, r.uintLessThan(u32, 4)));
         set(.intensity, r.float(f32) * 3);
         set(.gamma, r.float(f32) * 4);
-        set(.max_aniso, as.f32(r.uintLessThan(u32, 20)));
+        set(.max_aniso, cast(f32, r.uintLessThan(u32, 20)));
         i_config(([_]c_int{ 8192, 2048, 128 })[r.uintLessThan(usize, 3)], ([_]c_int{ 16, 24 })[r.uintLessThan(usize, 2)], @intFromBool(r.boolean()), @intFromBool(r.boolean()), @intFromBool(r.boolean()), @intFromBool(r.boolean()), r.intRangeAtMost(c_int, 0, 16));
         _ = try both(.fogtable, .{});
         _ = try both(.init, .{});
@@ -359,7 +359,7 @@ test "random scenarios" {
             const base = n[0 .. std.mem.findScalar(u8, n, '.') orelse n.len];
             const ext = if (kind < 3 and r.uintLessThan(u32, 6) != 0) ([_][]const u8{ "tga", "jpg", "bmp" })[kind] else exts[r.uintLessThan(usize, exts.len)];
             const name = try std.fmt.allocPrintSentinel(arena.allocator(), "{s}.{s}", .{ base, ext }, 0);
-            i_file(name, data.ptr, as.c_int(data.len));
+            i_file(name, data.ptr, cast(c_int, data.len));
         }
 
         for (0..40) |_| {
@@ -445,15 +445,15 @@ test "corpus (IMAGE_CORPUS=dir of pk3s)" {
             const data = readEntry(arc, i, entry.uncompressed) catch continue;
             defer gpa.free(data);
             defaults();
-            set(.picmip, as.f32(r.uintLessThan(u32, 3)));
-            set(.round_down, as.f32(r.uintLessThan(u32, 2)));
-            set(.simple_mips, as.f32(@min(r.uintLessThan(u32, 4), 1)));
+            set(.picmip, cast(f32, r.uintLessThan(u32, 3)));
+            set(.round_down, cast(f32, r.uintLessThan(u32, 2)));
+            set(.simple_mips, cast(f32, @min(r.uintLessThan(u32, 4), 1)));
             set(.intensity, 1.2);
             i_config(8192, 24, @intFromBool(r.boolean()), 0, 0, 1, 16);
             _ = try both(.colors, .{});
             var name: [16]u8 = undefined;
             const n = try std.fmt.bufPrintSentinel(&name, "pic.{s}", .{ext}, 0);
-            i_file(n, data.ptr, as.c_int(data.len));
+            i_file(n, data.ptr, cast(c_int, data.len));
             errdefer std.debug.print("{s}: {s}\n", .{ ent.name, entry.name });
             // as files name it, or by another format's name
             const log = try both(.find, .{ .name = if (r.boolean()) n else "pic", .c = @intFromBool(r.uintLessThan(u32, 4) != 0), .d = 1, .e = wraps[1] });

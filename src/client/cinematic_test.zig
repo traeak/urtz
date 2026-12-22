@@ -14,7 +14,7 @@
 //! scenario k, CIN_VERBOSE=1 names each scenario, 2 each operation and
 //! what it did.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const cinematic = @import("cinematic.zig");
 
 comptime {
@@ -57,7 +57,7 @@ fn addCorpus(gpa: std.mem.Allocator, io: std.Io, dir_path: []const u8) !usize {
         if (95 < entry.path.len) continue;
         const data = try entry.dir.readFileAlloc(io, entry.basename, gpa, .limited(64 << 20));
         defer gpa.free(data);
-        cin_add_fixture(entry.path.ptr, data.ptr, as.c_int(data.len));
+        cin_add_fixture(entry.path.ptr, data.ptr, cast(c_int, data.len));
         count += 1;
     }
     return count;
@@ -70,7 +70,7 @@ test "the cinematics match cl_cin.c" {
     inline for (fixtures) |f| cin_add_fixture(f[0], f[1].ptr, f[1].len);
     var corpus: usize = 0;
     if (std.c.getenv("CIN_CORPUS")) |dir| corpus = try addCorpus(gpa, std.testing.io, std.mem.span(dir));
-    cin_set_verbose(as.c_int(envInt("CIN_VERBOSE", 0)));
+    cin_set_verbose(cast(c_int, envInt("CIN_VERBOSE", 0)));
 
     const ref = try gpa.alloc(Digest, NOPS);
     defer gpa.free(ref);
@@ -83,7 +83,7 @@ test "the cinematics match cl_cin.c" {
     var errors: usize = 0;
     var played: usize = 0;
     for (first..runs) |run| {
-        const seed: u32 = as.u32(run * 6271 + 5);
+        const seed: u32 = cast(u32, run * 6271 + 5);
         if (std.c.getenv("CIN_VERBOSE") != null) std.debug.print("run {d} seed {d}\n", .{ run, seed });
         _ = cin_run(0, seed, NOPS, ref.ptr);
         if (std.c.getenv("CIN_VERBOSE") != null) std.debug.print("-- zig\n", .{});

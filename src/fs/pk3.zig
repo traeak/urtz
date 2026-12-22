@@ -30,7 +30,7 @@
 //! caller's buffer zeroed.  Like unzip.c, CRCs of the data are not checked
 //! and Zip64 is not supported.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const builtin = @import("builtin");
 const Io = std.Io;
 const flate = std.compress.flate;
@@ -114,7 +114,7 @@ fn findEnd(a: *Archive) ?u64 {
     const back: u64 = @min(0xffff, a.size);
     if (back <= 4) return null;
     const start = a.size - back;
-    const buf = alloc.alloc(u8, as.usize(back)) catch return null;
+    const buf = alloc.alloc(u8, cast(usize, back)) catch return null;
     defer alloc.free(buf);
     if (!a.readAt(start, buf)) return null;
     var i: usize = buf.len - 4;
@@ -145,7 +145,7 @@ fn load(a: *Archive) bool {
     if (fseek64(a.file, 0, SEEK_END) != 0) return false;
     const size = ftell64(a.file);
     if (size < 0) return false;
-    a.size = as.u64(size);
+    a.size = cast(u64, size);
 
     const end = findEnd(a) orelse return false;
     var rec: [eocd_len]u8 = undefined;
@@ -164,7 +164,7 @@ fn load(a: *Archive) bool {
     // read all of that and parse it.
     const cd_start = cd_off + a.base;
     const avail = a.size - cd_start; // cd_start <= end < size
-    const cd = alloc.alloc(u8, as.usize(avail)) catch return false;
+    const cd = alloc.alloc(u8, cast(usize, avail)) catch return false;
     defer alloc.free(cd);
     if (!a.readAt(cd_start, cd)) return false;
 
@@ -272,7 +272,7 @@ pub const File = struct {
     /// not decompress or the archive cannot be read.
     pub fn read(f: *File, buf: []u8) error{Damaged}!usize {
         if (f.failed) return error.Damaged;
-        const want: usize = as.usize(@min(buf.len, f.entry.uncompressed - f.out));
+        const want: usize = cast(usize, @min(buf.len, f.entry.uncompressed - f.out));
         const dest = buf[0..want];
         const got: usize = switch (f.entry.method) {
             0 => if (f.arc.readAt(f.data + f.out, dest)) want else {
@@ -330,28 +330,28 @@ pub export fn PK3_Close(a: *Archive) void {
 }
 
 pub export fn PK3_NumFiles(a: *const Archive) c_int {
-    return as.c_int(a.entries.len);
+    return cast(c_int, a.entries.len);
 }
 
 pub export fn PK3_FileName(a: *const Archive, i: c_int) [*:0]const u8 {
-    return a.entries[as.usize(i)].name.ptr;
+    return a.entries[cast(usize, i)].name.ptr;
 }
 
 pub export fn PK3_FileCRC(a: *const Archive, i: c_int) c_uint {
-    return a.entries[as.usize(i)].crc;
+    return a.entries[cast(usize, i)].crc;
 }
 
 pub export fn PK3_FileSize(a: *const Archive, i: c_int) c_uint {
-    return a.entries[as.usize(i)].uncompressed;
+    return a.entries[cast(usize, i)].uncompressed;
 }
 
 pub export fn PK3_OpenFile(a: *Archive, i: c_int) ?*File {
-    return openFile(a, as.usize(i)) catch null;
+    return openFile(a, cast(usize, i)) catch null;
 }
 
 pub export fn PK3_Read(f: *File, buf: ?*anyopaque, len: c_int) c_int {
     if (len <= 0) return 0;
-    const dest = @as([*]u8, @ptrCast(buf orelse return 0))[0..as.usize(len)];
+    const dest = @as([*]u8, @ptrCast(buf orelse return 0))[0..cast(usize, len)];
     var done: usize = 0;
     while (done < dest.len) {
         const n = f.read(dest[done..]) catch {
@@ -361,11 +361,11 @@ pub export fn PK3_Read(f: *File, buf: ?*anyopaque, len: c_int) c_int {
         if (n == 0) break;
         done += n;
     }
-    return as.c_int(done);
+    return cast(c_int, done);
 }
 
 pub export fn PK3_Tell(f: *const File) c_long {
-    return as.c_long(f.out);
+    return cast(c_long, f.out);
 }
 
 pub export fn PK3_Rewind(f: *File) void {

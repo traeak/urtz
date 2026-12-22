@@ -11,7 +11,7 @@
 //!     did on x86, on every CPU (see toInt);
 //!   * deformed text ends after the 32 characters there is room for.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("renderer_c");
 const tess = &@import("shade.zig").tess;
 
@@ -25,7 +25,7 @@ extern fn VectorNormalize(v: *Vec3) f32;
 
 /// C's (int) as x86 does it: what doesn't fit, and NaN, is the lowest int.
 pub inline fn toInt(x: anytype) i32 {
-    return if (-2147483648.0 <= x and x < 2147483648.0) as.i32(x) else std.math.minInt(i32);
+    return if (-2147483648.0 <= x and x < 2147483648.0) cast(i32, x) else std.math.minInt(i32);
 }
 
 /// C's conversion to a byte: the low bits, so what is past 255 wraps
@@ -63,7 +63,7 @@ pub inline fn dimmed(color: Color, light: f32) Color {
 }
 
 inline fn byteFloat(x: u8) f32 {
-    return as.f32(x);
+    return cast(f32, x);
 }
 
 inline fn dot(a: anytype, b: anytype) f32 {
@@ -100,7 +100,7 @@ inline fn normalizedFast(v: Vec3) Vec3 {
 // ---- the batch -------------------------------------------------------------
 
 pub inline fn count() usize {
-    return as.usize(tess.numVertexes);
+    return cast(usize, tess.numVertexes);
 }
 
 inline fn positions() [][4]f32 {
@@ -188,7 +188,7 @@ fn deformNormals(ds: *const c.deformStage_t) void {
 }
 
 fn deformBulge(ds: *const c.deformStage_t) void {
-    const now = as.f32(c.backEnd.refdef.time) * ds.bulgeSpeed * 0.001;
+    const now = cast(f32, c.backEnd.refdef.time) * ds.bulgeSpeed * 0.001;
     const turn: f32 = @as(comptime_float, c.FUNCTABLE_SIZE) / (std.math.pi * 2.0);
     for (positions(), normals(), tess.texCoords[0..count()]) |*v, *n, *st| {
         pushOut(v, n, tableAt(&c.tr.sinTable, turn * (st[0][0] * ds.bulgeWidth + now)) * ds.bulgeHeight);
@@ -220,7 +220,7 @@ fn deformText(text: []const u8) void {
     // half a character's size, and where the first is
     var height: Vec3 = .{ 0, 0, (top - bottom) * 0.5 };
     width = scaled(width, height[2] * -0.75);
-    origin = along(origin, as.f32(text.len) - 1, width);
+    origin = along(origin, cast(f32, text.len) - 1, width);
 
     tess.numIndexes = 0;
     tess.numVertexes = 0;
@@ -331,7 +331,7 @@ fn deformAutosprite2() void {
 
         for (mid, nums, lengths) |m, n, length| {
             const e = edges[n];
-            const l: f32 = as.f32(0.5 * @sqrt(@as(f64, length)));
+            const l: f32 = cast(f32, 0.5 * @sqrt(@as(f64, length)));
             // which way do the triangles go along this edge?
             const forwards = for (tess.indexes[first..][0..5], tess.indexes[first + 1 ..][0..5]) |a, b| {
                 if (a == i + e[0] and b == i + e[1]) break true;
@@ -356,7 +356,7 @@ pub fn deform() void {
             c.DEFORM_AUTOSPRITE => deformAutosprite(),
             c.DEFORM_AUTOSPRITE2 => deformAutosprite2(),
             c.DEFORM_TEXT0...c.DEFORM_TEXT7 => {
-                const text = &c.backEnd.refdef.text[as.usize(ds.deformation - c.DEFORM_TEXT0)];
+                const text = &c.backEnd.refdef.text[cast(usize, ds.deformation - c.DEFORM_TEXT0)];
                 deformText(text[0 .. std.mem.findScalar(u8, text, 0) orelse text.len]);
             },
             else => {},
@@ -462,7 +462,7 @@ pub fn diffuseColor() void {
 // ---- texture coordinates ---------------------------------------------------
 
 pub fn fogTexCoords(st: [][2]f32) void {
-    const fog = &c.tr.world.*.fogs[as.usize(tess.fogNum)];
+    const fog = &c.tr.world.*.fogs[cast(usize, tess.fogNum)];
     const at = &c.backEnd.@"or";
     const view = &c.backEnd.viewParms.@"or";
 
@@ -491,7 +491,7 @@ pub fn fogTexCoords(st: [][2]f32) void {
             dot(v, distance) + distance[3],
             if (outside)
                 // from the fog's surface on
-                if (t < 1) 1.0 / 32.0 else as.f32(1.0 / 32.0 + 30.0 / 32.0 * @as(f64, t) / @as(f64, t - eye))
+                if (t < 1) 1.0 / 32.0 else cast(f32, 1.0 / 32.0 + 30.0 / 32.0 * @as(f64, t) / @as(f64, t - eye))
             else if (t < 0) 1.0 / 32.0 else 31.0 / 32.0,
         };
     }
@@ -516,8 +516,8 @@ pub fn turbulent(w: *const c.waveForm_t, st: [][2]f32) void {
         const at: @Vector(2, f64) = .{ v[0] + v[2], v[1] };
         const turns = at * @as(@Vector(2, f64), @splat(1.0 / 1024.0)) + @as(@Vector(2, f64), @splat(now));
         const i = toInts(2, f64, turns * @as(@Vector(2, f64), @splat(c.FUNCTABLE_SIZE))) & @as(@Vector(2, i32), @splat(c.FUNCTABLE_MASK));
-        to[0] += table[as.usize(i[0])] * w.amplitude;
-        to[1] += table[as.usize(i[1])] * w.amplitude;
+        to[0] += table[cast(usize, i[0])] * w.amplitude;
+        to[1] += table[cast(usize, i[1])] * w.amplitude;
     }
 }
 
@@ -557,7 +557,7 @@ pub fn rotate(degrees_per_second: f32, st: [][2]f32) void {
     const s: f64 = sin;
     const k: f64 = cos;
     transform(.{ .{ cos, sin }, .{ -sin, cos } }, .{
-        as.f32(0.5 - 0.5 * k + 0.5 * s),
-        as.f32(0.5 - 0.5 * s - 0.5 * k),
+        cast(f32, 0.5 - 0.5 * k + 0.5 * s),
+        cast(f32, 0.5 - 0.5 * s - 0.5 * k),
     }, st);
 }

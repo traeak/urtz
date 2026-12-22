@@ -52,7 +52,7 @@
 //! - A music stream or raw samples with a rate of 0 are ignored (the C
 //!   divided by zero, or looped forever).
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 
 pub const vec3 = [3]f32;
 
@@ -290,17 +290,17 @@ fn toInt(x: anytype) c_int {
     if (x != x) return 0;
     if (x <= @as(T, -2147483648.0)) return std.math.minInt(c_int);
     if (@as(T, 2147483647.0) <= x) return std.math.maxInt(c_int);
-    return as.c_int(x);
+    return cast(c_int, x);
 }
 
 fn f(i: c_int) f32 {
-    return as.f32(i);
+    return cast(f32, i);
 }
 
 fn d(x: anytype) f64 {
     return switch (@TypeOf(x)) {
-        c_int => as.f64(x),
-        else => as.f64(x),
+        c_int => cast(f64, x),
+        else => cast(f64, x),
     };
 }
 
@@ -313,28 +313,28 @@ fn volClamp(a: c_int) c_int {
 }
 
 fn sampleClamp(a: c_int) i16 {
-    return as.i16(std.math.clamp(a, -32768, 32767));
+    return cast(i16, std.math.clamp(a, -32768, 32767));
 }
 
 /// SMPCLAMP on a float: the clamp is done in float, then converted.
 fn sampleClampF(a: f32) i16 {
     if (a < -32768) return -32768;
     if (32767 < a) return 32767;
-    return as.i16(a);
+    return cast(i16, a);
 }
 
 // ---- channels -----------------------------------------------------------------------
 
 fn channelFree(ch: *Channel) void {
-    const i: c_int = as.c_int(ch - &s_channels[0]);
+    const i: c_int = cast(c_int, ch - &s_channels[0]);
     ch.thesfx = null;
-    free_next[as.usize(i)] = free_head;
+    free_next[cast(usize, i)] = free_head;
     free_head = i;
 }
 
 fn channelMalloc() ?*Channel {
     if (free_head < 0) return null;
-    const i: usize = as.usize(free_head);
+    const i: usize = cast(usize, free_head);
     free_head = free_next[i];
     s_channels[i].allocTime = Com_Milliseconds();
     return &s_channels[i];
@@ -344,7 +344,7 @@ fn channelMalloc() ?*Channel {
 fn channelSetup() void {
     s_channels = std.mem.zeroes([MAX_CHANNELS]Channel);
     free_next[0] = -1;
-    for (1..MAX_CHANNELS) |i| free_next[i] = as.c_int(i - 1);
+    for (1..MAX_CHANNELS) |i| free_next[i] = cast(c_int, i - 1);
     free_head = MAX_CHANNELS - 1;
     Com_DPrintf("Channel memory manager started\n");
 }
@@ -354,14 +354,14 @@ fn channelSetup() void {
 fn hashName(name: [*:0]const u8) usize {
     var hash: c_long = 0;
     var i: c_int = 0;
-    while (name[as.usize(i)] != 0) : (i += 1) {
-        const ch: c_char = @bitCast(name[as.usize(i)]);
+    while (name[cast(usize, i)] != 0) : (i += 1) {
+        const ch: c_char = @bitCast(name[cast(usize, i)]);
         var letter: c_char = @bitCast(@as(u8, @truncate(@as(c_uint, @bitCast(tolower(ch))))));
         if (letter == '.') break; // don't include extension
         if (letter == '\\') letter = '/';
         hash +%= @as(c_long, letter) *% (i + 119);
     }
-    return as.usize(hash & (LOOP_HASH - 1));
+    return cast(usize, hash & (LOOP_HASH - 1));
 }
 
 /// The sfx named, made if it isn't there.
@@ -378,13 +378,13 @@ fn findName(name: [*:0]const u8) *Sfx {
     // a free sfx
     var i: c_int = 0;
     while (i < s_numSfx) : (i += 1) {
-        if (s_knownSfx[as.usize(i)].soundName[0] == 0) break;
+        if (s_knownSfx[cast(usize, i)].soundName[0] == 0) break;
     }
     if (i == s_numSfx) {
         if (s_numSfx == MAX_SFX) Com_Error(ERR_FATAL, "S_FindName: out of sfx_t");
         s_numSfx += 1;
     }
-    const sfx = &s_knownSfx[as.usize(i)];
+    const sfx = &s_knownSfx[cast(usize, i)];
     sfx.* = std.mem.zeroes(Sfx);
     const n = std.mem.len(name);
     @memcpy(sfx.soundName[0..n], name[0..n]);
@@ -403,7 +403,7 @@ fn name0(sfx: *const Sfx) [*:0]const u8 {
 }
 
 fn handleOf(sfx: *const Sfx) c_int {
-    return as.c_int(sfx - &s_knownSfx[0]);
+    return cast(c_int, sfx - &s_knownSfx[0]);
 }
 
 fn S_Base_RegisterSound(name: [*:0]const u8, compressed: c_int) callconv(.c) c_int {
@@ -469,7 +469,7 @@ fn allocateSoundBuffer(samples: c_int) [*]i16 {
     if (MAX_SFX - 8 <= s_numSfx) freeOldestSound();
     var buffer: ?*anyopaque = null;
     while (true) {
-        buffer = std.c.malloc(as.usize(@max(bytes, 0)));
+        buffer = std.c.malloc(cast(usize, @max(bytes, 0)));
         if (buffer != null) break;
         freeOldestSound();
         if (allocatedSoundMemory <= 0) break;
@@ -509,7 +509,7 @@ fn normalizeSamplePosition(t_in: f32, samples: c_int) f32 {
 }
 
 fn wrap(index: c_int, samples: c_int) usize {
-    return as.usize(@mod(index, samples));
+    return cast(usize, @mod(index, samples));
 }
 
 fn rawMono8(index: c_int, samples: c_int, data: [*]const u8) c_int {
@@ -596,7 +596,7 @@ fn resampleSfx(sfx: *Sfx, channels: c_int, inrate: c_int, inwidth: c_int, data: 
     var hp_lastsample: f32 = sample;
     const hp_a: f32 = 0.95;
     // low pass
-    var idx_lp: usize = as.usize(@max(outcount, 0));
+    var idx_lp: usize = cast(usize, @max(outcount, 0));
     var lp_last: f32 = f(bsample);
     const lp_a: f32 = 0.03;
     const lp_inva: f32 = 1 - lp_a;
@@ -608,7 +608,7 @@ fn resampleSfx(sfx: *Sfx, channels: c_int, inrate: c_int, inwidth: c_int, data: 
         idx_smp += stepscale;
 
         const hp_data = hp_a * (hp_last + sample - hp_lastsample);
-        buffer[as.usize(idx_hp)] = sampleClampF(hp_data);
+        buffer[cast(usize, idx_hp)] = sampleClampF(hp_data);
         hp_last = hp_data;
         hp_lastsample = sample;
 
@@ -663,7 +663,7 @@ fn loadSound(sfx: *Sfx) bool {
     sfx.soundCompressionMethod = 0;
     sfx.soundLength = info.samples;
     sfx.soundData = null;
-    resampleSfx(sfx, info.channels, info.rate, info.width, data + as.usize(info.dataofs));
+    resampleSfx(sfx, info.channels, info.rate, info.width, data + cast(usize, info.dataofs));
     Z_Free(data);
     return true;
 }
@@ -671,8 +671,8 @@ fn loadSound(sfx: *Sfx) bool {
 fn initTables() void {
     if (tables_init) return;
     for (&voltable, 0..) |*v, i| {
-        const x: f32 = as.f32(as.f64(i) * (9.0 / 256.0) + 1.0);
-        v.* = as.f32(1.0 - @as(f64, log10f(x)));
+        const x: f32 = cast(f32, cast(f64, i) * (9.0 / 256.0) + 1.0);
+        v.* = cast(f32, 1.0 - @as(f64, log10f(x)));
     }
     tables_init = true;
 }
@@ -686,7 +686,7 @@ fn S_Base_StartSound(origin: ?*const vec3, entityNum: c_int, entchannel: c_int, 
         Com_Printf("^3S_StartSound: handle %i out of range\n", sfxHandle);
         return;
     }
-    const sfx = &s_knownSfx[as.usize(sfxHandle)];
+    const sfx = &s_knownSfx[cast(usize, sfxHandle)];
     if (sfx.inMemory == 0) memoryLoad(sfx);
     if (s_show.integer == 1) Com_Printf("%i : %s\n", s_paintedtime, name0(sfx));
 
@@ -777,7 +777,7 @@ fn S_Base_ClearSoundBuffer() callconv(.c) void {
 
     const clear: u8 = if (dma.samplebits == 8) 0x80 else 0;
     SNDDMA_BeginPainting();
-    if (dma.buffer) |b| @memset(b[0..as.usize(@divTrunc(dma.samples *% dma.samplebits, 8))], clear);
+    if (dma.buffer) |b| @memset(b[0..cast(usize, @divTrunc(dma.samples *% dma.samplebits, 8))], clear);
     SNDDMA_Submit();
 }
 
@@ -796,7 +796,7 @@ fn S_Base_DisableSounds() callconv(.c) void {
 
 fn S_Base_StopLoopingSound(entityNum: c_int) callconv(.c) void {
     checkEntity(entityNum, "S_StopLoopingSound");
-    const loop = &loopSounds[as.usize(entityNum)];
+    const loop = &loopSounds[cast(usize, entityNum)];
     loop.active = 0;
     loop.kill = 0;
 }
@@ -805,7 +805,7 @@ fn S_Base_ClearLoopingSounds(killall: c_int) callconv(.c) void {
     for (&loopSounds, 0..) |*loop, i| {
         if (killall != 0 or loop.kill == 1 or (loop.sfx != null and loop.sfx.?.soundLength == 0)) {
             loop.kill = 0;
-            S_Base_StopLoopingSound(as.c_int(i));
+            S_Base_StopLoopingSound(cast(c_int, i));
         }
     }
     numLoopChannels = 0;
@@ -827,11 +827,11 @@ fn S_Base_AddLoopingSound(entityNum: c_int, origin: *const vec3, velocity: *cons
         return;
     }
     checkEntity(entityNum, "S_AddLoopingSound");
-    const sfx = &s_knownSfx[as.usize(sfxHandle)];
+    const sfx = &s_knownSfx[cast(usize, sfxHandle)];
     if (sfx.inMemory == 0) memoryLoad(sfx);
     if (sfx.soundLength == 0) Com_Error(ERR_DROP, "%s has length 0", name0(sfx));
 
-    const loop = &loopSounds[as.usize(entityNum)];
+    const loop = &loopSounds[cast(usize, entityNum)];
     loop.origin = origin.*;
     loop.velocity = velocity.*;
     loop.active = 1;
@@ -843,7 +843,7 @@ fn S_Base_AddLoopingSound(entityNum: c_int, origin: *const vec3, velocity: *cons
 
     if (s_doppler.integer != 0 and 0.0 < d(lengthSquared(velocity.*))) {
         loop.doppler = 1;
-        const listener = &loopSounds[as.usize(listener_number)];
+        const listener = &loopSounds[cast(usize, listener_number)];
         const lena = distanceSquared(listener.origin, loop.origin);
         const out: vec3 = .{ loop.origin[0] + loop.velocity[0], loop.origin[1] + loop.velocity[1], loop.origin[2] + loop.velocity[2] };
         const lenb = distanceSquared(listener.origin, out);
@@ -870,10 +870,10 @@ fn S_Base_AddRealLoopingSound(entityNum: c_int, origin: *const vec3, velocity: *
         return;
     }
     checkEntity(entityNum, "S_AddRealLoopingSound");
-    const sfx = &s_knownSfx[as.usize(sfxHandle)];
+    const sfx = &s_knownSfx[cast(usize, sfxHandle)];
     if (sfx.inMemory == 0) memoryLoad(sfx);
     if (sfx.soundLength == 0) Com_Error(ERR_DROP, "%s has length 0", name0(sfx));
-    const loop = &loopSounds[as.usize(entityNum)];
+    const loop = &loopSounds[cast(usize, entityNum)];
     loop.origin = origin.*;
     loop.velocity = velocity.*;
     loop.sfx = sfx;
@@ -884,7 +884,7 @@ fn S_Base_AddRealLoopingSound(entityNum: c_int, origin: *const vec3, velocity: *
 
 fn S_Base_UpdateEntityPosition(entityNum: c_int, origin: *const vec3) callconv(.c) void {
     checkEntity(entityNum, "S_UpdateEntityPosition");
-    loopSounds[as.usize(entityNum)].origin = origin.*;
+    loopSounds[cast(usize, entityNum)].origin = origin.*;
 }
 
 // ---- raw samples and music ---------------------------------------------------------------
@@ -907,7 +907,7 @@ fn S_Base_RawSamples(samples: c_int, rate: c_int, width: c_int, channels: c_int,
     const s8: [*]const c_char = @ptrCast(data);
     const put = struct {
         fn put(l: c_int, r: c_int) void {
-            const dst: usize = as.usize(s_rawend & (MAX_RAW_SAMPLES - 1));
+            const dst: usize = cast(usize, s_rawend & (MAX_RAW_SAMPLES - 1));
             s_rawend +%= 1;
             s_rawsamples[dst] = .{ .left = l, .right = r };
         }
@@ -922,7 +922,7 @@ fn S_Base_RawSamples(samples: c_int, rate: c_int, width: c_int, channels: c_int,
             while (true) : (i += 1) {
                 const src = toInt(f(i) * scale);
                 if (samples <= src) break;
-                const s: usize = as.usize(src);
+                const s: usize = cast(usize, src);
                 put(@as(c_int, s16[s * 2]) *% intVolume, @as(c_int, s16[s * 2 + 1]) *% intVolume);
             }
         }
@@ -931,7 +931,7 @@ fn S_Base_RawSamples(samples: c_int, rate: c_int, width: c_int, channels: c_int,
         while (true) : (i += 1) {
             const src = toInt(f(i) * scale);
             if (samples <= src) break;
-            const s: usize = as.usize(src);
+            const s: usize = cast(usize, src);
             put(@as(c_int, s16[s]) *% intVolume, @as(c_int, s16[s]) *% intVolume);
         }
     } else if (channels == 2 and width == 1) {
@@ -940,7 +940,7 @@ fn S_Base_RawSamples(samples: c_int, rate: c_int, width: c_int, channels: c_int,
         while (true) : (i += 1) {
             const src = toInt(f(i) * scale);
             if (samples <= src) break;
-            const s: usize = as.usize(src);
+            const s: usize = cast(usize, src);
             put(@as(c_int, s8[s * 2]) *% intVolume, @as(c_int, s8[s * 2 + 1]) *% intVolume);
         }
     } else if (channels == 1 and width == 1) {
@@ -949,7 +949,7 @@ fn S_Base_RawSamples(samples: c_int, rate: c_int, width: c_int, channels: c_int,
         while (true) : (i += 1) {
             const src = toInt(f(i) * scale);
             if (samples <= src) break;
-            const s: usize = as.usize(src);
+            const s: usize = cast(usize, src);
             put((@as(c_int, data[s]) - 128) *% intVolume, (@as(c_int, data[s]) - 128) *% intVolume);
         }
     }
@@ -1051,7 +1051,7 @@ fn calcVol(ch: *const Channel, dist: c_int, iattenuation: c_int) c_int {
     var idx = @divTrunc(dist, iattenuation);
     if (255 < idx) idx = 255;
     if (idx < 0) idx = 0; // (only a wrapped distance; the C read before the table)
-    const tmp = toInt(f(ch.master_vol) * voltable[as.usize(idx)]);
+    const tmp = toInt(f(ch.master_vol) * voltable[cast(usize, idx)]);
     return if (tmp < 0) 0 else tmp;
 }
 
@@ -1195,16 +1195,16 @@ fn spatializeEX(origin: *const vec3, ch: *Channel) void {
     var dot: f32 = -ch.sodrot[1];
     dot *= dmaEX_StereoSeparation.value;
 
-    var rscale: f32 = as.f32(0.5 * (1.0 + d(dot)));
-    var lscale: f32 = as.f32(0.5 * (1.0 - d(dot)));
+    var rscale: f32 = cast(f32, 0.5 * (1.0 + d(dot)));
+    var lscale: f32 = cast(f32, 0.5 * (1.0 - d(dot)));
     if (rscale < 0) rscale = 0;
     if (lscale < 0) lscale = 0;
 
-    var scale: f32 = as.f32((1.0 - d(dist)) * d(rscale));
+    var scale: f32 = cast(f32, (1.0 - d(dist)) * d(rscale));
     var tmp = toInt(f(ch.master_vol) * scale);
     ch.r.vol = if (tmp < 0) 0 else tmp;
 
-    scale = as.f32((1.0 - d(dist)) * d(lscale));
+    scale = cast(f32, (1.0 - d(dist)) * d(lscale));
     tmp = toInt(f(ch.master_vol) * scale);
     ch.l.vol = if (tmp < 0) 0 else tmp;
 }
@@ -1228,7 +1228,7 @@ fn addLoopSounds() void {
         // (already merged into an earlier sound: dmaHD never merges)
         if (loop.active == 0 or loop.mergeFrame == loopFrame) continue;
 
-        const ch = &loop_channels[as.usize(numLoopChannels)];
+        const ch = &loop_channels[cast(usize, numLoopChannels)];
         spatializeReset(ch);
         ch.fixed_origin = 1;
         ch.master_vol = if (loop.kill != 0) 127 else 90; // 3D / sphere
@@ -1273,7 +1273,7 @@ fn dmaHD_Respatialize(entityNum: c_int, head: *const vec3, axis: *const [3]vec3,
                 else => {},
             }
         } else {
-            const origin = if (ch.fixed_origin != 0) ch.origin else loopSounds[as.usize(ch.entnum)].origin;
+            const origin = if (ch.fixed_origin != 0) ch.origin else loopSounds[cast(usize, ch.entnum)].origin;
             spatializeOrigin(&origin, ch);
         }
     }
@@ -1296,11 +1296,11 @@ fn paintHHRTF(ch: *const Channel, sc: *const Sfx, count_in: c_int, sampleOffset:
     if (count <= 0) return;
 
     const data = sc.soundData.?;
-    const out: [*]c_int = @ptrCast(&paintbuffer[as.usize(bufferOffset)]);
-    const n: usize = as.usize(count);
-    const o: usize = as.usize(so);
+    const out: [*]c_int = @ptrCast(&paintbuffer[cast(usize, bufferOffset)]);
+    const n: usize = cast(usize, count);
+    const o: usize = cast(usize, so);
     if (0 < chs.bassvol) {
-        const samples = data + as.usize(sc.soundLength) + o;
+        const samples = data + cast(usize, sc.soundLength) + o;
         const vol = chs.bassvol *% snd_vol;
         for (0..n) |i| out[i * 2 + chan] +%= (@as(c_int, samples[i]) *% vol) >> 8;
     }
@@ -1324,26 +1324,26 @@ fn paintEX2(ch: *const Channel, sc: *const Sfx, count_in: c_int, sampleOffset: c
     if (count <= 0) return;
 
     const data = sc.soundData.?;
-    const out: [*]c_int = @ptrCast(&paintbuffer[as.usize(bufferOffset)]);
-    const len: usize = as.usize(sc.soundLength);
+    const out: [*]c_int = @ptrCast(&paintbuffer[cast(usize, bufferOffset)]);
+    const len: usize = cast(usize, sc.soundLength);
 
     if (0 < ch.l.bassvol) { // the bass, at both ears
-        const samples = data + len + as.usize(so);
+        const samples = data + len + cast(usize, so);
         const lvol = ch.l.bassvol *% snd_vol;
-        for (0..as.usize(count)) |i| {
+        for (0..cast(usize, count)) |i| {
             const v = (@as(c_int, samples[i]) *% lvol) >> 8;
             out[i * 2] +%= v;
             out[i * 2 + 1] +%= v;
         }
     }
     if (0 < ch.l.vol or 0 < ch.r.vol) { // the treble
-        const samples = data + as.usize(so);
+        const samples = data + cast(usize, so);
         var lvol = ch.l.vol *% snd_vol;
         var rvol = ch.r.vol *% snd_vol;
         if (ch.fixed_origin != 0 and ch.sodrot[0] < 0) { // behind the viewer?
             if (ch.l.vol < ch.r.vol) lvol = -%lvol else rvol = -%rvol;
         }
-        for (0..as.usize(count)) |i| {
+        for (0..cast(usize, count)) |i| {
             out[i * 2] +%= (@as(c_int, samples[i]) *% lvol) >> 8;
             out[i * 2 + 1] +%= (@as(c_int, samples[i]) *% rvol) >> 8;
         }
@@ -1356,10 +1356,10 @@ fn paintEX2(ch: *const Channel, sc: *const Sfx, count_in: c_int, sampleOffset: c
         }
         if (sc.soundLength < so +% count) count = sc.soundLength -% so;
         if (0 < count) {
-            const samples = data + as.usize(so);
+            const samples = data + cast(usize, so);
             const lvol = ch.l.reverbvol *% snd_vol;
             const rvol = ch.r.reverbvol *% snd_vol;
-            for (0..as.usize(count)) |i| {
+            for (0..cast(usize, count)) |i| {
                 out[i * 2] +%= (@as(c_int, samples[i]) *% lvol) >> 8;
                 out[i * 2 + 1] +%= (@as(c_int, samples[i]) *% rvol) >> 8;
             }
@@ -1381,15 +1381,15 @@ fn paintEX(ch: *const Channel, sc: *const Sfx, count_in: c_int, sampleOffset: c_
     if (ch.l.vol <= 0 and ch.r.vol <= 0) return;
 
     const data = sc.soundData.?;
-    const samples = data + as.usize(so);
-    const bsamples = data + as.usize(sc.soundLength) + as.usize(so);
+    const samples = data + cast(usize, so);
+    const bsamples = data + cast(usize, sc.soundLength) + cast(usize, so);
     var lvol = ch.l.vol *% snd_vol;
     var rvol = ch.r.vol *% snd_vol;
     if (ch.fixed_origin != 0 and ch.sodrot[0] < 0) { // behind the viewer?
         if (lvol < rvol) lvol = -%lvol else rvol = -%rvol;
     }
-    const out: [*]c_int = @ptrCast(&paintbuffer[as.usize(bufferOffset)]);
-    for (0..as.usize(count)) |i| {
+    const out: [*]c_int = @ptrCast(&paintbuffer[cast(usize, bufferOffset)]);
+    for (0..cast(usize, count)) |i| {
         out[i * 2] +%= ((@as(c_int, samples[i]) *% lvol) >> 8) +% ((@as(c_int, bsamples[i]) *% lvol) >> 8);
         out[i * 2 + 1] +%= ((@as(c_int, samples[i]) *% rvol) >> 8) +% ((@as(c_int, bsamples[i]) *% rvol) >> 8);
     }
@@ -1417,7 +1417,7 @@ fn transferPaintBuffer(endtime: c_int) void {
     const buf = dma.buffer orelse return;
     const channels: usize = if (dma.channels == 1) 1 else 2;
     const bytes: usize = if (dma.samplebits == 8) 1 else 2;
-    const frames = @divTrunc(dma.samples, as.c_int(channels));
+    const frames = @divTrunc(dma.samples, cast(c_int, channels));
     const src: [*]const c_int = @ptrCast(&paintbuffer);
     var p: usize = 0;
     var t = s_paintedtime;
@@ -1425,15 +1425,15 @@ fn transferPaintBuffer(endtime: c_int) void {
         const lpos = t & (frames - 1); // the ring wraps
         var count = frames - lpos;
         if (endtime < t +% count) count = endtime -% t;
-        const n: usize = as.usize(count);
-        const at = as.usize(lpos) * channels * bytes;
+        const n: usize = cast(usize, count);
+        const at = cast(usize, lpos) * channels * bytes;
         const out = buf + at;
         for (0..n) |i| {
             const l = sampleClamp(src[p] >> 8);
             const r = sampleClamp(src[p + 1] >> 8);
             p += 2;
             const vals: [2]i16 = .{ l, r };
-            const mono: i16 = as.i16(@divTrunc(@as(c_int, l) + r, 2));
+            const mono: i16 = cast(i16, @divTrunc(@as(c_int, l) + r, 2));
             for (0..channels) |c| {
                 const v = if (channels == 1) mono else vals[c];
                 const k = i * channels + c;
@@ -1441,18 +1441,18 @@ fn transferPaintBuffer(endtime: c_int) void {
                     const o: [*]align(1) i16 = @ptrCast(out);
                     o[k] = v;
                 } else {
-                    out[k] = as.u8((@as(c_int, v) >> 8) + 128);
+                    out[k] = cast(u8, (@as(c_int, v) >> 8) + 128);
                 }
             }
         }
         t +%= count;
-        if (CL_VideoRecording() != 0) CL_WriteAVIAudioFrame(out, as.c_int(n * channels * bytes));
+        if (CL_VideoRecording() != 0) CL_WriteAVIAudioFrame(out, cast(c_int, n * channels * bytes));
     }
 }
 
 /// For the test: paints pair into frames start..end of the ring.
 pub fn testTransfer(pair: SamplePair, start: c_int, end: c_int) [*]u8 {
-    @memset(paintbuffer[0..as.usize(end - start)], pair);
+    @memset(paintbuffer[0..cast(usize, end - start)], pair);
     const saved = s_paintedtime;
     defer s_paintedtime = saved;
     s_paintedtime = start;
@@ -1467,7 +1467,7 @@ fn paintChannels(endtime: c_int) void {
         // the paint buffer may take more than one fill
         var end = endtime;
         if (PAINTBUFFER_SIZE <= endtime -% s_paintedtime) end = s_paintedtime +% PAINTBUFFER_SIZE;
-        const span: usize = as.usize(end -% s_paintedtime);
+        const span: usize = cast(usize, end -% s_paintedtime);
 
         // the music, or silence
         if (s_rawend < s_paintedtime) {
@@ -1476,9 +1476,9 @@ fn paintChannels(endtime: c_int) void {
             const stop = if (end < s_rawend) end else s_rawend;
             var i = s_paintedtime;
             while (i < stop) : (i += 1) {
-                paintbuffer[as.usize(i -% s_paintedtime)] = s_rawsamples[as.usize(i & (MAX_RAW_SAMPLES - 1))];
+                paintbuffer[cast(usize, i -% s_paintedtime)] = s_rawsamples[cast(usize, i & (MAX_RAW_SAMPLES - 1))];
             }
-            while (i < end) : (i += 1) paintbuffer[as.usize(i -% s_paintedtime)] = .{ .left = 0, .right = 0 };
+            while (i < end) : (i += 1) paintbuffer[cast(usize, i -% s_paintedtime)] = .{ .left = 0, .right = 0 };
         }
 
         // the channels
@@ -1491,7 +1491,7 @@ fn paintChannels(endtime: c_int) void {
         }
 
         // the looping sounds, from the top when they reach the end
-        for (loop_channels[0..as.usize(numLoopChannels)]) |*ch| {
+        for (loop_channels[0..cast(usize, numLoopChannels)]) |*ch| {
             const sc = ch.thesfx orelse continue;
             if (sc.soundData == null or sc.soundLength == 0) continue;
             var ltime = s_paintedtime;
@@ -1625,7 +1625,7 @@ fn dmaHD_SoundList() callconv(.c) void {
     Com_Printf("\n");
     Com_Printf("dmaHD HRTF sound engine by p5yc0runn3r\n");
     if (0 < s_numSfx or 0 < allocatedSoundMemory) {
-        for (s_knownSfx[0..as.usize(s_numSfx)]) |*sfx| {
+        for (s_knownSfx[0..cast(usize, s_numSfx)]) |*sfx| {
             const mark: [*:0]const u8 = if (sfx.inMemory != 0) "" else "!";
             Com_Printf(" %s %.2f KiB %s\n", name0(sfx), d(f(sfx.soundLength) / 1024.0), mark);
         }

@@ -18,7 +18,7 @@
 //! Not here, as nothing calls them: Sys_XTimeToSysTime (X11 events), fastftol,
 //! strlwr, Sys_GetProcessorId, Sys_ProcessorCount.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const builtin = @import("builtin");
 const c = @import("server_c");
 const shared = @import("shared.zig");
@@ -42,10 +42,10 @@ var time_base: ?i64 = null;
 export fn Sys_Milliseconds() c_int {
     var now: std.c.timespec = undefined;
     _ = std.c.clock_gettime(.MONOTONIC, &now);
-    const ms: i64 = as.i64(@divTrunc(now.nsec, 1_000_000));
+    const ms: i64 = cast(i64, @divTrunc(now.nsec, 1_000_000));
     const base = time_base orelse {
         time_base = now.sec;
-        return as.c_int(ms);
+        return cast(c_int, ms);
     };
     return @truncate((now.sec - base) * 1000 + ms);
 }
@@ -56,7 +56,7 @@ export fn Sys_Milliseconds() c_int {
 export fn Sys_RandomBytes(bytes: [*]u8, len: c_int) c.qboolean {
     const file = std.c.fopen("/dev/urandom", "r") orelse return c.qfalse;
     defer _ = std.c.fclose(file);
-    const n: usize = as.usize(len);
+    const n: usize = cast(usize, len);
     return @intFromBool(std.c.fread(bytes, 1, n, file) == n);
 }
 
@@ -216,6 +216,6 @@ extern "c" fn signal(sig: c_int, handler: *const fn (c_int) callconv(.c) void) ?
 export fn InitSig() void {
     const SIG = std.c.SIG;
     for ([_]SIG{ .HUP, .QUIT, .ILL, .TRAP, .ABRT, .BUS, .FPE, .SEGV, .TERM }) |sig| {
-        _ = signal(as.c_int(@backingInt(sig)), signalHandler);
+        _ = signal(cast(c_int, @backingInt(sig)), signalHandler);
     }
 }

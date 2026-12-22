@@ -3,7 +3,7 @@
 //! dynamic lights reach what.  Replaces code/renderer/tr_world.c, which stays
 //! in the tree as the reference of world_test.zig (test/r_world_ref.c).
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("renderer_c");
 const light = @import("light.zig");
 
@@ -112,7 +112,7 @@ pub export fn R_AddBrushModelSurfaces(ent: *c.trRefEntity_t) void {
     const bmodel: *c.bmodel_t = c.R_GetModelByHandle(ent.e.hModel).*.bmodel;
     if (c.R_CullLocalBox(&bmodel.bounds[0]) == c.CULL_OUT) return;
     const bits = light.dlightBmodel(bmodel);
-    if (0 < bmodel.numSurfaces) for (bmodel.firstSurface[0..as.usize(bmodel.numSurfaces)]) |*surf| addSurface(surf, bits);
+    if (0 < bmodel.numSurfaces) for (bmodel.firstSurface[0..cast(usize, bmodel.numSurfaces)]) |*surf| addSurface(surf, bits);
 }
 
 // ---- the tree --------------------------------------------------------------
@@ -157,7 +157,7 @@ fn addNode(start: *Node, start_planes: u4, start_bits: u32) void {
         if (mins < lo.*) lo.* = mins;
         if (hi.* < maxs) hi.* = maxs;
     }
-    if (0 < node.nummarksurfaces) for (node.firstmarksurface[0..as.usize(node.nummarksurfaces)]) |surf| addSurface(surf, @bitCast(bits));
+    if (0 < node.nummarksurfaces) for (node.firstmarksurface[0..cast(usize, node.nummarksurfaces)]) |surf| addSurface(surf, @bitCast(bits));
 }
 
 fn leafAt(p: Vec3) *Node {
@@ -174,7 +174,7 @@ fn leafAt(p: Vec3) *Node {
 }
 
 fn hasCluster(vis: [*c]const u8, cluster: c_int) bool {
-    return vis[as.usize(cluster >> 3)] >> @intCast(cluster & 7) & 1 != 0;
+    return vis[cast(usize, cluster >> 3)] >> @intCast(cluster & 7) & 1 != 0;
 }
 
 /// Can one point see the other, doors aside?  For the game
@@ -200,7 +200,7 @@ fn markLeaves() void {
     tr.visCount += 1;
     tr.viewCluster = leaf.cluster;
     const world = tr.world;
-    const nodes = world.*.nodes[0..as.usize(world.*.numnodes)];
+    const nodes = world.*.nodes[0..cast(usize, world.*.numnodes)];
     if (c.r_novis.*.integer != 0 or tr.viewCluster == -1) {
         for (nodes) |*n| if (n.contents != c.CONTENTS_SOLID) {
             n.visframe = tr.visCount;
@@ -210,12 +210,12 @@ fn markLeaves() void {
     const vis: [*c]const u8 = if (world.*.vis == null or tr.viewCluster < 0 or world.*.numClusters <= tr.viewCluster)
         world.*.novis
     else
-        world.*.vis + as.usize(tr.viewCluster) * as.usize(world.*.clusterBytes);
+        world.*.vis + cast(usize, tr.viewCluster) * cast(usize, world.*.clusterBytes);
 
     for (nodes) |*n| {
         if (n.cluster < 0 or world.*.numClusters <= n.cluster or !hasCluster(vis, n.cluster)) continue;
         // behind a closed door
-        if (0 <= n.area and tr.refdef.areamask[as.usize(n.area >> 3)] >> @intCast(n.area & 7) & 1 != 0) continue;
+        if (0 <= n.area and tr.refdef.areamask[cast(usize, n.area >> 3)] >> @intCast(n.area & 7) & 1 != 0) continue;
         var up: [*c]Node = n;
         while (up != null and up.*.visframe != tr.visCount) : (up = up.*.parent) up.*.visframe = tr.visCount;
     }

@@ -25,7 +25,7 @@
 //! frames; on Windows com_varargs.c's setjmp is built without SEH unwinding for
 //! that (build.zig: __USE_MINGW_SETJMP_NON_SEH).
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const builtin = @import("builtin");
 const t = @import("types.zig");
 const Vm = t.Vm;
@@ -93,7 +93,7 @@ pub fn syscall(vm: *Vm, ps: i32, num: i32) callconv(.c) i32 {
     st32(image, mask, ps +% 4, -1 -% num);
     // the VM's stack holds 32-bit ints; system calls take intptr_t
     var argarr: [16]isize = undefined;
-    for (&argarr, 0..) |*a, j| a.* = ld32(image, mask, ps +% 4 +% as.i32(j) * 4);
+    for (&argarr, 0..) |*a, j| a.* = ld32(image, mask, ps +% 4 +% cast(i32, j) * 4);
     const r: i32 = @truncate(vm.systemCall.?(&argarr));
     vm.callLevel = saved_level;
     return r;
@@ -109,8 +109,8 @@ pub fn blockCopy(vm: *Vm, dest: i32, src: i32, count: i32) callconv(.c) void {
     n = ((srci +% n) & m) - srci;
     n = ((desti +% n) & m) - desti;
     if (0 < n) {
-        const len: usize = as.usize(n);
-        @memmove(image[as.usize(desti)..][0..len], image[as.usize(srci)..][0..len]);
+        const len: usize = cast(usize, n);
+        @memmove(image[cast(usize, desti)..][0..len], image[cast(usize, srci)..][0..len]);
     }
 }
 
@@ -188,7 +188,7 @@ fn freeExec(p: [*]u8, size: usize) void {
 
 /// vm.destroy: free the code.  (vm.codeLength is its size.)
 fn destroy(vm: *Vm) callconv(.c) void {
-    if (vm.codeBase) |p| freeExec(p, as.usize(vm.codeLength));
+    if (vm.codeBase) |p| freeExec(p, cast(usize, vm.codeLength));
     vm.codeBase = null;
     vm.destroy = null;
 }
@@ -207,9 +207,9 @@ export fn VM_Compile(vm: *Vm, header: *t.Header) void {
 
 fn compile(vm: *Vm, header: *t.Header) !void {
     const gpa = std.heap.c_allocator;
-    const code_len: usize = as.usize(header.codeLength);
-    const count: usize = as.usize(header.instructionCount);
-    const code: [*]const u8 = @as([*]const u8, @ptrCast(header)) + as.usize(header.codeOffset);
+    const code_len: usize = cast(usize, header.codeLength);
+    const count: usize = cast(usize, header.instructionCount);
+    const code: [*]const u8 = @as([*]const u8, @ptrCast(header)) + cast(usize, header.codeOffset);
 
     const ops = try gpa.alloc(Op, count);
     defer gpa.free(ops);
@@ -239,7 +239,7 @@ fn compile(vm: *Vm, header: *t.Header) !void {
             },
             else => {},
         }
-        ret_pc[n] = as.i32(pc);
+        ret_pc[n] = cast(i32, pc);
         if (op.isBranch() and (args[n] < 0 or count <= args[n]))
             t.Com_Error(t.ERR_DROP, "VM_Compile: branch target out of range");
     }
@@ -248,7 +248,7 @@ fn compile(vm: *Vm, header: *t.Header) !void {
         .ops = ops,
         .args = args,
         .ret_pc = ret_pc,
-        .count = as.u32(count),
+        .count = cast(u32, count),
         .data_mask = @bitCast(vm.dataMask),
         .vm = vm,
     };
@@ -266,13 +266,13 @@ fn compile(vm: *Vm, header: *t.Header) !void {
     const ips = vm.instructionPointers.?;
     for (out.offsets[0..count], 0..) |o, n| {
         table[n] = @intFromPtr(mem) + o;
-        ips[n] = as.c_int(o);
+        ips[n] = cast(c_int, o);
     }
     if (!finishExec(mem, size)) return error.OutOfMemory;
     vm.codeBase = mem;
-    vm.codeLength = as.c_int(size);
+    vm.codeLength = cast(c_int, size);
     vm.destroy = destroy;
-    if (vm_debugLevel != 0) t.Com_Printf("VM file %s compiled to %i bytes of code\n", &vm.name, as.c_int(size));
+    if (vm_debugLevel != 0) t.Com_Printf("VM file %s compiled to %i bytes of code\n", &vm.name, cast(c_int, size));
 }
 
 /// Run vmMain(args[0], args[1..10]) and return its result.  May be entered
@@ -285,7 +285,7 @@ export fn VM_CallCompiled(vm: *Vm, args: [*]const c_int) c_int {
     // the frame vmMain is called with, as the interpreter sets it up
     const ps = stack_on_entry -% 48;
     var k: i32 = 9;
-    while (0 <= k) : (k -= 1) st32(image, mask, ps +% 8 +% k * 4, args[as.usize(k)]);
+    while (0 <= k) : (k -= 1) st32(image, mask, ps +% 8 +% k * 4, args[cast(usize, k)]);
     st32(image, mask, ps +% 4, 0); // return stack
     st32(image, mask, ps, -1);
 
@@ -294,8 +294,8 @@ export fn VM_CallCompiled(vm: *Vm, args: [*]const c_int) c_int {
 
     var opstack: [OPSTACK_SLOTS]i32 = @splat(0);
     const entry: Entry = @ptrCast(@alignCast(vm.codeBase.?)); // (page-aligned)
-    const table_len: usize = as.usize(vm.instructionPointersLength) / 4 * 8;
-    const table: [*]const u64 = @ptrCast(@alignCast(vm.codeBase.? + as.usize(vm.codeLength) - table_len));
+    const table_len: usize = cast(usize, vm.instructionPointersLength) / 4 * 8;
+    const table: [*]const u64 = @ptrCast(@alignCast(vm.codeBase.? + cast(usize, vm.codeLength) - table_len));
     const r = entry(image, &opstack, ps, table);
     switch (r) {
         0...255 => {},

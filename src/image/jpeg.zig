@@ -33,7 +33,7 @@
 //! although jpeg-6 took them: a scan listing the components out of frame
 //! order, and 2-component files (which LoadJPG turned into garbage).
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 
@@ -85,12 +85,12 @@ inline fn mulAdd(a: f32, b: f32, c: f32) f32 {
 
 /// A C double constant cast to float, as `(FAST_FLOAT) 1.414213562` is.
 fn flt(comptime x: f64) f32 {
-    return as.f32(x);
+    return cast(f32, x);
 }
 
 /// SCALEBITS fixed point (jdcolor.c, jccolor.c)
 fn fix(comptime x: f64) i32 {
-    return as.i32(x * 65536.0 + 0.5);
+    return cast(i32, x * 65536.0 + 0.5);
 }
 const one_half: i32 = 1 << 15;
 
@@ -142,7 +142,7 @@ const Derived = struct {
         var p: usize = 0;
         for (1..17) |l| {
             for (0..t.bits[l]) |_| {
-                size[p] = as.u8(l);
+                size[p] = cast(u8, l);
                 p += 1;
             }
         }
@@ -165,9 +165,9 @@ const Derived = struct {
         for (1..17) |l| {
             if (t.bits[l] != 0) {
                 // valoff + code = index into vals
-                d.valoff[l] = as.i32(p) - as.i32(code[p]);
+                d.valoff[l] = cast(i32, p) - cast(i32, code[p]);
                 p += t.bits[l];
-                d.maxcode[l] = as.i32(code[p - 1]);
+                d.maxcode[l] = cast(i32, code[p - 1]);
             } else d.maxcode[l] = -1;
         }
         d.maxcode[17] = 0xFFFFF;
@@ -176,7 +176,7 @@ const Derived = struct {
             for (0..t.bits[l]) |_| {
                 var look = code[p] << @intCast(8 - l);
                 for (0..@as(u32, 1) << @intCast(8 - l)) |_| {
-                    d.look_nbits[look] = as.u8(l);
+                    d.look_nbits[look] = cast(u8, l);
                     d.look_sym[look] = t.vals[p];
                     look += 1;
                 }
@@ -229,7 +229,7 @@ const BitReader = struct {
 
     inline fn peek(r: *BitReader, n: u5) u32 {
         if (r.bits < n) r.fill();
-        return as.u32((r.buf >> @intCast(r.bits - n)) & ((@as(u64, 1) << n) - 1));
+        return cast(u32, (r.buf >> @intCast(r.bits - n)) & ((@as(u64, 1) << n) - 1));
     }
 
     inline fn drop(r: *BitReader, n: u5) void {
@@ -251,15 +251,15 @@ const BitReader = struct {
             return d.look_sym[look];
         }
         var l: u5 = 9;
-        var code: i32 = as.i32(r.get(9));
+        var code: i32 = cast(i32, r.get(9));
         while (d.maxcode[l] < code) {
-            code = (code << 1) | as.i32(r.get(1));
+            code = (code << 1) | cast(i32, r.get(1));
             l += 1;
         }
         // garbage input can reach the sentinel l = 17: fake a zero
         if (16 < l) return 0;
         const i = d.valoff[l] + code;
-        return if (0 <= i and i < 256) d.vals[as.usize(i)] else 0;
+        return if (0 <= i and i < 256) d.vals[cast(usize, i)] else 0;
     }
 
     /// jdmarker.c next_marker, within entropy-coded data
@@ -283,7 +283,7 @@ const BitReader = struct {
 
 /// HUFF_EXTEND
 inline fn extend(v: u32, s: u5) i32 {
-    const x: i32 = as.i32(v);
+    const x: i32 = cast(i32, v);
     return if (x < (@as(i32, 1) << (s - 1))) x + ((@as(i32, -1) << s) + 1) else x;
 }
 
@@ -318,7 +318,7 @@ pub const Decoder = struct {
         }
 
         fn skip(r: *Reader, n: i64) void {
-            if (0 < n) r.pos = @min(r.data.len, r.pos +| as.usize(n));
+            if (0 < n) r.pos = @min(r.data.len, r.pos +| cast(usize, n));
         }
 
         /// jdmarker.c next_marker: skip garbage and fill bytes
@@ -385,7 +385,7 @@ pub const Decoder = struct {
                         len -= 17;
                         if (256 < count or len < count) return error.Corrupt;
                         for (t.vals[0..count]) |*v| v.* = try r.byte();
-                        len -= as.i32(count);
+                        len -= cast(i32, count);
                         const slot = index & 0x0F;
                         if (index & 0xEC != 0 or 4 <= slot) return error.Corrupt;
                         if (index & 0x10 != 0) d.ac[slot] = t else d.dc[slot] = t;
@@ -414,7 +414,7 @@ pub const Decoder = struct {
                     if (want <= len) {
                         var b: [14]u8 = undefined;
                         for (b[0..want]) |*x| x.* = try r.byte();
-                        len -= as.i64(want);
+                        len -= cast(i64, want);
                         if (m == 0xE0 and std.mem.eql(u8, b[0..5], "JFIF\x00")) jfif = true;
                         if (m == 0xEE and std.mem.eql(u8, b[0..5], "Adobe")) {
                             adobe = true;
@@ -441,7 +441,7 @@ pub const Decoder = struct {
                         } else return error.Corrupt;
                         d.comps[ci].td = t >> 4;
                         d.comps[ci].ta = t & 15;
-                        scan[i] = as.u8(ci);
+                        scan[i] = cast(u8, ci);
                     }
                     nscan = n;
                     r.skip(3); // Ss, Se, Ah/Al: not checked by jpeg-6
@@ -492,7 +492,7 @@ pub const Decoder = struct {
             const q = d.qt[c.tq] orelse return error.Corrupt;
             for (0..8) |row| for (0..8) |col| {
                 const i = row * 8 + col;
-                c.mult[i] = as.f32(as.f64(q[zigzag_order[i]]) * aanscale[row] * aanscale[col]);
+                c.mult[i] = cast(f32, cast(f64, q[zigzag_order[i]]) * aanscale[row] * aanscale[col]);
             };
             if (4 <= c.td or d.dc[c.td] == null) return error.Corrupt;
             if (4 <= c.ta or d.ac[c.ta] == null) return error.Corrupt;
@@ -565,7 +565,7 @@ pub const Decoder = struct {
                         const size: u5 = @intCast(rs & 15);
                         if (size != 0) {
                             k += run;
-                            block[natural_order[k]] = as.i16(extend(r.get(size), size));
+                            block[natural_order[k]] = cast(i16, extend(r.get(size), size));
                         } else {
                             if (run != 15) break;
                             k += 15;
@@ -684,7 +684,7 @@ const ycc = struct {
         @setEvalBranchQuota(10000);
         var t: [256]i32 = undefined;
         for (0..256) |i| {
-            const x = as.i32(i) - 128;
+            const x = cast(i32, i) - 128;
             t[i] = if (round) (f * x + one_half) >> 16 else f * x;
         }
         return t;
@@ -692,26 +692,26 @@ const ycc = struct {
 };
 
 inline fn clamp(v: i32) u8 {
-    return as.u8(std.math.clamp(v, 0, 255));
+    return cast(u8, std.math.clamp(v, 0, 255));
 }
 
 fn divRoundUp(a: u32, b: u32) u32 {
-    return as.u32((@as(u64, a) + b - 1) / b);
+    return cast(u32, (@as(u64, a) + b - 1) / b);
 }
 
 /// h2v1_fancy_upsample: 3/4 nearer + 1/4 further sample.
 fn fancyH2V1(in: []const u8, out: []u8) void {
     const n = in.len;
     out[0] = in[0];
-    out[1] = as.u8((@as(u32, in[0]) * 3 + in[1] + 2) >> 2);
+    out[1] = cast(u8, (@as(u32, in[0]) * 3 + in[1] + 2) >> 2);
     for (1..n - 1) |i| {
         const v = @as(u32, in[i]) * 3;
-        out[2 * i] = as.u8((v + in[i - 1] + 1) >> 2);
-        out[2 * i + 1] = as.u8((v + in[i + 1] + 2) >> 2);
+        out[2 * i] = cast(u8, (v + in[i - 1] + 1) >> 2);
+        out[2 * i + 1] = cast(u8, (v + in[i + 1] + 2) >> 2);
     }
     const last = @as(u32, in[n - 1]);
-    out[2 * n - 2] = as.u8((last * 3 + in[n - 2] + 1) >> 2);
-    out[2 * n - 1] = as.u8(last);
+    out[2 * n - 2] = cast(u8, (last * 3 + in[n - 2] + 1) >> 2);
+    out[2 * n - 1] = cast(u8, last);
 }
 
 /// h2v2_fancy_upsample for one output row: `near` is the input row it
@@ -720,19 +720,19 @@ fn fancyH2V2(near: []const u8, far: []const u8, out: []u8) void {
     const n = near.len;
     var this: u32 = @as(u32, near[0]) * 3 + far[0];
     var next: u32 = @as(u32, near[1]) * 3 + far[1];
-    out[0] = as.u8((this * 4 + 8) >> 4);
-    out[1] = as.u8((this * 3 + next + 7) >> 4);
+    out[0] = cast(u8, (this * 4 + 8) >> 4);
+    out[1] = cast(u8, (this * 3 + next + 7) >> 4);
     var last = this;
     this = next;
     for (2..n) |i| {
         next = @as(u32, near[i]) * 3 + far[i];
-        out[2 * i - 2] = as.u8((this * 3 + last + 8) >> 4);
-        out[2 * i - 1] = as.u8((this * 3 + next + 7) >> 4);
+        out[2 * i - 2] = cast(u8, (this * 3 + last + 8) >> 4);
+        out[2 * i - 1] = cast(u8, (this * 3 + next + 7) >> 4);
         last = this;
         this = next;
     }
-    out[2 * n - 2] = as.u8((this * 3 + last + 8) >> 4);
-    out[2 * n - 1] = as.u8((this * 4 + 7) >> 4);
+    out[2 * n - 2] = cast(u8, (this * 3 + last + 8) >> 4);
+    out[2 * n - 1] = cast(u8, (this * 4 + 7) >> 4);
 }
 
 /// jidctflt.c butterfly, the same for columns and rows
@@ -764,7 +764,7 @@ inline fn idctPass(v: [8]f32) [8]f32 {
 
 /// (INT32) of a float: truncation; out of range gives what x86 gives.
 inline fn toI32(x: f32) i32 {
-    return if (-2147483904.0 < x and x < 2147483648.0) as.i32(x) else std.math.minInt(i32);
+    return if (-2147483904.0 < x and x < 2147483648.0) cast(i32, x) else std.math.minInt(i32);
 }
 
 /// jpeg_idct_float: dequantise, inverse DCT, descale and range-limit one
@@ -773,12 +773,12 @@ fn idct(coef: *const [64]i16, mult: *const [64]f32, out: []u8, stride: usize) vo
     var ws: [64]f32 = undefined;
     for (0..8) |c| {
         if (coef[8 + c] | coef[16 + c] | coef[24 + c] | coef[32 + c] | coef[40 + c] | coef[48 + c] | coef[56 + c] == 0) {
-            const dc = as.f32(coef[c]) * mult[c];
+            const dc = cast(f32, coef[c]) * mult[c];
             for (0..8) |r| ws[r * 8 + c] = dc;
             continue;
         }
         var v: [8]f32 = undefined;
-        for (0..8) |r| v[r] = as.f32(coef[r * 8 + c]) * mult[r * 8 + c];
+        for (0..8) |r| v[r] = cast(f32, coef[r * 8 + c]) * mult[r * 8 + c];
         const o = idctPass(v);
         for (0..8) |r| ws[r * 8 + c] = o[r];
     }
@@ -787,7 +787,7 @@ fn idct(coef: *const [64]i16, mult: *const [64]f32, out: []u8, stride: usize) vo
         const dst = out[r * stride ..][0..8];
         for (0..8) |x| {
             const i = (toI32(o[x]) +% 4) >> 3;
-            dst[x] = postIdct(as.u32(i & 1023));
+            dst[x] = postIdct(cast(u32, i & 1023));
         }
     }
 }
@@ -796,7 +796,7 @@ fn idct(coef: *const [64]i16, mult: *const [64]f32, out: []u8, stride: usize) vo
 /// centred on 0 and wrap at 1024, so a little overshoot clamps and wild
 /// values wrap.
 inline fn postIdct(w: u32) u8 {
-    return as.u8(if (w < 128) w + 128 else if (w < 512) 255 else if (w < 896) 0 else w - 896);
+    return cast(u8, if (w < 128) w + 128 else if (w < 512) 255 else if (w < 896) 0 else w - 896);
 }
 
 // ---------------------------------------------------------------------
@@ -902,7 +902,7 @@ const Writer = struct {
     }
 
     fn word(w: *Writer, v: u16) void {
-        w.byte(as.u8(v >> 8));
+        w.byte(cast(u8, v >> 8));
         w.byte(@truncate(v));
     }
 
@@ -979,7 +979,7 @@ fn fdct(plane: []const u8, stride: usize, div: *const [64]f32, out: *[64]i16) vo
     var ws: [64]f32 = undefined;
     for (0..8) |r| {
         var v: [8]f32 = undefined;
-        for (0..8) |x| v[x] = as.f32(@as(i32, plane[r * stride + x]) - 128);
+        for (0..8) |x| v[x] = cast(f32, @as(i32, plane[r * stride + x]) - 128);
         ws[r * 8 ..][0..8].* = fdctPass(v);
     }
     for (0..8) |c| {
@@ -999,7 +999,7 @@ fn qualityTable(basic: *const [64]u16, quality: i32) [64]u16 {
     var q = std.math.clamp(quality, 1, 100);
     q = if (q < 50) @divTrunc(5000, q) else 200 - q * 2;
     var t: [64]u16 = undefined;
-    for (basic, &t) |b, *o| o.* = as.u16(std.math.clamp(@divTrunc(@as(i32, b) * q + 50, 100), 1, 255));
+    for (basic, &t) |b, *o| o.* = cast(u16, std.math.clamp(@divTrunc(@as(i32, b) * q + 50, 100), 1, 255));
     return t;
 }
 
@@ -1018,7 +1018,7 @@ pub fn encode(gpa: Allocator, out: []u8, quality: i32, width: u32, height: u32, 
     var div: [2][64]f32 = undefined;
     for (0..2) |t| for (0..8) |row| for (0..8) |col| {
         const i = row * 8 + col;
-        div[t][i] = as.f32(1.0 / (as.f64(qt[t][zigzag_order[i]]) * aanscale[row] * aanscale[col] * 8.0));
+        div[t][i] = cast(f32, 1.0 / (cast(f64, qt[t][zigzag_order[i]]) * aanscale[row] * aanscale[col] * 8.0));
     };
 
     // jccolor.c rgb_ycc_convert into full-size planes
@@ -1032,9 +1032,9 @@ pub fn encode(gpa: Allocator, out: []u8, quality: i32, width: u32, height: u32, 
             const g: i32 = src[x * 4 + 1];
             const b: i32 = src[x * 4 + 2];
             const i = y * width + x;
-            ycc_planes[i] = as.u8((fix(0.29900) * r + fix(0.58700) * g + fix(0.11400) * b + one_half) >> 16);
-            ycc_planes[n + i] = as.u8((-fix(0.16874) * r - fix(0.33126) * g + fix(0.50000) * b + (128 << 16) + one_half - 1) >> 16);
-            ycc_planes[2 * n + i] = as.u8((fix(0.50000) * r - fix(0.41869) * g - fix(0.08131) * b + (128 << 16) + one_half - 1) >> 16);
+            ycc_planes[i] = cast(u8, (fix(0.29900) * r + fix(0.58700) * g + fix(0.11400) * b + one_half) >> 16);
+            ycc_planes[n + i] = cast(u8, (-fix(0.16874) * r - fix(0.33126) * g + fix(0.50000) * b + (128 << 16) + one_half - 1) >> 16);
+            ycc_planes[2 * n + i] = cast(u8, (fix(0.50000) * r - fix(0.41869) * g - fix(0.08131) * b + (128 << 16) + one_half - 1) >> 16);
         }
     }
 
@@ -1069,7 +1069,7 @@ pub fn encode(gpa: Allocator, out: []u8, quality: i32, width: u32, height: u32, 
                 for (0..cw) |x| {
                     const a = @min(2 * x, width - 1);
                     const b = @min(2 * x + 1, width - 1);
-                    dst[x] = as.u8((@as(u32, r0[a]) + r0[b] + r1[a] + r1[b] + bias) >> 2);
+                    dst[x] = cast(u8, (@as(u32, r0[a]) + r0[b] + r1[a] + r1[b] + bias) >> 2);
                     bias ^= 3;
                 }
             }
@@ -1090,18 +1090,18 @@ pub fn encode(gpa: Allocator, out: []u8, quality: i32, width: u32, height: u32, 
     for (0..2) |t| {
         w.marker(0xDB);
         w.word(67);
-        w.byte(as.u8(t));
-        for (qt[t]) |v| w.byte(as.u8(v));
+        w.byte(cast(u8, t));
+        for (qt[t]) |v| w.byte(cast(u8, v));
     }
     w.marker(0xC0);
     w.word(17);
     w.byte(8);
-    w.word(as.u16(height));
-    w.word(as.u16(width));
+    w.word(cast(u16, height));
+    w.word(cast(u16, width));
     w.byte(3);
     for (comps, 0..) |c, ci| {
-        w.byte(as.u8(ci + 1));
-        w.byte(as.u8(c.s << 4 | c.s));
+        w.byte(cast(u8, ci + 1));
+        w.byte(cast(u8, c.s << 4 | c.s));
         w.byte(if (ci == 0) 0 else 1);
     }
     for ([_]StdHuff{ dc_luminance, ac_luminance, dc_chrominance, ac_chrominance }, [_]u8{ 0x00, 0x10, 0x01, 0x11 }) |t, index| {
@@ -1117,7 +1117,7 @@ pub fn encode(gpa: Allocator, out: []u8, quality: i32, width: u32, height: u32, 
     w.word(12);
     w.byte(3);
     for (0..3) |ci| {
-        w.byte(as.u8(ci + 1));
+        w.byte(cast(u8, ci + 1));
         w.byte(if (ci == 0) 0x00 else 0x11);
     }
     w.byte(0);
@@ -1214,15 +1214,15 @@ fn message(e: anyerror) [*:0]const u8 {
 
 /// Reads the size of the image.  Returns null, or an error message.
 export fn JPG_Info(data: [*]const u8, len: c_int, width: *c_int, height: *c_int) ?[*:0]const u8 {
-    const d = Decoder.init(data[0..as.usize(@max(len, 0))]) catch |e| return message(e);
-    width.* = as.c_int(d.width);
-    height.* = as.c_int(d.height);
+    const d = Decoder.init(data[0..cast(usize, @max(len, 0))]) catch |e| return message(e);
+    width.* = cast(c_int, d.width);
+    height.* = cast(c_int, d.height);
     return null;
 }
 
 /// Decodes into `out`, width * height * 4 bytes of RGBA as JPG_Info gave.
 export fn JPG_Decode(data: [*]const u8, len: c_int, out: [*]u8) ?[*:0]const u8 {
-    var d = Decoder.init(data[0..as.usize(@max(len, 0))]) catch |e| return message(e);
+    var d = Decoder.init(data[0..cast(usize, @max(len, 0))]) catch |e| return message(e);
     d.decode(std.heap.c_allocator, out[0 .. @as(usize, d.width) * d.height * 4]) catch |e| return message(e);
     return null;
 }
@@ -1231,8 +1231,8 @@ export fn JPG_Decode(data: [*]const u8, len: c_int, out: [*]u8) ?[*:0]const u8 {
 /// does not fit or memory runs out.
 export fn JPG_Encode(out: [*]u8, out_size: c_int, quality: c_int, width: c_int, height: c_int, rgba: [*]const u8) c_int {
     if (width <= 0 or height <= 0 or out_size <= 0) return 0;
-    const w: u32 = as.u32(width);
-    const h: u32 = as.u32(height);
-    const len = encode(std.heap.c_allocator, out[0..as.usize(out_size)], quality, w, h, rgba[0 .. @as(usize, w) * h * 4], true) catch return 0;
-    return as.c_int(len);
+    const w: u32 = cast(u32, width);
+    const h: u32 = cast(u32, height);
+    const len = encode(std.heap.c_allocator, out[0..cast(usize, out_size)], quality, w, h, rgba[0 .. @as(usize, w) * h * 4], true) catch return 0;
+    return cast(c_int, len);
 }

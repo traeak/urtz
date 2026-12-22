@@ -48,7 +48,7 @@
 //! itself don't work (players get maps over HTTP); a challenge comes from
 //! rand(), which can be guessed with enough effort.
 const std = @import("std");
-const as = @import("as");
+const cast = @import("cast").cast;
 const c = @import("server_c");
 const slots = @import("slots.zig");
 const toInt = @import("num.zig").toInt;
@@ -64,7 +64,7 @@ extern fn SV_LogPrintf(fmt: [*:0]const u8, ...) void;
 const max_queued_gamestates = 4;
 
 fn slotOf(client: *const c.client_t) c_int {
-    return as.c_int(client - @as([*]const c.client_t, c.svs.clients));
+    return cast(c_int, client - @as([*]const c.client_t, c.svs.clients));
 }
 
 fn argv(i: c_int) [*:0]u8 {
@@ -183,7 +183,7 @@ fn welcome(from: c.netadr_t, userinfo: [*:0]const u8, qport: c_int, ping: c_int,
         Com_DPrintf("Invalid cl_guid: rejected connection from %s\n", c.NET_AdrToString(from));
         return false;
     }
-    const ms: f32 = as.f32(ping);
+    const ms: f32 = cast(f32, ping);
     if (c.sv_minPing.*.value != 0 and ms < c.sv_minPing.*.value) {
         refuse(from, "Server is for high pings only");
         Com_DPrintf("Client %i rejected on a too low ping\n", i);
@@ -205,7 +205,7 @@ fn freeSlot(from: c.netadr_t, userinfo: [*:0]const u8) ?*c.client_t {
     const start: usize = if (c.strcmp(password, c.sv_privatePassword.*.string) == 0 or local)
         0
     else
-        as.usize(@max(c.sv_privateClients.*.integer, 0));
+        cast(usize, @max(c.sv_privateClients.*.integer, 0));
 
     const all = slots.all();
     const open = all[@min(start, all.len)..];
@@ -273,7 +273,7 @@ export fn SV_DirectConnect(from: c.netadr_t) void {
     const has_ip = if (c.NET_IsLocalAddress(from) != 0) forceIp(userinfo, "localhost") else has: {
         // those not local need a challenge
         const challenge, const i: c_int = for (&c.svs.challenges, 0..) |*ch, i| {
-            if (c.NET_CompareAdr(from, ch.adr) != 0 and ch.challenge == number) break .{ ch, as.c_int(i) };
+            if (c.NET_CompareAdr(from, ch.adr) != 0 and ch.challenge == number) break .{ ch, cast(c_int, i) };
         } else {
             refuse(from, "No or bad challenge for address.");
             return;
@@ -463,7 +463,7 @@ fn writeGameState(client: *c.client_t, msg: *c.msg_t, commands: bool) void {
     for (c.sv.configstrings, 0..) |string, i| {
         if (string[0] == 0) continue;
         c.MSG_WriteByte(msg, c.svc_configstring);
-        c.MSG_WriteShort(msg, as.c_int(i));
+        c.MSG_WriteShort(msg, cast(c_int, i));
         c.MSG_WriteBigString(msg, string);
     }
     var none = std.mem.zeroes(c.entityState_t);
@@ -523,7 +523,7 @@ fn doneDownload(client: *c.client_t) void {
 }
 
 fn ringIndex(block: c_int) usize {
-    return as.usize(@mod(block, c.MAX_DOWNLOAD_WINDOW));
+    return cast(usize, @mod(block, c.MAX_DOWNLOAD_WINDOW));
 }
 
 /// SV_NextDownload_f: the client has a block, which has to be the first that
@@ -720,16 +720,16 @@ fn paksMatch(cgame: c_int, ui: c_int) bool {
     if (argv(4)[0] != '@') return false;
 
     var given: [c.MAX_STRING_TOKENS]c_int = undefined;
-    const count: usize = as.usize(argc - 6); // the last is the sum
-    for (given[0 .. count + 1], 5..) |*sum, i| sum.* = c.atoi(argv(as.c_int(i)));
+    const count: usize = cast(usize, argc - 6); // the last is the sum
+    for (given[0 .. count + 1], 5..) |*sum, i| sum.* = c.atoi(argv(cast(c_int, i)));
     const paks = given[0..count];
     for (paks, 0..) |sum, i| if (std.mem.findScalar(c_int, paks[0..i], sum) != null) return false;
 
     c.Cmd_TokenizeString(c.FS_LoadedPakPureChecksums());
     var ours: [c.MAX_STRING_TOKENS]c_int = undefined;
-    const have: usize = as.usize(c.Cmd_Argc());
-    for (ours[0..have], 0..) |*sum, i| sum.* = c.atoi(argv(as.c_int(i)));
-    var all = c.sv.checksumFeed ^ as.c_int(count);
+    const have: usize = cast(usize, c.Cmd_Argc());
+    for (ours[0..have], 0..) |*sum, i| sum.* = c.atoi(argv(cast(c_int, i)));
+    var all = c.sv.checksumFeed ^ cast(c_int, count);
     for (paks) |sum| {
         if (std.mem.findScalar(c_int, ours[0..have], sum) == null) return false;
         all ^= sum;
@@ -890,7 +890,7 @@ fn loadPosition(client: *c.client_t) void {
 }
 
 fn fillStamina(ps: *c.playerState_t) void {
-    ps.stats[c.STAT_STAMINA] = ps.stats[as.usize(c.STAT_HEALTH)] *% 300;
+    ps.stats[c.STAT_STAMINA] = ps.stats[cast(usize, c.STAT_HEALTH)] *% 300;
 }
 
 /// The client's name without colors.
@@ -972,7 +972,7 @@ fn tooLong(max: c_int) bool {
     while (i < c.Cmd_Argc()) : (i += 1) {
         const arg = std.mem.span(argv(i));
         chars += @intCast(arg.len);
-        dollars += as.c_int(std.mem.countScalar(u8, arg, '$'));
+        dollars += cast(c_int, std.mem.countScalar(u8, arg, '$'));
     }
     return c.MAX_DOLLAR_VARS < dollars or max < chars + dollars * c.STRLEN_INCREMENT_PER_DOLLAR_VAR;
 }
@@ -983,7 +983,7 @@ fn voteTooSoon(client: *c.client_t) bool {
     if (c.SV_CheckCallvoteArgs() == 0) return false; // the game won't take it
     var players: c_int = 0;
     for (slots.all(), 0..) |*other, i| {
-        if (other.state != c.CS_FREE and c.SV_GetClientTeam(as.c_int(i)) != c.TEAM_SPECTATOR) players += 1;
+        if (other.state != c.CS_FREE and c.SV_GetClientTeam(cast(c_int, i)) != c.TEAM_SPECTATOR) players += 1;
     }
     if (players <= 1) return false;
 
@@ -1094,7 +1094,7 @@ export fn SV_GhostThink(client: *c.client_t) void {
         hi.* = x + radius;
     }
     var touched: [c.MAX_GENTITIES]c_int = undefined;
-    const count: usize = as.usize(c.SV_AreaEntities(&mins, &maxs, &touched, touched.len));
+    const count: usize = cast(usize, c.SV_AreaEntities(&mins, &maxs, &touched, touched.len));
     for (touched[0..count]) |num| {
         if (slots.get(num) == null) continue;
         const other: *c.sharedEntity_t = c.SV_GentityNum(num);
@@ -1127,17 +1127,17 @@ fn userMove(client: *c.client_t, msg: *c.msg_t, delta: bool) void {
     if (count < 1) return Com_Printf("cmdCount < 1\n");
     if (c.MAX_PACKET_USERCMDS < count) return Com_Printf("cmdCount > MAX_PACKET_USERCMDS\n");
 
-    const last_command = &client.reliableCommands[as.usize(client.reliableAcknowledge & (c.MAX_RELIABLE_COMMANDS - 1))];
+    const last_command = &client.reliableCommands[cast(usize, client.reliableAcknowledge & (c.MAX_RELIABLE_COMMANDS - 1))];
     const key = c.sv.checksumFeed ^ client.messageAcknowledge ^ c.Com_HashKey(last_command, 32);
     var buffer: [c.MAX_PACKET_USERCMDS]c.usercmd_t = undefined;
-    const cmds = buffer[0..as.usize(count)];
+    const cmds = buffer[0..cast(usize, count)];
     const none = std.mem.zeroes(c.usercmd_t);
     for (cmds, 0..) |*cmd, i| {
         c.MSG_ReadDeltaUsercmdKey(msg, key, @constCast(if (i == 0) &none else &cmds[i - 1]), cmd);
     }
 
     // for the ping
-    client.frames[as.usize(client.messageAcknowledge & c.PACKET_MASK)].messageAcked = c.svs.time;
+    client.frames[cast(usize, client.messageAcknowledge & c.PACKET_MASK)].messageAcked = c.svs.time;
 
     // on a pure server without its "cp" yet: if it's in the game, start over,
     // otherwise these are moves from before
