@@ -81,6 +81,14 @@ fn beginView() void {
     });
 }
 
+/// r_gunScale: how large the player's weapon is in this view
+fn gunScale() f32 {
+    if (backEnd.refdef.rdflags & c.RDF_NOWORLDMODEL != 0) return 1;
+    const scale = c.r_gunScale.*.value;
+    if (!(c.GUN_SCALE_MIN <= scale)) return c.GUN_SCALE_MIN;
+    return @min(scale, 1);
+}
+
 /// r_ssao: less light where the opaque surfaces of the view meet
 fn occludeView() void {
     const view = &backEnd.viewParms;
@@ -108,6 +116,7 @@ fn drawSurfaces(surfs: []const c.drawSurf_t) void {
     var old_entity: c_int = -1;
     var old_sort: c_uint = std.math.maxInt(c_uint);
     var close = false;
+    const scale = gunScale();
     for (surfs) |*surf| {
         if (surf.sort == old_sort) {
             addSurface(surf);
@@ -137,14 +146,18 @@ fn drawSurfaces(surfs: []const c.drawSurf_t) void {
 
         if (entity != old_entity) {
             old_entity = entity;
-            var is_close = false;
+            const is_close = entity != c.ENTITYNUM_WORLD and refdef.entities[at(entity)].e.renderfx & c.RF_DEPTHHACK != 0;
+            // smoke of the weapon's isn't as large as other smoke in its batch
+            if (is_close != close and scale != 1 and tess.numIndexes != 0) {
+                c.RB_EndSurface();
+                c.RB_BeginSurface(shader, fog);
+            }
             if (entity != c.ENTITYNUM_WORLD) {
                 const ent = &refdef.entities[at(entity)];
                 backEnd.currentEntity = ent;
                 refdef.floatTime = time - ent.e.shaderTime;
                 c.R_RotateForEntity(ent, &backEnd.viewParms, &backEnd.@"or");
                 if (ent.needDlights != 0) c.R_TransformDlights(refdef.num_dlights, refdef.dlights, &backEnd.@"or");
-                is_close = ent.e.renderfx & c.RF_DEPTHHACK != 0;
             } else {
                 backEnd.currentEntity = &tr.worldEntity;
                 refdef.floatTime = time;
@@ -156,7 +169,7 @@ fn drawSurfaces(surfs: []const c.drawSurf_t) void {
             c.rhi.SetModelView.?(&backEnd.@"or".modelMatrix);
             if (is_close != close) {
                 close = is_close;
-                setClose(close);
+                setClose(close, scale);
             }
         }
         addSurface(surf);
@@ -166,14 +179,23 @@ fn drawSurfaces(surfs: []const c.drawSurf_t) void {
     if (occlude) occludeView();
 
     c.rhi.SetModelView.?(&backEnd.viewParms.world.modelMatrix);
-    if (close) setClose(false);
+    if (close) setClose(false, scale);
     c.RB_ShadowFinish();
     c.RB_RenderFlares();
 }
 
-/// The player's weapon doesn't poke into walls
-fn setClose(close: bool) void {
+/// The player's weapon doesn't poke into walls, and can be smaller: its picture
+/// shrinks towards the middle of the view's lower edge, which it comes from
+fn setClose(close: bool, scale: f32) void {
     c.rhi.SetDepthRange.?(0, if (close) 0.3 else 1);
+    if (scale == 1) return;
+    var m = backEnd.viewParms.projectionMatrix;
+    if (close) for (0..4) |i| {
+        const column = m[4 * i ..][0..4];
+        column[0] = column[0] * scale;
+        column[1] = column[1] * scale - column[3] * (1 - scale);
+    };
+    c.rhi.SetProjection.?(&m);
 }
 
 // ---- 2D --------------------------------------------------------------------

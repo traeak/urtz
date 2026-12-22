@@ -51,9 +51,9 @@ shaderCommands_t	tess;
 volatile qboolean	renderThreadActive;
 int					u_ref;
 
-static cvar_t cvars[13];
+static cvar_t cvars[14];
 cvar_t *r_shadows = &cvars[0], *r_fastsky = &cvars[1], *r_speeds = &cvars[2], *r_clear = &cvars[3], *r_showImages = &cvars[4],
-	*r_smp = &cvars[5], *r_offsetFactor = &cvars[6], *r_offsetUnits = &cvars[7], *r_edgeAA = &cvars[8], *r_bloom = &cvars[9], *r_bloomThreshold = &cvars[10], *r_ssao = &cvars[11], *r_ssaoRadius = &cvars[12];
+	*r_smp = &cvars[5], *r_offsetFactor = &cvars[6], *r_offsetUnits = &cvars[7], *r_edgeAA = &cvars[8], *r_bloom = &cvars[9], *r_bloomThreshold = &cvars[10], *r_ssao = &cvars[11], *r_ssaoRadius = &cvars[12], *r_gunScale = &cvars[13];
 void u_cvar( int i, float value ) { cvars[i].value = value; cvars[i].integer = (int)value; }
 
 static backEndData_t buffers[SMP_FRAMES];
@@ -266,9 +266,11 @@ const void *RB_TakeVideoFrameCmd( const void *data ) { logf_( "video %x\n", hash
 
 void UrtGpu_Configure( const gpuConfig_t *cfg ) { logf_( "configure %g %g\n", cfg->offsetFactor, cfg->offsetUnits ); }
 void UrtGpu_SetViewport( int x, int y, int w, int h ) { logf_( "viewport %d %d %d %d\n", x, y, w, h ); }
-void UrtGpu_SetProjection( const float *m ) { logf_( "projection %x\n", hash( m, 64 ) ); }
+float u_projection[16], u_scaled[16];
+static qboolean is_near;
+void UrtGpu_SetProjection( const float *m ) { logf_( "projection %x\n", hash( m, 64 ) ); memcpy( is_near ? u_scaled : u_projection, m, 64 ); }
 void UrtGpu_SetModelView( const float *m ) { logf_( "modelview %x\n", hash( m, 64 ) ); }
-void UrtGpu_SetDepthRange( float zNear, float zFar ) { logf_( "depth range %a %a\n", zNear, zFar ); }
+void UrtGpu_SetDepthRange( float zNear, float zFar ) { logf_( "depth range %a %a\n", zNear, zFar ); is_near = zFar < 1; }
 void UrtGpu_SetClipPlane( const double *p ) {
 	if ( p ) {
 		logf_( "clip %a %a %a %a\n", p[0], p[1], p[2], p[3] );

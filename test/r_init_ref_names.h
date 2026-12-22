@@ -43,6 +43,7 @@
 #define r_bloomThreshold ref_r_bloomThreshold
 #define r_ssao ref_r_ssao
 #define r_ssaoRadius ref_r_ssaoRadius
+#define r_gunScale ref_r_gunScale
 #define r_drawSun ref_r_drawSun
 #define r_drawentities ref_r_drawentities
 #define r_drawworld ref_r_drawworld

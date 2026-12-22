@@ -180,6 +180,49 @@ static void RB_OccludeView( void ) {
 
 /*
 ==================
+RB_GunScale
+
+r_gunScale: how large the player's weapon is in this view
+==================
+*/
+static float RB_GunScale( void ) {
+	if ( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) {
+		return 1;
+	}
+	if ( !( r_gunScale->value >= GUN_SCALE_MIN ) ) {
+		return GUN_SCALE_MIN;
+	}
+	return r_gunScale->value < 1 ? r_gunScale->value : 1;
+}
+
+/*
+==================
+RB_SetClose
+
+The depth range prevents the view model from poking into walls.  Its picture
+shrinks towards the middle of the view's lower edge.
+==================
+*/
+static void RB_SetClose( qboolean close, float scale ) {
+	float	m[16];
+	int		i;
+
+	rhi.SetDepthRange( 0, close ? 0.3f : 1 );
+	if ( scale == 1 ) {
+		return;
+	}
+	Com_Memcpy( m, backEnd.viewParms.projectionMatrix, sizeof( m ) );
+	if ( close ) {
+		for ( i = 0 ; i < 16 ; i += 4 ) {
+			m[i] = m[i] * scale;
+			m[i + 1] = m[i + 1] * scale - m[i + 3] * ( 1 - scale );
+		}
+	}
+	rhi.SetProjection( m );
+}
+
+/*
+==================
 RB_RenderDrawSurfList
 ==================
 */
@@ -190,6 +233,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	int				dlighted, oldDlighted;
 	qboolean		depthRange, oldDepthRange;
 	qboolean		occlude;
+	float			scale;
 	int				i;
 	drawSurf_t		*drawSurf;
 	int				oldSort;
@@ -213,6 +257,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	oldDlighted = qfalse;
 	oldSort = -1;
 	depthRange = qfalse;
+	scale = RB_GunScale();
 
 	backEnd.pc.c_surfaces += numDrawSurfs;
 
@@ -248,7 +293,13 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 		// change the modelview matrix if needed
 		//
 		if ( entityNum != oldEntityNum ) {
-			depthRange = qfalse;
+			// hack the depth range to prevent view model from poking into walls
+			depthRange = entityNum != ENTITYNUM_WORLD && ( backEnd.refdef.entities[entityNum].e.renderfx & RF_DEPTHHACK );
+			// smoke of the weapon's isn't as large as other smoke in its batch
+			if ( depthRange != oldDepthRange && scale != 1 && tess.numIndexes ) {
+				RB_EndSurface();
+				RB_BeginSurface( shader, fogNum );
+			}
 
 			if ( entityNum != ENTITYNUM_WORLD ) {
 				backEnd.currentEntity = &backEnd.refdef.entities[entityNum];
@@ -263,11 +314,6 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 				// set up the dynamic lighting if needed
 				if ( backEnd.currentEntity->needDlights ) {
 					R_TransformDlights( backEnd.refdef.num_dlights, backEnd.refdef.dlights, &backEnd.or );
-				}
-
-				if ( backEnd.currentEntity->e.renderfx & RF_DEPTHHACK ) {
-					// hack the depth range to prevent view model from poking into walls
-					depthRange = qtrue;
 				}
 			} else {
 				backEnd.currentEntity = &tr.worldEntity;
@@ -285,11 +331,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 			// change depthrange if needed
 			//
 			if ( oldDepthRange != depthRange ) {
-				if ( depthRange ) {
-					rhi.SetDepthRange (0, 0.3f);
-				} else {
-					rhi.SetDepthRange (0, 1);
-				}
+				RB_SetClose( depthRange, scale );
 				oldDepthRange = depthRange;
 			}
 
@@ -313,7 +355,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	// go back to the world modelview matrix
 	rhi.SetModelView( backEnd.viewParms.world.modelMatrix );
 	if ( depthRange ) {
-		rhi.SetDepthRange (0, 1);
+		RB_SetClose( qfalse, scale );
 	}
 
 #if 0

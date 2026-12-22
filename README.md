@@ -76,6 +76,7 @@ frame rate and vertical sync. "Quality" has what this engine adds:
 | Bloom | `r_bloom` | a glow around what is bright |
 | Ambient Occlusion | `r_ssao` | softer light in corners |
 | Dynamic Lights | `r_dlightMode` | muzzle flashes and explosions, for each pixel |
+| Gun Size | `r_gunScale` | a smaller gun than the game's "Smaller Gun" |
 
 Press Apply afterwards: some only change then. [New CVARs](#client-1) has the
 details. Settings are kept in `q3config.cfg`; what you put into `autoexec.cfg`
@@ -237,6 +238,7 @@ The old `Makefile` no longer builds anything: the code it expects is now in Zig.
 * `r_ssao` - ambient occlusion: less light in corners, under things and wherever surfaces are close to each other: 0 (off, the default), 0.5 (low), 1 (mid), 1.5 (high) or anything between. Can be changed at any time. The sky, the weapon in the player's hands, smoke, glass and other see-through surfaces don't change. On a Radeon RX 6700 XT at 3440x1440 with `r_ext_multisample 4` it takes about 0.9 ms a frame, about 1.4 ms with 8 samples, SMAA and bloom, and about 1.5 ms with 4 and `r_supersample 1.5`. The page "Quality" has it as "Ambient Occlusion"
 * `r_ssaoRadius` - how close surfaces have to be for `r_ssao`, in the game's units (48 by default)
 * `r_ext_texture_filter_anisotropic` - sharper floors and walls seen at an angle: 0 (off, the default), 1 (as much as `r_ext_max_anisotropy`), or 2, 4, 8 or 16, which sets that too; takes effect with `vid_restart`
+* `r_gunScale` - how large the weapon in the player's hands is drawn: 1 (as the game has it, the default) down to 0.3, on top of the game's own "Smaller Gun" (`cg_gunSize`). It shrinks towards the middle of the lower edge, with the hands, the muzzle flash and the shells. Can be changed at any time. The page "Quality" has it as "Gun Size"
 * The System menu's page "Quality" is the engine's (`src/qcommon/system_menu.zig`), and has these and `r_dlightMode`. "Color Depth", "Texture Quality" and "Compress Textures", which only OpenGL used, are gone from "Graphics". A menu other than that of Urban Terror 4.3 stays as it is
 * `r_alphaToCoverage` - with `r_ext_multisample`, smooth edges also for what is cut out of its texture by the alpha: leaves, fences, grates. 1 (the default) or 0; takes effect with `vid_restart`
 * `r_dlightMode` - how muzzle flashes, explosions and other moving lights fall on the map. 1 (the default): worked out for each pixel from its distance and the angle of the surface, with a soft edge. 0: as in Quake 3, a small picture of a light stretched over each surface, with `r_dlightBacks` for the sides facing away. Can be changed at any time

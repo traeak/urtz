@@ -23,6 +23,7 @@ const settings = [_]Setting{
     .{ .label = "Bloom:", .cvar = "r_bloom", .list = "\"Off\" 0 \"Low\" 1 \"Mid\" 2 \"High\" 4" },
     .{ .label = "Ambient Occlusion:", .cvar = "r_ssao", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 1.5" },
     .{ .label = "Dynamic Lights:", .cvar = "r_dlightMode", .list = "\"Simple\" 0 \"Per-pixel\" 1" },
+    .{ .label = "Gun Size:", .cvar = "r_gunScale", .list = "\"Normal\" 1 \"85%\" 0.85 \"70%\" 0.7 \"55%\" 0.55 \"40%\" 0.4" },
 };
 
 /// What differs between the two menus

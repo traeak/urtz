@@ -998,6 +998,8 @@ extern cvar_t	*r_bloom;				// how much what is bright glows
 extern cvar_t	*r_bloomThreshold;		// how bright that is, 0 to 1
 extern cvar_t	*r_ssao;				// how much darker it is where surfaces meet
 extern cvar_t	*r_ssaoRadius;			// how far apart they can be, in the game's units
+extern cvar_t	*r_gunScale;			// how large the player's weapon is, from GUN_SCALE_MIN to 1
+#define	GUN_SCALE_MIN	0.3f
 
 extern	cvar_t	*r_norefresh;			// bypasses the ref rendering
 extern	cvar_t	*r_drawentities;		// disable/enable entity rendering

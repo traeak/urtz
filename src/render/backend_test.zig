@@ -17,6 +17,8 @@ const Vec3 = [3]f32;
 const shader_count = 8;
 
 extern var u_flares: c_int;
+extern var u_projection: [16]f32;
+extern var u_scaled: [16]f32;
 extern var u_draws: [shader_count]c.rhiDraw_t;
 extern var u_shaders: [shader_count]c.shader_t;
 extern var u_lists: [4]?*const anyopaque;
@@ -48,7 +50,7 @@ fn Side(comptime prefix: []const u8) type {
 const C = Side("ref_");
 const Z = Side("");
 
-const Cvar = enum(c_int) { shadows, fastsky, speeds, clear, show_images, smp, offset_factor, offset_units, edge_aa, bloom, bloom_threshold, ssao, ssao_radius };
+const Cvar = enum(c_int) { shadows, fastsky, speeds, clear, show_images, smp, offset_factor, offset_units, edge_aa, bloom, bloom_threshold, ssao, ssao_radius, gun_scale };
 
 fn set(which: Cvar, value: f32) void {
     u_cvar(@backingInt(which), value);
@@ -195,6 +197,7 @@ const Game = struct {
         set(.bloom_threshold, ([_]f32{ 0, 0.6 })[pick(r, 2)]);
         set(.ssao, ([_]f32{ 0, 0.5, 1, -1 })[pick(r, 4)]);
         set(.ssao_radius, ([_]f32{ 32, 50 })[pick(r, 2)]);
+        set(.gun_scale, ([_]f32{ 1, 1, 0.75, 0.5, 0, 2, std.math.nan(f32) })[pick(r, 7)]);
         if (chance(r, 12)) set(.show_images, 2);
         set(.offset_factor, num(r, 2));
         set(.offset_units, num(r, 2));
@@ -408,6 +411,7 @@ test "random frames" {
 /// A side, with a shader and nothing that gets in the way
 fn ready(comptime S: type) List {
     for (std.enums.values(Cvar)) |v| set(v, 0);
+    set(.gun_scale, 1);
     u_start(@intFromBool(S == C));
     u_flares = 0;
     c.glConfig.vidWidth = 800;
@@ -536,6 +540,82 @@ test "a view gets darker where it meets after its opaque surfaces, before the ot
         try testing.expectEqual(after, std.mem.count(u8, logged()[0..at], ": 3 verts "));
         try testing.expectEqual(t.sorts.len - after, std.mem.count(u8, logged()[at..], ": 3 verts "));
     };
+}
+
+test "the player's weapon is smaller, and nothing else" {
+    const smaller = "\nprojection ";
+    inline for (.{ C, Z }) |S| for ([_]struct { scale: f32, flags: c_int = 0, as: f32 }{
+        .{ .scale = 1, .as = 1 },
+        .{ .scale = 0.5, .as = 0.5 },
+        .{ .scale = 0, .as = 0.3 },
+        .{ .scale = 9, .as = 1 },
+        .{ .scale = std.math.nan(f32), .as = 0.3 },
+        .{ .scale = 0.5, .flags = c.RDF_NOWORLDMODEL, .as = 1 }, // a model in a menu
+    }) |t| for ([_]bool{ false, true }) |at_end| {
+        var prng = std.Random.DefaultPrng.init(1);
+        const r = prng.random();
+        var l = ready(S);
+        set(.gun_scale, t.scale);
+        l.view(r);
+        const cmd: *align(1) c.drawSurfsCommand_t = @ptrCast(l.p - @sizeOf(c.drawSurfsCommand_t));
+        // smoke in one batch: of the world, of the weapon, of the world
+        u_shaders[0].entityMergable = c.qtrue;
+        entities[1].e.renderfx = c.RF_DEPTHHACK;
+        for ([_]c_uint{ 0, 1, 2 }, 0..) |entity, i| draw_surfs[i] = .{ .sort = entity << 8, .surface = &surfaces[2] };
+        cmd.drawSurfs = &draw_surfs;
+        cmd.numDrawSurfs = if (at_end) 2 else 3;
+        cmd.refdef.entities = &entities;
+        cmd.refdef.num_entities = 3;
+        cmd.refdef.rdflags = t.flags;
+        cmd.viewParms.projectionMatrix = .{ 2, 0, 0, 0, 0, 3, 0, 0, 0.5, 0.25, -1, -1, 0, 0, -8, 0 };
+        finish(S, l);
+        const changes: usize = if (t.as == 1) 0 else 2;
+        try testing.expectEqual(1 + changes, std.mem.count(u8, logged(), smaller));
+        // it is put back for what follows
+        const m = cmd.viewParms.projectionMatrix;
+        try testing.expectEqualSlices(f32, &m, &u_projection);
+        if (changes == 0) continue;
+        // each has a batch of its own, between the changes
+        var parts = std.mem.splitSequence(u8, logged(), smaller);
+        _ = parts.next();
+        for ([_]usize{ 1, 1, if (at_end) 0 else 1 }) |n| try testing.expectEqual(n, std.mem.count(u8, parts.next().?, ": 3 verts "));
+    };
+}
+
+test "the player's weapon shrinks towards the middle of the lower edge" {
+    inline for (.{ C, Z }) |S| {
+        var prng = std.Random.DefaultPrng.init(1);
+        const r = prng.random();
+        var l = ready(S);
+        set(.gun_scale, 0.5);
+        l.view(r);
+        const cmd: *align(1) c.drawSurfsCommand_t = @ptrCast(l.p - @sizeOf(c.drawSurfsCommand_t));
+        entities[1].e.renderfx = c.RF_DEPTHHACK;
+        draw_surfs[0] = .{ .sort = 1 << 8, .surface = &surfaces[2] };
+        cmd.drawSurfs = &draw_surfs;
+        cmd.numDrawSurfs = 1;
+        cmd.refdef.entities = &entities;
+        cmd.refdef.num_entities = 2;
+        cmd.refdef.rdflags = 0;
+        const m = [16]f32{ 2, 0, 0, 0, 0, 3, 0, 0, 0.5, 0.25, -1, -1, 0, 0, -8, 0 };
+        cmd.viewParms.projectionMatrix = m;
+        u_scaled = std.mem.zeroes([16]f32);
+        finish(S, l);
+        for ([_][3]f32{ .{ 0, 0, -10 }, .{ 4, -3, -10 }, .{ -7, 5, -20 } }) |p| {
+            const from = clip(&m, p);
+            const to = clip(&u_scaled, p);
+            try testing.expectApproxEqAbs(from[0] * 0.5, to[0], 1e-6);
+            try testing.expectApproxEqAbs(-1 + (from[1] + 1) * 0.5, to[1], 1e-6);
+            try testing.expectEqual(from[2], to[2]);
+        }
+    }
+}
+
+/// Where a projection puts a point, in the window
+fn clip(m: *const [16]f32, p: [3]f32) [3]f32 {
+    var out: [4]f32 = undefined;
+    for (&out, 0..) |*o, i| o.* = m[i] * p[0] + m[4 + i] * p[1] + m[8 + i] * p[2] + m[12 + i];
+    return .{ out[0] / out[3], out[1] / out[3], out[2] / out[3] };
 }
 
 test "pictures before a cinematic are under it" {
