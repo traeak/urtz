@@ -348,6 +348,10 @@ void RE_RegisterFont(const char *fontName, int pointSize, fontInfo_t *font) {
     ri.Printf(PRINT_ALL, "RE_RegisterFont: called with empty name\n");
     return;
   }
+	// (this wrote to it)
+	if (!font) {
+		return;
+	}
 
 	if (pointSize <= 0) {
 		pointSize = 12;
@@ -358,11 +362,6 @@ void RE_RegisterFont(const char *fontName, int pointSize, fontInfo_t *font) {
 	// make sure the render thread is stopped
 	R_SyncRenderThread();
 
-  if (registeredFontCount >= MAX_FONTS) {
-    ri.Printf(PRINT_ALL, "RE_RegisterFont: Too many fonts registered already.\n");
-    return;
-  }
-
 	Com_sprintf(name, sizeof(name), "fonts/fontImage_%i.dat",pointSize);
 	for (i = 0; i < registeredFontCount; i++) {
 		if (Q_stricmp(name, registeredFont[i].name) == 0) {
@@ -370,6 +369,13 @@ void RE_RegisterFont(const char *fontName, int pointSize, fontInfo_t *font) {
 			return;
 		}
 	}
+
+	// (before looking for it above, this left who asked again without one of
+	// six fonts)
+  if (registeredFontCount >= MAX_FONTS) {
+    ri.Printf(PRINT_ALL, "RE_RegisterFont: Too many fonts registered already.\n");
+    return;
+  }
 
 	len = ri.FS_ReadFile(name, NULL);
 	if (len == sizeof(fontInfo_t)) {
@@ -397,7 +403,11 @@ void RE_RegisterFont(const char *fontName, int pointSize, fontInfo_t *font) {
 
 //		Com_Memcpy(font, faceData, sizeof(fontInfo_t));
 		Q_strncpyz(font->name, name, sizeof(font->name));
-		for (i = GLYPH_START; i < GLYPH_END; i++) {
+		ri.FS_FreeFile(faceData);	// (this kept it)
+		// (the last one too, which had a number out of the file for a shader;
+		// and names end, which could go on into what is after them)
+		for (i = GLYPH_START; i <= GLYPH_END; i++) {
+			font->glyphs[i].shaderName[sizeof(font->glyphs[i].shaderName) - 1] = 0;
 			font->glyphs[i].glyph = RE_RegisterShaderNoMip(font->glyphs[i].shaderName);
 		}
 	  Com_Memcpy(&registeredFont[registeredFontCount++], font, sizeof(fontInfo_t));

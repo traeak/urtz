@@ -1800,6 +1800,21 @@ surfaces; none uses quotes). Faults of the C, fixed in both:
 The noise comes from the C library's `rand`, so it isn't the same on every
 system, as before.
 
+Fonts (`src/render/font.zig`): replaces `code/renderer/tr_font.c`, which stays
+in the tree as the reference of `font_test.zig` (`zig build
+render-font-test`; `R_FONT_FUZZ=n` plays n random games and `BSP_CORPUS=dir`
+loads the fonts of the pk3s there). The part that made the fonts' files with
+FreeType wasn't compiled in, and isn't ported. Faults of the C, fixed in both
+(each shown with the old C in the test; the first also in the game):
+
+- A font's file was kept in memory. With one kept, the memory for files being
+  read is never cleared as a whole.
+- With six fonts loaded, which is as many as there is room for and as UrT has,
+  who asked for one of them again got none.
+- The last character (255) had the number in the file for its shader.
+- A picture's name that fills its 32 bytes went on into what is after it.
+- Nowhere to write the font to (address 0) crashed.
+
 C sources and defines mirror the legacy Makefile (deliberate differences:
 no `-ffast-math`/`-funroll-loops` tuning flags; clang needs `-fgnu89-inline`). Engine modules are being
 ported to Zig one at a time under `src/`, each exporting the same C ABI as
@@ -1870,6 +1885,7 @@ the file it replaces and checked against it by a differential test:
 | `src/render/rhi.zig` | `code/renderer/tr_rhi_gpu.c` (the renderer's draw calls for `gpu.zig`, `r_rhiStats`) |
 | `src/render/marks.zig` | `code/renderer/tr_marks.c` (marks on the map: the game's polygon, cut to the walls and curves it falls on) |
 | `src/render/skin.zig` | `code/renderer/tr_skin.c` (skins: which shader each surface of a player's model has) |
+| `src/render/font.zig` | `code/renderer/tr_font.c` (fonts drawn before the game was made) |
 | `src/render/noise.zig` | `code/renderer/tr_noise.c` (the noise of the shaders) |
 | `src/render/sky.zig` | `code/renderer/tr_sky.c` (the sky box, clouds, the sun) |
 | `src/render/flares.zig` | `code/renderer/tr_flares.c` (the glare of lights) |

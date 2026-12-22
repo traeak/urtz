@@ -92,7 +92,6 @@ const codec_ref_src = [_][]const u8{ "snd_codec.c", "snd_codec_wav.c", "snd_code
 const renderer_src = [_][]const u8{
     "code/renderer/tr_bsp_glue.c",
     "code/renderer/tr_curve_glue.c",
-    "code/renderer/tr_font.c",
     "code/renderer/tr_init.c",
     "code/renderer/tr_mesh_glue.c",
     "code/renderer/tr_model_glue.c",
@@ -1431,6 +1430,32 @@ pub fn build(b: *std.Build) void {
     };
     test_step.dependOn(&r_skin_test_run.step);
     b.step("render-skin-test", "Test skins").dependOn(&r_skin_test_run.step);
+
+    // Fonts (src/render/font.zig) vs. tr_font.c, which stays in the tree as the
+    // reference (test/r_font_ref.c).  BSP_CORPUS=dir also loads the fonts of
+    // dir/*.pk3; R_FONT_FUZZ=n plays n random games (2000).
+    const r_font_test_mod = zmod(b, .{
+        .root_source_file = b.path("src/render/font_test.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{
+            .{ .name = "pk3", .module = pk3_mod },
+            .{ .name = "renderer_c", .module = renderer_c.createModule() },
+        },
+    });
+    r_font_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/r_font_ref.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+    }, .flags = &c_flags });
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) r_font_test_mod.addCMacro(d[0], d[1]);
+    r_font_test_mod.addCMacro("NDEBUG", "1");
+    const r_font_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_font_test_mod }));
+    inline for (.{ "BSP_CORPUS", "R_FONT_FUZZ" }) |name| if (b.graph.environ_map.get(name)) |v| {
+        r_font_test_run.setEnvironmentVariable(name, v);
+        r_font_test_run.has_side_effects = true;
+    };
+    test_step.dependOn(&r_font_test_run.step);
+    b.step("render-font-test", "Test fonts").dependOn(&r_font_test_run.step);
 
     // MD3 drawing (src/render/mesh.zig with tr_mesh_glue.c) vs. tr_mesh.c,
     // which stays in the tree as the reference (test/r_mesh_ref.c).
