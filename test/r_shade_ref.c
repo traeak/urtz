@@ -43,9 +43,9 @@ glconfig_t		glConfig;
 refimport_t		ri;
 rhiApi_t		rhi;
 
-static cvar_t cvars[7];
+static cvar_t cvars[8];
 cvar_t *r_lightmap = &cvars[0], *r_vertexLight = &cvars[1], *r_uiFullScreen = &cvars[2], *r_dlightBacks = &cvars[3],
-	*r_showtris = &cvars[4], *r_shownormals = &cvars[5], *r_debugSort = &cvars[6];
+	*r_showtris = &cvars[4], *r_shownormals = &cvars[5], *r_debugSort = &cvars[6], *r_dlightMode = &cvars[7];
 void s_cvar( int i, int value ) { cvars[i].integer = value; }
 
 /* ---- the log --------------------------------------------------------------- */
@@ -136,7 +136,7 @@ static void stub_Draw( const rhiDraw_t *d ) {
 			logf_( " st %d %016llx", d->stStride[i], HASHF( d->st[i], d->stStride[i], 2, d->numVertexes ) );
 		}
 	}
-	logf_( " env %x\n", d->texEnv1 );
+	logf_( " env %x light %g %g %g %g\n", d->texEnv1, d->light[0], d->light[1], d->light[2], d->light[3] );
 }
 static void stub_SetDepthRange( float a, float b ) { logf_( "range %g %g\n", a, b ); }
 static e_status stub_Run( int handle ) { logf_( "run %d\n", handle ); return FMV_PLAY; }

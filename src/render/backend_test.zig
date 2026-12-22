@@ -121,6 +121,7 @@ fn newDraw(r: std.Random) c.rhiDraw_t {
     d.cullType = cast(c_int, pick(r, 4));
     d.polygonOffset = cast(c_uint, if (chance(r, 4)) 1 + pick(r, 2) else 0);
     for (&d.color) |*x| x.* = num(r, 1);
+    if (chance(r, 3)) d.light = .{ num(r, 900), num(r, 900), num(r, 900), num(r, 1) };
     if (!chance(r, 5)) d.image[0] = &images[pick(r, image_count)];
     if (chance(r, 3)) d.image[1] = &images[pick(r, image_count)];
     d.texEnv1 = if (chance(r, 300)) 0 else ([_]c_int{ c.GL_MODULATE, c.GL_ADD, c.GL_REPLACE, c.GL_DECAL })[pick(r, 4)];

@@ -2171,6 +2171,7 @@ dedicated server.
 * `cl_drawSpree` - draw the current spree in the hud
 * `r_ext_multisample` - smoother edges (MSAA): 0 (off), 2, 4 or 8 samples a pixel; fewer if the graphics card can't, which the console says; takes effect with `vid_restart`. In timed demos at 3840x2160 on a Radeon RX 6700 XT, 2 cost next to nothing, 4 about 3 to 9% of the frames a second, 8 about 20 to 33%. The game's System menu offers it as "Anti-aliasing", where "Compress Textures" was (which only OpenGL used)
 * `r_alphaToCoverage` - with `r_ext_multisample`, smooth edges also for what is cut out of its texture by the alpha: leaves, fences, grates. 1 (the default) or 0; takes effect with `vid_restart`
+* `r_dlightMode` - how muzzle flashes, explosions and other moving lights fall on the map. 1 (the default): worked out for each pixel from its distance and the angle of the surface, with a soft edge. 0: as in Quake 3, a small picture of a light stretched over each surface, with `r_dlightBacks` for the sides facing away. Can be changed at any time
 
 ## Credits
 

@@ -156,6 +156,7 @@ fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
     g.xyzStride = d.*.xyzStride;
     g.colors = d.*.colors;
     g.color = d.*.color;
+    g.light = d.*.light;
 
     g.tex[0] = texture(d.*.image[0]);
     g.st[0] = d.*.st[0];

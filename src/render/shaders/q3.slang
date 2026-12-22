@@ -27,6 +27,7 @@ struct VSOut {
     float2 st0 : TEXCOORD1;
     float2 st1 : TEXCOORD2;
     float clip : TEXCOORD3;     // signed distance to the clip plane
+    float3 local : TEXCOORD4;   // the vertex as it came, for lights
 };
 
 struct VSUniforms {
@@ -48,6 +49,7 @@ VSOut vsMain(VSIn i) {
     o.color = i.color;
     o.st0 = i.st0;
     o.st1 = i.st1;
+    o.local = i.pos;
     o.clip = vs.flags.x > 0.5 ? dot(vs.clipPlane, eye) : 1.0;
     return o;
 }
@@ -59,6 +61,9 @@ struct FSUniforms {
     int4 mode;  // x: texenv (0 none 1 modulate 2 add 3 replace 4 decal)
                 // y: alpha test (0 none 1 GT0 2 LT80 3 GE80)
                 // z: 1 = alpha to coverage instead of the test at 0.5
+                // w: a dynamic light's light (1; 2: on both sides)
+    float4 light;       // where it is, 1 / how far it reaches
+    float4 lightColor;
 };
 [[vk::binding(0, 3)]] ConstantBuffer<FSUniforms> fs : register(b0, space3);
 
@@ -68,6 +73,24 @@ float4 fsMain(VSOut i) : SV_Target {
         discard;
 
     float4 c = tex0.Sample(i.st0) * i.color;
+    if (fs.mode.w != 0) {
+        // the colour holds the normal
+        float3 to = fs.light.xyz - i.local;
+        float3 normal = i.color.xyz * 2.0 - 1.0;
+        float d2 = dot(to, to);
+        float length2 = dot(normal, normal);
+        float height = dot(normal, to) / sqrt(max(length2, 0.25));
+        // some of it along the surface, and not dark at once behind it: the
+        // flash of a gun is often a little inside the wall it's held against
+        float facing = 0.6 + 0.4 * saturate(abs(height) / sqrt(max(d2, 0.000001)));
+        if (fs.mode.w == 1)
+            facing *= saturate(1.0 + height / 32.0);
+        if (length2 < 0.25)
+            facing = 0.8;   // the ground of some maps comes without normals
+        float near = saturate(1.0 - d2 * fs.light.w * fs.light.w);
+        return float4(fs.lightColor.rgb * (near * near * facing), 0.0);
+    }
+
     int env = fs.mode.x;
     if (env != 0) {
         float4 t = tex1.Sample(i.st1);

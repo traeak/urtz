@@ -60,6 +60,8 @@ typedef struct {
 	int				tex[2];			/* texnum; tex[1] == 0 when single textured */
 	const float		*st[2];
 	int				stStride[2];
+
+	float			light[4];		/* light[3] != 0: as rhiDraw_t's */
 } gpuDraw_t;
 
 /* filled by src/render/rhi.zig from r_offsetFactor / r_offsetUnits */

@@ -170,6 +170,7 @@ static void GPUR_Draw( const rhiDraw_t *d ) {
 	g.color[1] = d->color[1];
 	g.color[2] = d->color[2];
 	g.color[3] = d->color[3];
+	Com_Memcpy( g.light, d->light, sizeof( g.light ) );
 
 	g.tex[0] = GPUR_Texnum( d->image[0] );
 	g.st[0] = d->st[0];

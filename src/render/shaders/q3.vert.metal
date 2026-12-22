@@ -9,6 +9,7 @@ struct vsMain_Result_0
     float2 st0_0 [[user(TEXCOORD_1)]];
     float2 st1_0 [[user(TEXCOORD_2)]];
     float clip_0 [[user(TEXCOORD_3)]];
+    float3 local_0 [[user(TEXCOORD_4)]];
 };
 
 struct vertexInput_0
@@ -44,6 +45,7 @@ struct VSOut_0
     float2 st0_2;
     float2 st1_2;
     float clip_1;
+    float3 local_1;
 };
 
 [[vertex]] vsMain_Result_0 vsMain(vertexInput_0 _S1 [[stage_in]], VSUniforms_natural_0 constant* vs_1 [[buffer(0)]])
@@ -59,6 +61,7 @@ struct VSOut_0
     (&o_0)->color_2 = _S1.color_1;
     (&o_0)->st0_2 = _S1.st0_1;
     (&o_0)->st1_2 = _S1.st1_1;
+    (&o_0)->local_1 = _S1.pos_1;
     float _S3;
     if((vs_1->flags_0.x) > 0.5f)
     {
@@ -76,6 +79,7 @@ struct VSOut_0
     (&_S5)->st0_0 = _S4.st0_2;
     (&_S5)->st1_0 = _S4.st1_2;
     (&_S5)->clip_0 = _S4.clip_1;
+    (&_S5)->local_0 = _S4.local_1;
     return _S5;
 }
 

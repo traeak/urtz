@@ -22,7 +22,7 @@ extern fn s_log(len: *usize) [*]const u8;
 extern fn s_flare(ref: c_int, fog: c_int, color: c_uint) c_uint;
 extern fn s_sizes(out: *[6]usize) void;
 
-const Cvar = enum(c_int) { lightmap, vertex_light, ui_full_screen, dlight_backs, show_tris, show_normals, debug_sort };
+const Cvar = enum(c_int) { lightmap, vertex_light, ui_full_screen, dlight_backs, show_tris, show_normals, debug_sort, dlight_mode };
 
 var images: [40]c.image_t = undefined;
 var fogs: [4]c.fog_t = undefined;
@@ -416,6 +416,119 @@ test "lights" {
         if (std.mem.find(u8, try both(b), "draw 5 ") != null) drawn += 1;
     };
     try testing.expect(1000 < drawn);
+}
+
+// ---- lights for each pixel (r_dlightMode 1), which the C doesn't have -------
+
+const Lit = struct {
+    var draws: [64]c.rhiDraw_t = undefined;
+    var indexes: [64][c.SHADER_MAX_INDEXES]c.glIndex_t = undefined;
+    var normals: [V][4]u8 = undefined;
+    var count: usize = 0;
+
+    /// Keeps the draws of lights
+    fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
+        if (d.*.source != c.RHI_SRC_DLIGHT) return;
+        const n = cast(usize, d.*.numIndexes);
+        draws[count] = d.*;
+        @memcpy(indexes[count][0..n], d.*.indexes[0..n]);
+        const verts = cast(usize, d.*.numVertexes);
+        @memcpy(@as([*]u8, @ptrCast(&normals))[0 .. verts * 4], d.*.colors[0 .. verts * 4]);
+        count += 1;
+    }
+
+    fn run(b: Batch) []const c.rhiDraw_t {
+        const old = c.rhi.Draw;
+        defer c.rhi.Draw = old;
+        c.rhi.Draw = &draw;
+        count = 0;
+        s_cvar(@backingInt(Cvar.dlight_mode), 1);
+        defer s_cvar(@backingInt(Cvar.dlight_mode), 0);
+        _ = one(0, b);
+        return draws[0..count];
+    }
+};
+
+const add_light: c_ulong = c.GLS_SRCBLEND_ONE | c.GLS_DSTBLEND_ONE | c.GLS_DEPTHFUNC_EQUAL;
+const brighten: c_ulong = c.GLS_SRCBLEND_DST_COLOR | c.GLS_DSTBLEND_ONE | c.GLS_DEPTHFUNC_EQUAL;
+
+test "lights for each pixel: what each draw has" {
+    var prng: std.Random.DefaultPrng = .init(9);
+    const r = prng.random();
+    var drawn: usize = 0;
+    var left_out: usize = 0;
+    for (0..3000) |i| {
+        setup(r);
+        newShader(r, 1, 0);
+        shader.sort = 3;
+        shader.surfaceFlags = 0;
+        stages[0].rgbGen = c.CGEN_IDENTITY;
+        stages[0].alphaGen = c.AGEN_IDENTITY;
+        // nothing that ends the batch early
+        for (&stages[0].bundle) |*bundle| bundle.numTexMods = 0;
+        s_cvar(@backingInt(Cvar.debug_sort), 0);
+        var b = fill(r, false);
+        const center = tess.xyz[0];
+        for (&dlights) |*d| {
+            const off = vec(r, 300);
+            for (0..3) |k| d.transformed[k] = center[k] + off[k];
+        }
+        b.iterator = cast(c_int, i % 3);
+        b.dlights = @bitCast(r.int(c_uint));
+        const draws = Lit.run(b);
+
+        // each light of the batch, in turn, if it has a triangle
+        var at: usize = 0;
+        for (dlights[0..cast(usize, c.backEnd.refdef.num_dlights)], 0..) |dl, l| {
+            if (@as(c_uint, @bitCast(b.dlights)) >> @intCast(l) & 1 == 0) continue;
+            const reach = dl.radius;
+            const place = dl.transformed;
+            const is_drawn = at < draws.len and std.meta.eql(draws[at].light[0..3].*, place);
+            const list: []const c.glIndex_t = if (is_drawn) Lit.indexes[at][0..cast(usize, draws[at].numIndexes)] else &.{};
+            if (is_drawn) {
+                const d = &draws[at];
+                try testing.expect(list.len != 0);
+                try testing.expectEqual(1 / reach, d.light[3]);
+                try testing.expectEqualSlices(f32, &dl.color, d.color[0..3]);
+                try testing.expectEqual(b.verts, d.numVertexes);
+                try testing.expect(d.xyz == @as([*c]const f32, &tess.xyz[0]));
+                try testing.expect(d.image[0] == c.tr.whiteImage and d.image[1] == null and d.st[0] != null);
+                try testing.expectEqual(if (dl.additive != 0) add_light else brighten, d.stateBits);
+                try testing.expectEqual(if (b.iterator == 0) shader.polygonOffset else 0, d.polygonOffset);
+                at += 1;
+                drawn += 1;
+            }
+            // no triangle that the light reaches is left out
+            var next: usize = 0;
+            var t: usize = 0;
+            while (t < b.indexes) : (t += 3) {
+                const tri = tess.indexes[t..][0..3];
+                if (next < list.len and std.mem.eql(c.glIndex_t, tri, list[next..][0..3])) {
+                    next += 3;
+                    continue;
+                }
+                left_out += 1;
+                for (0..12) |k| {
+                    var w: [3]f32 = .{ r.float(f32), r.float(f32), r.float(f32) };
+                    if (k < 3) w = .{ if (k == 0) 1 else 0, if (k == 1) 1 else 0, if (k == 2) 1 else 0 };
+                    const sum = w[0] + w[1] + w[2] + 1e-9;
+                    var d2: f32 = 0;
+                    for (0..3) |axis| {
+                        var x: f32 = 0;
+                        for (tri, w) |v, part| x += tess.xyz[v][axis] * part / sum;
+                        d2 += (x - place[axis]) * (x - place[axis]);
+                    }
+                    try testing.expect(reach * 0.999 <= @sqrt(d2));
+                }
+            }
+            try testing.expectEqual(list.len, next); // and none is made up
+        }
+        try testing.expectEqual(draws.len, at);
+        if (draws.len != 0) for (tess.normal[0..cast(usize, b.verts)], Lit.normals[0..cast(usize, b.verts)]) |n, bytes| {
+            for (n[0..3], bytes[0..3]) |x, byte| try testing.expectApproxEqAbs(x, cast(f32, byte) / 127.5 - 1, 0.0081);
+        };
+    }
+    try testing.expect(3000 < drawn and 10000 < left_out);
 }
 
 test "a flare's colour in fog" {

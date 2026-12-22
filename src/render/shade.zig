@@ -299,6 +299,64 @@ fn drawDlights() void {
     }
 }
 
+/// r_dlightMode 1: the same lights, worked out for each pixel (q3.slang) from
+/// its distance and the surface's normal.  It ends softly at the radius,
+/// within which the surfaces were looked for.
+fn drawPixelDlights() void {
+    const n = calc.count();
+    var outside: [c.SHADER_MAX_VERTEXES]u8 = undefined;
+    var normals: [c.SHADER_MAX_VERTEXES]calc.Color = undefined;
+    var hit: [c.SHADER_MAX_INDEXES]c.glIndex_t = undefined;
+
+    for (tess.normal[0..n], normals[0..n]) |normal, *to| {
+        to[3] = 255;
+        for (to[0..3], normal[0..3]) |*b, x| b.* = calc.toByte(@max(@min(x, 1), -1) * 127.5 + 127.5);
+    }
+    const no_coords = [2]f32{ 0, 0 };
+
+    const num_lights: usize = cast(usize, @max(c.backEnd.refdef.num_dlights, 0));
+    for (0..num_lights) |l| {
+        if (tess.dlightBits & @as(c_int, 1) << @truncate(l) == 0) continue;
+        const dl = &c.backEnd.refdef.dlights[l];
+        const reach = dl.radius;
+
+        for (tess.xyz[0..n], outside[0..n]) |v, *sides| {
+            sides.* = 0;
+            for (0..3) |k| {
+                const dist = v[k] - dl.transformed[k];
+                if (reach < dist) sides.* |= @as(u8, 1) << @intCast(k) else if (dist < -reach) sides.* |= @as(u8, 8) << @intCast(k);
+            }
+        }
+        c.backEnd.pc.c_dlightVertexes +%= tess.numVertexes;
+
+        // the triangles that are not all on one side of the light
+        var num: usize = 0;
+        var i: usize = 0;
+        while (i < tess.numIndexes) : (i += 3) {
+            const tri = tess.indexes[i..][0..3];
+            if (outside[tri[0]] & outside[tri[1]] & outside[tri[2]] != 0) continue;
+            hit[num..][0..3].* = tri.*;
+            num += 3;
+        }
+        if (num == 0) continue;
+
+        var d = base;
+        d.source = c.RHI_SRC_DLIGHT;
+        d.numIndexes = cast(c_int, num);
+        d.indexes = &hit;
+        d.colors = &normals[0];
+        d.color = .{ dl.color[0], dl.color[1], dl.color[2], 1 };
+        d.light = dl.transformed ++ [1]f32{1 / reach};
+        setTexture(&d, 0, c.tr.whiteImage, &no_coords, 0);
+        // only where the surface itself was drawn: alpha tested ones have holes
+        d.stateBits = c.GLS_DSTBLEND_ONE | c.GLS_DEPTHFUNC_EQUAL;
+        d.stateBits |= if (dl.additive != 0) c.GLS_SRCBLEND_ONE else c.GLS_SRCBLEND_DST_COLOR;
+        draw(&d);
+        c.backEnd.pc.c_totalIndexes +%= d.numIndexes;
+        c.backEnd.pc.c_dlightIndexes +%= d.numIndexes;
+    }
+}
+
 /// Blends the fog over everything else
 fn drawFog() void {
     @memset(calc.colors(), fogColor());
@@ -315,7 +373,9 @@ fn drawFog() void {
 
 fn drawLightsAndFog(not_lit: c_int) void {
     const shader = tess.shader;
-    if (tess.dlightBits != 0 and shader.*.sort <= c.SS_OPAQUE and shader.*.surfaceFlags & not_lit == 0) drawDlights();
+    if (tess.dlightBits != 0 and shader.*.sort <= c.SS_OPAQUE and shader.*.surfaceFlags & not_lit == 0) {
+        if (c.r_dlightMode.*.integer != 0) drawPixelDlights() else drawDlights();
+    }
     if (tess.fogNum != 0 and shader.*.fogPass != 0) drawFog();
 }
 

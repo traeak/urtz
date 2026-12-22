@@ -79,6 +79,12 @@ typedef struct {
 	const float		*st[2];			/* 2 floats per vertex */
 	int				stStride[2];	/* bytes */
 	int				texEnv1;		/* GL_MODULATE / GL_ADD / GL_REPLACE / GL_DECAL */
+
+	/* light[3] != 0: the light of a dynamic light, for each pixel
+	   (r_dlightMode).  Its place in the space of xyz, and 1 / how far it
+	   reaches; 'color' is its colour and 'colors' the normals (x * 127.5 +
+	   127.5) */
+	float			light[4];
 } rhiDraw_t;
 
 typedef struct {

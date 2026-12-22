@@ -77,6 +77,13 @@ const VsUniforms = extern struct {
     flags: [4]f32,
 };
 
+const FsUniforms = extern struct {
+    /// texenv, alpha test, alpha to coverage, the light (1; 2: on both sides)
+    mode: [4]i32 = @splat(0),
+    light: [4]f32 = @splat(0),
+    light_color: [4]f32 = @splat(0),
+};
+
 /// What a run of draws shares; most change only with the entity drawn.
 const View = struct {
     viewport: c.SDL_GPUViewport,
@@ -92,7 +99,7 @@ const Cmd = struct {
     num_indices: u32,
     vertex_offset: i32,
     tex: [2]i32,
-    fs: [4]i32,
+    fs: FsUniforms,
     clear_color: [4]f32,
 };
 
@@ -820,7 +827,7 @@ fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture) void {
     var bound_key: u32 = 0;
     var view: ?u32 = null;
     var vs_view: ?u32 = null;
-    var fs: ?[4]i32 = null;
+    var fs: ?FsUniforms = null;
     var tex: ?[2]i32 = null;
     for (cmds.items) |*cmd| {
         if (bound == null or cmd.pipe_key != bound_key) {
@@ -844,8 +851,8 @@ fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture) void {
                 c.SDL_PushGPUVertexUniformData(cb, 0, &v.vs, @sizeOf(VsUniforms));
                 vs_view = cmd.view;
             }
-            if (fs == null or !std.mem.eql(i32, &fs.?, &cmd.fs)) {
-                c.SDL_PushGPUFragmentUniformData(cb, 0, &cmd.fs, @sizeOf([4]i32));
+            if (fs == null or !std.mem.eql(u8, std.mem.asBytes(&fs.?), std.mem.asBytes(&cmd.fs))) {
+                c.SDL_PushGPUFragmentUniformData(cb, 0, &cmd.fs, @sizeOf(FsUniforms));
                 fs = cmd.fs;
             }
         }
@@ -1016,7 +1023,12 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
     cmd.num_indices = cast(u32, d.numIndexes);
     cmd.vertex_offset = cast(i32, base);
     cmd.tex = .{ d.tex[0], d.tex[1] };
-    cmd.fs = .{ d.texEnv, d.alphaTest, @intFromBool(key.alpha_coverage), 0 };
+    cmd.fs = .{ .mode = .{ d.texEnv, d.alphaTest, @intFromBool(key.alpha_coverage), 0 } };
+    if (d.light[3] != 0) {
+        cmd.fs.mode[3] = if (d.cull == c.GPU_CULL_NONE) 2 else 1;
+        cmd.fs.light = d.light;
+        cmd.fs.light_color = d.color;
+    }
     cmds.append(gpa, cmd) catch return;
 }
 
@@ -1064,7 +1076,7 @@ export fn UrtGpu_TestDepth(count: c_int, points: [*]const c.gpuDepthTest_t, visi
             .num_indices = 3,
             .vertex_offset = cast(i32, base),
             .tex = .{ -1, -1 },
-            .fs = .{ 0, 0, 0, 0 },
+            .fs = .{},
             .clear_color = .{ 0, 0, 0, 0 },
         }) catch return;
     }
