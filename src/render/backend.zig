@@ -81,6 +81,12 @@ fn beginView() void {
     });
 }
 
+/// r_ssao: less light where the opaque surfaces of the view meet
+fn occludeView() void {
+    const view = &backEnd.viewParms;
+    c.rhi.Occlude.?(view.viewportX, view.viewportY, view.viewportWidth, view.viewportHeight, c.r_ssao.*.value, c.r_ssaoRadius.*.value);
+}
+
 fn addSurface(surf: *const c.drawSurf_t) void {
     c.rb_surfaceTable[surf.surface.*].?(surf.surface);
 }
@@ -91,6 +97,8 @@ fn drawSurfaces(surfs: []const c.drawSurf_t) void {
     const refdef = &backEnd.refdef;
     const time = refdef.floatTime; // entities have times of their own
     beginView();
+    // darkened between the opaque surfaces and smoke, glass and the like
+    var occlude = 0 < c.r_ssao.*.value and refdef.rdflags & (c.RDF_NOWORLDMODEL | c.RDF_HYPERSPACE) == 0;
     backEnd.currentEntity = &tr.worldEntity;
     backEnd.pc.c_surfaces +%= cast(c_int, surfs.len);
 
@@ -117,6 +125,10 @@ fn drawSurfaces(surfs: []const c.drawSurf_t) void {
             (entity != old_entity and shader.*.entityMergable == 0))
         {
             if (old_shader != null) c.RB_EndSurface();
+            if (occlude and c.SS_SEE_THROUGH < shader.*.sort) {
+                occlude = false;
+                occludeView();
+            }
             c.RB_BeginSurface(shader, fog);
             old_shader = shader;
             old_fog = fog;
@@ -151,6 +163,7 @@ fn drawSurfaces(surfs: []const c.drawSurf_t) void {
     }
     refdef.floatTime = time;
     if (old_shader != null) c.RB_EndSurface();
+    if (occlude) occludeView();
 
     c.rhi.SetModelView.?(&backEnd.viewParms.world.modelMatrix);
     if (close) setClose(false);

@@ -272,11 +272,12 @@ pub fn build(b: *std.Build) void {
     const slangc = b.option([]const u8, "slangc", "Slang compiler for `zig build shaders`") orelse "slangc";
     const shaders_step = b.step("shaders", "Regenerate GPU renderer shaders (needs slangc and libdxcompiler)");
     const update_shaders = b.addUpdateSourceFiles();
-    for ([_][]const u8{ "q3", "clear", "present", "smaa_edges", "smaa_weights", "smaa_blend", "fxaa", "bloom_down", "bloom_up" }) |name| {
+    for ([_][]const u8{ "q3", "clear", "present", "smaa_edges", "smaa_weights", "smaa_blend", "fxaa", "bloom_down", "bloom_up", "occlusion_z", "occlusion_half", "occlusion_make", "occlusion_blur", "occlusion_add" }) |name| {
         const smaa = std.mem.startsWith(u8, name, "smaa");
         const bloom = std.mem.startsWith(u8, name, "bloom");
+        const occlusion = std.mem.startsWith(u8, name, "occlusion");
         for ([_][3][]const u8{ .{ "vsMain", "vertex", "vert" }, .{ "fsMain", "fragment", "frag" } }) |st| {
-            if ((smaa or bloom or std.mem.eql(u8, name, "fxaa")) and std.mem.eql(u8, st[2], "vert")) continue; // present's
+            if ((smaa or bloom or occlusion or std.mem.eql(u8, name, "fxaa")) and std.mem.eql(u8, st[2], "vert")) continue; // present's
             const src = b.path(b.fmt("src/render/shaders/{s}.slang", .{name}));
             const out = b.fmt("{s}.{s}", .{ name, st[2] });
             // { target, extra args, file extension }.  SPIR-V 1.0 = Vulkan
@@ -296,6 +297,7 @@ pub fn build(b: *std.Build) void {
                 cmd.addFileArg(src);
                 if (smaa) for ([_][]const u8{ "smaa.slang", "SMAA.hlsl" }) |inc| cmd.addFileInput(b.path(b.fmt("src/render/shaders/smaa/{s}", .{inc})));
                 if (bloom) cmd.addFileInput(b.path("src/render/shaders/bloom.slang"));
+                if (occlusion) cmd.addFileInput(b.path("src/render/shaders/occlusion.slang"));
                 update_shaders.addCopyFileToSource(o, b.fmt("src/render/shaders/{s}.{s}", .{ out, t[2] }));
             }
         }

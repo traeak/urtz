@@ -48,7 +48,7 @@ fn Side(comptime prefix: []const u8) type {
 const C = Side("ref_");
 const Z = Side("");
 
-const Cvar = enum(c_int) { shadows, fastsky, speeds, clear, show_images, smp, offset_factor, offset_units, edge_aa, bloom, bloom_threshold };
+const Cvar = enum(c_int) { shadows, fastsky, speeds, clear, show_images, smp, offset_factor, offset_units, edge_aa, bloom, bloom_threshold, ssao, ssao_radius };
 
 fn set(which: Cvar, value: f32) void {
     u_cvar(@backingInt(which), value);
@@ -193,10 +193,13 @@ const Game = struct {
         set(.edge_aa, @floatFromInt(r.uintLessThan(u8, 3)));
         set(.bloom, ([_]f32{ 0, 0.5, 1.5, -1 })[pick(r, 4)]);
         set(.bloom_threshold, ([_]f32{ 0, 0.6 })[pick(r, 2)]);
+        set(.ssao, ([_]f32{ 0, 0.5, 1, -1 })[pick(r, 4)]);
+        set(.ssao_radius, ([_]f32{ 32, 50 })[pick(r, 2)]);
         if (chance(r, 12)) set(.show_images, 2);
         set(.offset_factor, num(r, 2));
         set(.offset_units, num(r, 2));
         u_start(@intFromBool(S == C));
+        for (&u_shaders) |*s| s.sort = @floatFromInt(1 + pick(r, 12));
         c.glConfig.vidWidth = cast(c_int, 1 + pick(r, 3000));
         c.glConfig.vidHeight = cast(c_int, 1 + pick(r, 2000));
         tr.registered = @intFromBool(!chance(r, 30));
@@ -386,7 +389,7 @@ test "random frames" {
         "rotate",       "clear 7",    "clear 1 ",      "invalid blend",            "invalid env",  "power of 2",   "cinematic upload",
         "sub image",    "screenshot", "video",         "sleep, active",            "smpFrame 1",   "entity 2D or", "entity world or",
         "hyper 1",      "test 64",    "delete images", " 2000 verts",              "debug=",       "env 4",        "color 0 ",
-        "\nsmooth ",    "\nbloom ",
+        "\nsmooth ",    "\nbloom ",   "\nocclude ",
     };
     var seen: [what.len]usize = @splat(0);
     for (0..times) |seed| {
@@ -491,6 +494,47 @@ test "a view is smoothed once, before the 2D pictures above it" {
         try testing.expect(std.mem.findLast(u8, logged()[0..at], "\nend 1 ") != null); // what was before the view
         if (t.pics) try testing.expect(at < std.mem.find(u8, logged(), "\nend 3 ").?);
         try testing.expect(at < std.mem.find(u8, logged(), "\nend of frame").?);
+    };
+}
+
+test "a view gets darker where it meets after its opaque surfaces, before the others" {
+    inline for (.{ C, Z }) |S| for ([_]struct { sorts: []const u8, flags: c_int = 0, on: f32 = 1, after: ?usize }{
+        .{ .sorts = &.{ c.SS_OPAQUE, c.SS_SEE_THROUGH, c.SS_BANNER, c.SS_BLEND0 }, .after = 2 },
+        .{ .sorts = &.{ c.SS_OPAQUE, c.SS_OPAQUE }, .after = 2 },
+        .{ .sorts = &.{ c.SS_BLEND0, c.SS_BLEND1 }, .after = 0 },
+        .{ .sorts = &.{}, .after = 0 },
+        .{ .sorts = &.{ c.SS_OPAQUE, c.SS_BLEND0 }, .on = 0, .after = null },
+        .{ .sorts = &.{ c.SS_OPAQUE, c.SS_BLEND0 }, .flags = c.RDF_NOWORLDMODEL, .after = null },
+        .{ .sorts = &.{ c.SS_OPAQUE, c.SS_BLEND0 }, .flags = c.RDF_HYPERSPACE, .after = null },
+    }) |t| {
+        var prng = std.Random.DefaultPrng.init(1);
+        const r = prng.random();
+        var l = ready(S);
+        set(.ssao, t.on);
+        set(.ssao_radius, 40);
+        l.view(r);
+        const cmd: *align(1) c.drawSurfsCommand_t = @ptrCast(l.p - @sizeOf(c.drawSurfsCommand_t));
+        for (t.sorts, 0..) |sort, i| {
+            u_shaders[i].sort = @floatFromInt(sort);
+            draw_surfs[i] = .{ .sort = cast(c_uint, c.ENTITYNUM_WORLD) << 8 | cast(c_uint, i) << 4, .surface = &surfaces[2] };
+        }
+        cmd.drawSurfs = &draw_surfs;
+        cmd.numDrawSurfs = cast(c_int, t.sorts.len);
+        cmd.refdef.rdflags = t.flags;
+        cmd.viewParms.viewportX = 3;
+        cmd.viewParms.viewportY = 4;
+        cmd.viewParms.viewportWidth = 500;
+        cmd.viewParms.viewportHeight = 400;
+        l.add(c.swapBuffersCommand_t, .{ .commandId = c.RC_SWAP_BUFFERS });
+        finish(S, l);
+        const after = t.after orelse {
+            try testing.expectEqual(0, std.mem.count(u8, logged(), "occlude "));
+            continue;
+        };
+        try testing.expectEqual(1, std.mem.count(u8, logged(), "\nocclude 3 4 500 400 1 40\n"));
+        const at = std.mem.find(u8, logged(), "\nocclude ").?;
+        try testing.expectEqual(after, std.mem.count(u8, logged()[0..at], ": 3 verts "));
+        try testing.expectEqual(t.sorts.len - after, std.mem.count(u8, logged()[at..], ": 3 verts "));
     };
 }
 

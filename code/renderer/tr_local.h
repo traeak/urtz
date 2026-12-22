@@ -996,6 +996,8 @@ extern cvar_t	*r_dlightBrightness;	// of r_dlightMode 1; 1 is about as bright as
 extern cvar_t	*r_edgeAA;				// smooths the edges in the finished view: 1 FXAA, 2 SMAA
 extern cvar_t	*r_bloom;				// how much what is bright glows
 extern cvar_t	*r_bloomThreshold;		// how bright that is, 0 to 1
+extern cvar_t	*r_ssao;				// how much darker it is where surfaces meet
+extern cvar_t	*r_ssaoRadius;			// how far apart they can be, in the game's units
 
 extern	cvar_t	*r_norefresh;			// bypasses the ref rendering
 extern	cvar_t	*r_drawentities;		// disable/enable entity rendering

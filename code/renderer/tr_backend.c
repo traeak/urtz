@@ -168,6 +168,18 @@ void RB_BeginDrawingView (void) {
 
 /*
 ==================
+RB_OccludeView
+
+r_ssao: less light where the opaque surfaces of the view meet
+==================
+*/
+static void RB_OccludeView( void ) {
+	rhi.Occlude( backEnd.viewParms.viewportX, backEnd.viewParms.viewportY,
+		backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight, r_ssao->value, r_ssaoRadius->value );
+}
+
+/*
+==================
 RB_RenderDrawSurfList
 ==================
 */
@@ -177,6 +189,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	int				entityNum, oldEntityNum;
 	int				dlighted, oldDlighted;
 	qboolean		depthRange, oldDepthRange;
+	qboolean		occlude;
 	int				i;
 	drawSurf_t		*drawSurf;
 	int				oldSort;
@@ -187,6 +200,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 
 	// clear the z buffer, set the modelview, etc
 	RB_BeginDrawingView ();
+
+	// darkened between the opaque surfaces and smoke, glass and the like
+	occlude = r_ssao->value > 0 && !( backEnd.refdef.rdflags & ( RDF_NOWORLDMODEL | RDF_HYPERSPACE ) );
 
 	// draw everything
 	oldEntityNum = -1;
@@ -217,6 +233,10 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 			|| ( entityNum != oldEntityNum && !shader->entityMergable ) ) {
 			if (oldShader != NULL) {
 				RB_EndSurface();
+			}
+			if ( occlude && shader->sort > SS_SEE_THROUGH ) {
+				occlude = qfalse;
+				RB_OccludeView();
 			}
 			RB_BeginSurface( shader, fogNum );
 			oldShader = shader;
@@ -285,6 +305,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	// draw the contents of the last shader batch
 	if (oldShader != NULL) {
 		RB_EndSurface();
+	}
+	if ( occlude ) {
+		RB_OccludeView();
 	}
 
 	// go back to the world modelview matrix

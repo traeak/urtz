@@ -41,6 +41,8 @@
 #define r_edgeAA ref_r_edgeAA
 #define r_bloom ref_r_bloom
 #define r_bloomThreshold ref_r_bloomThreshold
+#define r_ssao ref_r_ssao
+#define r_ssaoRadius ref_r_ssaoRadius
 #define r_drawSun ref_r_drawSun
 #define r_drawentities ref_r_drawentities
 #define r_drawworld ref_r_drawworld

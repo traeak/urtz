@@ -51,9 +51,9 @@ shaderCommands_t	tess;
 volatile qboolean	renderThreadActive;
 int					u_ref;
 
-static cvar_t cvars[11];
+static cvar_t cvars[13];
 cvar_t *r_shadows = &cvars[0], *r_fastsky = &cvars[1], *r_speeds = &cvars[2], *r_clear = &cvars[3], *r_showImages = &cvars[4],
-	*r_smp = &cvars[5], *r_offsetFactor = &cvars[6], *r_offsetUnits = &cvars[7], *r_edgeAA = &cvars[8], *r_bloom = &cvars[9], *r_bloomThreshold = &cvars[10];
+	*r_smp = &cvars[5], *r_offsetFactor = &cvars[6], *r_offsetUnits = &cvars[7], *r_edgeAA = &cvars[8], *r_bloom = &cvars[9], *r_bloomThreshold = &cvars[10], *r_ssao = &cvars[11], *r_ssaoRadius = &cvars[12];
 void u_cvar( int i, float value ) { cvars[i].value = value; cvars[i].integer = (int)value; }
 
 static backEndData_t buffers[SMP_FRAMES];
@@ -291,6 +291,7 @@ void UrtGpu_Draw( const gpuDraw_t *d ) {
 }
 void UrtGpu_Smooth( int mode, int x, int y, int w, int h ) { logf_( "smooth %d %d %d %d %d\n", mode, x, y, w, h ); }
 void UrtGpu_Bloom( int x, int y, int w, int h, float strength, float threshold ) { logf_( "bloom %d %d %d %d %g %g\n", x, y, w, h, strength, threshold ); }
+void UrtGpu_Occlude( int x, int y, int w, int h, float strength, float radius ) { logf_( "occlude %d %d %d %d %g %g\n", x, y, w, h, strength, radius ); }
 void UrtGpu_TestDepth( int count, const gpuDepthTest_t *points, int *visible ) {
 	int i;
 	logf_( "test %d %x\n", count, hash( points, count * sizeof( *points ) ) );

@@ -64,6 +64,11 @@ const shader_smaa_blend = ShaderCode.of("smaa_blend.frag", "fsMain");
 const shader_fxaa = ShaderCode.of("fxaa.frag", "fsMain");
 const shader_bloom_down = ShaderCode.of("bloom_down.frag", "fsMain");
 const shader_bloom_up = ShaderCode.of("bloom_up.frag", "fsMain");
+const shader_occlusion_z = ShaderCode.of("occlusion_z.frag", "fsMain");
+const shader_occlusion_half = ShaderCode.of("occlusion_half.frag", "fsMain");
+const shader_occlusion_make = ShaderCode.of("occlusion_make.frag", "fsMain");
+const shader_occlusion_blur = ShaderCode.of("occlusion_blur.frag", "fsMain");
+const shader_occlusion_add = ShaderCode.of("occlusion_add.frag", "fsMain");
 /// SMAA's tables: how much of a pixel is on which side of an edge, by the
 /// edge's shape, and how far an edge goes on
 const smaa_area = @embedFile("shaders/smaa/area.rg8");
@@ -208,6 +213,46 @@ const BloomUniforms = extern struct {
     threshold: f32 = -1,
     strength: f32 = 1,
     unused: [2]f32 = .{ 0, 0 },
+};
+
+/// Ambient occlusion's, made when it is first used
+const Occlusion = struct {
+    /// the opaque surfaces' depth, of the window's size with one sample a
+    /// pixel, and the depth buffer to draw it with.  (The scene's own can't be
+    /// read with multisampling: SDL doesn't resolve depth.)
+    depths: ?*c.SDL_GPUTexture = null,
+    buffer: ?*c.SDL_GPUTexture = null,
+    /// the depths half as large
+    half: ?*c.SDL_GPUTexture = null,
+    /// what is left of the light, of that size; the second is for the blur
+    light: [2]?*c.SDL_GPUTexture = @splat(null),
+    /// by what they cull
+    draw: [3]?*c.SDL_GPUGraphicsPipeline = @splat(null),
+    halve: ?*c.SDL_GPUGraphicsPipeline = null,
+    make: ?*c.SDL_GPUGraphicsPipeline = null,
+    blur: ?*c.SDL_GPUGraphicsPipeline = null,
+    add: ?*c.SDL_GPUGraphicsPipeline = null,
+    state: Made = .none,
+
+    fn size() [2]u32 {
+        return .{ (dims.win[0] + 1) / 2, (dims.win[1] + 1) / 2 };
+    }
+};
+var occlusion: Occlusion = .{};
+const occlusion_depths_format = c.SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+const occlusion_light_format = c.SDL_GPU_TEXTUREFORMAT_R8_UNORM;
+
+/// occlusion.slang's
+const OcclusionUniforms = extern struct {
+    view: [4]f32,
+    lens: [4]f32,
+    range: [2]f32,
+    radius: f32,
+    strength: f32,
+    depth_texel: [2]f32,
+    texel: [2]f32,
+    along: [2]f32 = @splat(0),
+    unused: [2]f32 = @splat(0),
 };
 
 var sh_q3_vert: ?*c.SDL_GPUShader = null;
@@ -362,6 +407,7 @@ pub fn shutdown() void {
     pipelines.clearAndFree(gpa);
     releaseSmaa();
     releaseBloom();
+    releaseOcclusion();
     if (fxaa.pipe) |p| c.SDL_ReleaseGPUGraphicsPipeline(dev, p);
     fxaa = .{};
     if (smoothed) |t| c.SDL_ReleaseGPUTexture(dev, t);
@@ -429,7 +475,7 @@ pub fn endFrame() void {
     const dev = device orelse return;
     // the scene and the present go out in one submission
     const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
-    encode(cb, null);
+    encode(cb, null, null);
     var sc: ?*c.SDL_GPUTexture = null;
     var sw: u32 = 0;
     var sh: u32 = 0;
@@ -485,17 +531,21 @@ fn createSampler(filter: c.SDL_GPUFilter) ?*c.SDL_GPUSampler {
 /// How what is drawn over a whole target goes with what is there: takes its
 /// place, is added, or is added the less the brighter that is, so that bright
 /// parts keep their detail
-const Over = enum { replace, add, screen };
+const Over = enum { replace, add, screen, multiply };
 
 fn createFullPipeline(frag: ?*c.SDL_GPUShader, format: c.SDL_GPUTextureFormat, count: c.SDL_GPUSampleCount, over: Over) ?*c.SDL_GPUGraphicsPipeline {
     var ct = std.mem.zeroes(c.SDL_GPUColorTargetDescription);
     ct.format = format;
     if (over != .replace) ct.blend_state = .{
         .enable_blend = true,
-        .src_color_blendfactor = if (over == .screen) c.SDL_GPU_BLENDFACTOR_ONE_MINUS_DST_COLOR else c.SDL_GPU_BLENDFACTOR_ONE,
-        .dst_color_blendfactor = c.SDL_GPU_BLENDFACTOR_ONE,
+        .src_color_blendfactor = switch (over) {
+            .screen => c.SDL_GPU_BLENDFACTOR_ONE_MINUS_DST_COLOR,
+            .multiply => c.SDL_GPU_BLENDFACTOR_DST_COLOR,
+            else => c.SDL_GPU_BLENDFACTOR_ONE,
+        },
+        .dst_color_blendfactor = if (over == .multiply) c.SDL_GPU_BLENDFACTOR_ZERO else c.SDL_GPU_BLENDFACTOR_ONE,
         .color_blend_op = c.SDL_GPU_BLENDOP_ADD,
-        .src_alpha_blendfactor = c.SDL_GPU_BLENDFACTOR_ONE,
+        .src_alpha_blendfactor = if (over == .multiply) c.SDL_GPU_BLENDFACTOR_ZERO else c.SDL_GPU_BLENDFACTOR_ONE,
         .dst_alpha_blendfactor = c.SDL_GPU_BLENDFACTOR_ONE,
         .alpha_blend_op = c.SDL_GPU_BLENDOP_ADD,
     };
@@ -708,7 +758,18 @@ fn blendFactor(f: u4, alpha: bool) c.SDL_GPUBlendFactor {
 fn pipeline(key: Key) ?*c.SDL_GPUGraphicsPipeline {
     const k: u32 = @bitCast(key);
     if (pipelines.get(k)) |p| return p;
+    const p = createPipeline(key, .{ .frag = sh_q3_frag, .format = scene_format, .count = samples }) orelse {
+        eng.print("SDL_CreateGPUGraphicsPipeline({x}) failed: {s}\n", .{ k, sdlError() });
+        return null;
+    };
+    pipelines.put(gpa, k, p) catch {};
+    return p;
+}
 
+/// What a surface is drawn with and into
+const Into = struct { frag: ?*c.SDL_GPUShader, format: c.SDL_GPUTextureFormat, count: c.SDL_GPUSampleCount };
+
+fn createPipeline(key: Key, into: Into) ?*c.SDL_GPUGraphicsPipeline {
     const vb_desc = [_]c.SDL_GPUVertexBufferDescription{.{
         .slot = 0,
         .pitch = @sizeOf(Vertex),
@@ -723,7 +784,7 @@ fn pipeline(key: Key) ?*c.SDL_GPUGraphicsPipeline {
     };
 
     var ct = std.mem.zeroes(c.SDL_GPUColorTargetDescription);
-    ct.format = scene_format;
+    ct.format = into.format;
     var info = std.mem.zeroes(c.SDL_GPUGraphicsPipelineCreateInfo);
     info.vertex_input_state = .{
         .vertex_buffer_descriptions = &vb_desc,
@@ -745,7 +806,7 @@ fn pipeline(key: Key) ?*c.SDL_GPUGraphicsPipeline {
         info.rasterizer_state.depth_bias_constant_factor = cfg.offsetUnits;
         info.rasterizer_state.depth_bias_slope_factor = cfg.offsetFactor;
     }
-    info.multisample_state.sample_count = samples;
+    info.multisample_state.sample_count = into.count;
     info.multisample_state.enable_alpha_to_coverage = key.alpha_coverage;
 
     const ds = &info.depth_stencil_state;
@@ -772,7 +833,7 @@ fn pipeline(key: Key) ?*c.SDL_GPUGraphicsPipeline {
         }
     } else {
         info.vertex_shader = sh_q3_vert;
-        info.fragment_shader = sh_q3_frag;
+        info.fragment_shader = into.frag;
         if (key.blend) {
             ct.blend_state.enable_blend = true;
             ct.blend_state.src_color_blendfactor = blendFactor(key.src, false);
@@ -815,13 +876,7 @@ fn pipeline(key: Key) ?*c.SDL_GPUGraphicsPipeline {
         .depth_stencil_format = depth_format,
         .has_depth_stencil_target = true,
     };
-
-    const p = c.SDL_CreateGPUGraphicsPipeline(device, &info) orelse {
-        eng.print("SDL_CreateGPUGraphicsPipeline({x}) failed: {s}\n", .{ k, sdlError() });
-        return null;
-    };
-    pipelines.put(gpa, k, p) catch {};
-    return p;
+    return c.SDL_CreateGPUGraphicsPipeline(device, &info);
 }
 
 // ---- recording ---------------------------------------------------------------------
@@ -888,11 +943,13 @@ fn flush() void {
 fn replay(probe: ?*c.SDL_GPUTexture) void {
     if (cmds.items.len == 0) return;
     const cb = c.SDL_AcquireGPUCommandBuffer(device orelse return) orelse return;
-    encode(cb, probe);
+    encode(cb, probe, null);
     _ = c.SDL_SubmitGPUCommandBuffer(cb);
 }
 
-fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture) void {
+/// `occlude`: for ambient occlusion, which is added next, draw the depths too,
+/// from this command on
+fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, occlude: ?usize) void {
     const dev = device orelse return;
     defer {
         vertices.clearRetainingCapacity();
@@ -929,6 +986,10 @@ fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture) void {
         color.resolve_texture = color.texture;
         color.texture = if (probe != null) probe_ms else scene_ms;
         color.store_op = if (probe != null) c.SDL_GPU_STOREOP_RESOLVE else c.SDL_GPU_STOREOP_RESOLVE_AND_STORE;
+        if (occlude != null) {
+            color.resolve_texture = null; // once it is added
+            color.store_op = c.SDL_GPU_STOREOP_STORE;
+        }
     }
     color.clear_color = .{ .r = 0, .g = 0, .b = 0, .a = if (probe != null) 0 else 1 };
     var ds = std.mem.zeroes(c.SDL_GPUDepthStencilTargetInfo);
@@ -982,20 +1043,19 @@ fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture) void {
         }
         if (!cmd.clear and (tex == null or !std.mem.eql(i32, &tex.?, &cmd.tex))) {
             tex = cmd.tex;
-            var binds: [2]c.SDL_GPUTextureSamplerBinding = undefined;
-            for (0..2) |u| {
-                if (textures.getPtr(cmd.tex[u])) |t| {
-                    binds[u] = .{ .texture = t.tex, .sampler = sampler(t) };
-                } else {
-                    const wt: Tex = .{ .tex = white.?, .w = 1, .h = 1, .levels = 1 };
-                    binds[u] = .{ .texture = white, .sampler = sampler(&wt) };
-                }
-            }
+            const binds = [2]c.SDL_GPUTextureSamplerBinding{ binding(cmd.tex[0]), binding(cmd.tex[1]) };
             c.SDL_BindGPUFragmentSamplers(pass, 0, &binds, 2);
         }
         c.SDL_DrawGPUIndexedPrimitives(pass, cmd.num_indices, 1, cmd.first_index, cmd.vertex_offset, 0);
     }
     c.SDL_EndGPURenderPass(pass);
+    if (occlude) |first| drawDepths(cb, first);
+}
+
+fn binding(tex: i32) c.SDL_GPUTextureSamplerBinding {
+    if (textures.getPtr(tex)) |t| return .{ .texture = t.tex, .sampler = sampler(t) };
+    const wt: Tex = .{ .tex = white.?, .w = 1, .h = 1, .levels = 1 };
+    return .{ .texture = white, .sampler = sampler(&wt) };
 }
 
 // ---- exported to rhi.zig ----------------------------------------------------------
@@ -1385,6 +1445,191 @@ export fn UrtGpu_Bloom(x: c_int, y: c_int, w: c_int, h: c_int, strength: f32, th
     }, @sizeOf(BloomUniforms));
     smoothPass(cb, bloom.add, &target, part, &.{.{ .texture = bloom.copies[0], .sampler = present_sampler }});
     _ = c.SDL_SubmitGPUCommandBuffer(cb);
+}
+
+// ---- less light where surfaces meet (ambient occlusion) ----------------------
+
+fn createOcclusion() bool {
+    const usage = c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    const half = Occlusion.size();
+    occlusion.depths = createTexture(occlusion_depths_format, dims.win[0], dims.win[1], 1, usage) orelse return false;
+    occlusion.buffer = createTexture(depth_format, dims.win[0], dims.win[1], 1, c.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET) orelse return false;
+    occlusion.half = createTexture(occlusion_depths_format, half[0], half[1], 1, usage) orelse return false;
+    for (&occlusion.light) |*t| t.* = createTexture(occlusion_light_format, half[0], half[1], 1, usage) orelse return false;
+
+    const z = createShader(shader_occlusion_z, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1) orelse return false;
+    defer c.SDL_ReleaseGPUShader(device, z);
+    const halve = createShader(shader_occlusion_half, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1) orelse return false;
+    defer c.SDL_ReleaseGPUShader(device, halve);
+    const make = createShader(shader_occlusion_make, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1) orelse return false;
+    defer c.SDL_ReleaseGPUShader(device, make);
+    const blur = createShader(shader_occlusion_blur, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1) orelse return false;
+    defer c.SDL_ReleaseGPUShader(device, blur);
+    const add = createShader(shader_occlusion_add, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1) orelse return false;
+    defer c.SDL_ReleaseGPUShader(device, add);
+
+    for (&occlusion.draw, 0..) |*p, cull| p.* = createPipeline(.{ .cull = @intCast(cull), .depth_test = true, .depth_write = true }, .{
+        .frag = z,
+        .format = occlusion_depths_format,
+        .count = c.SDL_GPU_SAMPLECOUNT_1,
+    }) orelse return false;
+    const one = c.SDL_GPU_SAMPLECOUNT_1;
+    occlusion.halve = createFullPipeline(halve, occlusion_depths_format, one, .replace) orelse return false;
+    occlusion.make = createFullPipeline(make, occlusion_light_format, one, .replace) orelse return false;
+    occlusion.blur = createFullPipeline(blur, occlusion_light_format, one, .replace) orelse return false;
+    occlusion.add = createFullPipeline(add, scene_format, samples, .multiply) orelse return false;
+    return true;
+}
+
+fn releaseOcclusion() void {
+    for ([_]?*c.SDL_GPUTexture{ occlusion.depths, occlusion.buffer, occlusion.half } ++ occlusion.light) |t| {
+        if (t) |x| c.SDL_ReleaseGPUTexture(device, x);
+    }
+    for (occlusion.draw ++ [_]?*c.SDL_GPUGraphicsPipeline{ occlusion.halve, occlusion.make, occlusion.blur, occlusion.add }) |p| {
+        if (p) |x| c.SDL_ReleaseGPUGraphicsPipeline(device, x);
+    }
+    occlusion = .{};
+}
+
+/// The first command after the depth buffer was last cleared, which is when a
+/// view begins; null if that is no longer recorded
+fn viewStart() ?usize {
+    var i = cmds.items.len;
+    while (0 < i) : (i -= 1) {
+        const key: Key = @bitCast(cmds.items[i - 1].pipe_key);
+        if (key.clear and key.clear_depth) return i;
+    }
+    return null;
+}
+
+/// Draws the depth of what has been recorded from command `first` on
+fn drawDepths(cb: *c.SDL_GPUCommandBuffer, first: usize) void {
+    var color = std.mem.zeroes(c.SDL_GPUColorTargetInfo);
+    color.texture = occlusion.depths;
+    color.load_op = c.SDL_GPU_LOADOP_CLEAR;
+    color.store_op = c.SDL_GPU_STOREOP_STORE;
+    color.clear_color = .{ .r = 1, .g = 0, .b = 0, .a = 0 };
+    var ds = std.mem.zeroes(c.SDL_GPUDepthStencilTargetInfo);
+    ds.texture = occlusion.buffer;
+    ds.clear_depth = 1;
+    ds.load_op = c.SDL_GPU_LOADOP_CLEAR;
+    ds.store_op = c.SDL_GPU_STOREOP_DONT_CARE;
+    ds.stencil_load_op = c.SDL_GPU_LOADOP_DONT_CARE;
+    ds.stencil_store_op = c.SDL_GPU_STOREOP_DONT_CARE;
+    const pass = c.SDL_BeginGPURenderPass(cb, &color, 1, &ds) orelse return;
+    defer c.SDL_EndGPURenderPass(pass);
+    c.SDL_BindGPUVertexBuffers(pass, 0, &.{ .buffer = vbuf, .offset = 0 }, 1);
+    c.SDL_BindGPUIndexBuffer(pass, &.{ .buffer = ibuf, .offset = 0 }, c.SDL_GPU_INDEXELEMENTSIZE_32BIT);
+
+    const scale = [2]f32{
+        cast(f32, dims.win[0]) / cast(f32, dims.scene[0]),
+        cast(f32, dims.win[1]) / cast(f32, dims.scene[1]),
+    };
+    var cull: ?u2 = null;
+    var view: ?u32 = null;
+    var fs: ?FsUniforms = null;
+    var tex: ?i32 = null;
+    for (cmds.items[first..]) |*cmd| {
+        const key: Key = @bitCast(cmd.pipe_key);
+        if (key.clear or key.line or key.line_list or !key.depth_test or !key.depth_write) continue;
+        if (cull != key.cull) {
+            cull = key.cull;
+            c.SDL_BindGPUGraphicsPipeline(pass, occlusion.draw[@min(key.cull, 2)]);
+        }
+        if (view != cmd.view) {
+            view = cmd.view;
+            const v = &views.items[cmd.view];
+            var viewport = v.viewport;
+            viewport.x *= scale[0];
+            viewport.w *= scale[0];
+            viewport.y *= scale[1];
+            viewport.h *= scale[1];
+            c.SDL_SetGPUViewport(pass, &viewport);
+            c.SDL_PushGPUVertexUniformData(cb, 0, &v.vs, @sizeOf(VsUniforms));
+        }
+        if (fs == null or !std.mem.eql(u8, std.mem.asBytes(&fs.?), std.mem.asBytes(&cmd.fs))) {
+            fs = cmd.fs;
+            c.SDL_PushGPUFragmentUniformData(cb, 0, &cmd.fs, @sizeOf(FsUniforms));
+        }
+        if (tex != cmd.tex[0]) {
+            tex = cmd.tex[0];
+            c.SDL_BindGPUFragmentSamplers(pass, 0, &binding(cmd.tex[0]), 1);
+        }
+        c.SDL_DrawGPUIndexedPrimitives(pass, cmd.num_indices, 1, cmd.first_index, cmd.vertex_offset, 0);
+    }
+}
+
+/// r_ssao: darkens where surfaces are close to others in this view (GL window
+/// coordinates), of which the opaque surfaces have been drawn, and with the
+/// projection it is drawn with.  What is drawn later isn't changed.
+export fn UrtGpu_Occlude(x: c_int, y: c_int, w: c_int, h: c_int, strength: f32, radius: f32) void {
+    const dev = device orelse return;
+    const r = dims.rect(.{ .x = x, .y = y, .w = w, .h = h });
+    const part = clampRect(r.x, r.y, r.w, r.h);
+    if (part.w <= 0 or part.h <= 0) return;
+    const first = viewStart() orelse return;
+    if (!(0 < radius) or proj[0] == 0 or proj[5] == 0 or proj[14] == 0) return;
+    if (occlusion.state == .none) {
+        const made = createOcclusion();
+        if (!made) {
+            eng.print("GPU renderer: r_ssao doesn't work here: {s}\n", .{sdlError()});
+            releaseOcclusion();
+        }
+        occlusion.state = if (made) .ready else .failed;
+    }
+    if (occlusion.state == .failed) return;
+
+    const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
+    defer _ = c.SDL_SubmitGPUCommandBuffer(cb);
+    encode(cb, null, first);
+
+    const scene_texel = texelOf(dims.scene);
+    const half_texel = texelOf(Occlusion.size());
+    var u: OcclusionUniforms = .{
+        // (all of the view, also what is outside the window)
+        .view = .{
+            cast(f32, r.x) * scene_texel[0],       cast(f32, r.y) * scene_texel[1],
+            cast(f32, r.x + r.w) * scene_texel[0], cast(f32, r.y + r.h) * scene_texel[1],
+        },
+        .lens = .{ 1 / proj[0], 1 / proj[5], proj[8], proj[9] },
+        .range = .{ proj[10], proj[14] },
+        .radius = radius,
+        .strength = strength,
+        .depth_texel = texelOf(dims.win),
+        .texel = half_texel,
+    };
+    const full_texel = u.depth_texel;
+    // (ramp_sampler takes the nearest pixel)
+    const depths: c.SDL_GPUTextureSamplerBinding = .{ .texture = occlusion.depths, .sampler = ramp_sampler };
+    var target = std.mem.zeroes(c.SDL_GPUColorTargetInfo);
+    target.load_op = c.SDL_GPU_LOADOP_DONT_CARE;
+    target.store_op = c.SDL_GPU_STOREOP_STORE;
+    c.SDL_PushGPUFragmentUniformData(cb, 0, &u, @sizeOf(OcclusionUniforms));
+    target.texture = occlusion.half;
+    smoothPass(cb, occlusion.halve, &target, null, &.{depths});
+    const half: c.SDL_GPUTextureSamplerBinding = .{ .texture = occlusion.half, .sampler = ramp_sampler };
+    u.depth_texel = half_texel;
+    c.SDL_PushGPUFragmentUniformData(cb, 0, &u, @sizeOf(OcclusionUniforms));
+    target.texture = occlusion.light[0];
+    smoothPass(cb, occlusion.make, &target, null, &.{half});
+    for (0..2) |i| {
+        u.along = if (i == 0) .{ 1, 0 } else .{ 0, 1 };
+        c.SDL_PushGPUFragmentUniformData(cb, 0, &u, @sizeOf(OcclusionUniforms));
+        target.texture = occlusion.light[1 - i];
+        smoothPass(cb, occlusion.blur, &target, null, &.{ half, .{ .texture = occlusion.light[i], .sampler = ramp_sampler } });
+    }
+    u.along = half_texel;
+    u.texel = scene_texel;
+    u.depth_texel = full_texel;
+    c.SDL_PushGPUFragmentUniformData(cb, 0, &u, @sizeOf(OcclusionUniforms));
+    target.load_op = c.SDL_GPU_LOADOP_LOAD;
+    target.texture = scene;
+    if (samples != c.SDL_GPU_SAMPLECOUNT_1) {
+        target.texture = scene_ms;
+        target.resolve_texture = scene;
+        target.store_op = c.SDL_GPU_STOREOP_RESOLVE_AND_STORE;
+    }
+    smoothPass(cb, occlusion.add, &target, part, &.{ depths, .{ .texture = occlusion.light[0], .sampler = ramp_sampler } });
 }
 
 /// Is the depth buffer at each point at `depth` or beyond?  Depth textures

@@ -1,0 +1,29 @@
+// Ambient occlusion: the depth of what q3.slang draws, with its vertex shader
+// and its alpha test, as a picture that can be read
+
+struct VSOut { // q3.slang's
+    float4 pos : SV_Position;
+    float4 color : TEXCOORD0;
+    float2 st0 : TEXCOORD1;
+    float2 st1 : TEXCOORD2;
+    float clip : TEXCOORD3;
+    float3 local : TEXCOORD4;
+};
+[[vk::binding(0, 2)]] Sampler2D tex0 : register(t0, space2) : register(s0, space2);
+
+struct FSUniforms { // q3.slang's
+    int4 mode;
+    float4 light;
+    float4 lightColor;
+};
+[[vk::binding(0, 3)]] ConstantBuffer<FSUniforms> fs : register(b0, space3);
+
+[shader("fragment")]
+float4 fsMain(VSOut i) : SV_Target {
+    if (i.clip < 0.0) discard;
+    float a = tex0.Sample(i.st0).a * i.color.a;
+    if (fs.mode.y == 1 && a <= 0.0) discard;
+    if (fs.mode.y == 2 && 0.5 <= a) discard;
+    if (fs.mode.y == 3 && a < 0.5) discard;
+    return float4(i.pos.z, 0, 0, 1);
+}
