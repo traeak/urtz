@@ -1085,9 +1085,13 @@ fn syncGametype() void {
 pub var gametype_num: i32 = 8;
 pub var yaw_debug: bool = false;
 pub var mrs_debug: bool = false;
+pub var body_debug: bool = false;
 
 pub fn setPmoveDebug(on: bool) void {
     pmove.debug_dump = on;
+}
+pub fn setBodyDebug(on: bool) void {
+    body_debug = on;
 }
 pub fn setStepDebug(on: bool) void {
     pmove.step_debug = on;
@@ -3104,6 +3108,12 @@ fn pmoveCycleShape(cn: usize, spawn_shape: bool) void {
         trapLinkEntity(&g_entities[155]);
     }
     linkPlayer(cn);
+    if (body_debug and isCtf()) {
+        const b = clients[cn].spawn_body;
+        const bl: c_int = if (b >= 0) @intFromBool(g_entities[@intCast(b)].r.linked != 0) else -1;
+        const o = clients[cn].state.origin;
+        std.debug.print("BODY cn={d} body={d} body_linked={d} o=({d:.2},{d:.2},{d:.2}) pm_type={d}\n", .{ cn, b, bl, o[0], o[1], o[2], clients[cn].state.pm_type });
+    }
 }
 
 /// One pmove pass without the trailing sync + link.  CTF's spawn
