@@ -228,6 +228,12 @@ pub fn main(init: std.process.Init) !void {
     if (init.environ_map.get("QVMREC_ARGPC")) |v| {
         harness.interp.dump_args_pc = std.fmt.parseInt(u32, v, 0) catch 0xFFFF_FFFF;
     }
+    // QVMREC_CALL=<instr> prints `CALL <instr> from pc=<hex>` whenever a
+    // call targets the function starting at that instruction, naming the
+    // disassembly line of the caller.
+    if (init.environ_map.get("QVMREC_CALL")) |v| {
+        harness.interp.trace_call_instr = std.fmt.parseInt(u32, v, 0) catch 0xFFFF_FFFF;
+    }
     if (init.environ_map.get("QVMREC_DUMP") != null) eng.dump_pmove = true;
     if (init.environ_map.get("LINK_PC_DEBUG") != null) eng.link_pc = true;
     if (init.environ_map.get("QVMREC_VSQRT") != null) eng.dump_vsqrt = true;
@@ -345,7 +351,8 @@ pub fn main(init: std.process.Init) !void {
             ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             if (init.environ_map.get("QVMREC_PROBE") != null) {
-                std.debug.print("probe f={d} lt={d} acc215f194={d} sec2081a54={d} g2161088={d} g2161084={d}\n", .{ f, f * 50, eng.readGlobalInt(0x215f194), eng.readGlobalInt(0x2081a54), eng.readGlobalInt(0x2161088), eng.readGlobalInt(0x2161084) });
+                const pcb: usize = if (eng.readGlobalInt(34091368 + 520) > 0) @intCast(eng.readGlobalInt(34091368 + 520)) else 0;
+                std.debug.print("probe f={d} lt={d} acc215f194={d} sec2081a54={d} g2161088={d} g2161084={d} evseq={d} ev0={d} ev1={d} last464={d}\n", .{ f, f * 50, eng.readGlobalInt(0x215f194), eng.readGlobalInt(0x2081a54), eng.readGlobalInt(0x2161088), eng.readGlobalInt(0x2161084), eng.readGlobalInt(pcb + 108), eng.readGlobalInt(pcb + 112), eng.readGlobalInt(pcb + 116), eng.readGlobalInt(pcb + 464) });
             }
         }
         _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
@@ -419,6 +426,24 @@ pub fn main(init: std.process.Init) !void {
             eng.setUsercmd(0, cmd);
             ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            // QVMREC_PROBE: walk g_entities[0].client (gentity_t+520) and
+            // dump the gclient_t/playerState_t region so ps field offsets
+            // (origin floats, pm_type, pm_flags, pm_time) can be pinned by
+            // value instead of guessed.
+            if (init.environ_map.get("QVMREC_PROBE") != null and (f == 5 or f == 27 or f == 28 or f == 29)) {
+                const client = eng.readGlobalInt(34091368 + 520);
+                const cbase: usize = if (client > 0) @intCast(client) else 0;
+                std.debug.print("probe f={d} client={x} ent684={d} ent688={d} cl4396={d} cl4324={d} cl220={d}\n", .{ f, client, eng.readGlobalInt(34091368 + 684), eng.readGlobalInt(34091368 + 688), eng.readGlobalInt(cbase + 4396), eng.readGlobalInt(cbase + 4324), eng.readGlobalInt(cbase + 220) });
+                if (client > 0) {
+                    var off: usize = 0;
+                    while (off < 4300) : (off += 4) {
+                        const iv = eng.readGlobalInt(cbase + off);
+                        const fu: u32 = @bitCast(@as(i32, @truncate(iv)));
+                        const fv: f32 = @bitCast(fu);
+                        if (iv != 0) std.debug.print("  +{d} i={d} f={d:.4}\n", .{ off, iv, fv });
+                    }
+                }
+            }
         }
         _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
     } else {

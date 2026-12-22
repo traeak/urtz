@@ -1,0 +1,123 @@
+# mandolin/ctf divergence — the step-event body spawn
+
+Status: mechanism identified; wall-jump trigger implemented; mandolin's
+second (step-event) trigger still open.  See “Outcome” at the bottom.
+
+## Symptom (tools/sweep.sh)
+
+```text
+mandolin/ctf   2 missing, 0 extra, 1 order, 1 value-diff
+```
+
+Oracle links a temp entity (`link ent 407`) during CLIENT_THINK #29 (scenario
+frame f=28, the first `upmove` frame after the 1100 ms spawn PM_FREEZE) and
+unlinks + `TRAP_MEMSET 880` (frees) it ~350 ms later.  The native never
+spawns it.  The free-list pop means no `G_LOCATE_GAME_DATA` precedes it;
+407 is the CLIENT_BEGIN temp body recycled after its expire-unlink.
+
+## QVM path (extracted/disasm/qagame.qvm.txt)
+
+```text
+vmMain CLIENT_THINK
+  → func155718  (ClientThink)
+      ent = &g_entities[cn];  gentity_t+520 = gclient_t* (ps at client+0,
+      ps = code/qcommon/q_shared.h playerState_t: commandTime@0, pm_type@4,
+      pm_flags@12, pm_time@16, origin@20, eventSequence@108, events[2]@112..,
+      eventParms[2]@120..; gclient_t tail: +464 = lastConsumedEventSequence,
+      +4044 = lastBodyTime, +4072 = savedOrigin vec3, +4396 = touchCandidate)
+      trap36(G_ENTITY_RESET)(ent->client + 472) each think
+      gate: !(ent->s.eFlags & EF_DEAD(1)) && global 0x2081804 == 0
+    → func154089  (runs EVERY think, spawns only on f28)
+        gate: ps.pm_type != 3 (URT PM_FREEZE == 3? — see probe note)
+        gate: client+4324 == 0 ; client+220 & 2 == 0 ; byte client+495
+        guard (in func152219): if (client[464] >= ps.eventSequence) return
+        then per new event: consume ring, and for the trigger event:
+      → func152219
+          alloc = func277695(client->ps.origin, teamWord)
+      → func277695 = entityAlloc(func277165 free-list) + fields
+          (eflags |= 2048, +568 = level.time, +572 = 1)
+          + func278138 (set origin) + trap30 G_LINKENTITY
+```
+
+## Empirical discriminator (qvmrec QVMREC_PROBE client dumps)
+
+Probe = dump g_entities[0].client (0x18ca0) per frame, frames 27/28/29:
+
+| field            | abbey f27→f28      | mandolin f27→f28        |
+|------------------|--------------------|-------------------------|
+| eventSequence    | 1 → 2              | 1 → 3                   |
+| new events       | 99                 | **6 (EV_STEP_4)**, 99   |
+| lastConsumed 464 | 1 → 2              | 1 → 3                   |
+| all other gates  | identical (0/100)  | identical               |
+
+URT `event_t` numbering (native `pmove.zig Event`, confirmed by
+`code/game/bg_public.h`): 1 footstep, 2 metal, 3 splash, 4 wade, 5 swim,
+**6..9 = EV_STEP_4/8/12/16** (absent from the native enum), 10.. fall.
+
+The mandolin player runs into a 4-unit step at f28 (the trace window shows
+the step-slide probe `allsolid=1 start=1` at the feet) → pmove pushes
+EV_STEP_4 → qagame's per-think body update spawns + links the temp entity.
+abbey/firingrange never push a step event → never spawn.  abbey's earlier
+EV_STEP_16 (event 9, consumed around f26) did NOT spawn — so either only
+EV_STEP_4 (or a subset) triggers, or an additional per-event condition
+applied.  Verify during implementation by counting which step events appear
+in oracle traces (`events[]` ring is visible only via qvmrec probe; the trap
+signature of a spawn is `G_LINKENTITY <fresh ent>` with no preceding
+G_LOCATE_GAME_DATA, pc c9594 via LINK_PC_DEBUG).
+
+## Corrections to existing native comments
+
+`qagame_native.zig` pmoveCycleShape's abbey "wall-jump mover re-link" of
+hardcoded `g_entities[155]` is a **misattribution**: abbey's `link ent 155`
+comes from the *same* allocator (pc 0xc9594) during **CLIENT_BEGIN** as the
+round-start temp body, and from `8081a` relinks it twice at spawn.  The
+wall_jumped hardcode fires on no current map (no extra links in any sweep),
+i.e. it is dead code.  Delete it with the fix, or leave until the step path
+is proven.
+
+## Outcome
+
+Implemented (sweep: firingrange/mandolin/abbey/austria, boot+shot+live+move+ctf):
+
+* `wall_jumped` now triggers a real spawn via `spawnStepBody()`:
+  free-list-first allocation (min-index pop — QVM `G_AllocEntity` scans
+  low-to-high; abbey/move proves it: it reuses 155 while 156/157 are
+  also free), `s.number` stamp, link, temp-body expiry.  This *replaces*
+  the hardcoded `g_entities[155]` (which matched abbey/move only because
+  its free-list head was 155) and abbey/move is now 0/0/0/0 with the
+  genuine mechanism.
+* expired temp bodies (pending-unlink jobs) return their slot to the
+  free list, as `G_FreeEntity` does.
+
+Still open — mandolin/ctf (2 missing, 1 order, 1 value): the oracle
+pushes ps events 99+**6** at f28 and spawns the body that same think;
+6 matches EV_STEP_4 positionally, but the QVM pushes it far more
+sparingly than q3's dz-bucket rule predicts — abbey's stair climb
+(dz 0.5..8.5) and mandolin's own grounded 1.4-unit step push **nothing**,
+abbey's jump frame pushes (99, 86).  Modeling emission by dz either
+over-spawns (extra links) or mis-times (order).  Next step: decode
+func154089's event consumption block instruction-by-instruction —
+which event values reach the spawn — rather than guessing from q3.
+
+## Debug tooling built while investigating
+
+* `qvm_engine.link_notify` hook (commit 0583b79): shim reports link/unlink
+  entity numbers so `r.linked` mirrors the real engine; BODY_DEBUG now
+  truthful.
+* interp `trace_call_instr` / `QVMREC_CALL=<entry pc>`: prints
+  `CALL <func> from pc=<hex>` for any target function.
+* qvmrec `QVMREC_PROBE` in ctf/move: dumps gclient_t/ps fields
+  (eventSequence@+108, events[2]@+112, lastConsumedSeq@+464) per frame.
+
+## Rejected hypotheses (don't retry without new evidence)
+
+* "spawn on any ascending step event" — abbey/move has 5 accepted
+  ascending steps (dz 0.5..8.5), oracle spawns zero of them.
+* "dz-threshold/bucket rule in pmove" — same counterexample from the
+  other side; grounded steps never push events in the QVM.
+* "gametype (CTF-only) gate" — abbey/move (FFA) spawns at think 37 via
+  the wall-jump path; the early spawn bodies (think 2, evseq=0) prove
+  event-freshness is not required.
+* "refresh timer" — spawn frames differ per map with no periodic
+  pattern (think 29 vs 37; other maps never).
+

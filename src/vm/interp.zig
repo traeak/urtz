@@ -51,6 +51,12 @@ pub var trace_syscalls: bool = false;
 /// Set with QVMREC_ARGPC=0x<hex>.
 pub var dump_args_pc: u32 = 0xFFFF_FFFF;
 
+/// Debug aid: when a call targets the function starting at this
+/// instruction index, print `CALL <instr> from pc=<hex>` to stderr, tying a
+/// helper back to the disassembly line that invoked it (the callee rarely
+/// issues its own distinguishing traps).  Set with QVMREC_CALL=<decimal>.
+pub var trace_call_instr: u32 = 0xFFFF_FFFF;
+
 fn dumpSyscallArgs(image: [*]u8, mask: u32, pc: u32, args: *const [16]isize) void {
     std.debug.print("  [syscall pc={x} args", .{pc});
     for (0..8) |j| {
@@ -274,6 +280,9 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                     } else if (code_len <= u(r0) or n_instr <= u(r0)) {
                         t.Com_Error(t.ERR_DROP, "VM program counter out of range in OP_CALL");
                     } else {
+                        if (trace_call_instr == u(ips[cast(usize, r0)])) {
+                            std.debug.print("CALL {d} from pc={x}\n", .{ r0, pc });
+                        }
                         pc = cast(u32, ips[cast(usize, r0)]);
                     }
                 },
