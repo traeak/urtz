@@ -435,6 +435,8 @@ pub fn main(init: std.process.Init) !void {
                 const client = eng.readGlobalInt(34091368 + 520);
                 const cbase: usize = if (client > 0) @intCast(client) else 0;
                 std.debug.print("probe f={d} evseq={d} ev0={d} ev1={d} last464={d} cl4396={d} cl4324={d} cl220={d} ent684={d}\n", .{ f, eng.readGlobalInt(cbase + 108), eng.readGlobalInt(cbase + 112), eng.readGlobalInt(cbase + 116), eng.readGlobalInt(cbase + 464), eng.readGlobalInt(cbase + 4396), eng.readGlobalInt(cbase + 4324), eng.readGlobalInt(cbase + 220), eng.readGlobalInt(34091368 + 684) });
+                const gf = struct { fn asf(iv: i32) f32 { const u: u32 = @bitCast(iv); return @bitCast(u); } }.asf;
+                std.debug.print("nprobe f={d} o=({d:.6},{d:.6},{d:.6}) v=({d:.6},{d:.6},{d:.6}) pm={d} fl=0x{x} pt={d} ge={d} wl={d} w={d}\n", .{ f, gf(eng.readGlobalInt(cbase + 20)), gf(eng.readGlobalInt(cbase + 24)), gf(eng.readGlobalInt(cbase + 28)), gf(eng.readGlobalInt(cbase + 32)), gf(eng.readGlobalInt(cbase + 36)), gf(eng.readGlobalInt(cbase + 40)), eng.readGlobalInt(cbase + 4), eng.readGlobalInt(cbase + 12), eng.readGlobalInt(cbase + 16), eng.readGlobalInt(cbase + 68), eng.readGlobalInt(cbase + 236), eng.readGlobalInt(cbase + 160) });
             }
         }
         _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });

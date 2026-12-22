@@ -1101,6 +1101,12 @@ pub fn setPmoveDebug(on: bool) void {
 pub fn setBodyDebug(on: bool) void {
     body_debug = on;
 }
+
+/// Accessor for the differential harnesses' per-frame state probe
+/// (origin/velocity evolution vs the QVM oracle).
+pub fn probeState(cn: usize) *pmove.State {
+    return &clients[cn].state;
+}
 pub fn setStepDebug(on: bool) void {
     pmove.step_debug = on;
 }

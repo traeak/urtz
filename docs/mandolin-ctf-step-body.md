@@ -148,3 +148,21 @@ wall_jumped co-trigger can be dropped and the adv>=2 rule stands alone.
 * "refresh timer" — spawn frames differ per map with no periodic
   pattern (think 29 vs 37; other maps never).
 
+
+## The remaining mandolin/ctf value diffs are physics, not rounding
+
+4 value diffs at f39 (last frame), isolated with per-frame probes
+(`NATIVE_PROBE=1` in qvmdiff, `QVMREC_PROBE=1` nprobe lines in qvmrec):
+state is identical through f38, then f39's accel gains oracle +50.25 y
+vs native +46.75 from the same v=(122.5, 185.75, -183.5).
+
+Visible gap already at f38: oracle `pm_flags=0x1000` (4096), native
+0x0/0x2.  In this QVM, 4096/8192 are URT movement/animation-state bits
+(the extracted header keeps q3's FOLLOW/SCOREBOARD names but the QVM
+disagrees): `func40966` toggles 4096 via a slide-animation state machine
+(sets it when clearing fails, clears `& ~4096` on slide end, then picks
+an anim 26/30 from a byte at pmove-state+25), and `func54475` — the
+spawn-body helper called from func154089 — tests `pm_flags & 8192`.
+Neither bit is modeled natively.  Nothing multiplies 4096 into velocity,
+so the Δv is a separate f39 accelerate/friction branch difference — its
+own task, not part of the spawn work.
