@@ -62,6 +62,7 @@ cvar_t	*r_dynamiclight;
 cvar_t	*r_dlightBacks;
 cvar_t	*r_dlightMode;		// only src/render/shade.zig has the lights for each pixel
 cvar_t	*r_dlightBrightness;
+cvar_t	*r_smaa;
 
 cvar_t	*r_lodbias;
 cvar_t	*r_lodscale;
@@ -820,6 +821,7 @@ void R_Register( void )
 	r_dlightBacks = ri.Cvar_Get( "r_dlightBacks", "1", CVAR_ARCHIVE );
 	r_dlightMode = ri.Cvar_Get( "r_dlightMode", "1", CVAR_ARCHIVE );
 	r_dlightBrightness = ri.Cvar_Get( "r_dlightBrightness", "2", CVAR_ARCHIVE );
+	r_smaa = ri.Cvar_Get( "r_smaa", "0", CVAR_ARCHIVE );
 	r_textureMode = ri.Cvar_Get( "r_textureMode", "GL_LINEAR_MIPMAP_NEAREST", CVAR_ARCHIVE );
 #if USE_SDL_VIDEO
 	r_swapInterval = ri.Cvar_Get( "r_swapInterval", "0",

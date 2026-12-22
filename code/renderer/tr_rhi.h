@@ -117,6 +117,10 @@ typedef struct {
 	   for the GPU, so ask for all points of a view in one call. */
 	void	(*TestDepth)( int count, const rhiDepthTest_t *points, qboolean *visible );
 
+	/* smooths the edges in this part of what has been drawn (r_smaa); what is
+	   drawn later isn't changed */
+	void	(*Smooth)( int x, int y, int w, int h );
+
 	/* ---- images ---- */
 	void	(*ImageLevel)( struct image_s *image, int level, int internalFormat,
 						   int w, int h, const byte *rgba );
@@ -137,7 +141,7 @@ void	RHI_PrintStats( void );
 typedef enum {
 	RHI_CALL_SETVIEWPORT, RHI_CALL_SETPROJECTION, RHI_CALL_SETMODELVIEW,
 	RHI_CALL_SETDEPTHRANGE, RHI_CALL_SETCLIPPLANE, RHI_CALL_CLEAR,
-	RHI_CALL_READPIXELS, RHI_CALL_DRAW, RHI_CALL_TESTDEPTH,
+	RHI_CALL_READPIXELS, RHI_CALL_DRAW, RHI_CALL_TESTDEPTH, RHI_CALL_SMOOTH,
 	RHI_CALL_IMAGELEVEL, RHI_CALL_IMAGESUBLEVEL,
 	RHI_CALL_IMAGEFILTER, RHI_CALL_IMAGEWRAP,
 	RHI_CALL_IMAGESETFILTER, RHI_CALL_DELETEALLIMAGES,

@@ -53,7 +53,7 @@ int					u_ref;
 
 static cvar_t cvars[9];
 cvar_t *r_shadows = &cvars[0], *r_fastsky = &cvars[1], *r_speeds = &cvars[2], *r_clear = &cvars[3], *r_showImages = &cvars[4],
-	*r_smp = &cvars[5], *r_offsetFactor = &cvars[6], *r_offsetUnits = &cvars[7];
+	*r_smp = &cvars[5], *r_offsetFactor = &cvars[6], *r_offsetUnits = &cvars[7], *r_smaa = &cvars[8];
 void u_cvar( int i, float value ) { cvars[i].value = value; cvars[i].integer = (int)value; }
 
 static backEndData_t buffers[SMP_FRAMES];
@@ -289,6 +289,7 @@ void UrtGpu_Draw( const gpuDraw_t *d ) {
 		logf_( " texture %d stride %d %x\n", d->tex[i], d->stStride[i], d->st[i] && d->numVertexes > 0 ? hash( d->st[i], ( d->numVertexes - 1 ) * d->stStride[i] + 8 ) : 1 );
 	}
 }
+void UrtGpu_Smooth( int x, int y, int w, int h ) { logf_( "smooth %d %d %d %d\n", x, y, w, h ); }
 void UrtGpu_TestDepth( int count, const gpuDepthTest_t *points, int *visible ) {
 	int i;
 	logf_( "test %d %x\n", count, hash( points, count * sizeof( *points ) ) );

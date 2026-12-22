@@ -186,6 +186,11 @@ fn testDepth(num: c_int, points: [*c]const c.rhiDepthTest_t, visible: [*c]c.qboo
     }
 }
 
+fn smooth(x: c_int, y: c_int, w: c_int, h: c_int) callconv(.c) void {
+    count(c.RHI_CALL_SMOOTH);
+    c.UrtGpu_Smooth(x, y, w, h);
+}
+
 // ---- images ----------------------------------------------------------------
 
 fn imageLevel(image: [*c]c.image_t, level: c_int, internal_format: c_int, w: c_int, h: c_int, rgba: [*c]const u8) callconv(.c) void {
@@ -233,6 +238,7 @@ pub export fn RHI_InitGPU() void {
         .ReadPixels = &readPixels,
         .Draw = &draw,
         .TestDepth = &testDepth,
+        .Smooth = &smooth,
         .ImageLevel = &imageLevel,
         .ImageSubLevel = &imageSubLevel,
         .ImageFilter = &imageFilter,
@@ -246,9 +252,10 @@ pub export fn RHI_InitGPU() void {
 /// r_rhiStats 1, when the renderer ends: what a test has really used
 pub export fn RHI_PrintStats() void {
     const call_names = [c.RHI_CALL_COUNT][*:0]const u8{
-        "SetViewport",   "SetProjection", "SetModelView", "SetDepthRange",  "SetClipPlane",
-        "Clear",         "ReadPixels",    "Draw",         "TestDepth",      "ImageLevel",
-        "ImageSubLevel", "ImageFilter",   "ImageWrap",    "ImageSetFilter", "DeleteAllImages",
+        "SetViewport",     "SetProjection", "SetModelView", "SetDepthRange", "SetClipPlane",
+        "Clear",           "ReadPixels",    "Draw",         "TestDepth",     "Smooth",
+        "ImageLevel",      "ImageSubLevel", "ImageFilter",  "ImageWrap",     "ImageSetFilter",
+        "DeleteAllImages",
     };
     const source_names = [c.RHI_SRC_COUNT][*:0]const u8{
         "stage", "multitex", "vertexlit", "lightmapped", "fog", "dlight", "tris", "sky", "misc", "shadow", "debug",

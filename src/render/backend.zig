@@ -32,11 +32,23 @@ fn endBatch() void {
 
 // ---- a view ----------------------------------------------------------------
 
+/// The last view of the world, until its edges are smoothed
+var unsmoothed: ?[4]c_int = null;
+
+/// r_smaa: once the world is drawn, and before what is above it, as text and
+/// icons would get blurred
+fn smoothView() void {
+    const v = unsmoothed orelse return;
+    unsmoothed = null;
+    if (c.r_smaa.*.integer != 0) c.rhi.Smooth.?(v[0], v[1], v[2], v[3]);
+}
+
 /// Clears the view's part of the window and sets its camera
 fn beginView() void {
     const view = &backEnd.viewParms;
     const no_world = backEnd.refdef.rdflags & c.RDF_NOWORLDMODEL != 0;
     backEnd.projection2D = c.qfalse;
+    if (!no_world) unsmoothed = .{ view.viewportX, view.viewportY, view.viewportWidth, view.viewportHeight };
     c.rhi.SetProjection.?(&view.projectionMatrix);
     c.rhi.SetViewport.?(view.viewportX, view.viewportY, view.viewportWidth, view.viewportHeight);
 
@@ -152,6 +164,7 @@ fn setClose(close: bool) void {
 
 /// The window's pixels, from the top left
 fn begin2D() void {
+    smoothView();
     backEnd.projection2D = c.qtrue;
     const w = c.glConfig.vidWidth;
     const h = c.glConfig.vidHeight;
@@ -354,12 +367,19 @@ pub export fn RB_ExecuteRenderCommands(list: *const anyopaque) void {
         c.RC_SWAP_BUFFERS => {
             _ = take(c.swapBuffersCommand_t, &p);
             endBatch();
+            smoothView();
             if (c.r_showImages.*.integer != 0) showImages();
             c.GLimp_EndFrame();
             backEnd.projection2D = c.qfalse;
         },
-        c.RC_SCREENSHOT => p = @ptrCast(c.RB_TakeScreenshotCmd(p)),
-        c.RC_VIDEOFRAME => p = @ptrCast(c.RB_TakeVideoFrameCmd(p)),
+        c.RC_SCREENSHOT => {
+            smoothView();
+            p = @ptrCast(c.RB_TakeScreenshotCmd(p));
+        },
+        c.RC_VIDEOFRAME => {
+            smoothView();
+            p = @ptrCast(c.RB_TakeVideoFrameCmd(p));
+        },
         else => break, // RC_END_OF_LIST
     };
     backEnd.pc.msec = c.ri.Milliseconds.?() -% start;

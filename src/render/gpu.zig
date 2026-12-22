@@ -58,6 +58,15 @@ const shader_clear_vert = ShaderCode.of("clear.vert", "vsMain");
 const shader_clear_frag = ShaderCode.of("clear.frag", "fsMain");
 const shader_present_vert = ShaderCode.of("present.vert", "vsMain");
 const shader_present_frag = ShaderCode.of("present.frag", "fsMain");
+const shader_smaa_edges = ShaderCode.of("smaa_edges.frag", "fsMain");
+const shader_smaa_weights = ShaderCode.of("smaa_weights.frag", "fsMain");
+const shader_smaa_blend = ShaderCode.of("smaa_blend.frag", "fsMain");
+/// SMAA's tables: how much of a pixel is on which side of an edge, by the
+/// edge's shape, and how far an edge goes on
+const smaa_area = @embedFile("shaders/smaa/area.rg8");
+const smaa_area_size = [2]u32{ 160, 560 };
+const smaa_search = @embedFile("shaders/smaa/search.r8");
+const smaa_search_size = [2]u32{ 64, 16 };
 
 /// Formats we ship; SDL picks a backend that takes one of them.  On Windows
 /// it picks D3D12 when DXIL is offered (SDL_GPU_DRIVER=vulkan overrides).
@@ -143,6 +152,22 @@ var dims: Size = .{ .win = .{ 1, 1 }, .scene = .{ 1, 1 } };
 /// With r_supersample: the scene averaged down to the window's pixels, to read
 var small: ?*c.SDL_GPUTexture = null;
 var scene_fresh = true;
+
+/// For r_smaa, made on first use
+const Smaa = struct {
+    /// of the scene's size: what differs from the pixel beside it, how much
+    /// of that belongs into it, and the scene with it
+    edges: ?*c.SDL_GPUTexture = null,
+    weights: ?*c.SDL_GPUTexture = null,
+    out: ?*c.SDL_GPUTexture = null,
+    area: ?*c.SDL_GPUTexture = null,
+    search: ?*c.SDL_GPUTexture = null,
+    edges_pipe: ?*c.SDL_GPUGraphicsPipeline = null,
+    weights_pipe: ?*c.SDL_GPUGraphicsPipeline = null,
+    blend_pipe: ?*c.SDL_GPUGraphicsPipeline = null,
+    state: enum { none, ready, failed } = .none,
+};
+var smaa: Smaa = .{};
 
 var sh_q3_vert: ?*c.SDL_GPUShader = null;
 var sh_q3_frag: ?*c.SDL_GPUShader = null;
@@ -257,7 +282,7 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
     sh_present_vert = createShader(shader_present_vert, c.SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
     sh_present_frag = createShader(shader_present_frag, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 0);
     ramp = createTexture(scene_format, 256, 1, 1, c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    present_pipe = createPresentPipeline(c.SDL_GetGPUSwapchainTextureFormat(dev, win));
+    present_pipe = createFullPipeline(sh_present_frag, c.SDL_GetGPUSwapchainTextureFormat(dev, win), c.SDL_GPU_SAMPLECOUNT_1);
     present_sampler = createSampler(c.SDL_GPU_FILTER_LINEAR);
     ramp_sampler = createSampler(c.SDL_GPU_FILTER_NEAREST);
 
@@ -294,6 +319,7 @@ pub fn shutdown() void {
     var pit = pipelines.valueIterator();
     while (pit.next()) |p| c.SDL_ReleaseGPUGraphicsPipeline(dev, p.*);
     pipelines.clearAndFree(gpa);
+    releaseSmaa();
     if (present_pipe) |p| c.SDL_ReleaseGPUGraphicsPipeline(dev, p);
     present_pipe = null;
     for ([_]*?*c.SDL_GPUSampler{ &present_sampler, &ramp_sampler }) |sp| {
@@ -410,18 +436,19 @@ fn createSampler(filter: c.SDL_GPUFilter) ?*c.SDL_GPUSampler {
     return c.SDL_CreateGPUSampler(device, &info);
 }
 
-fn createPresentPipeline(format: c.SDL_GPUTextureFormat) ?*c.SDL_GPUGraphicsPipeline {
+/// For `frag` over the whole target
+fn createFullPipeline(frag: ?*c.SDL_GPUShader, format: c.SDL_GPUTextureFormat, count: c.SDL_GPUSampleCount) ?*c.SDL_GPUGraphicsPipeline {
     var ct = std.mem.zeroes(c.SDL_GPUColorTargetDescription);
     ct.format = format;
     var info = std.mem.zeroes(c.SDL_GPUGraphicsPipelineCreateInfo);
     info.vertex_shader = sh_present_vert;
-    info.fragment_shader = sh_present_frag;
+    info.fragment_shader = frag;
     info.primitive_type = c.SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     info.rasterizer_state.fill_mode = c.SDL_GPU_FILLMODE_FILL;
     info.rasterizer_state.cull_mode = c.SDL_GPU_CULLMODE_NONE;
-    info.multisample_state.sample_count = c.SDL_GPU_SAMPLECOUNT_1;
+    info.multisample_state.sample_count = count;
     info.target_info = .{ .color_target_descriptions = &ct, .num_color_targets = 1 };
-    if (sh_present_vert == null or sh_present_frag == null) return null;
+    if (sh_present_vert == null or frag == null) return null;
     return c.SDL_CreateGPUGraphicsPipeline(device, &info);
 }
 
@@ -1068,6 +1095,116 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
         cmd.fs.light_color = d.color;
     }
     cmds.append(gpa, cmd) catch return;
+}
+
+// ---- smoother edges in what has been drawn (SMAA) ----------------------------
+
+fn createSmaa() bool {
+    const usage = c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    const w = dims.scene[0];
+    const h = dims.scene[1];
+    smaa.edges = createTexture(scene_format, w, h, 1, usage) orelse return false;
+    smaa.weights = createTexture(scene_format, w, h, 1, usage) orelse return false;
+    smaa.out = createTexture(scene_format, w, h, 1, usage) orelse return false;
+    smaa.area = createTable(2, smaa_area, smaa_area_size) orelse return false;
+    smaa.search = createTable(1, smaa_search, smaa_search_size) orelse return false;
+    smaa.edges_pipe = createSmaaPipeline(shader_smaa_edges, 1, c.SDL_GPU_SAMPLECOUNT_1) orelse return false;
+    smaa.weights_pipe = createSmaaPipeline(shader_smaa_weights, 3, c.SDL_GPU_SAMPLECOUNT_1) orelse return false;
+    smaa.blend_pipe = createSmaaPipeline(shader_smaa_blend, 2, samples) orelse return false;
+    return true;
+}
+
+/// A texture with `channels` bytes for a pixel in `table`, the first red
+fn createTable(comptime channels: usize, comptime table: []const u8, comptime size: [2]u32) ?*c.SDL_GPUTexture {
+    const count = size[0] * size[1];
+    comptime std.debug.assert(table.len == count * channels);
+    const rgba = gpa.alloc([4]u8, count) catch return null;
+    defer gpa.free(rgba);
+    for (rgba, 0..) |*p, i| {
+        p.* = .{ 0, 0, 0, 255 };
+        p[0..channels].* = table[i * channels ..][0..channels].*;
+    }
+    const t = createTexture(scene_format, size[0], size[1], 1, c.SDL_GPU_TEXTUREUSAGE_SAMPLER) orelse return null;
+    uploadTexture(t, 0, size[0], size[1], @ptrCast(rgba.ptr), false);
+    return t;
+}
+
+fn createSmaaPipeline(code: ShaderCode, textures_read: u32, count: c.SDL_GPUSampleCount) ?*c.SDL_GPUGraphicsPipeline {
+    const frag = createShader(code, c.SDL_GPU_SHADERSTAGE_FRAGMENT, textures_read, 1) orelse return null;
+    defer c.SDL_ReleaseGPUShader(device, frag); // the pipeline keeps what it needs
+    return createFullPipeline(frag, scene_format, count);
+}
+
+fn releaseSmaa() void {
+    for ([_]?*c.SDL_GPUTexture{ smaa.edges, smaa.weights, smaa.out, smaa.area, smaa.search }) |t| {
+        if (t) |x| c.SDL_ReleaseGPUTexture(device, x);
+    }
+    for ([_]?*c.SDL_GPUGraphicsPipeline{ smaa.edges_pipe, smaa.weights_pipe, smaa.blend_pipe }) |p| {
+        if (p) |x| c.SDL_ReleaseGPUGraphicsPipeline(device, x);
+    }
+    smaa = .{};
+}
+
+/// Draws over all of a target, or `part` of it, from `from`
+fn smaaPass(cb: *c.SDL_GPUCommandBuffer, pipe: ?*c.SDL_GPUGraphicsPipeline, target: *const c.SDL_GPUColorTargetInfo, part: ?c.SDL_Rect, from: []const c.SDL_GPUTextureSamplerBinding) void {
+    const pass = c.SDL_BeginGPURenderPass(cb, target, 1, null) orelse return;
+    defer c.SDL_EndGPURenderPass(pass);
+    c.SDL_BindGPUGraphicsPipeline(pass, pipe);
+    if (part) |p| c.SDL_SetGPUScissor(pass, &p);
+    c.SDL_BindGPUFragmentSamplers(pass, 0, from.ptr, cast(u32, from.len));
+    c.SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+}
+
+/// r_smaa: smooths the edges in this part of what has been drawn (GL window
+/// coordinates), before the 2D pictures, which would get blurred
+export fn UrtGpu_Smooth(x: c_int, y: c_int, w: c_int, h: c_int) void {
+    const dev = device orelse return;
+    const r = dims.rect(.{ .x = x, .y = y, .w = w, .h = h });
+    const part = clampRect(r.x, r.y, r.w, r.h);
+    if (part.w <= 0 or part.h <= 0) return;
+    if (smaa.state == .none) {
+        smaa.state = if (createSmaa()) .ready else .failed;
+        if (smaa.state == .failed) {
+            eng.print("GPU renderer: r_smaa doesn't work here: {s}\n", .{sdlError()});
+            releaseSmaa();
+            smaa.state = .failed;
+        }
+    }
+    if (smaa.state == .failed) return;
+    flush();
+    if (scene_fresh) return; // nothing there yet
+
+    const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
+    const sw = cast(f32, dims.scene[0]);
+    const sh = cast(f32, dims.scene[1]);
+    c.SDL_PushGPUFragmentUniformData(cb, 0, &[4]f32{ 1 / sw, 1 / sh, sw, sh }, @sizeOf([4]f32));
+    // (ramp_sampler takes the nearest pixel)
+    var target = std.mem.zeroes(c.SDL_GPUColorTargetInfo);
+    target.load_op = c.SDL_GPU_LOADOP_CLEAR; // to 0: no edges, nothing of the pixels beside
+    target.store_op = c.SDL_GPU_STOREOP_STORE;
+    target.texture = smaa.edges;
+    smaaPass(cb, smaa.edges_pipe, &target, part, &.{.{ .texture = scene, .sampler = ramp_sampler }});
+    target.texture = smaa.weights;
+    smaaPass(cb, smaa.weights_pipe, &target, part, &.{
+        .{ .texture = smaa.edges, .sampler = present_sampler },
+        .{ .texture = smaa.area, .sampler = present_sampler },
+        .{ .texture = smaa.search, .sampler = present_sampler },
+    });
+    // the whole scene, with which `out` takes its place; what is drawn next
+    // goes on in the samples, if there are any, so they get it too
+    target.load_op = c.SDL_GPU_LOADOP_DONT_CARE;
+    target.texture = smaa.out;
+    if (samples != c.SDL_GPU_SAMPLECOUNT_1) {
+        target.texture = scene_ms;
+        target.resolve_texture = smaa.out;
+        target.store_op = c.SDL_GPU_STOREOP_RESOLVE_AND_STORE;
+    }
+    smaaPass(cb, smaa.blend_pipe, &target, null, &.{
+        .{ .texture = scene, .sampler = present_sampler },
+        .{ .texture = smaa.weights, .sampler = present_sampler },
+    });
+    std.mem.swap(?*c.SDL_GPUTexture, &scene, &smaa.out);
+    _ = c.SDL_SubmitGPUCommandBuffer(cb);
 }
 
 /// Is the depth buffer at each point at `depth` or beyond?  Depth textures

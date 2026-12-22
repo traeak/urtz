@@ -62,6 +62,27 @@ static void SetViewportAndScissor( void ) {
 
 /*
 =================
+RB_SmoothView
+
+r_smaa: smooths the edges of the last view of the world, before what is
+drawn above it
+=================
+*/
+static qboolean	unsmoothed;
+static int		unsmoothedView[4];
+
+static void RB_SmoothView( void ) {
+	if ( !unsmoothed ) {
+		return;
+	}
+	unsmoothed = qfalse;
+	if ( r_smaa->integer ) {
+		rhi.Smooth( unsmoothedView[0], unsmoothedView[1], unsmoothedView[2], unsmoothedView[3] );
+	}
+}
+
+/*
+=================
 RB_BeginDrawingView
 
 Any mirrored or portaled views have already been drawn, so prepare
@@ -75,6 +96,14 @@ void RB_BeginDrawingView (void) {
 	// we will need to change the projection matrix before drawing
 	// 2D images again
 	backEnd.projection2D = qfalse;
+
+	if ( !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ) {
+		unsmoothed = qtrue;
+		unsmoothedView[0] = backEnd.viewParms.viewportX;
+		unsmoothedView[1] = backEnd.viewParms.viewportY;
+		unsmoothedView[2] = backEnd.viewParms.viewportWidth;
+		unsmoothedView[3] = backEnd.viewParms.viewportHeight;
+	}
 
 	//
 	// set the modelview matrix for the viewer
@@ -287,6 +316,8 @@ RB_SetGL2D
 ================
 */
 void	RB_SetGL2D (void) {
+	RB_SmoothView();
+
 	backEnd.projection2D = qtrue;
 
 	// set 2D virtual screen size
@@ -665,6 +696,8 @@ const void	*RB_SwapBuffers( const void *data ) {
 		RB_EndSurface();
 	}
 
+	RB_SmoothView();
+
 	// texture swapping test
 	if ( r_showImages->integer ) {
 		RB_ShowImages();
@@ -716,9 +749,11 @@ void RB_ExecuteRenderCommands( const void *data ) {
 			data = RB_SwapBuffers( data );
 			break;
 		case RC_SCREENSHOT:
+			RB_SmoothView();
 			data = RB_TakeScreenshotCmd( data );
 			break;
 		case RC_VIDEOFRAME:
+			RB_SmoothView();
 			data = RB_TakeVideoFrameCmd( data );
 			break;
 
