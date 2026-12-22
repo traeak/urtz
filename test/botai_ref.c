@@ -236,6 +236,7 @@ void srand(unsigned seed) { rand_next = seed; rand_top = 0; }
 int rand(void)
 {
 	rand_next = rand_next * 1103515245 + 12345;
+	if (rand_top < 0) { rand_top++; return 0; }
 	if (rand_top) { rand_top--; return 0x7fff; }
 	return (int)((rand_next / 65536) % 32768);
 }

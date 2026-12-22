@@ -54,6 +54,8 @@ comptime {
     _ = @import("botlib/character.zig"); // replaces code/botlib/be_ai_char.c (bot characters)
     _ = @import("botlib/goal.zig"); // replaces code/botlib/be_ai_goal.c (item goals, map locations and camp spots)
     _ = @import("botlib/travel.zig"); // replaces code/botlib/be_ai_move.c (the bots' movement along reachabilities)
+    _ = @import("botlib/chat.zig"); // replaces code/botlib/be_ai_chat.c (the bots' chat)
+    _ = @import("botlib/action.zig"); // replaces code/botlib/be_ea.c (the bots' elementary actions)
     if (builtin.os.tag != .windows) _ = @import("sys/unix.zig"); // replaces code/unix/unix_shared.c and linux_signals.c (time, paths, directories, signals)
     if (builtin.os.tag != .windows) _ = @import("sys/unix_main.zig"); // replaces code/unix/unix_main.c (start, end, terminal, events)
     if (builtin.os.tag == .windows) _ = @import("sys/windows.zig"); // replaces code/win32/win_sys.c

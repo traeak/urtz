@@ -65,7 +65,6 @@ const qcommon_src = [_][]const u8{
 };
 
 const botlib_src = [_][]const u8{
-    "code/botlib/be_ai_chat.c",   "code/botlib/be_ea.c",
     "code/botlib/be_interface.c", "code/botlib/l_logwrite.c",
     "code/botlib/l_varargs.c",
 };
@@ -1061,6 +1060,34 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&bottravel_test_run.step);
     b.step("botlib-travel-test", "Test the bots' movement along reachabilities").dependOn(&bottravel_test_run.step);
     b.step("botlib-travel-test-bin", "Build the bots' travel test as a program").dependOn(&b.addInstallArtifact(bottravel_test, .{}).step);
+    // The bots' chat and elementary actions (src/botlib/chat.zig, action.zig)
+    // vs. be_ai_chat.c and be_ea.c renamed ref_* (test/botchat_ref_*.c).
+    // BOT_CHAT_CORPUS=dir: the shipped files in dir/botfiles as well.
+    const botchat_test_mod = zmod(b, .{
+        .root_source_file = b.path("src/botlib/chat_test.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "botlib_c", .module = botlib_c.createModule() }},
+    });
+    botchat_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/botai_ref.c",        "test/botchat_ref_chat.c", "test/botchat_ref_ea.c", "test/botchat_stubs.c",
+        "code/botlib/l_varargs.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-DNDEBUG" }) });
+    for (common_defines) |d| if (d[0].len != 0) botchat_test_mod.addCMacro(d[0], d[1]);
+    botchat_test_mod.addCMacro("BOTLIB", "1");
+    botchat_test_mod.linkSystemLibrary("m", .{});
+    const botchat_test = b.addTest(.{ .name = "botchat-test", .root_module = botchat_test_mod });
+    const botchat_test_run = b.addRunArtifact(botchat_test);
+    for ([_][]const u8{ "BOT_CHAT_RUNS", "BOT_CHAT_SEED", "BOT_CHAT_OPS", "BOT_CHAT_ONLY", "BOT_CHAT_CONLY", "BOT_CHAT_DUMP", "BOT_CHAT_CORPUS" }) |name| {
+        if (b.graph.environ_map.get(name)) |v| {
+            botchat_test_run.setEnvironmentVariable(name, v);
+            botchat_test_run.has_side_effects = true;
+        }
+    }
+    test_step.dependOn(&botchat_test_run.step);
+    b.step("botlib-chat-test", "Test the bots' chat and elementary actions").dependOn(&botchat_test_run.step);
+    b.step("botlib-chat-test-bin", "Build the bots' chat test as a program").dependOn(&b.addInstallArtifact(botchat_test, .{}).step);
     // (the test as a program in zig-out/bin, to run it by hand)
     b.step("botlib-parse-test-bin", "Build the bot parser's test as a program").dependOn(&b.addInstallArtifact(botparse_test, .{}).step);
 

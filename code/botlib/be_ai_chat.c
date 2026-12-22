@@ -67,6 +67,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define RCKFL_GENDERFEMALE			64		//bot must be female
 #define RCKFL_GENDERMALE			128		//bot must be male
 #define RCKFL_GENDERLESS			256		//bot must be genderless
+//where a match variable starts, in a char: 255 is not matched
+//(as a signed char, what started past 127 was lost, and its length reckoned
+//from before the string)
+#define MATCHOFFSET(v)				((unsigned char) (v).offset)
+#define NOMATCH						255
 //time to ignore a chat message after using it
 #define CHATMESSAGE_RECENTTIME	20
 
@@ -243,9 +248,14 @@ void InitConsoleMessageHeap(void)
 
 	if (consolemessageheap) FreeMemory(consolemessageheap);
 	//
+	consolemessageheap = NULL;
+	freeconsolemessages = NULL;
 	max_messages = (int) LibVarValue("max_messages", "1024");
+	//(with none, or more than fit, it was written outside its block)
+	if (max_messages < 1 || max_messages > 0x7FFFFFFF / (int) sizeof(bot_consolemessage_t) - 1) return;
 	consolemessageheap = (bot_consolemessage_t *) GetClearedHunkMemory(max_messages *
 												sizeof(bot_consolemessage_t));
+	if (!consolemessageheap) return;
 	consolemessageheap[0].prev = NULL;
 	consolemessageheap[0].next = &consolemessageheap[1];
 	for (i = 1; i < max_messages-1; i++)
@@ -441,6 +451,7 @@ void BotRemoveTildes(char *message)
 		if (message[i] == '~')
 		{
 			memmove(&message[i], &message[i+1], strlen(&message[i+1])+1);
+			i--;	//(left the second of two in a row)
 		} //end if
 	} //end for
 } //end of the function BotRemoveTildes
@@ -464,6 +475,8 @@ void UnifyWhiteSpaces(char *string)
 			if (oldptr > string && *ptr) *oldptr++ = ' ';
 			//remove all other white spaces
 			if (ptr > oldptr) memmove(oldptr, ptr, strlen(ptr)+1);
+			//(went on where the text was before it was moved)
+			ptr = oldptr;
 		} //end if
 		while(*ptr && !IsWhiteSpace(*ptr)) ptr++;
 	} //end while
@@ -538,6 +551,8 @@ char *StringContainsWord(char *str1, char *str2, int casesensitive)
 			//if the first string has an end of word
 			if (!str1[j] || str1[j] == ' ' || str1[j] == '.' || str1[j] == ',' || str1[j] == '!') return str1;
 		} //end if
+		//(went on past the end of a string with a separator there)
+		if (!*str1) break;
 	} //end for
 	return NULL;
 } //end of the function StringContainsWord
@@ -556,6 +571,7 @@ static qboolean ReplacementFits(const char *string, int size, const char *synony
 void StringReplaceWords(char *string, int size, char *synonym, char *replacement)
 {
 	char *str, *str2;
+	size_t skip;
 
 	//find the synonym in the string
 	str = StringContainsWord(string, synonym, qfalse);
@@ -577,7 +593,10 @@ void StringReplaceWords(char *string, int size, char *synonym, char *replacement
 			Com_Memcpy(str, replacement, strlen(replacement));
 		} //end if
 		//find the next synonym in the string
-		str = StringContainsWord(str+strlen(replacement), synonym, qfalse);
+		//(past the end when it wasn't replaced)
+		skip = strlen(replacement);
+		if (skip > strlen(str)) skip = strlen(str);
+		str = StringContainsWord(str+skip, synonym, qfalse);
 	} //end if
 } //end of the function StringReplaceWords
 //===========================================================================
@@ -709,7 +728,7 @@ bot_synonymlist_t *BotLoadSynonyms(char *filename)
 							return NULL;
 						} //end if
 						len = strlen(token.string) + 1;
-						len = PAD(len, sizeof(long));
+						len = PAD(len, sizeof(char *));
 						size += sizeof(bot_synonym_t) + len;
 						if (pass)
 						{
@@ -759,13 +778,14 @@ bot_synonymlist_t *BotLoadSynonyms(char *filename)
 			} //end else if
 		} //end while
 		//
-		FreeSource(source);
-		//
+		//(told of the source after it was freed)
 		if (contextlevel > 0)
 		{
 			SourceError(source, "missing }");
+			FreeSource(source);
 			return NULL;
 		} //end if
+		FreeSource(source);
 	} //end for
 	botimport.Print(PRT_MESSAGE, "loaded %s\n", filename);
 	//
@@ -884,7 +904,7 @@ void BotReplaceReplySynonyms(char *string, int size, unsigned long int context)
 //===========================================================================
 int BotLoadChatMessage(source_t *source, char *chatmessagestring)
 {
-	char *ptr;
+	char *ptr, number[32];
 	token_t token;
 
 	ptr = chatmessagestring;
@@ -907,17 +927,20 @@ int BotLoadChatMessage(source_t *source, char *chatmessagestring)
 		//variable string
 		else if (token.type == TT_NUMBER && (token.subtype & TT_INTEGER))
 		{
-			if (strlen(ptr) + 7 > MAX_MESSAGE_SIZE)
+			Com_sprintf(number, sizeof(number), "%ld", token.intvalue);
+			//(a number of more than 3 digits was written past the message)
+			if (strlen(ptr) + 7 > MAX_MESSAGE_SIZE || strlen(ptr) + strlen(number) + 4 > MAX_MESSAGE_SIZE)
 			{
 				SourceError(source, "chat message too long\n");
 				return qfalse;
 			} //end if
-			sprintf(&ptr[strlen(ptr)], "%cv%ld%c", ESCAPE_CHAR, token.intvalue, ESCAPE_CHAR);
+			sprintf(&ptr[strlen(ptr)], "%cv%s%c", ESCAPE_CHAR, number, ESCAPE_CHAR);
 		} //end if
 		//random string
 		else if (token.type == TT_NAME)
 		{
-			if (strlen(ptr) + 7 > MAX_MESSAGE_SIZE)
+			//(and so was a longer name)
+			if (strlen(ptr) + 7 > MAX_MESSAGE_SIZE || strlen(ptr) + strlen(token.string) + 4 > MAX_MESSAGE_SIZE)
 			{
 				SourceError(source, "chat message too long\n");
 				return qfalse;
@@ -1009,7 +1032,7 @@ bot_randomlist_t *BotLoadRandomStrings(char *filename)
 				return NULL;
 			} //end if
 			len = strlen(token.string) + 1;
-			len = PAD(len, sizeof(long));
+			len = PAD(len, sizeof(char *));
 			size += sizeof(bot_randomlist_t) + len;
 			if (pass)
 			{
@@ -1040,7 +1063,7 @@ bot_randomlist_t *BotLoadRandomStrings(char *filename)
 					return NULL;
 				} //end if
 				len = strlen(chatmessagestring) + 1;
-				len = PAD(len, sizeof(long));
+				len = PAD(len, sizeof(char *));
 				size += sizeof(bot_randomstring_t) + len;
 				if (pass)
 				{
@@ -1085,6 +1108,8 @@ char *RandomString(char *name)
 		if (!strcmp(random->string, name))
 		{
 			i = random() * random->numstrings;
+			//(random() can be 1, which was one past the last)
+			if (i >= random->numstrings) i = random->numstrings - 1;
 			for (rs = random->firstrandomstring; rs; rs = rs->next)
 			{
 				if (--i < 0) break;
@@ -1259,6 +1284,8 @@ bot_matchpiece_t *BotLoadMatchPieces(source_t *source, char *endtoken)
 			return NULL;
 		} //end if
 	} //end while
+	//(the source was left when it ended here; without pieces it's freed)
+	if (!firstpiece) FreeSource(source);
 	return firstpiece;
 } //end of the function BotLoadMatchPieces
 //===========================================================================
@@ -1417,7 +1444,7 @@ int StringsMatch(bot_matchpiece_t *pieces, bot_match_t *match)
 					if (lastvariable >= 0)
 					{
 						match->variables[lastvariable].length =
-								(newstrptr - match->string) - match->variables[lastvariable].offset;
+								(newstrptr - match->string) - MATCHOFFSET(match->variables[lastvariable]);
 								//newstrptr - match->variables[lastvariable].ptr;
 						lastvariable = -1;
 						break;
@@ -1446,9 +1473,8 @@ int StringsMatch(bot_matchpiece_t *pieces, bot_match_t *match)
 		//if the last piece was a variable string
 		if (lastvariable >= 0)
 		{
-        		assert( match->variables[lastvariable].offset >= 0 );
 			match->variables[lastvariable].length =
-				strlen(&match->string[ (int) match->variables[lastvariable].offset]);
+				strlen(&match->string[MATCHOFFSET(match->variables[lastvariable])]);
 		} //end if
 		return qtrue;
 	} //end if
@@ -1504,15 +1530,15 @@ void BotMatchVariable(bot_match_t *match, int variable, char *buf, int size)
 		return;
 	} //end if
 
-	if (match->variables[variable].offset >= 0)
+	//(a negative length copied without bound)
+	if (MATCHOFFSET(match->variables[variable]) != NOMATCH && match->variables[variable].length >= 0)
 	{
 		if (match->variables[variable].length < size)
 			size = match->variables[variable].length+1;
 		//(the match may come from the game: read inside its string)
-		if (size > MAX_MESSAGE_SIZE - match->variables[variable].offset)
-			size = MAX_MESSAGE_SIZE - match->variables[variable].offset;
-		assert( match->variables[variable].offset >= 0 );
-		strncpy(buf, &match->string[ (int) match->variables[variable].offset], size-1);
+		if (size > MAX_MESSAGE_SIZE - MATCHOFFSET(match->variables[variable]))
+			size = MAX_MESSAGE_SIZE - MATCHOFFSET(match->variables[variable]);
+		strncpy(buf, &match->string[MATCHOFFSET(match->variables[variable])], size-1);
 		buf[size-1] = '\0';
 	} //end if
 	else
@@ -1933,6 +1959,14 @@ bot_replychat_t *BotLoadReplyChat(char *filename)
 						return NULL;
 					} //end if
 					StripDoubleQuotes(token.string);
+					//(they were written past the buffer)
+					if (strlen(namebuffer) + strlen(token.string) + 2 > sizeof(namebuffer))
+					{
+						SourceError(source, "too many bot names\n");
+						BotFreeReplyChat(replychatlist);
+						FreeSource(source);
+						return NULL;
+					} //end if
 					if (strlen(namebuffer)) strcat(namebuffer, "\\");
 					strcat(namebuffer, token.string);
 				} while(PC_CheckTokenString(source, ","));
@@ -2128,7 +2162,7 @@ bot_chat_t *BotLoadInitialChat(char *chatfile, char *chatname)
 						if (pass)
 						{
 							chattype = (bot_chattype_t *) ptr;
-							strncpy(chattype->name, token.string, MAX_CHATTYPE_NAME);
+							Q_strncpyz(chattype->name, token.string, MAX_CHATTYPE_NAME); //(was left without an end)
 							chattype->firstchatmessage = NULL;
 							//add the chat type to the chat
 							chattype->next = chat->types;
@@ -2147,7 +2181,7 @@ bot_chat_t *BotLoadInitialChat(char *chatfile, char *chatname)
 								return NULL;
 							} //end if
 							len = strlen(chatmessagestring) + 1;
-							len = PAD(len, sizeof(long));
+							len = PAD(len, sizeof(char *));
 							if (pass)
 							{
 								chatmessage = (bot_chatmessage_t *) ptr;
@@ -2218,13 +2252,30 @@ bot_chat_t *BotLoadInitialChat(char *chatfile, char *chatname)
 // Returns:				-
 // Changes Globals:		-
 //===========================================================================
+static int BotChatIsKept(bot_chat_t *chat)
+{
+	int i;
+
+	for (i = 0; i < MAX_CLIENTS; i++)
+	{
+		if (ichatdata[i] && ichatdata[i]->chat == chat) return qtrue;
+	} //end for
+	return qfalse;
+} //end of the function BotChatIsKept
+//===========================================================================
+//
+// Parameter:			-
+// Returns:				-
+// Changes Globals:		-
+//===========================================================================
 void BotFreeChatFile(int chatstate)
 {
 	bot_chatstate_t *cs;
 
 	cs = BotChatStateFromHandle(chatstate);
 	if (!cs) return;
-	if (cs->chat) FreeMemory(cs->chat);
+	//(one kept for the other bots was freed too)
+	if (cs->chat && !BotChatIsKept(cs->chat)) FreeMemory(cs->chat);
 	cs->chat = NULL;
 } //end of the function BotFreeChatFile
 //===========================================================================
@@ -2320,16 +2371,17 @@ int BotExpandChatMessage(char *outmessage, char *message, unsigned long mcontext
 					} //end while
 					//step over the trailing escape char
 					if (*msgptr) msgptr++;
-					if (num > MAX_MATCHVARIABLES)
+					if (num < 0 || num >= MAX_MATCHVARIABLES) //(took MAX_MATCHVARIABLES, and any below 0)
 					{
 						botimport.Print(PRT_ERROR, "BotConstructChat: message %s variable %d out of range\n", message, num);
+						outputbuf[len] = '\0'; //(was left without an end, here and below)
 						return qfalse;
 					} //end if
-					if (match->variables[num].offset >= 0)
+					if (MATCHOFFSET(match->variables[num]) != NOMATCH)
 					{
-					        assert( match->variables[num].offset >= 0 );
-						ptr = &match->string[ (int) match->variables[num].offset];
-						for (i = 0; i < match->variables[num].length; i++)
+						ptr = &match->string[MATCHOFFSET(match->variables[num])];
+						//(its length may be of an earlier match: read past the string)
+						for (i = 0; i < match->variables[num].length && ptr[i]; i++)
 						{
 							temp[i] = ptr[i];
 						} //end for
@@ -2349,6 +2401,7 @@ int BotExpandChatMessage(char *outmessage, char *message, unsigned long mcontext
 						if (len + strlen(temp) >= MAX_MESSAGE_SIZE)
 						{
 							botimport.Print(PRT_ERROR, "BotConstructChat: message %s too long\n", message);
+							outputbuf[len] = '\0';
 							return qfalse;
 						} //end if
 						strcpy(&outputbuf[len], temp);
@@ -2371,11 +2424,13 @@ int BotExpandChatMessage(char *outmessage, char *message, unsigned long mcontext
 					if (!ptr)
 					{
 						botimport.Print(PRT_ERROR, "BotConstructChat: unknown random string %s\n", temp);
+						outputbuf[len] = '\0';
 						return qfalse;
 					} //end if
 					if (len + strlen(ptr) >= MAX_MESSAGE_SIZE)
 					{
 						botimport.Print(PRT_ERROR, "BotConstructChat: message \"%s\" too long\n", message);
+						outputbuf[len] = '\0';
 						return qfalse;
 					} //end if
 					strcpy(&outputbuf[len], ptr);
@@ -2392,12 +2447,13 @@ int BotExpandChatMessage(char *outmessage, char *message, unsigned long mcontext
 		} //end if
 		else
 		{
-			outputbuf[len++] = *msgptr++;
-			if (len >= MAX_MESSAGE_SIZE)
+			//(took one more, and wrote the end past the buffer)
+			if (len >= MAX_MESSAGE_SIZE - 1)
 			{
 				botimport.Print(PRT_ERROR, "BotConstructChat: message \"%s\" too long\n", message);
 				break;
 			} //end if
+			outputbuf[len++] = *msgptr++;
 		} //end else
 	} //end while
 	outputbuf[len] = '\0';
@@ -2477,6 +2533,8 @@ char *BotChooseInitialChatMessage(bot_chatstate_t *cs, char *type)
 			else //choose a chat message randomly
 			{
 				n = random() * numchatmessages;
+				//(random() can be 1)
+				if (n >= numchatmessages) n = numchatmessages - 1;
 				for (m = t->firstchatmessage; m; m = m->next)
 				{
 					if (m->time > AAS_Time()) continue;
@@ -2506,6 +2564,8 @@ int BotNumInitialChats(int chatstate, char *type)
 	cs = BotChatStateFromHandle(chatstate);
 	if (!cs) return 0;
 
+	//(read address 0 without a chat file)
+	if (!cs->chat) return 0;
 	for (t = cs->chat->types; t; t = t->next)
 	{
 		if (!Q_stricmp(t->name, type))
@@ -2699,10 +2759,13 @@ int BotReplyChat(int chatstate, char *message, int mcontext, int vcontext, char 
 					numchatmessages++;
 				} //end if
 				num = random() * numchatmessages;
+				//(random() can be 1)
+				if (num >= numchatmessages) num = numchatmessages - 1;
 				for (m = rchat->firstchatmessage; m; m = m->next)
 				{
+					//(the ones used lately were counted here, and so chosen)
+					if (numchatmessages > 0 && m->time > AAS_Time()) continue;
 					if (--num < 0) break;
-					if (m->time > AAS_Time()) continue;
 				} //end for
 				//if the reply chat has a message
 				if (m)
@@ -2822,6 +2885,8 @@ void BotGetChatMessage(int chatstate, char *buf, int size)
 
 	cs = BotChatStateFromHandle(chatstate);
 	if (!cs) return;
+	//(copied without bound into a buffer of no size)
+	if (size <= 0) return;
 
 	BotRemoveTildes(cs->chatmessage);
 	strncpy(buf, cs->chatmessage, size-1);
@@ -2927,10 +2992,8 @@ void BotFreeChatState(int handle)
 		return;
 	} //end if
 	cs = botchatstates[handle];
-	if (LibVarGetValue("bot_reloadcharacters"))
-	{
-		BotFreeChatFile(handle);
-	} //end if
+	//(one loaded before bot_reloadcharacters was put off was left)
+	BotFreeChatFile(handle);
 	//free all the console messages left in the chat state
 	for (h = BotNextConsoleMessage(handle, &m); h; h = BotNextConsoleMessage(handle, &m))
 	{
@@ -2984,8 +3047,8 @@ void BotShutdownChatAI(void)
 {
 	int i;
 
-	//free all remaining chat states
-	for(i = 0; i < MAX_CLIENTS; i++)
+	//free all remaining chat states (the last was left)
+	for(i = 1; i <= MAX_CLIENTS; i++)
 	{
 		if (botchatstates[i])
 		{
@@ -3004,6 +3067,7 @@ void BotShutdownChatAI(void)
 	} //end for
 	if (consolemessageheap) FreeMemory(consolemessageheap);
 	consolemessageheap = NULL;
+	freeconsolemessages = NULL; //(were still handed out)
 	if (matchtemplates) BotFreeMatchTemplates(matchtemplates);
 	matchtemplates = NULL;
 	if (randomstrings) FreeMemory(randomstrings);

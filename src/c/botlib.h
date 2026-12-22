@@ -25,3 +25,4 @@
 #include "../../code/botlib/be_ai_goal.h"
 #include "../../code/botlib/be_ai_move.h"
 #include "../../code/botlib/be_ea.h"
+#include "../../code/botlib/be_ai_chat.h"

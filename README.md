@@ -1634,6 +1634,84 @@ Kept as the C does them: an elevator's distance to its end is a whole number;
 a travel's result replaces flags set before it; `offhandgrapple` 0.5 is on in
 some tests and off in others.
 
+The bots' chat and elementary actions (`src/botlib/chat.zig`,
+`action.zig`): the console messages a bot has seen, matching them with
+templates, synonyms, random strings, a bot's own chat lines and replies, and
+putting a message together from them; and what a bot presses, where it goes and
+looks, and its commands. They are tested against the C
+(`code/botlib/be_ai_chat.c` and `be_ea.c`, their names made `ref_*` in
+`test/botchat_ref_*.c`) the same way. A scenario writes the five kinds of file
+from a few words, so that they meet: broken, cut short, too long, with escape
+characters and bytes past 127. Then it queues messages, matches, chats and
+replies with messages of the same words, some as long as there is room, in
+blocks of their own size.
+
+2,200 scenarios (`BOT_CHAT_RUNS`, 2,000 by default, and a tenth of that for
+the actions) match, and 22,000 with another seed. With `BOT_CHAT_CORPUS=dir`
+the shipped files match too, with each of the 30 shipped bots' chat lines (8
+scenarios each; `dir/botfiles/chats.txt` lists the bots' files). Run it with
+`zig build botlib-chat-test`. Under the test (gcov) 1,214 of 1,313 lines of
+`be_ai_chat.c` run and 122 of 137 of `be_ea.c`; all but one of the others are
+in functions nothing calls (dumps, `BotPrintReplyChatKeys`,
+`BotResetChatAI`, `EA_Tell` and four for items), which aren't ported. Of 72
+mistakes planted in the Zig the test catches 65; by reading the code, the other
+seven change no result. Valgrind finds nothing in 550 scenarios.
+
+Live (five bots, team deathmatch on ut4_abbey for 60 seconds, what each
+pressed and the game's chat calls printed by builds made for it), a run of the
+Zig and one of the fixed C that started alike gave the same 9,653 lines. The
+game queued and matched messages there, and entered chats with nothing in them:
+it asked for no chat line and no reply, so those rest on the test.
+
+Faults of the C, fixed in both. Each was shown with the C that has only that
+fix taken out (for the signed offset, with the check of a negative length
+written for one).
+
+By AddressSanitizer, outside memory:
+
+- `max_messages` below 1; a chat line with a long number or name; a reply's key
+  with many bot names.
+- A word looked for past the end of a text with a separator there, or after a
+  synonym at its end that wasn't replaced.
+- A message with variable 8, or one below 0, which a player's text with escape
+  characters could hold; a variable with the length of an earlier match; a
+  message that filled its buffer.
+- A match variable of negative length, or a chat message asked for into a
+  buffer of no size.
+- An elementary action for a client that isn't one.
+- A bot loading other chat lines freed the ones kept for all bots, which were
+  used after that.
+
+By a crash:
+
+- The chat lines counted for a bot with no chat file loaded (address 0).
+- Synonyms lacking a } were told of with their source already freed (valgrind
+  shows the read).
+
+By a different result, or blocks left:
+
+- What matched past character 127 of a message was lost, as its place is kept
+  in a signed char; it is read as an unsigned one now. (By reading the code,
+  its length was also reckoned from before the string.)
+- `random()` can be 1, which chose the one past the last: no random string, chat
+  line or reply.
+- A reply used in the last 20 seconds was chosen when there were others.
+- A chat type's name of 32 characters or more had no end, nor had a message
+  that failed half-way, which went on with an older one.
+- The second of two tildes stayed in a message, and white space after a longer
+  stretch of it.
+- Messages were still handed out after a shutdown had freed them.
+- Left allocated: the last chat state at a shutdown, chat lines loaded before
+  `bot_reloadcharacters` was put off, and the source of a reply file ending at
+  a (.
+
+Chat strings are padded to a pointer's size, not a long's, which on Windows is
+4 bytes (by reading the code; it only matters there).
+
+Kept as the C does them: a word after two separators isn't found; a key that
+didn't match leaves its variables to the others; reply priorities are compared
+as whole numbers.
+
 `RB_DrawSun` isn't called, as in the C. `RB_AddDlightFlares`, which wasn't
 either, is gone.
 
@@ -1752,6 +1830,8 @@ the file it replaces and checked against it by a differential test:
 | `src/botlib/character.zig` | `code/botlib/be_ai_char.c` (bot characters) |
 | `src/botlib/goal.zig` | `code/botlib/be_ai_goal.c` (item goals, map locations and camp spots, the goal stack, avoided goals) |
 | `src/botlib/travel.zig` | `code/botlib/be_ai_move.c` (the bots' movement: choosing reachabilities and travelling them) |
+| `src/botlib/chat.zig` | `code/botlib/be_ai_chat.c` (the bots' chat: console messages, match templates, synonyms, chat lines and replies) |
+| `src/botlib/action.zig` | `code/botlib/be_ea.c` (the bots' elementary actions) |
 | `src/render/shade.zig`, `shade_calc.zig` | `code/renderer/tr_shade.c`, `tr_shade_calc.c` (drawing a batch with a shader: colours, waves, texture coordinates, deformations, dynamic lights, fog) |
 | `src/render/surface.zig` | `code/renderer/tr_surface.c` (map faces, curves, triangles, models, polygons, sprites, beams, rails and lightning into the batch) |
 | `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |
