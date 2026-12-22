@@ -2,7 +2,7 @@
 //! control points subdivided into a grid of vertexes for drawing, with the
 //! level of detail errors that decide how much of it to draw, and the grid
 //! column and row insertion that crack stitching (stitch.zig) uses. Grids
-//! are allocated with ri.Malloc, through code/renderer/tr_curve_glue.c, and
+//! are allocated with ri.Malloc and
 //! moved to the hunk once stitched.
 //!
 //! The same as tr_curve.c: map loading (bsp.zig) now refuses the patch
@@ -11,6 +11,7 @@
 const std = @import("std");
 const cast = @import("cast").cast;
 const bsp = @import("bsp");
+const c = @import("renderer_c");
 
 pub const DrawVert = bsp.DrawVert;
 pub const vec3 = [3]f32;
@@ -50,9 +51,6 @@ pub const GridMesh = extern struct {
 const Ctrl = [MAX_GRID_SIZE][MAX_GRID_SIZE]DrawVert;
 const ErrorTable = [2][MAX_GRID_SIZE]f32;
 
-extern fn R_CurveMalloc(size: c_int) ?*anyopaque;
-extern fn R_CurveFree(p: ?*anyopaque) void;
-extern fn R_CurveSubdivisions() f32;
 extern fn VectorNormalize(v: *vec3) f32;
 extern fn VectorNormalize2(v: *const vec3, out: *vec3) f32;
 extern fn ClearBounds(mins: *vec3, maxs: *vec3) void;
@@ -223,7 +221,7 @@ fn putPointsOnCurve(ctrl: *Ctrl, width: usize, height: usize) void {
 }
 
 fn alloc(n: usize) [*]u8 {
-    return @ptrCast(R_CurveMalloc(cast(c_int, n)).?);
+    return @ptrCast(c.ri.Malloc.?(cast(c_int, n)).?);
 }
 
 fn createSurfaceGridMesh(width: usize, height: usize, ctrl: *const Ctrl, table: *const ErrorTable) *GridMesh {
@@ -265,9 +263,10 @@ fn createSurfaceGridMesh(width: usize, height: usize, ctrl: *const Ctrl, table: 
 }
 
 pub export fn R_FreeSurfaceGridMesh(grid: *GridMesh) callconv(.c) void {
-    R_CurveFree(grid.widthLodError);
-    R_CurveFree(grid.heightLodError);
-    R_CurveFree(grid);
+    const free = c.ri.Free.?;
+    free(grid.widthLodError);
+    free(grid.heightLodError);
+    free(grid);
 }
 
 /// The control array (186 KB) is kept off the stack (grids are made while
@@ -320,7 +319,7 @@ pub export fn R_SubdividePatchToGrid(width_in: c_int, height_in: c_int, points: 
                 table[dir][ju + 1] = 1.0 / max_len;
                 continue; // can't subdivide any more
             }
-            if (max_len <= R_CurveSubdivisions()) {
+            if (max_len <= c.r_subdivisions.*.value) {
                 table[dir][ju + 1] = 1.0 / max_len;
                 continue; // didn't need subdivision
             }

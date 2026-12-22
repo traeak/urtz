@@ -1,4 +1,4 @@
-//! Curved surfaces (curve.zig, with tr_curve_glue.c) against tr_curve.c,
+//! Curved surfaces (curve.zig) against tr_curve.c,
 //! through test/r_curve_ref.c: generated patches are subdivided both ways,
 //! then given columns and rows as stitching inserts them, and the grids
 //! compared (every vertex, bound, origin, radius and LoD error; NaN by

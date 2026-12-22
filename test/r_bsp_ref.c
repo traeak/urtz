@@ -1,9 +1,8 @@
 /*
  * The renderer's world map loader, two ways, for src/render/bsp_test.zig:
  * the original code/renderer/tr_bsp.c (its symbols renamed ref_*) and the
- * Zig port (src/render/bsp.zig, curve.zig and stitch.zig with
- * code/renderer/tr_bsp_glue.c and tr_curve_glue.c), over stubs of the rest
- * of the renderer.  The reference subdivides with tr_curve.c, compiled
+ * Zig port (src/render/bsp.zig, curve.zig and stitch.zig), over stubs of the
+ * rest of the renderer.  The reference subdivides with tr_curve.c, compiled
  * with its functions renamed ref_* (build.zig).
  *
  * The stubs log what a loader asks of the renderer (shaders found, images
@@ -243,7 +242,7 @@ shader_t *R_FindShader( const char *name, int lightmapIndex, qboolean mipRawImag
 	p->s.fogParms.color[0] = ( h & 255 ) / 255.0f;
 	p->s.fogParms.color[1] = ( ( h >> 8 ) & 255 ) / 255.0f;
 	p->s.fogParms.color[2] = ( ( h >> 16 ) & 255 ) / 255.0f;
-	p->s.fogParms.depthForOpaque = ( h >> 24 ) % 3 == 0 ? 0.5f : (float)( ( h >> 24 ) * 4 );
+	p->s.fogParms.depthForOpaque = h % 3 == 0 ? 0.5f : (float)( ( h >> 24 ) * 4 );
 	p->next = shaders;
 	shaders = p;
 	return &p->s;
@@ -303,8 +302,24 @@ void r_settings( int mapOverBrightBits, int overbrightBits, int vertexLight, int
 	max_models = maxModels;
 }
 
+void r_permedia2( int on ) {
+	glConfig.hardwareType = on ? GLHW_PERMEDIA2 : GLHW_GENERIC;
+}
+
+/* As the client gives it to either side. */
 void r_set_vis( const byte *vis ) {
-	tr.externalVisData = vis;
+	tr.externalVisData = NULL;
+	ref_RE_SetWorldVisData( vis );
+	if ( tr.externalVisData != vis ) abort();
+	tr.externalVisData = NULL;
+	RE_SetWorldVisData( vis );
+	if ( tr.externalVisData != vis ) abort();
+}
+
+/* The next loads find a map loaded already. */
+static int loaded_already;
+void r_loaded_already( int on ) {
+	loaded_already = on;
 }
 
 /* Before a pair of loads (the models they allocate are kept, the Zig
@@ -329,7 +344,8 @@ void r_reset( void ) {
 
 /* Loads data as name the one way or the other: 0, or -1 with r_error(). */
 int r_try_load( int ref, const char *name, const byte *data, int len ) {
-	tr.worldMapLoaded = qfalse;
+	tr.worldMapLoaded = loaded_already;
+	VectorSet( tr.sunDirection, 7, 7, 7 );
 	tr.world = NULL;
 	tr.numLightmaps = 0;
 	tr.defaultShader = &default_shader;
@@ -350,6 +366,7 @@ int r_try_load( int ref, const char *name, const byte *data, int len ) {
 	} else {
 		RE_LoadWorldMap( name );
 	}
+	logf_( "sun %.9g %.9g %.9g loaded %d\n", tr.sunDirection[0], tr.sunDirection[1], tr.sunDirection[2], tr.worldMapLoaded );
 	return 0;
 }
 

@@ -1,8 +1,7 @@
 /*
  * Curved surfaces two ways, for src/render/curve_test.zig: the original
  * code/renderer/tr_curve.c (compiled with its functions renamed ref_*, see
- * build.zig) and the Zig port (src/render/curve.zig with
- * code/renderer/tr_curve_glue.c), over ri.Malloc/ri.Free stubs that check
+ * build.zig) and the Zig port (src/render/curve.zig), over ri.Malloc/ri.Free stubs that check
  * every block's end and fill freed blocks as Z_Free does.
  */
 #include <stddef.h>

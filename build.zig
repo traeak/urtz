@@ -90,12 +90,7 @@ const snd_ref_src = [_][]const u8{
 const codec_ref_src = [_][]const u8{ "snd_codec.c", "snd_codec_wav.c", "snd_codec_ogg.c" };
 
 const renderer_src = [_][]const u8{
-    "code/renderer/tr_bsp_glue.c",
-    "code/renderer/tr_curve_glue.c",
     "code/renderer/tr_init.c",
-    "code/renderer/tr_mesh_glue.c",
-    "code/renderer/tr_model_glue.c",
-    "code/renderer/tr_shader_glue.c",
 };
 
 // The IJG JPEG library 6, replaced by src/image/jpeg.zig and kept as the
@@ -1277,8 +1272,7 @@ pub fn build(b: *std.Build) void {
     };
 
     // The renderer's world map loading (src/render/bsp.zig, curve.zig and
-    // stitch.zig with tr_bsp_glue.c and tr_curve_glue.c) vs. tr_bsp.c and
-    // tr_curve.c, which stay in the tree
+    // stitch.zig) vs. tr_bsp.c and tr_curve.c, which stay in the tree
     // as the reference (test/r_bsp_ref.c, over stubs of the rest of the
     // renderer).  BSP_CORPUS=dir also loads every map
     // in dir/*.pk3 both ways; R_FUZZ=n runs n damaged maps (2,000).
@@ -1290,17 +1284,17 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "bsp", .module = bsp_mod },
             .{ .name = "pk3", .module = pk3_mod },
+            .{ .name = "renderer_c", .module = renderer_c.createModule() },
         },
     });
     // Without contraction, so the C's float sums round as the Zig's do.
     r_bsp_test_mod.addCSourceFiles(.{ .files = &.{
-        "test/r_bsp_ref.c",        "code/renderer/tr_bsp_glue.c", "code/renderer/tr_curve_glue.c",
-        "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+        "test/r_bsp_ref.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
     }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-Wno-self-assign" }) });
     // tr_curve.c for the reference, its functions renamed ref_* (as
     // test/r_bsp_ref.c renames tr_bsp.c's calls to them).
     r_bsp_test_mod.addCSourceFiles(.{ .files = &.{"code/renderer/tr_curve.c"}, .flags = &(c_flags ++ curve_ref_flags) });
-    for (common_defines) |d| r_bsp_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) r_bsp_test_mod.addCMacro(d[0], d[1]);
     r_bsp_test_mod.addCMacro("NDEBUG", "1");
     const r_bsp_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_bsp_test_mod }));
     inline for (.{ "BSP_CORPUS", "R_FUZZ" }) |name| if (b.graph.environ_map.get(name)) |v| {
@@ -1309,7 +1303,7 @@ pub fn build(b: *std.Build) void {
     };
     test_step.dependOn(&r_bsp_test_run.step);
 
-    // The shader system (src/render/shader.zig with tr_shader_glue.c) vs.
+    // The shader system (src/render/shader.zig) vs.
     // tr_shader.c, which stays in the tree as the reference
     // (test/r_shader_ref.c).  BSP_CORPUS=dir also loads the shader files of
     // dir/*.pk3 both ways; SHADER_FUZZ=n runs n damaged texts (1,500).
@@ -1321,12 +1315,13 @@ pub fn build(b: *std.Build) void {
         .imports = &.{
             .{ .name = "bsp", .module = bsp_mod },
             .{ .name = "pk3", .module = pk3_mod },
+            .{ .name = "renderer_c", .module = renderer_c.createModule() },
         },
     });
     r_shader_test_mod.addCSourceFiles(.{ .files = &.{
-        "test/r_shader_ref.c", "code/renderer/tr_shader_glue.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+        "test/r_shader_ref.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
     }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-Wno-self-assign" }) });
-    for (common_defines) |d| r_shader_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) r_shader_test_mod.addCMacro(d[0], d[1]);
     r_shader_test_mod.addCMacro("NDEBUG", "1");
     const r_shader_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_shader_test_mod }));
     inline for (.{ "BSP_CORPUS", "SHADER_FUZZ" }) |name| if (b.graph.environ_map.get(name)) |v| {
@@ -1335,7 +1330,7 @@ pub fn build(b: *std.Build) void {
     };
     test_step.dependOn(&r_shader_test_run.step);
 
-    // Model loading (src/render/model.zig with tr_model_glue.c) vs.
+    // Model loading (src/render/model.zig) vs.
     // tr_model.c, which stays in the tree as the reference
     // (test/r_model_ref.c).  BSP_CORPUS=dir also registers every model of
     // dir/*.pk3 both ways; MODEL_FUZZ=n runs n damaged cases (3,000).
@@ -1344,12 +1339,15 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{.{ .name = "pk3", .module = pk3_mod }},
+        .imports = &.{
+            .{ .name = "pk3", .module = pk3_mod },
+            .{ .name = "renderer_c", .module = renderer_c.createModule() },
+        },
     });
     r_model_test_mod.addCSourceFiles(.{ .files = &.{
-        "test/r_model_ref.c", "code/renderer/tr_model_glue.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+        "test/r_model_ref.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
     }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-Wno-self-assign" }) });
-    for (common_defines) |d| r_model_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) r_model_test_mod.addCMacro(d[0], d[1]);
     r_model_test_mod.addCMacro("NDEBUG", "1");
     const r_model_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_model_test_mod }));
     inline for (.{ "BSP_CORPUS", "MODEL_FUZZ" }) |name| if (b.graph.environ_map.get(name)) |v| {
@@ -1358,7 +1356,7 @@ pub fn build(b: *std.Build) void {
     };
     test_step.dependOn(&r_model_test_run.step);
 
-    // Curved surfaces (src/render/curve.zig with tr_curve_glue.c) vs.
+    // Curved surfaces (src/render/curve.zig) vs.
     // tr_curve.c, which stays in the tree as the reference, renamed ref_*
     // (test/r_curve_ref.c).  CURVE_CASES=n sets the number of patches.
     const r_curve_test_mod = zmod(b, .{
@@ -1366,13 +1364,16 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{.{ .name = "bsp", .module = bsp_mod }},
+        .imports = &.{
+            .{ .name = "bsp", .module = bsp_mod },
+            .{ .name = "renderer_c", .module = renderer_c.createModule() },
+        },
     });
     r_curve_test_mod.addCSourceFiles(.{ .files = &.{
-        "test/r_curve_ref.c", "code/renderer/tr_curve_glue.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+        "test/r_curve_ref.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
     }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
     r_curve_test_mod.addCSourceFiles(.{ .files = &.{"code/renderer/tr_curve.c"}, .flags = &(c_flags ++ curve_ref_flags) });
-    for (common_defines) |d| r_curve_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) r_curve_test_mod.addCMacro(d[0], d[1]);
     r_curve_test_mod.addCMacro("NDEBUG", "1");
     const r_curve_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_curve_test_mod }));
     if (b.graph.environ_map.get("CURVE_CASES")) |v| {
@@ -1457,7 +1458,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&r_font_test_run.step);
     b.step("render-font-test", "Test fonts").dependOn(&r_font_test_run.step);
 
-    // MD3 drawing (src/render/mesh.zig with tr_mesh_glue.c) vs. tr_mesh.c,
+    // MD3 drawing (src/render/mesh.zig) vs. tr_mesh.c,
     // which stays in the tree as the reference (test/r_mesh_ref.c).
     // MESH_CASES=n sets the number of entities (4,000).
     const r_mesh_test_mod = zmod(b, .{
@@ -1465,11 +1466,12 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
+        .imports = &.{.{ .name = "renderer_c", .module = renderer_c.createModule() }},
     });
     r_mesh_test_mod.addCSourceFiles(.{ .files = &.{
-        "test/r_mesh_ref.c", "code/renderer/tr_mesh_glue.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+        "test/r_mesh_ref.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
     }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
-    for (common_defines) |d| r_mesh_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) r_mesh_test_mod.addCMacro(d[0], d[1]);
     r_mesh_test_mod.addCMacro("NDEBUG", "1");
     const r_mesh_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_mesh_test_mod }));
     if (b.graph.environ_map.get("MESH_CASES")) |v| {
@@ -1477,6 +1479,8 @@ pub fn build(b: *std.Build) void {
         r_mesh_test_run.has_side_effects = true;
     }
     test_step.dependOn(&r_mesh_test_run.step);
+    const render_load_step = b.step("render-load-test", "Test maps, curves, models, their drawing and shaders");
+    for ([_]*std.Build.Step.Run{ r_bsp_test_run, r_curve_test_run, r_model_test_run, r_mesh_test_run, r_shader_test_run }) |run| render_load_step.dependOn(&run.step);
 
     const ts_mod = zmod(b, .{
         .root_source_file = b.path("src/net/timesync.zig"),

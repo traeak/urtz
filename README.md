@@ -511,9 +511,7 @@ the test's reference). `RE_LoadWorldMap` builds the renderer's world
 (`s_worldData`, `tr.world`) from a `.bsp`: shaders, lightmaps, planes, fogs,
 surfaces (faces, patches, triangle soups, flares), leaf surface lists, the
 node tree, inline models, visibility, the entity string and the light grid.
-What touches the rest of the renderer (`tr`, shaders, cvars, images, models,
-`ri`, the worldspawn's keys) is C in `code/renderer/tr_bsp_glue.c`. Patch
-subdivision and LoD crack stitching are Zig too (below).
+Patch subdivision and LoD crack stitching have files of their own (below).
 * The same maps give the same world, registering the same shaders, images
   and models in the same order, with the same messages. What `tr_bsp.c`
   took on trust is now checked, so a map cannot send the renderer out of
@@ -597,9 +595,8 @@ vertexes, subdividing each row and column until it is within
 `r_subdivisions` of the curve, dropping colinear ones, and computing
 normals (across the seam of a patch that wraps), bounds and the LoD
 errors; `R_GridInsertColumn` and `R_GridInsertRow` give a grid the vertex
-a stitch adds. `ri.Malloc`, `ri.Free` and `r_subdivisions` are reached
-through `code/renderer/tr_curve_glue.c`. Stitching (`src/render/stitch.zig`,
-called by map loading) replaces `tr_stitch.c`, which is gone; `tr_bsp.c`
+a stitch adds. Stitching (`src/render/stitch.zig`, called by map loading)
+replaces `tr_stitch.c`, which is gone; `tr_bsp.c`
 keeps its own copy as the reference.
 * The same patches give the same grids. Patches with a side below 3 or
   even are now refused when the map loads ("bad patch size"): subdividing
@@ -631,9 +628,13 @@ the `RE_RegisterShader*` calls parse a shader from that text, or make one
 from an image, optimize it (the multitexture and vertex-light collapses,
 the fast stage iterators) and keep it in `tr.shaders` and
 `tr.sortedShaders`. The text is read with the engine's own tokenizer
-(`COM_ParseExt` in `q_shared.zig`). What touches the rest of the renderer
-(`tr`, cvars, `glConfig`, images, cinematics, the sky, the render command
-list, `ri`) is C in `code/renderer/tr_shader_glue.c`.
+(`COM_ParseExt` in `q_shared.zig`).
+* A shader made while a frame is put together moves others up in the sorted
+  table, and the surfaces that wait to be drawn have to follow. The C
+  stopped looking for them at a screenshot's or a video frame's command,
+  which comes before the drawing of its frame: that frame could have the
+  wrong shaders, and so could any while a video is recorded. Fixed in both
+  (seen in the test, with the C as it was, not in the game).
 * The same text gives the same shaders, asking for the same images, with
   the same messages, in the same order. Where `tr_shader.c` could be sent
   out of bounds, the result is now defined:
@@ -683,10 +684,8 @@ Models (`src/render/model.zig`): replaces `code/renderer/tr_model.c` (now
 only built as the test's reference). `RE_RegisterModel` finds a model by
 name or loads its MD3 files (`name.md3`, `name_1.md3` and `name_2.md3` for
 the levels of detail) onto the hunk; `R_LerpTag` and `R_ModelBounds` read
-loaded models for the game, and `R_Modellist_f` lists them. What touches
-the rest of the renderer (`tr`, shaders, files, the hunk, `ri`) and
-`RE_BeginRegistration` are C in `code/renderer/tr_model_glue.c`. The MDR
-loader was never built (`RAVENMD4` is not defined) and is not ported.
+loaded models for the game, and `R_Modellist_f` lists them. `RE_BeginRegistration`
+starts the renderer for the client. The MDR loader was never built (`RAVENMD4` is not defined) and is not ported.
 * The same files give the same models, byte for byte, registering the same
   shaders with the same messages. `tr_model.c` trusted a file's counts and
   offsets, and the renderer follows them each time it draws the model. Now
@@ -744,9 +743,8 @@ entity's frames, picks its level of detail, culls it against the view,
 finds the fog it is in, and adds each surface with its shader (the
 entity's own, its skin's, or the model's by skin number) and its shadows
 to the scene. `tr_animation.c`, which drew MD4 models, is gone: the
-loader refuses them, and their surface type draws as a bad one. The view,
-fogs, shaders, skins, lighting, counters and `ri` are reached through
-`code/renderer/tr_mesh_glue.c`. The MD3 types moved to `src/render/md3.zig`,
+loader refuses them, and their surface type draws as a bad one. The
+MD3 types moved to `src/render/md3.zig`,
 shared with model loading.
 * The same entities add the same surfaces, with these differences:
   * a skin number below 0 picks from the surface's shaders counting from
@@ -1874,7 +1872,7 @@ the file it replaces and checked against it by a differential test:
 | `src/cm/boxtrace.zig` | `code/qcommon/cm_trace.c` (box, point and capsule traces) |
 | `src/cm/patchcollide.zig` | `code/qcommon/cm_patch.c`, `cm_polylib.c` (curved surface collision) |
 | `src/render/bsp.zig` | `code/renderer/tr_bsp.c` (world map loading for the renderer) |
-| `src/render/curve.zig`, `stitch.zig` | `code/renderer/tr_curve.c`, `tr_stitch.c` (patch subdivision, LoD crack stitching; renderer glue in `tr_curve_glue.c`) |
+| `src/render/curve.zig`, `stitch.zig` | `code/renderer/tr_curve.c`, `tr_stitch.c` (patch subdivision, LoD crack stitching) |
 | `src/render/image.zig` | `code/renderer/tr_image.c` (finding, loading and resizing images, mip levels, brightness, the renderer's own images; the decoders are in `src/image`) |
 | `src/render/main.zig` | `code/renderer/tr_main.c` (the views of a frame: matrices, culling, the sorted list of surfaces, mirrors and portals; the renderer's state) |
 | `src/render/world.zig` | `code/renderer/tr_world.c` (the map's surfaces in a view: visible leaves, the tree, culling, the lights of each surface) |
@@ -1920,9 +1918,9 @@ the file it replaces and checked against it by a differential test:
 | `src/botlib/interface.zig` | `code/botlib/be_interface.c` (the bot library's table of functions, setup and shutdown) |
 | `src/render/shade.zig`, `shade_calc.zig` | `code/renderer/tr_shade.c`, `tr_shade_calc.c` (drawing a batch with a shader: colours, waves, texture coordinates, deformations, dynamic lights, fog) |
 | `src/render/surface.zig` | `code/renderer/tr_surface.c` (map faces, curves, triangles, models, polygons, sprites, beams, rails and lightning into the batch) |
-| `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping; renderer glue in `tr_shader_glue.c`) |
-| `src/render/model.zig` | `code/renderer/tr_model.c` (MD3 model loading, tags, bounds; renderer glue in `tr_model_glue.c`) |
-| `src/render/mesh.zig` | `code/renderer/tr_mesh.c` (adding MD3 models to the scene: frames, level of detail, culling, fog, shaders; renderer glue in `tr_mesh_glue.c`) |
+| `src/render/shader.zig` | `code/renderer/tr_shader.c` (shader scripts, shaders, remapping) |
+| `src/render/model.zig` | `code/renderer/tr_model.c` (MD3 model loading, tags, bounds) |
+| `src/render/mesh.zig` | `code/renderer/tr_mesh.c` (adding MD3 models to the scene: frames, level of detail, culling, fog, shaders) |
 | `src/platform/video.zig` | `code/unix/sdl_glimp.c` (window; a GPU device instead of a GL context) |
 | `src/platform/input.zig` | `code/unix/sdl_glimp.c` (keyboard, mouse, joystick) |
 | `src/platform/audio.zig` | `code/unix/sdl_snd.c` |

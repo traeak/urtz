@@ -1,5 +1,5 @@
 //! Differential test: the renderer's world map loader (bsp.zig, with
-//! code/renderer/tr_bsp_glue.c and tr_stitch.c) against
+//! curve.zig and stitch.zig) against
 //! code/renderer/tr_bsp.c (test/r_bsp_ref.c), over stubs of the rest of the
 //! renderer that log what each asks of it.
 //!
@@ -26,6 +26,8 @@ const testing = std.testing;
 const gpa = testing.allocator;
 
 extern fn r_settings(map_over_bright_bits: c_int, over_bright_bits: c_int, vertex_light: c_int, lightmap: c_int, fullbright: c_int, single_shader: c_int, subdivisions: f32, max_models: c_int) void;
+extern fn r_permedia2(on: c_int) void;
+extern fn r_loaded_already(on: c_int) void;
 extern fn r_set_vis(vis: ?[*]const u8) void;
 extern fn r_reset() void;
 extern fn r_try_load(ref: c_int, name: [*:0]const u8, data: ?[*]const u8, len: c_int) c_int;
@@ -588,6 +590,7 @@ fn compareLoad(data: ?[]const u8, name: [*:0]const u8) !Outcome {
 
 /// Random settings for the next loads.
 fn randomSettings(rr: std.Random) void {
+    r_permedia2(@intFromBool(rr.uintLessThan(u8, 10) == 0));
     r_settings(
         rr.intRangeAtMost(c_int, 0, 3),
         rr.intRangeAtMost(c_int, 0, 2),
@@ -601,6 +604,7 @@ fn randomSettings(rr: std.Random) void {
 }
 
 fn defaultSettings() void {
+    r_permedia2(0);
     r_settings(0, 0, 0, 0, 0, 0, 4, 1024);
     r_set_vis(null);
 }
@@ -671,6 +675,57 @@ const Edit = struct {
         return null;
     }
 };
+
+test "the worldspawn's keys, whatever its text" {
+    var prng: std.Random.DefaultPrng = .init(11);
+    const rr = prng.random();
+    defer defaultSettings();
+    var remapped: usize = 0;
+    var resized: usize = 0;
+    for (0..1500) |i| {
+        var g: Gen = .{ .r = rr };
+        defer g.deinit();
+        try g.generate();
+        const text = &g.entities;
+        text.clearRetainingCapacity();
+        if (rr.uintLessThan(u8, 12) != 0) try text.appendSlice(gpa, if (rr.uintLessThan(u8, 8) == 0) "{x " else "{\n");
+        for (0..rr.uintLessThan(usize, 12)) |_| {
+            const keys = [_][]const u8{ "remapshader", "vertexremapshader", "gridsize", "remapshader2", "vertexremapshaders", "REMAPSHADER", "GridSize", "gridsizes", "message", "remapshade", "" };
+            const values = [_][]const u8{ "a;b", "a;b;c", ";", ";b", "a;", "none", "64 64 128", "32", "96 48", "64 x 32", "x", "16.5 32 64", "}", "{", "" };
+            const key = keys[rr.uintLessThan(usize, if (rr.uintLessThan(u8, 8) == 0) keys.len else keys.len - 1)];
+            // (mostly a value that goes with it)
+            const value = if (rr.uintLessThan(u8, 4) == 0)
+                values[rr.uintLessThan(usize, values.len)]
+            else if (std.ascii.eqlIgnoreCase(key, "gridsize"))
+                values[6 + rr.uintLessThan(usize, 6)]
+            else
+                values[rr.uintLessThan(usize, 5)];
+            try text.print(gpa, "\"{s}\"{s}\"{s}\"\n", .{ key, if (rr.boolean()) " " else "\n", value });
+        }
+        // one longer than a word can be
+        if (rr.uintLessThan(u8, 10) == 0) try text.print(gpa, "\"remapshader\" \"{s};b\"\n", .{@as([1100]u8, @splat('n'))});
+        if (rr.uintLessThan(u8, 6) != 0) try text.appendSlice(gpa, "}\n\"remapshader\" \"past;end\"\n");
+        try text.append(gpa, 0);
+
+        const map = try g.bytes();
+        defer gpa.free(map);
+        randomSettings(rr);
+        errdefer std.debug.print("text {d}:\n{s}\n", .{ i, text.items });
+        try testing.expectEqual(Outcome.loaded, try compareLoad(map, "maps/test.bsp"));
+        if (std.mem.indexOf(u8, std.mem.span(r_log()), "remap ") != null) remapped += 1;
+        if (w.lightGridSize[0] != 64) resized += 1;
+    }
+    try testing.expect(300 < remapped and 200 < resized);
+}
+
+test "a map while one is loaded is refused" {
+    defer r_loaded_already(0);
+    r_loaded_already(1);
+    const map = try makeMap(1);
+    defer gpa.free(map);
+    try testing.expectEqual(Outcome.refused, try compareLoad(map, "maps/test.bsp"));
+    try testing.expectEqualStrings("ERROR: attempted to redundantly load world map\n", std.mem.span(r_error()));
+}
 
 test "refusals, with tr_bsp.c's messages" {
     defaultSettings();

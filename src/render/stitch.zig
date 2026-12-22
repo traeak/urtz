@@ -12,13 +12,11 @@ const std = @import("std");
 const cast = @import("cast").cast;
 const curve = @import("curve.zig");
 const bsp = @import("bsp.zig");
+const c = @import("renderer_c");
 
 const GridMesh = curve.GridMesh;
 const DrawVert = curve.DrawVert;
 const MAX_GRID_SIZE = curve.MAX_GRID_SIZE;
-
-extern fn R_BspAlloc(size: c_int) ?*anyopaque;
-extern fn R_BspPrint(warning: c_int, msg: [*:0]const u8) void;
 
 fn world() *bsp.World {
     return &bsp.s_worldData;
@@ -278,13 +276,11 @@ pub fn stitchAllPatches() void {
             numstitches += tryStitchingPatch(i);
         }
     }
-    var buf: [64]u8 = undefined;
-    const msg = std.fmt.bufPrintSentinel(&buf, "stitched {d} LoD cracks\n", .{numstitches}, 0) catch unreachable;
-    R_BspPrint(0, msg.ptr);
+    c.ri.Printf.?(c.PRINT_ALL, "stitched %d LoD cracks\n", numstitches);
 }
 
 fn hunk(n: usize) [*]u8 {
-    return @ptrCast(R_BspAlloc(cast(c_int, n)).?);
+    return @ptrCast(c.ri.Hunk_Alloc.?(cast(c_int, n), c.h_low).?);
 }
 
 pub fn movePatchSurfacesToHunk() void {

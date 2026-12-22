@@ -4,7 +4,7 @@
 //!
 //! The commands lie one after the other without gaps, so a pointer in one may
 //! be unaligned.  The back end, the screenshots (tr_init.c) and
-//! R_ShaderFixCommands step through them by their C sizes.
+//! shader.zig's fixCommands step through them by their C sizes.
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
@@ -26,7 +26,7 @@ fn current() *List {
     return &c.backEndData[cast(usize, c.tr.smpFrame)].*.commands;
 }
 
-/// The list ends here for now: R_ShaderFixCommands reads it before it is sent
+/// The list ends here for now: shader.zig's fixCommands reads it before it is sent
 pub fn endList(list: *List) void {
     std.mem.writeInt(c_int, list.cmds[cast(usize, list.used)..][0..end_size], c.RC_END_OF_LIST, .native);
 }

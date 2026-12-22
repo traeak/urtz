@@ -5,9 +5,7 @@
 //! flares), the leaf surface lists, the node tree, inline models,
 //! visibility, the entity string and the light grid.
 //!
-//! What touches the rest of the renderer (tr, shaders, cvars, images,
-//! models, ri) is C, in code/renderer/tr_bsp_glue.c, and so are patch
-//! subdivision (tr_curve.c) and LoD crack stitching (tr_stitch.c).
+//! Patch subdivision is in curve.zig and LoD crack stitching in stitch.zig.
 //!
 //! The same maps give the same world, in the same order of shader, image and
 //! model registration, with the same messages.  What tr_bsp.c took on trust
@@ -26,6 +24,7 @@ const cast = @import("cast").cast;
 const bsp = @import("bsp");
 const curve = @import("curve.zig");
 const stitch = @import("stitch.zig");
+const c = @import("renderer_c");
 
 const vec3 = [3]f32;
 
@@ -145,29 +144,141 @@ pub const World = extern struct {
 /// The world; tr.world points here once a map has loaded.
 pub export var s_worldData: World = std.mem.zeroes(World);
 
-// ---- the rest of the renderer (code/renderer/tr_bsp_glue.c) -----------------
+comptime {
+    for (.{
+        .{ World, c.world_t }, .{ Fog, c.fog_t },          .{ BModel, c.bmodel_t },
+        .{ Node, c.mnode_t },  .{ Surface, c.msurface_t }, .{ Plane, c.cplane_t },
+    }) |t| std.debug.assert(@sizeOf(t[0]) == @sizeOf(t[1]));
+}
 
-const Settings = extern struct {
+// ---- the rest of the renderer -----------------------------------------------
+
+const Settings = struct {
     lightShift: c_int,
-    vertexLight: c_int,
+    /// r_vertexLight, or hardware that needs it
+    vertexLight: bool,
     lightmapMode: c_int,
     externalVis: ?[*]const u8,
 };
 
-extern fn R_BspBegin(s: *Settings) void;
-extern fn R_BspSetWorld(w: ?*World) void;
-extern fn R_BspAlloc(size: c_int) ?[*]u8;
-extern fn R_BspReadFile(name: [*:0]const u8, buffer: *?[*]u8) c_int;
-extern fn R_BspFreeFile(buffer: ?[*]u8) void;
-extern fn R_BspError(msg: [*:0]const u8) noreturn;
-extern fn R_BspPrint(warning: c_int, msg: [*:0]const u8) void;
-extern fn R_BspSetNumLightmaps(n: c_int) void;
-extern fn R_BspLightmap(i: c_int, rgba: [*]const u8) void;
-extern fn R_BspShader(name: [*:0]const u8, lightmap_num: c_int) ?*anyopaque;
-extern fn R_BspDefaultShader() ?*anyopaque;
-extern fn R_BspFog(name: [*:0]const u8, out: *Fog) void;
-extern fn R_BspSubmodel(i: c_int, bmodel: *BModel) c_int;
-extern fn R_BspWorldspawn(p: [*:0]u8, light_grid_size: *vec3) void;
+fn byVertex() bool {
+    return c.r_vertexLight.*.integer != 0 or c.glConfig.hardwareType == c.GLHW_PERMEDIA2;
+}
+
+/// A map is about to be loaded
+fn begin() Settings {
+    const tr = &c.tr;
+    if (tr.worldMapLoaded != 0) c.ri.Error.?(c.ERR_DROP, "ERROR: attempted to redundantly load world map\n");
+    tr.worldMapLoaded = c.qtrue;
+
+    // where the sun is, unless a shader says otherwise
+    tr.sunDirection = .{ 0.45, 0.3, 0.9 };
+    _ = c.VectorNormalize(&tr.sunDirection);
+
+    return .{
+        .lightShift = c.r_mapOverBrightBits.*.integer - tr.overbrightBits,
+        .vertexLight = byVertex(),
+        .lightmapMode = c.r_lightmap.*.integer,
+        .externalVis = tr.externalVisData,
+    };
+}
+
+/// The visibility that the collision map has read already
+export fn RE_SetWorldVisData(vis: ?[*]const u8) void {
+    c.tr.externalVisData = vis;
+}
+
+/// ShaderForShaderNum, from the shader's name
+fn findShader(shader_name: [*:0]const u8, lightmap_num: c_int) *c.shader_t {
+    const lightmap: c_int = if (c.r_fullbright.*.integer != 0)
+        c.LIGHTMAP_WHITEIMAGE
+    else if (byVertex())
+        c.LIGHTMAP_BY_VERTEX
+    else
+        lightmap_num;
+    const shader: *c.shader_t = c.R_FindShader(shader_name, lightmap, c.qtrue);
+    // one with errors, or all but the sky for r_singleShader
+    if (shader.defaultShader != 0 or (c.r_singleShader.*.integer != 0 and shader.isSky == 0)) return c.tr.defaultShader;
+    return shader;
+}
+
+/// What a fog's shader says of it
+fn fogFromShader(shader_name: [*:0]const u8, out: *Fog) void {
+    const parms = c.R_FindShader(shader_name, c.LIGHTMAP_NONE, c.qtrue).*.fogParms;
+    const light = c.tr.identityLight;
+    out.parms = .{ .color = parms.color, .depthForOpaque = parms.depthForOpaque };
+    out.colorInt = c.ColorBytes4(parms.color[0] * light, parms.color[1] * light, parms.color[2] * light, 1);
+    const depth = if (parms.depthForOpaque < 1) 1 else parms.depthForOpaque;
+    out.tcScale = 1 / (depth * 8);
+}
+
+/// The model "*i" for one in the map; false when there is no room
+fn addSubmodel(i: usize, bmodel: *BModel) bool {
+    const model: *c.model_t = c.R_AllocModel() orelse return false;
+    model.type = c.MOD_BRUSH;
+    model.bmodel = @ptrCast(bmodel);
+    c.Com_sprintf(&model.name, model.name.len, "*%d", cast(c_int, i));
+    return true;
+}
+
+const Word = [c.MAX_TOKEN_CHARS]u8;
+
+/// The next word of the worldspawn; false at its end
+fn takeWord(text: *[*c]u8, out: *Word) bool {
+    const token = c.COM_ParseExt(text, c.qtrue);
+    if (token[0] == 0 or token[0] == '}') return false;
+    c.Q_strncpyz(out, token, out.len);
+    return true;
+}
+
+/// Ends the first half of "old;new" and gives the second
+fn splitRemap(value: *Word, key: [*:0]const u8) ?[*:0]u8 {
+    const all = std.mem.sliceTo(value, 0);
+    const at = std.mem.indexOfScalar(u8, all, ';') orelse {
+        c.ri.Printf.?(c.PRINT_WARNING, "WARNING: no semi colon in %s '%s'\n", key, value);
+        return null;
+    };
+    value[at] = 0;
+    return @ptrCast(value[at + 1 ..]);
+}
+
+/// The worldspawn's keys: shaders to replace and the light grid's size
+fn worldspawn(entities: [*:0]u8, light_grid_size: *vec3) void {
+    var text: [*c]u8 = entities;
+    if (c.COM_ParseExt(&text, c.qtrue)[0] != '{') return;
+
+    var key_buf: Word = undefined;
+    var value: Word = undefined;
+    while (takeWord(&text, &key_buf) and takeWord(&text, &value)) {
+        const key = std.mem.sliceTo(&key_buf, 0);
+        if (std.mem.startsWith(u8, key, "vertexremapshader")) {
+            // only for vertex lighting
+            const new = splitRemap(&value, "vertexshaderremap") orelse return;
+            if (c.r_vertexLight.*.integer != 0) c.R_RemapShader(&value, new, "0");
+        } else if (std.mem.startsWith(u8, key, "remapshader")) {
+            const new = splitRemap(&value, "shaderremap") orelse return;
+            c.R_RemapShader(&value, new, "0");
+        } else if (std.ascii.eqlIgnoreCase(key, "gridsize")) {
+            // what it doesn't give stays
+            const size = light_grid_size;
+            _ = sscanf(&value, "%f %f %f", &size[0], &size[1], &size[2]);
+        }
+    }
+}
+
+/// For the client game: the next word of the entities; false after the last,
+/// and then from the start again
+export fn R_GetEntityToken(buffer: [*c]u8, size: c_int) c.qboolean {
+    const w = &s_worldData;
+    const token = c.COM_Parse(@ptrCast(&w.entityParsePoint));
+    c.Q_strncpyz(buffer, token, size);
+    if (w.entityParsePoint != null and token[0] != 0) return c.qtrue;
+    w.entityParsePoint = w.entityString;
+    return c.qfalse;
+}
+
+extern fn sscanf(s: [*c]const u8, fmt: [*:0]const u8, ...) c_int;
+
 extern fn COM_SkipPath(path: [*:0]u8) [*:0]u8;
 extern fn COM_StripExtension(in: [*:0]const u8, out: [*]u8) void;
 
@@ -203,15 +314,16 @@ fn format(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
 fn fail(comptime fmt: []const u8, args: anytype) noreturn {
     var buf: [1024]u8 = undefined;
     const msg = format(&buf, fmt, args);
-    if (file_buffer) |b| R_BspFreeFile(b);
+    if (file_buffer) |b| c.ri.FS_FreeFile.?(b);
     file_buffer = null;
-    R_BspError(msg.ptr);
+    c.ri.Error.?(c.ERR_DROP, "%s", msg.ptr);
+    unreachable; // Error doesn't return
 }
 
 fn print(warning: bool, comptime fmt: []const u8, args: anytype) void {
     var buf: [1024]u8 = undefined;
     const msg = format(&buf, fmt, args);
-    R_BspPrint(@intFromBool(warning), msg.ptr);
+    c.ri.Printf.?(if (warning) c.PRINT_WARNING else c.PRINT_ALL, "%s", msg.ptr);
 }
 
 fn name() []const u8 {
@@ -225,7 +337,7 @@ fn alloc(comptime T: type, n: i64) [*]T {
 
 fn allocBytes(size: i64) [*]u8 {
     if (std.math.maxInt(c_int) < size) fail("RE_LoadWorldMap: {s} is too large", .{name()});
-    return R_BspAlloc(cast(c_int, size)) orelse fail("RE_LoadWorldMap: out of memory", .{});
+    return @ptrCast(c.ri.Hunk_Alloc.?(cast(c_int, size), c.h_low) orelse fail("RE_LoadWorldMap: out of memory", .{}));
 }
 
 /// first ..< first + n lies within 0 ..< len.
@@ -286,16 +398,16 @@ const Loader = struct {
     /// instead of saturating to white.
     fn colorShift(l: *const Loader, in: [4]u8) [4]u8 {
         const shift = l.settings.lightShift;
-        var c: [3]i64 = undefined;
+        var wide: [3]i64 = undefined;
         for (0..3) |j| {
             const v: i64 = in[j];
-            c[j] = if (0 <= shift) v << @intCast(@min(shift, 31)) else if (shift < -31) 0 else v >> @intCast(-shift);
+            wide[j] = if (0 <= shift) v << @intCast(@min(shift, 31)) else if (shift < -31) 0 else v >> @intCast(-shift);
         }
-        if (255 < (c[0] | c[1] | c[2])) {
-            const max = @max(c[0], c[1], c[2]);
-            for (&c) |*v| v.* = @divTrunc(v.* * 255, max);
+        if (255 < (wide[0] | wide[1] | wide[2])) {
+            const max = @max(wide[0], wide[1], wide[2]);
+            for (&wide) |*v| v.* = @divTrunc(v.* * 255, max);
         }
-        return .{ @truncate(@as(u64, @bitCast(c[0]))), @truncate(@as(u64, @bitCast(c[1]))), @truncate(@as(u64, @bitCast(c[2]))), in[3] };
+        return .{ @truncate(@as(u64, @bitCast(wide[0]))), @truncate(@as(u64, @bitCast(wide[1]))), @truncate(@as(u64, @bitCast(wide[2]))), in[3] };
     }
 
     fn shaders(l: *Loader) void {
@@ -319,10 +431,12 @@ const Loader = struct {
             print(true, "WARNING: number of lightmaps > MAX_LIGHTMAPS\n", .{});
             n = MAX_LIGHTMAPS;
         }
-        R_BspSetNumLightmaps(n);
+        // about to send images to the card
+        c.R_SyncRenderThread();
+        c.tr.numLightmaps = n;
 
         // if we are in r_vertexLight mode, we don't need the lightmaps at all
-        if (l.settings.vertexLight != 0) return;
+        if (l.settings.vertexLight) return;
 
         var image: [LIGHTMAP_SIZE * LIGHTMAP_SIZE * 4]u8 = undefined;
         var max_intensity: f32 = 0;
@@ -344,12 +458,12 @@ const Loader = struct {
                     const rgb = hsvToRgb(intensity, 1.0, 0.5);
                     for (0..3) |k| image[j * 4 + k] = cast(u8, rgb[k] * 255);
                 } else {
-                    const c = l.colorShift(.{ px[0], px[1], px[2], 0 });
-                    image[j * 4 ..][0..3].* = c[0..3].*;
+                    const color = l.colorShift(.{ px[0], px[1], px[2], 0 });
+                    image[j * 4 ..][0..3].* = color[0..3].*;
                 }
                 image[j * 4 + 3] = 255;
             }
-            R_BspLightmap(cast(c_int, i), &image);
+            c.tr.lightmaps[i] = c.R_CreateImage(c.va(@constCast("*lightmap%d"), cast(c_int, i)), &image, LIGHTMAP_SIZE, LIGHTMAP_SIZE, c.qfalse, c.qfalse, c.GL_CLAMP);
         }
         if (l.settings.lightmapMode == 2) {
             print(false, "Brightest lightmap value: {d}\n", .{cast(c_int, max_intensity * 255)});
@@ -407,7 +521,7 @@ const Loader = struct {
 
             // get information from the shader for fog parameters
             const fog_shader = shaderName(in.shader);
-            R_BspFog(&fog_shader, out);
+            fogFromShader(&fog_shader, out);
 
             // set the gradient vector
             const side = in.visible_side;
@@ -436,7 +550,7 @@ const Loader = struct {
         return ds.fog_num + 1;
     }
 
-    /// ShaderForShaderNum (and r_singleShader, in the glue).
+    /// ShaderForShaderNum (and r_singleShader).
     fn shader(l: *Loader, shader_num: i32, lightmap_num: i32) ?*anyopaque {
         if (shader_num < 0 or s_worldData.numShaders <= shader_num) fail("ShaderForShaderNum: bad num {d}", .{shader_num});
         var lm = lightmap_num;
@@ -447,7 +561,7 @@ const Loader = struct {
             lm = LIGHTMAP_BY_VERTEX;
         }
         const n = shaderName(s_worldData.shaders.?[cast(usize, shader_num)].shader);
-        return R_BspShader(&n, lm);
+        return findShader(&n, lm);
     }
 
     fn face(l: *Loader, i: usize, ds: bsp.Surface, verts: bsp.Table(DrawVert), indexes: bsp.Table(i32), surf: *Surface) void {
@@ -461,7 +575,7 @@ const Loader = struct {
         if (MAX_FACE_POINTS < num_points) {
             print(true, "WARNING: MAX_FACE_POINTS exceeded: {d}\n", .{num_points});
             num_points = MAX_FACE_POINTS;
-            surf.shader = R_BspDefaultShader();
+            surf.shader = c.tr.defaultShader;
             clamped = true;
         }
         const num_indexes = ds.num_indexes;
@@ -753,7 +867,7 @@ const Loader = struct {
         s_worldData.bmodels = out;
         for (0..t.len()) |i| {
             const in = t.get(i);
-            if (R_BspSubmodel(cast(c_int, i), &out[i]) == 0) fail("R_LoadSubmodels: too many models", .{});
+            if (!addSubmodel(i, &out[i])) fail("R_LoadSubmodels: too many models", .{});
             out[i].bounds = .{ in.mins, in.maxs };
             if (in.num_surfaces < 0 or (0 < in.num_surfaces and !inRange(in.first_surface, in.num_surfaces, cast(usize, s_worldData.numsurfaces)))) {
                 fail("LoadMap: model {d} has bad surfaces", .{i});
@@ -808,7 +922,7 @@ const Loader = struct {
         @memcpy(s[0..end], p[0..end]);
         w.entityString = @ptrCast(s);
         w.entityParsePoint = w.entityString;
-        R_BspWorldspawn(@ptrCast(s), &w.lightGridSize);
+        worldspawn(@ptrCast(s), &w.lightGridSize);
     }
 
     fn lightGrid(l: *Loader) void {
@@ -901,22 +1015,22 @@ fn hsvToRgb(h_in: f32, s: f32, v: f32) vec3 {
 
 /// Called directly from cgame.
 export fn RE_LoadWorldMap(map_name: [*:0]const u8) void {
-    var l: Loader = .{ .file = undefined, .settings = undefined };
-    R_BspBegin(&l.settings);
+    var l: Loader = .{ .file = undefined, .settings = begin() };
 
     // load it
     var buffer: ?[*]u8 = null;
-    const len = R_BspReadFile(map_name, &buffer);
+    const len = c.ri.FS_ReadFile.?(map_name, @ptrCast(&buffer));
     const buf = buffer orelse {
         var msg: [MAX_QPATH + 64]u8 = undefined;
         const m: [*:0]const u8 = if (std.fmt.bufPrintSentinel(&msg, "RE_LoadWorldMap: {s} not found", .{std.mem.span(map_name)}, 0)) |x| x.ptr else |_| "RE_LoadWorldMap: not found";
-        R_BspError(m);
+        c.ri.Error.?(c.ERR_DROP, "%s", m);
+        unreachable;
     };
     file_buffer = buf;
 
     // clear tr.world so if the level fails to load, the next
     // try will not look at the partially loaded version
-    R_BspSetWorld(null);
+    c.tr.world = null;
 
     s_worldData = std.mem.zeroes(World);
     const n = std.mem.span(map_name);
@@ -926,7 +1040,7 @@ export fn RE_LoadWorldMap(map_name: [*:0]const u8) void {
     @memcpy(s_worldData.baseName[0..base.len], base);
     COM_StripExtension(@ptrCast(&s_worldData.baseName), &s_worldData.baseName);
 
-    const start = R_BspAlloc(0);
+    const start = c.ri.Hunk_Alloc.?(0, c.h_low);
 
     l.file = bsp.File.init(buf[0..cast(usize, @max(len, 0))]) orelse fail("RE_LoadWorldMap: {s} is too short to be a map", .{n});
     const version = l.file.header.version;
@@ -949,11 +1063,11 @@ export fn RE_LoadWorldMap(map_name: [*:0]const u8) void {
 
     // (As tr_bsp.c: with temporary memory in use, as the map file is, the
     // hunk may give the high side, which grows down, so this can be below 0.)
-    s_worldData.dataSize = @truncate(@as(isize, @bitCast(@intFromPtr(R_BspAlloc(0)) -% @intFromPtr(start))));
+    s_worldData.dataSize = @truncate(@as(isize, @bitCast(@intFromPtr(c.ri.Hunk_Alloc.?(0, c.h_low)) -% @intFromPtr(start))));
 
     // only set tr.world now that we know the entire level has loaded properly
-    R_BspSetWorld(&s_worldData);
+    c.tr.world = @ptrCast(&s_worldData);
 
     file_buffer = null;
-    R_BspFreeFile(buf);
+    c.ri.FS_FreeFile.?(buf);
 }

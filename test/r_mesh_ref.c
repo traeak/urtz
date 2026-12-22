@@ -1,7 +1,7 @@
 /*
  * Adding MD3 models to the scene, two ways, for src/render/mesh_test.zig:
  * the original code/renderer/tr_mesh.c (its symbols renamed ref_*) and the
- * Zig port (src/render/mesh.zig with code/renderer/tr_mesh_glue.c), over
+ * Zig port (src/render/mesh.zig), over
  * stubs of the rest of the renderer.
  *
  * The test sets the scene up (models, shaders, skins, the view, fogs,
@@ -166,7 +166,7 @@ void x_shaders_( int n, const int *opaque, const int *isdefault ) {
 		shader_t *sh = &x_shaders[i];
 		snprintf( sh->name, sizeof sh->name, i < n ? "shader%d" : i == n ? "shadow" : "projectionShadow", i );
 		sh->index = i;
-		sh->sort = ( i < n ? opaque[i] : 1 ) ? SS_OPAQUE : SS_BLEND0;
+		sh->sort = ( i < n ? opaque[i] : 1 ) ? SS_OPAQUE : i & 1 ? SS_ENVIRONMENT : SS_BLEND0; /* either side of it */
 		sh->defaultShader = i < n ? isdefault[i] : 0;
 		if ( i < n ) {
 			tr.shaders[i] = sh;

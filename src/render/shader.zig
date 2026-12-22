@@ -6,10 +6,7 @@
 //! and keep it on the hunk in tr.shaders, sorted in tr.sortedShaders.
 //!
 //! The text is read with the engine's tokenizer (COM_ParseExt and its
-//! helpers, in q_shared.zig), so it splits the same way on every platform;
-//! what touches the rest of the renderer (tr, cvars, glConfig, images,
-//! cinematics, the sky, the render command list, ri) is C, in
-//! code/renderer/tr_shader_glue.c.
+//! helpers, in q_shared.zig), so it splits the same way on every platform.
 //!
 //! The same text gives the same shaders, with the same image requests and
 //! messages, in the same order.  Where tr_shader.c could be sent out of
@@ -31,6 +28,7 @@
 //!     (the flare shader, and the 3Dfx multitexture check).
 const std = @import("std");
 const cast = @import("cast").cast;
+const c = @import("renderer_c");
 
 const MAX_QPATH = 64;
 const MAX_TOKEN_CHARS = 1024;
@@ -47,7 +45,7 @@ const MAX_SHADER_FILES = 4096;
 
 // ---- the renderer's shaders (tr_local.h); checked by the test's layout table
 
-pub const Image = opaque {};
+pub const Image = c.image_t;
 
 pub const WaveForm = extern struct {
     func: c_int,
@@ -286,41 +284,105 @@ const PRINT_ALL = 0;
 const PRINT_DEVELOPER = 1;
 const PRINT_WARNING = 2;
 
-// ---- the glue (tr_shader_glue.c), the tokenizer and the rest of the renderer
+// ---- the rest of the renderer, and the tokenizer ----------------------------
 
-/// Mirrors shaderSettings_t in tr_shader_glue.c.
-const Settings = extern struct {
-    ignoreFastPath: c_int,
-    detailTextures: c_int,
-    vertexLight: c_int,
-    smp: c_int,
-    printShaders: c_int,
-    voodoo: c_int,
-    textureEnvAdd: c_int,
-    multitexture: c_int,
-    numLightmaps: c_int,
+const Settings = struct {
+    ignoreFastPath: bool = false,
+    detailTextures: bool = false,
+    /// r_vertexLight but for the menu, or hardware that needs it
+    vertexLight: bool = false,
+    smp: bool = false,
+    printShaders: bool = false,
+    voodoo: bool = false,
+    textureEnvAdd: bool = false,
+    multitexture: bool = false,
+    numLightmaps: c_int = 0,
 };
 
-extern fn R_ShaderSettings(s: *Settings) void;
-extern fn R_ShaderImage(which: c_int, n: c_int) ?*Image;
-extern fn R_ShaderImageTMU(image: *const Image) c_int;
-extern fn R_ShaderFindImage(name: [*:0]const u8, mipmap: c_int, allowPicmip: c_int, clamp: c_int) ?*Image;
-extern fn R_ShaderSkyImage(box: [*:0]const u8, suffix: [*:0]const u8, outer: c_int) ?*Image;
-extern fn R_ShaderPlayCinematic(name: [*:0]const u8) c_int;
-extern fn R_ShaderSun(color: *const [3]f32, intensity: f32, degrees1: f32, degrees2: f32) void;
-extern fn R_ShaderTable(sorted: c_int) [*]?*Shader;
-extern fn R_ShaderCount() *c_int;
-extern fn R_ShaderSpecial(which: c_int) *?*Shader;
-extern fn R_ShaderFixCommands(new_shader: c_int) void;
-extern fn R_ShaderAlloc(size: c_int) ?*anyopaque;
-extern fn R_ShaderPrint(level: c_int, msg: [*:0]const u8) void;
-extern fn R_ShaderComPrint(msg: [*:0]const u8) void;
-extern fn R_ShaderError(msg: [*:0]const u8) noreturn;
-extern fn R_ShaderArgc() c_int;
-extern fn R_ShaderListFiles(count: *c_int) ?[*]?[*:0]u8;
-extern fn R_ShaderFreeFileList(list: [*]?[*:0]u8) void;
-extern fn R_ShaderReadScript(listed: [*:0]const u8, buffer: *?[*:0]u8, filename: *[MAX_QPATH]u8) c_int;
-extern fn R_ShaderFreeFile(buffer: [*:0]u8) void;
+comptime {
+    std.debug.assert(@sizeOf(Shader) == @sizeOf(c.shader_t));
+    std.debug.assert(@TypeOf(c.tr.shaders) == [MAX_SHADERS][*c]c.shader_t);
+    std.debug.assert(@TypeOf(c.tr.sortedShaders) == [MAX_SHADERS][*c]c.shader_t);
+}
+
+const Table = [MAX_SHADERS]?*Shader;
+
+/// In the order they were made, which is their handles'
+fn allShaders() *Table {
+    return @ptrCast(&c.tr.shaders);
+}
+
+/// In the order they are drawn
+fn sortedShaders() *Table {
+    return @ptrCast(&c.tr.sortedShaders);
+}
+
+fn defaultShader() *Shader {
+    return @ptrCast(c.tr.defaultShader);
+}
+
+/// null for one the map doesn't have
+fn lightmapImage(n: c_int) ?*Image {
+    return if (0 <= n and n < @min(c.tr.numLightmaps, c.MAX_LIGHTMAPS)) c.tr.lightmaps[cast(usize, n)] else null;
+}
+
+/// What a cinematic is drawn into
+fn scratchImage(n: c_int) ?*Image {
+    return if (0 <= n and n < c.tr.scratchImage.len) c.tr.scratchImage[cast(usize, n)] else null;
+}
+
+/// One side of a skybox: <box>_<suffix>.tga
+fn skyImage(box: [*:0]const u8, suffix: [*:0]const u8, wrap: c_int) ?*Image {
+    var path: [MAX_QPATH]u8 = undefined;
+    c.Com_sprintf(&path, path.len, "%s_%s.tga", box, suffix);
+    const image: ?*Image = c.R_FindImageFile(&path, c.qtrue, c.qtrue, wrap);
+    return image orelse c.tr.defaultImage;
+}
+
+/// q3map_sun: the light's color and intensity, and its direction in degrees
+fn setSun(color: [3]f32, intensity: f32, degrees1: f32, degrees2: f32) void {
+    const tr = &c.tr;
+    tr.sunLight = color;
+    _ = c.VectorNormalize(&tr.sunLight);
+    for (&tr.sunLight) |*x| x.* *= intensity;
+
+    // (as the C: the angles are floats, what is made of them is double)
+    const a: f32 = @floatCast(@as(f64, degrees1 / 180) * std.math.pi);
+    const b: f32 = @floatCast(@as(f64, degrees2 / 180) * std.math.pi);
+    tr.sunDirection = .{
+        @floatCast(cos(a) * cos(b)),
+        @floatCast(sin(a) * cos(b)),
+        @floatCast(sin(b)),
+    };
+}
+
+/// A shader has taken a place in the sorted table, and those from there on
+/// have moved up by one: also for the surfaces that wait to be drawn, or they
+/// would have the wrong shaders for a frame.
+/// (https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=493)
+fn fixCommands(place: usize) void {
+    var p: [*]const u8 = &c.backEndData[cast(usize, c.tr.smpFrame)].*.commands.cmds;
+    while (true) p += switch (std.mem.readInt(c_int, p[0..@sizeOf(c_int)], .native)) {
+        c.RC_SET_COLOR => @sizeOf(c.setColorCommand_t),
+        c.RC_STRETCH_PIC => @sizeOf(c.stretchPicCommand_t),
+        c.RC_DRAW_SURFS => size: {
+            const cmd: *align(1) const c.drawSurfsCommand_t = @ptrCast(p);
+            const shift = c.QSORT_SHADERNUM_SHIFT;
+            for (0..cast(usize, @max(cmd.numDrawSurfs, 0))) |i| {
+                const sort = &cmd.drawSurfs[i].sort;
+                const at = (sort.* >> shift) & (MAX_SHADERS - 1);
+                if (place <= at) sort.* = ((at + 1) << shift) | (sort.* & ((1 << shift) - 1));
+            }
+            break :size @sizeOf(c.drawSurfsCommand_t);
+        },
+        c.RC_DRAW_BUFFER => @sizeOf(c.drawBufferCommand_t),
+        c.RC_SWAP_BUFFERS => @sizeOf(c.swapBuffersCommand_t),
+        // (the C stopped at these two)
+        c.RC_SCREENSHOT => @sizeOf(c.screenshotCommand_t),
+        c.RC_VIDEOFRAME => @sizeOf(c.videoFrameCommand_t),
+        else => return, // RC_END_OF_LIST
+    };
+}
 
 extern fn R_InitSkyTexCoords(height: f32) void;
 extern fn R_SyncRenderThread() void;
@@ -334,6 +396,8 @@ extern fn SkipBracedSection(program: *?[*:0]u8) void;
 extern fn SkipRestOfLine(data: *?[*:0]u8) void;
 extern fn COM_Compress(data_p: [*:0]u8) c_int;
 extern fn atof(s: [*:0]const u8) f64;
+extern fn cos(x: f64) f64;
+extern fn sin(x: f64) f64;
 
 // ---- state ------------------------------------------------------------------
 
@@ -351,7 +415,7 @@ var hash_table: [FILE_HASH_SIZE]?*Shader = @splat(null);
 var shader_text: ?[*:0]u8 = null;
 var text_hash: [MAX_SHADERTEXT_HASH]?[*]?[*:0]u8 = @splat(null);
 
-var settings: Settings = std.mem.zeroes(Settings);
+var settings: Settings = .{};
 
 /// For the tests: clears the scratch shader, as at startup.
 pub fn resetScratch() void {
@@ -363,7 +427,18 @@ pub fn resetScratch() void {
 // ---- helpers ----------------------------------------------------------------
 
 fn readSettings() void {
-    R_ShaderSettings(&settings);
+    const config = &c.glConfig;
+    settings = .{
+        .ignoreFastPath = c.r_ignoreFastPath.*.integer != 0,
+        .detailTextures = c.r_detailTextures.*.integer != 0,
+        .vertexLight = (c.r_vertexLight.*.integer != 0 and c.r_uiFullScreen.*.integer == 0) or config.hardwareType == c.GLHW_PERMEDIA2,
+        .smp = c.r_smp.*.integer != 0,
+        .printShaders = c.r_printShaders.*.integer != 0,
+        .voodoo = config.driverType == c.GLDRV_VOODOO,
+        .textureEnvAdd = config.textureEnvAddAvailable != 0,
+        .multitexture = 1 < config.maxActiveTextures,
+        .numLightmaps = c.tr.numLightmaps,
+    };
 }
 
 fn format(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
@@ -375,7 +450,7 @@ fn format(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
 
 fn print(level: c_int, comptime fmt: []const u8, args: anytype) void {
     var buf: [4096]u8 = undefined;
-    R_ShaderPrint(level, format(&buf, fmt, args).ptr);
+    c.ri.Printf.?(level, "%s", format(&buf, fmt, args).ptr);
 }
 
 fn warn(comptime fmt: []const u8, args: anytype) void {
@@ -384,7 +459,8 @@ fn warn(comptime fmt: []const u8, args: anytype) void {
 
 fn fail(comptime fmt: []const u8, args: anytype) noreturn {
     var buf: [4096]u8 = undefined;
-    R_ShaderError(format(&buf, fmt, args).ptr);
+    c.ri.Error.?(c.ERR_DROP, "%s", format(&buf, fmt, args).ptr);
+    unreachable; // Error doesn't return
 }
 
 fn name() []const u8 {
@@ -401,8 +477,8 @@ fn number(t: [*:0]const u8) f32 {
     return cast(f32, atof(t));
 }
 
-fn upper(c: u8) u8 {
-    return if ('a' <= c and c <= 'z') c - ('a' - 'A') else c;
+fn upper(ch: u8) u8 {
+    return if ('a' <= ch and ch <= 'z') ch - ('a' - 'A') else ch;
 }
 
 /// Q_stricmpn(a, b, n) == 0.
@@ -441,10 +517,10 @@ fn hashValue(fname: [*:0]const u8, size: c_long) usize {
     var hash: c_long = 0;
     var i: usize = 0;
     while (fname[i] != 0) : (i += 1) {
-        var c = upperToLower(fname[i]);
-        if (c == '.') break;
-        if (c == '\\') c = '/';
-        const letter: c_char = @bitCast(c);
+        var ch = upperToLower(fname[i]);
+        if (ch == '.') break;
+        if (ch == '\\') ch = '/';
+        const letter: c_char = @bitCast(ch);
         hash +%= @as(c_long, letter) *% cast(c_long, i + 119);
     }
     hash = hash ^ (hash >> 10) ^ (hash >> 20);
@@ -457,8 +533,8 @@ fn cstr(n: *const [MAX_QPATH]u8) [*:0]const u8 {
     return @ptrCast(n);
 }
 
-fn upperToLower(c: u8) u8 {
-    return if ('A' <= c and c <= 'Z') c + ('a' - 'A') else c;
+fn upperToLower(ch: u8) u8 {
+    return if ('A' <= ch and ch <= 'Z') ch + ('a' - 'A') else ch;
 }
 
 /// A float or double to a byte, as x86 converts it (cvttss2si / cvttsd2si,
@@ -472,7 +548,7 @@ fn toByte(x: f64) u8 {
 fn alloc(comptime T: type, n: usize) [*]T {
     const size = @sizeOf(T) * n;
     if (std.math.maxInt(c_int) < size) fail("R_InitShaders: out of memory", .{});
-    const p = R_ShaderAlloc(cast(c_int, size)) orelse fail("R_InitShaders: out of memory", .{});
+    const p = c.ri.Hunk_Alloc.?(cast(c_int, size), c.h_low) orelse fail("R_InitShaders: out of memory", .{});
     return @ptrCast(@alignCast(p));
 }
 
@@ -626,7 +702,7 @@ fn parseTexMod(buffer: [*:0]u8, stage: *Stage) void {
 }
 
 fn findImage(t: [*:0]const u8, clamp: bool) ?*Image {
-    return R_ShaderFindImage(t, @intFromBool(shader.noMipMaps == 0), @intFromBool(shader.noPicMip == 0), @intFromBool(clamp));
+    return c.R_FindImageFile(t, @intFromBool(shader.noMipMaps == 0), @intFromBool(shader.noPicMip == 0), if (clamp) c.GL_CLAMP else c.GL_REPEAT);
 }
 
 fn parseStage(stage: *Stage, text: *?[*:0]u8) bool {
@@ -657,11 +733,11 @@ fn parseStage(stage: *Stage, text: *?[*:0]u8) bool {
                 return false;
             }
             if (eql(t, "$whiteimage")) {
-                bundle.image[0] = R_ShaderImage(0, 0);
+                bundle.image[0] = c.tr.whiteImage;
                 continue;
             } else if (eql(t, "$lightmap")) {
                 bundle.isLightmap = 1;
-                bundle.image[0] = if (shader.lightmapIndex < 0) R_ShaderImage(0, 0) else R_ShaderImage(2, shader.lightmapIndex);
+                bundle.image[0] = if (shader.lightmapIndex < 0) c.tr.whiteImage else lightmapImage(shader.lightmapIndex);
                 continue;
             } else {
                 bundle.image[0] = findImage(t, false);
@@ -712,10 +788,10 @@ fn parseStage(stage: *Stage, text: *?[*:0]u8) bool {
                 warn("WARNING: missing parameter for 'videoMmap' keyword in shader '{s}'\n", .{name()});
                 return false;
             }
-            bundle.videoMapHandle = R_ShaderPlayCinematic(t);
+            bundle.videoMapHandle = c.ri.CIN_PlayCinematic.?(t, 0, 0, 256, 256, c.CIN_loop | c.CIN_silent | c.CIN_shader);
             if (bundle.videoMapHandle != -1) {
                 bundle.isVideoMap = 1;
-                bundle.image[0] = R_ShaderImage(3, bundle.videoMapHandle);
+                bundle.image[0] = scratchImage(bundle.videoMapHandle);
             }
         } else if (eql(t, "alphaFunc")) {
             // alphafunc <func>
@@ -999,7 +1075,7 @@ fn parseSkyParms(text: *?[*:0]u8) void {
     if (t.len == 0) return warn("WARNING: 'skyParms' missing parameter in shader '{s}'\n", .{name()});
     if (!std.mem.eql(u8, t, "-")) {
         for (&shader.sky.outerbox, suffixes) |*box, suffix| {
-            box.* = R_ShaderSkyImage(t, suffix, 1) orelse R_ShaderImage(1, 0);
+            box.* = skyImage(t, suffix, c.GL_CLAMP);
         }
     }
 
@@ -1015,7 +1091,7 @@ fn parseSkyParms(text: *?[*:0]u8) void {
     if (t.len == 0) return warn("WARNING: 'skyParms' missing parameter in shader '{s}'\n", .{name()});
     if (!std.mem.eql(u8, t, "-")) {
         for (&shader.sky.innerbox, suffixes) |*box, suffix| {
-            box.* = R_ShaderSkyImage(t, suffix, 0) orelse R_ShaderImage(1, 0);
+            box.* = skyImage(t, suffix, c.GL_REPEAT);
         }
     }
 
@@ -1146,11 +1222,11 @@ fn parseShader(text: *?[*:0]u8) bool {
         } else if (eql(t, "q3map_sun")) {
             // sun parms
             var color: [3]f32 = undefined;
-            for (&color) |*c| c.* = number(token(text, false));
+            for (&color) |*x| x.* = number(token(text, false));
             const intensity = number(token(text, false));
             const a = number(token(text, false));
             const b = number(token(text, false));
-            R_ShaderSun(&color, intensity, a, b);
+            setSun(color, intensity, a, b);
         } else if (eql(t, "deformVertexes")) {
             parseDeform(text);
             continue;
@@ -1253,7 +1329,7 @@ fn computeStageIteratorFunc() void {
         return;
     }
 
-    if (settings.ignoreFastPath != 0) return;
+    if (settings.ignoreFastPath) return;
 
     const s0 = &stages[0];
     const simple = shader.numUnfoggedPasses == 1 and shader.polygonOffset == 0 and shader.numDeforms == 0;
@@ -1294,16 +1370,16 @@ fn sameWave(a: *const WaveForm, b: *const WaveForm) bool {
 /// Attempt to combine two stages into a single multitexture stage.
 /// FIXME: I think modulated add + modulated add collapses incorrectly
 fn collapseMultitexture() bool {
-    if (settings.multitexture == 0) return false;
+    if (!settings.multitexture) return false;
 
     // make sure both stages are active
     if (stages[0].active == 0 or stages[1].active == 0) return false;
 
     // on voodoo2, don't combine different tmus
-    if (settings.voodoo != 0) {
+    if (settings.voodoo) {
         const a = stages[0].bundle[0].image[0] orelse return false;
         const b = stages[1].bundle[0].image[0] orelse return false;
-        if (R_ShaderImageTMU(a) == R_ShaderImageTMU(b)) return false;
+        if (a.TMU == b.TMU) return false;
     }
 
     const blend_bits = GLS_DSTBLEND_BITS | GLS_SRCBLEND_BITS;
@@ -1317,18 +1393,18 @@ fn collapseMultitexture() bool {
     bbits &= blend_bits;
 
     // search for a valid multitexture blend function
-    const c = for (collapses) |c| {
-        if (abits == c.blend_a and bbits == c.blend_b) break c;
+    const way = for (collapses) |way| {
+        if (abits == way.blend_a and bbits == way.blend_b) break way;
     } else return false;
 
     // GL_ADD is a separate extension
-    if (c.env == GL_ADD and settings.textureEnvAdd == 0) return false;
+    if (way.env == GL_ADD and !settings.textureEnvAdd) return false;
 
     // make sure waveforms have identical parameters
     if (stages[0].rgbGen != stages[1].rgbGen or stages[0].alphaGen != stages[1].alphaGen) return false;
 
     // an add collapse can only have identity colors
-    if (c.env == GL_ADD and stages[0].rgbGen != CGEN_IDENTITY) return false;
+    if (way.env == GL_ADD and stages[0].rgbGen != CGEN_IDENTITY) return false;
 
     if (stages[0].rgbGen == CGEN_WAVEFORM and !sameWave(&stages[0].rgbWave, &stages[1].rgbWave)) return false;
 
@@ -1345,9 +1421,9 @@ fn collapseMultitexture() bool {
     }
 
     // set the new blend state bits
-    shader.multitextureEnv = c.env;
+    shader.multitextureEnv = way.env;
     stages[0].stateBits &= ~blend_bits;
-    stages[0].stateBits |= c.blend;
+    stages[0].stateBits |= way.blend;
 
     // move down subsequent shaders
     std.mem.copyForwards(Stage, stages[1 .. MAX_SHADER_STAGES - 1], stages[2..]);
@@ -1358,9 +1434,9 @@ fn collapseMultitexture() bool {
 /// Positions the most recently created shader in tr.sortedShaders so that
 /// the shader->sort key is sorted relative to the other shaders.
 fn sortNewShader() void {
-    const shaders = R_ShaderTable(0);
-    const sorted = R_ShaderTable(1);
-    const n: usize = cast(usize, R_ShaderCount().*);
+    const shaders = allShaders();
+    const sorted = sortedShaders();
+    const n: usize = cast(usize, c.tr.numShaders);
     const new = shaders[n - 1].?;
     const sort = new.sort;
 
@@ -1372,19 +1448,17 @@ fn sortNewShader() void {
         sorted[at + 1].?.sortedIndex += 1;
     }
 
-    // Arnout: fix rendercommandlist
-    // https://zerowing.idsoftware.com/bugzilla/show_bug.cgi?id=493
-    R_ShaderFixCommands(cast(c_int, i + 1));
+    fixCommands(cast(usize, i + 1));
 
     new.sortedIndex = cast(c_int, i + 1);
     sorted[cast(usize, i + 1)] = new;
 }
 
 fn generatePermanentShader() *Shader {
-    const count = R_ShaderCount();
+    const count = &c.tr.numShaders;
     if (count.* == MAX_SHADERS) {
         warn("WARNING: GeneratePermanentShader - MAX_SHADERS hit\n", .{});
-        return R_ShaderSpecial(0).*.?;
+        return defaultShader();
     }
 
     const new = &alloc(Shader, 1)[0];
@@ -1397,9 +1471,9 @@ fn generatePermanentShader() *Shader {
     }
 
     const n: usize = cast(usize, count.*);
-    R_ShaderTable(0)[n] = new;
+    allShaders()[n] = new;
     new.index = count.*;
-    R_ShaderTable(1)[n] = new;
+    sortedShaders()[n] = new;
     new.sortedIndex = count.*;
     count.* += 1;
 
@@ -1504,7 +1578,7 @@ fn finishShader() *Shader {
         // ditch this stage if it's detail and detail textures are disabled
         // (as tr_shader.c does: the stage moved down is passed over, and
         // the one after it cleared)
-        if (p.isDetail != 0 and settings.detailTextures == 0) {
+        if (p.isDetail != 0 and !settings.detailTextures) {
             if (stage < MAX_SHADER_STAGES - 1) {
                 std.mem.copyForwards(Stage, stages[stage .. MAX_SHADER_STAGES - 1], stages[stage + 1 ..]);
                 stages[stage + 1] = std.mem.zeroes(Stage);
@@ -1558,7 +1632,7 @@ fn finishShader() *Shader {
     if (shader.sort == 0) shader.sort = SS.@"opaque";
 
     // if we are in r_vertexLight mode, never use a lightmap texture
-    if (1 < stage and settings.vertexLight != 0) {
+    if (1 < stage and settings.vertexLight) {
         vertexLightingCollapse();
         stage = 1;
         has_lightmap_stage = false;
@@ -1604,7 +1678,7 @@ fn findShaderInShaderText(shader_name: [*:0]const u8) ?[*:0]u8 {
 /// Always returns a valid shader, but it might be the default shader if the
 /// real one can't be found.
 export fn R_FindShaderByName(shader_name: ?[*:0]const u8) *Shader {
-    const default = R_ShaderSpecial(0).*.?;
+    const default = defaultShader();
     const n = shader_name orelse return default;
     if (n[0] == 0) return default;
 
@@ -1627,7 +1701,7 @@ export fn R_FindShaderByName(shader_name: ?[*:0]const u8) *Shader {
 fn beginShader(shader_name: [*:0]const u8, lightmap_index: c_int) void {
     // make sure the render thread is stopped, because we are probably
     // going to have to upload an image
-    if (settings.smp != 0) R_SyncRenderThread();
+    if (settings.smp) R_SyncRenderThread();
 
     shader = std.mem.zeroes(Shader);
     stages = std.mem.zeroes([MAX_SHADER_STAGES]Stage);
@@ -1672,7 +1746,7 @@ fn defaultStages(image: ?*Image) void {
         },
         LIGHTMAP_WHITEIMAGE => {
             // fullbright level
-            s0.bundle[0].image[0] = R_ShaderImage(0, 0);
+            s0.bundle[0].image[0] = c.tr.whiteImage;
             s0.active = 1;
             s0.rgbGen = CGEN_IDENTITY_LIGHTING;
             s0.stateBits = GLS_DEFAULT;
@@ -1684,7 +1758,7 @@ fn defaultStages(image: ?*Image) void {
         },
         else => {
             // two pass lightmap
-            s0.bundle[0].image[0] = R_ShaderImage(2, shader.lightmapIndex);
+            s0.bundle[0].image[0] = lightmapImage(shader.lightmapIndex);
             s0.bundle[0].isLightmap = 1;
             s0.active = 1;
             s0.rgbGen = CGEN_IDENTITY; // lightmaps are scaled on creation for identitylight
@@ -1721,7 +1795,7 @@ fn defaultStages(image: ?*Image) void {
 /// construction surfaces.
 export fn R_FindShader(shader_name: [*:0]const u8, lightmap_index: c_int, mip_raw_image: c_int) *Shader {
     readSettings();
-    if (shader_name[0] == 0) return R_ShaderSpecial(0).*.?;
+    if (shader_name[0] == 0) return defaultShader();
 
     // use (fullbright) vertex lighting if the bsp file doesn't have
     // lightmaps (or the number is none the renderer knows)
@@ -1747,7 +1821,7 @@ export fn R_FindShader(shader_name: [*:0]const u8, lightmap_index: c_int, mip_ra
     if (findShaderInShaderText(&stripped)) |definition| {
         // enable this when building a pak file to get a global list
         // of all explicit shaders
-        if (settings.printShaders != 0) print(PRINT_ALL, "*SHADER* {s}\n", .{std.mem.span(shader_name)});
+        if (settings.printShaders) print(PRINT_ALL, "*SHADER* {s}\n", .{std.mem.span(shader_name)});
 
         var text: ?[*:0]u8 = definition;
         if (!parseShader(&text)) {
@@ -1760,7 +1834,7 @@ export fn R_FindShader(shader_name: [*:0]const u8, lightmap_index: c_int, mip_ra
     // if not defined in the in-memory shader descriptions,
     // look for a single supported image file
     const mip = mip_raw_image != 0;
-    const image = R_ShaderFindImage(shader_name, @intFromBool(mip), @intFromBool(mip), @intFromBool(!mip)) orelse {
+    const image: *Image = c.R_FindImageFile(shader_name, @intFromBool(mip), @intFromBool(mip), if (mip) c.GL_REPEAT else c.GL_CLAMP) orelse {
         print(PRINT_DEVELOPER, "Couldn't find image file for shader {s}\n", .{std.mem.span(shader_name)});
         shader.defaultShader = 1;
         return finishShader();
@@ -1802,7 +1876,7 @@ const max_qpath_message = "Shader name exceeds MAX_QPATH\n";
 /// registers it again we don't try looking for it again.
 fn register(shader_name: [*:0]const u8, lightmap_index: c_int, mip_raw_image: bool) c_int {
     if (MAX_QPATH <= std.mem.len(shader_name)) {
-        R_ShaderComPrint(max_qpath_message);
+        c.Com_Printf(max_qpath_message);
         return 0;
     }
     const sh = R_FindShader(shader_name, lightmap_index, @intFromBool(mip_raw_image));
@@ -1831,25 +1905,25 @@ export fn RE_RegisterShaderNoMip(shader_name: [*:0]const u8) c_int {
 /// When a handle is passed in by another module, this range checks it and
 /// returns a valid (possibly default) shader_t to be used internally.
 export fn R_GetShaderByHandle(handle: c_int) *Shader {
-    if (handle < 0 or R_ShaderCount().* <= handle) {
+    if (handle < 0 or c.tr.numShaders <= handle) {
         warn("R_GetShaderByHandle: out of range hShader '{d}'\n", .{handle});
-        return R_ShaderSpecial(0).*.?;
+        return defaultShader();
     }
-    return R_ShaderTable(0)[cast(usize, handle)].?;
+    return allShaders()[cast(usize, handle)].?;
 }
 
 export fn R_RemapShader(shader_name: [*:0]const u8, new_shader_name: [*:0]const u8, time_offset: ?[*:0]const u8) void {
-    const default = R_ShaderSpecial(0).*.?;
+    const default = defaultShader();
 
     var sh = R_FindShaderByName(shader_name);
     if (sh == default) sh = R_GetShaderByHandle(RE_RegisterShaderLightMap(shader_name, 0));
-    if (sh == R_ShaderSpecial(0).*.?) {
+    if (sh == defaultShader()) {
         return warn("WARNING: R_RemapShader: shader {s} not found\n", .{std.mem.span(shader_name)});
     }
 
     var sh2 = R_FindShaderByName(new_shader_name);
-    if (sh2 == R_ShaderSpecial(0).*.?) sh2 = R_GetShaderByHandle(RE_RegisterShaderLightMap(new_shader_name, 0));
-    if (sh2 == R_ShaderSpecial(0).*.?) {
+    if (sh2 == defaultShader()) sh2 = R_GetShaderByHandle(RE_RegisterShaderLightMap(new_shader_name, 0));
+    if (sh2 == defaultShader()) {
         return warn("WARNING: R_RemapShader: new shader {s} not found\n", .{std.mem.span(new_shader_name)});
     }
 
@@ -1869,10 +1943,11 @@ export fn R_RemapShader(shader_name: [*:0]const u8, new_shader_name: [*:0]const 
 export fn R_ShaderList_f() void {
     print(PRINT_ALL, "-----------------------\n", .{});
 
-    const n: usize = cast(usize, R_ShaderCount().*);
+    const n: usize = cast(usize, c.tr.numShaders);
+    const table = if (1 < c.ri.Cmd_Argc.?()) sortedShaders() else allShaders();
     var count: usize = 0;
-    for (0..n) |i| {
-        const sh = R_ShaderTable(@intFromBool(1 < R_ShaderArgc()))[i].?;
+    for (table[0..n]) |entry| {
+        const sh = entry.?;
 
         print(PRINT_ALL, "{d} ", .{sh.numUnfoggedPasses});
         print(PRINT_ALL, "{s}", .{if (0 <= sh.lightmapIndex) "L " else "  "});
@@ -1915,13 +1990,13 @@ var buffers: [MAX_SHADER_FILES]?[*:0]u8 = @splat(null);
 /// text block that can be scanned for shader names, and indexes the names.
 fn scanAndLoadShaderFiles() void {
     var listed: c_int = 0;
-    const files = R_ShaderListFiles(&listed) orelse {
+    const files = c.ri.FS_ListFiles.?("scripts", ".shader", &listed) orelse {
         warn("WARNING: no shader files found\n", .{});
         return;
     };
     if (listed <= 0) {
         warn("WARNING: no shader files found\n", .{});
-        R_ShaderFreeFileList(files);
+        c.ri.FS_FreeFileList.?(files);
         return;
     }
     const n: usize = @min(cast(usize, listed), MAX_SHADER_FILES);
@@ -1930,10 +2005,12 @@ fn scanAndLoadShaderFiles() void {
     var sum: i64 = 0;
     for (0..n) |i| {
         var filename: [MAX_QPATH]u8 = @splat(0);
-        sum += R_ShaderReadScript(files[i].?, &buffers[i], &filename);
+        c.Com_sprintf(&filename, filename.len, "scripts/%s", files[i]);
+        c.ri.Printf.?(c.PRINT_DEVELOPER, "...loading '%s'\n", &filename);
+        sum += c.ri.FS_ReadFile.?(&filename, @ptrCast(&buffers[i]));
         if (buffers[i] == null) {
             freeBuffers(i);
-            R_ShaderFreeFileList(files);
+            c.ri.FS_FreeFileList.?(files);
             fail("Couldn't load {s}", .{std.mem.sliceTo(&filename, 0)});
         }
     }
@@ -1942,7 +2019,7 @@ fn scanAndLoadShaderFiles() void {
     const size = sum + 2 * cast(i64, n);
     if (std.math.maxInt(c_int) < size or size < 1) {
         freeBuffers(n);
-        R_ShaderFreeFileList(files);
+        c.ri.FS_FreeFileList.?(files);
         fail("R_InitShaders: too much shader text", .{});
     }
     const text = alloc(u8, cast(usize, size));
@@ -1956,7 +2033,7 @@ fn scanAndLoadShaderFiles() void {
         const len = std.mem.len(b);
         @memcpy(text[at..][0..len], b[0..len]);
         text[at + len] = 0;
-        R_ShaderFreeFile(b);
+        c.ri.FS_FreeFile.?(b);
         buffers[i] = null;
         at += cast(usize, COM_Compress(@ptrCast(text + at)));
         text[at] = '\n';
@@ -1967,7 +2044,7 @@ fn scanAndLoadShaderFiles() void {
     shader_text = all;
 
     // free up memory
-    R_ShaderFreeFileList(files);
+    c.ri.FS_FreeFileList.?(files);
 
     // count the shader names in each hash, then list where they start
     var sizes: [MAX_SHADERTEXT_HASH]usize = @splat(0);
@@ -2004,13 +2081,13 @@ fn freeBuffers(n: usize) void {
     var i = n;
     while (0 < i) {
         i -= 1;
-        if (buffers[i]) |b| R_ShaderFreeFile(b);
+        if (buffers[i]) |b| c.ri.FS_FreeFile.?(b);
         buffers[i] = null;
     }
 }
 
 fn createInternalShaders() void {
-    R_ShaderCount().* = 0;
+    c.tr.numShaders = 0;
 
     // init the default shader
     shader = std.mem.zeroes(Shader);
@@ -2019,21 +2096,21 @@ fn createInternalShaders() void {
     setName("<default>");
 
     shader.lightmapIndex = LIGHTMAP_NONE;
-    stages[0].bundle[0].image[0] = R_ShaderImage(1, 0);
+    stages[0].bundle[0].image[0] = c.tr.defaultImage;
     stages[0].active = 1;
     stages[0].stateBits = GLS_DEFAULT;
-    R_ShaderSpecial(0).* = finishShader();
+    c.tr.defaultShader = @ptrCast(finishShader());
 
     // shadow shader is just a marker
     setName("<stencil shadow>");
     shader.sort = SS.stencil_shadow;
-    R_ShaderSpecial(1).* = finishShader();
+    c.tr.shadowShader = @ptrCast(finishShader());
 }
 
 fn createExternalShaders() void {
-    R_ShaderSpecial(2).* = R_FindShader("projectionShadow", LIGHTMAP_NONE, 1);
+    c.tr.projectionShadowShader = @ptrCast(R_FindShader("projectionShadow", LIGHTMAP_NONE, 1));
     const flare = R_FindShader("flareShader", LIGHTMAP_NONE, 1);
-    R_ShaderSpecial(3).* = flare;
+    c.tr.flareShader = @ptrCast(flare);
 
     // Hack to make fogging work correctly on flares. Fog colors are calculated
     // in tr_flare.c already.
@@ -2046,7 +2123,7 @@ fn createExternalShaders() void {
         }
     }
 
-    R_ShaderSpecial(4).* = R_FindShader("sun", LIGHTMAP_NONE, 1);
+    c.tr.sunShader = @ptrCast(R_FindShader("sun", LIGHTMAP_NONE, 1));
 }
 
 export fn R_InitShaders() void {

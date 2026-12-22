@@ -1,5 +1,4 @@
-//! Differential test: model loading (model.zig, with
-//! code/renderer/tr_model_glue.c) against code/renderer/tr_model.c
+//! Differential test: model loading (model.zig) against code/renderer/tr_model.c
 //! (test/r_model_ref.c), over stubs of the rest of the renderer that log
 //! what each asks of it.
 //!
@@ -276,7 +275,7 @@ fn refuse(g: *Gen, data: []u8, how: Refusal) void {
 
 // ---- scripts ---------------------------------------------------------------------------
 
-const Op = enum(c_int) { register, lerp, bounds, list, brush, fill };
+const Op = enum(c_int) { register, lerp, bounds, list, brush, fill, begin };
 
 const Call = struct {
     op: Op,
@@ -685,6 +684,13 @@ test "a level of detail with fewer frames gives way to the more detailed one" {
     try testing.expectEqual(@as(c_int, 3), mod.numLods);
     try testing.expect(mod.md3[2] == mod.md3[1] and mod.md3[1] != mod.md3[0]);
     try testing.expect(std.mem.indexOf(u8, std.mem.span(m_log()), "fewer frames") != null);
+}
+
+test "registration begins as in tr_model.c" {
+    var files: Files = .{};
+    defer files.deinit();
+    try testing.expectEqual(Outcome.compared, try compareRun(&files, &.{.{ .op = .begin }}));
+    try testing.expect(std.mem.indexOf(u8, std.mem.span(m_log()), "config 1, viewCluster -1, registered 1") != null);
 }
 
 test "the model table full: refused, as tr_model.c" {

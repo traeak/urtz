@@ -1,8 +1,7 @@
 /*
  * Model loading, two ways, for src/render/model_test.zig: the original
  * code/renderer/tr_model.c (its symbols renamed ref_*) and the Zig port
- * (src/render/model.zig with code/renderer/tr_model_glue.c), over stubs of
- * the rest of the renderer.
+ * (src/render/model.zig), over stubs of the rest of the renderer.
  *
  * The stubs log what each side asks of the renderer (files read, shaders
  * found, messages) so the two logs can be compared; m_dump() writes the
@@ -43,6 +42,7 @@ model_t *R_GetModelByHandle( qhandle_t index );
 model_t *R_AllocModel( void );
 qhandle_t RE_RegisterModel( const char *name );
 void R_ModelInit( void );
+void RE_BeginRegistration( glconfig_t *glconfigOut );
 void R_Modellist_f( void );
 int R_LerpTag( orientation_t *tag, qhandle_t handle, int startFrame, int endFrame, float frac, const char *tagName );
 void R_ModelBounds( qhandle_t handle, vec3_t mins, vec3_t maxs );
@@ -130,11 +130,11 @@ static void QDECL stub_Printf( int level, const char *fmt, ... ) {
 }
 
 /* What RE_BeginRegistration calls (on both sides). */
-void R_Init( void ) { logf_( "R_Init\n" ); }
+void R_Init( void ) { logf_( "R_Init\n" ); glConfig.vidWidth = 1280; }
 void R_ClearFlares( void ) { logf_( "R_ClearFlares\n" ); }
 void RE_ClearScene( void ) { logf_( "RE_ClearScene\n" ); }
 void RE_StretchPic( float x, float y, float w, float h, float s1, float t1, float s2, float t2, qhandle_t hShader ) {
-	logf_( "RE_StretchPic\n" );
+	logf_( "RE_StretchPic %g %g %g %g %g %g %g %g %d, registered %d\n", x, y, w, h, s1, t1, s2, t2, hShader, tr.registered );
 }
 void R_SyncRenderThread( void ) { logf_( "sync\n" ); }
 
@@ -269,7 +269,7 @@ int m_files_out( void ) {
 
 /* ---- running one operation ---------------------------------------------- */
 
-enum { OP_REGISTER, OP_LERP, OP_BOUNDS, OP_LIST, OP_BRUSH, OP_FILL };
+enum { OP_REGISTER, OP_LERP, OP_BOUNDS, OP_LIST, OP_BRUSH, OP_FILL, OP_BEGIN };
 
 static unsigned fbits( float f ) {
 	unsigned u;
@@ -341,6 +341,16 @@ int m_call( int ref, int op, const char *a, int i, int j, int k, float f ) {
 			R_Modellist_f();
 		}
 		break;
+	case OP_BEGIN: {
+		glconfig_t out;
+		memset( &out, 0x55, sizeof out );
+		memset( &glConfig, 0x11, sizeof glConfig );
+		tr.registered = qfalse;
+		tr.viewCluster = 5;
+		if ( ref ) ref_RE_BeginRegistration( &out ); else RE_BeginRegistration( &out );
+		logf_( "config %d, viewCluster %d, registered %d\n", !memcmp( &out, &glConfig, sizeof out ), tr.viewCluster, tr.registered );
+		break;
+	}
 	case OP_BRUSH: {
 		/* a brush model, as the world loader makes */
 		model_t *m = ref ? ref_R_AllocModel() : R_AllocModel();

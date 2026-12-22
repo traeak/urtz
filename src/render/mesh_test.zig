@@ -1,4 +1,4 @@
-//! MD3 drawing (mesh.zig, with tr_mesh_glue.c) against tr_mesh.c, through
+//! MD3 drawing (mesh.zig) against tr_mesh.c, through
 //! test/r_mesh_ref.c: generated models, skins, views, fogs and entities are
 //! added to the scene both ways and what each asks of the renderer is
 //! compared. MESH_CASES=n sets the number of cases (4,000).

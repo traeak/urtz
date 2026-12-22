@@ -1932,6 +1932,14 @@ static void FixRenderCommandList( int newShader ) {
 				curCmd = (const void *)(sb_cmd + 1);
 				break;
 				}
+			// (it stopped at these two, and what was drawn after them kept the
+			// wrong shaders)
+			case RC_SCREENSHOT:
+				curCmd = (const void *)((const screenshotCommand_t *)curCmd + 1);
+				break;
+			case RC_VIDEOFRAME:
+				curCmd = (const void *)((const videoFrameCommand_t *)curCmd + 1);
+				break;
 			case RC_END_OF_LIST:
 			default:
 				return;

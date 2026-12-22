@@ -1,5 +1,4 @@
-//! Differential test: the shader system (shader.zig, with
-//! code/renderer/tr_shader_glue.c) against code/renderer/tr_shader.c
+//! Differential test: the shader system (shader.zig) against code/renderer/tr_shader.c
 //! (test/r_shader_ref.c), over stubs of the rest of the renderer that log
 //! what each asks of it.
 //!

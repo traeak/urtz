@@ -1,8 +1,7 @@
 /*
  * The renderer's shader system, two ways, for src/render/shader_test.zig:
  * the original code/renderer/tr_shader.c (its symbols renamed ref_*) and the
- * Zig port (src/render/shader.zig with code/renderer/tr_shader_glue.c),
- * sharing the tokenizer (q_shared.c) and stubs of the rest of the renderer.
+ * Zig port (src/render/shader.zig), sharing the tokenizer (q_shared.c) and stubs of the rest of the renderer.
  *
  * The stubs log what each side asks of the renderer (images, cinematics,
  * the sky, the render thread, messages) so the two logs can be compared;
@@ -376,6 +375,16 @@ static void reset_commands( void ) {
 	sc = (setColorCommand_t *)c;
 	sc->commandId = RC_SET_COLOR;
 	c += sizeof *sc;
+	*(int *)c = RC_STRETCH_PIC;
+	c += sizeof( stretchPicCommand_t );
+	*(int *)c = RC_DRAW_BUFFER;
+	c += sizeof( drawBufferCommand_t );
+	*(int *)c = RC_SWAP_BUFFERS;
+	c += sizeof( swapBuffersCommand_t );
+	*(int *)c = RC_SCREENSHOT;
+	c += sizeof( screenshotCommand_t );
+	*(int *)c = RC_VIDEOFRAME;
+	c += sizeof( videoFrameCommand_t );
 	ds = (drawSurfsCommand_t *)c;
 	memset( ds, 0, sizeof *ds );
 	ds->commandId = RC_DRAW_SURFS;

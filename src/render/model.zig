@@ -2,8 +2,7 @@
 //! reference).  RE_RegisterModel finds a model by name in tr.models or
 //! loads it, with up to three levels of detail (name.md3, name_1.md3,
 //! name_2.md3), onto the hunk; R_LerpTag and R_ModelBounds read loaded
-//! models for the game.  What touches the rest of the renderer (tr, shaders,
-//! files, the hunk, ri) is C, in code/renderer/tr_model_glue.c.
+//! models for the game.  RE_BeginRegistration starts the renderer for them.
 //!
 //! The same files give the same models, registering the same shaders, with
 //! the same messages.  tr_model.c trusted the counts and offsets of a file;
@@ -48,6 +47,7 @@ const PRINT_ALL = 0;
 const PRINT_WARNING = 2;
 
 const md3 = @import("md3.zig");
+const c = @import("renderer_c");
 pub const ModType = md3.ModType;
 pub const Md3Frame = md3.Md3Frame;
 pub const Md3Tag = md3.Md3Tag;
@@ -58,15 +58,6 @@ pub const BModel = md3.BModel;
 pub const Model = md3.Model;
 pub const Orientation = md3.Orientation;
 
-extern fn R_ModelTable() [*]?*Model;
-extern fn R_ModelCount() *c_int;
-extern fn R_ModelShaderIndex(name: [*:0]const u8) c_int;
-extern fn R_ModelAlloc(size: c_int) ?*anyopaque;
-extern fn R_ModelReadFile(name: [*:0]const u8, buf: *?[*]u8) c_int;
-extern fn R_ModelFreeFile(buf: [*]u8) void;
-extern fn R_ModelPrint(level: c_int, msg: [*:0]const u8) void;
-extern fn R_ModelComPrint(msg: [*:0]const u8) void;
-extern fn R_ModelError(msg: [*:0]const u8) noreturn;
 extern fn R_SyncRenderThread() void;
 extern fn VectorNormalize(v: *[3]f32) f32;
 
@@ -81,7 +72,7 @@ fn format(buf: []u8, comptime fmt: []const u8, args: anytype) [:0]const u8 {
 
 fn print(level: c_int, comptime fmt: []const u8, args: anytype) void {
     var buf: [1024]u8 = undefined;
-    R_ModelPrint(level, format(&buf, fmt, args).ptr);
+    c.ri.Printf.?(level, "%s", format(&buf, fmt, args).ptr);
 }
 
 fn warn(comptime fmt: []const u8, args: anytype) void {
@@ -94,9 +85,10 @@ var file_buffer: ?[*]u8 = null;
 fn fail(comptime fmt: []const u8, args: anytype) noreturn {
     var buf: [1024]u8 = undefined;
     const msg = format(&buf, fmt, args);
-    if (file_buffer) |b| R_ModelFreeFile(b);
+    if (file_buffer) |b| c.ri.FS_FreeFile.?(b);
     file_buffer = null;
-    R_ModelError(msg.ptr);
+    c.ri.Error.?(c.ERR_DROP, "%s", msg.ptr);
+    unreachable; // Error doesn't return
 }
 
 /// printf's %8i.
@@ -152,18 +144,23 @@ fn terminate(name: []u8) void {
 
 /// Q_strlwr in the C locale.
 fn lower(s: []u8) void {
-    for (s) |*c| {
-        if (c.* == 0) return;
-        if ('A' <= c.* and c.* <= 'Z') c.* += 'a' - 'A';
+    for (s) |*ch| {
+        if (ch.* == 0) return;
+        if ('A' <= ch.* and ch.* <= 'Z') ch.* += 'a' - 'A';
     }
 }
 
-fn table() []?*Model {
-    return R_ModelTable()[0..MAX_MOD_KNOWN];
+comptime {
+    std.debug.assert(@sizeOf(Model) == @sizeOf(c.model_t));
+    std.debug.assert(@TypeOf(c.tr.models) == [MAX_MOD_KNOWN][*c]c.model_t);
+}
+
+fn table() *[MAX_MOD_KNOWN]?*Model {
+    return @ptrCast(&c.tr.models);
 }
 
 fn count() c_int {
-    return R_ModelCount().*;
+    return c.tr.numModels;
 }
 
 // ---- the model table --------------------------------------------------------
@@ -175,9 +172,9 @@ export fn R_GetModelByHandle(index: c_int) callconv(.c) ?*Model {
 }
 
 export fn R_AllocModel() callconv(.c) ?*Model {
-    const n = R_ModelCount();
+    const n = &c.tr.numModels;
     if (n.* == MAX_MOD_KNOWN) return null;
-    const mod: *Model = @ptrCast(@alignCast(R_ModelAlloc(@sizeOf(Model)).?));
+    const mod: *Model = @ptrCast(@alignCast(c.ri.Hunk_Alloc.?(@sizeOf(Model), c.h_low).?));
     mod.index = n.*;
     table()[cast(usize, n.*)] = mod;
     n.* += 1;
@@ -186,9 +183,31 @@ export fn R_AllocModel() callconv(.c) ?*Model {
 
 export fn R_ModelInit() callconv(.c) void {
     // leave a space for the NULL model
-    R_ModelCount().* = 0;
+    c.tr.numModels = 0;
     const mod = R_AllocModel().?;
     mod.type = ModType.bad;
+}
+
+/// A surface's shader; 0, the default one, for a shader that failed
+fn shaderIndex(name: [*:0]const u8) c_int {
+    const shader = c.R_FindShader(name, c.LIGHTMAP_NONE, c.qtrue);
+    return if (shader.*.defaultShader != 0) 0 else shader.*.index;
+}
+
+/// The client is about to load what a level needs
+export fn RE_BeginRegistration(config: *c.glconfig_t) callconv(.c) void {
+    c.R_Init();
+    config.* = c.glConfig;
+    c.R_SyncRenderThread();
+
+    c.tr.viewCluster = -1; // so that the leafs are marked again
+    c.R_ClearFlares();
+    c.RE_ClearScene();
+    c.tr.registered = c.qtrue;
+
+    // The first picture is never drawn, for some reason: without this one
+    // there would be a white flash in place of the level's picture
+    c.RE_StretchPic(0, 0, 0, 0, 0, 0, 1, 1, 0);
 }
 
 /// Loads a model by name; 0 if it does not load.  A model that fails keeps
@@ -204,7 +223,7 @@ export fn RE_RegisterModel(name_c: ?[*:0]const u8) callconv(.c) c_int {
         return 0;
     }
     if (MAX_QPATH <= name.len) {
-        R_ModelComPrint("Model name exceeds MAX_QPATH\n");
+        c.Com_Printf("Model name exceeds MAX_QPATH\n");
         return 0;
     }
 
@@ -243,7 +262,7 @@ export fn RE_RegisterModel(name_c: ?[*:0]const u8) callconv(.c) c_int {
             format(&path_buf, "{s}.md3", .{base});
 
         var buf: ?[*]u8 = null;
-        const len = R_ModelReadFile(path.ptr, &buf);
+        const len = c.ri.FS_ReadFile.?(path.ptr, @ptrCast(&buf));
         const data = buf orelse continue;
         const file = data[0..cast(usize, @max(len, 0))];
 
@@ -257,11 +276,11 @@ export fn RE_RegisterModel(name_c: ?[*:0]const u8) callconv(.c) c_int {
         } else {
             warn("RE_RegisterModel: unknown fileid for {s}\n", .{name});
             file_buffer = null;
-            R_ModelFreeFile(data);
+            c.ri.FS_FreeFile.?(data);
             return failed(mod);
         };
         file_buffer = null;
-        R_ModelFreeFile(data);
+        c.ri.FS_FreeFile.?(data);
 
         if (!loaded) {
             // (a level that did not load keeps nothing)
@@ -410,7 +429,7 @@ fn loadMd3(mod: *Model, lod: usize, file: []u8, name: []const u8) bool {
         return false;
     }
     mod.dataSize +%= size;
-    const mem: [*]u8 = @ptrCast(R_ModelAlloc(size).?);
+    const mem: [*]u8 = @ptrCast(c.ri.Hunk_Alloc.?(size, c.h_low).?);
     @memcpy(mem[0..cast(usize, size)], file[0..cast(usize, size)]);
     const hdr: *Md3Header = @ptrCast(@alignCast(mem));
     mod.md3[lod] = hdr;
@@ -503,7 +522,7 @@ fn loadMd3(mod: *Model, lod: usize, file: []u8, name: []const u8) bool {
         for (0..cast(usize, surf.numShaders)) |s| {
             const sh = at(Md3Shader, sbase, surf.ofsShaders + cast(i64, s) * @sizeOf(Md3Shader));
             terminate(&sh.name);
-            sh.shaderIndex = R_ModelShaderIndex(@ptrCast(&sh.name));
+            sh.shaderIndex = shaderIndex(@ptrCast(&sh.name));
         }
 
         // swap all the triangles

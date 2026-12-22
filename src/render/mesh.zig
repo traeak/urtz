@@ -1,8 +1,7 @@
 //! Adding MD3 models to the scene, ported from code/renderer/tr_mesh.c: the
 //! level of detail an entity is drawn at, culling it against the view, the
-//! fog it is in and the shader of each of its surfaces. The rest of the
-//! renderer (the view, the world's fogs, shaders, skins, lighting, ri) is
-//! reached through code/renderer/tr_mesh_glue.c.
+//! fog it is in and the shader of each of its surfaces. The
+//! view, fogs, shaders, skins and lighting are the renderer's (tr, ri).
 //!
 //! The same as tr_mesh.c, with these differences:
 //!   * a skin number below 0 picks from the surface's shaders counting
@@ -20,6 +19,7 @@
 const std = @import("std");
 const cast = @import("cast").cast;
 const md3 = @import("md3.zig");
+const c = @import("renderer_c");
 
 const MAX_QPATH = 64;
 const MD3_MAX_SURFACES = 32;
@@ -72,40 +72,44 @@ pub const Skin = extern struct {
     surfaces: [MD3_MAX_SURFACES]?*SkinSurface,
 };
 
-/// tr_mesh_glue.c's meshView_t.
-pub const MeshView = extern struct {
+/// What is the same for all of a view
+const MeshView = struct {
     axis0: [3]f32,
     origin: [3]f32,
     projection: [16]f32,
-    isPortal: c_int,
+    isPortal: bool,
     rdflags: c_int,
     numFogs: c_int,
     lodscale: f32,
     lodbias: c_int,
     shadows: c_int,
     numSkins: c_int,
+
+    fn now() MeshView {
+        const view = &c.tr.viewParms;
+        return .{
+            .axis0 = view.@"or".axis[0],
+            .origin = view.@"or".origin,
+            .projection = view.projectionMatrix,
+            .isPortal = view.isPortal != 0,
+            .rdflags = c.tr.refdef.rdflags,
+            .numFogs = if (c.tr.world) |world| world.*.numfogs else 0,
+            .lodscale = c.r_lodscale.*.value,
+            .lodbias = c.r_lodbias.*.integer,
+            .shadows = c.r_shadows.*.integer,
+            .numSkins = c.tr.numSkins,
+        };
+    }
 };
 
+const Shader = c.shader_t;
+
 comptime {
-    // meshView_t: 29 four-byte fields, so no padding to differ.
-    std.debug.assert(@sizeOf(MeshView) == 29 * 4);
+    std.debug.assert(@sizeOf(RefEntity) == @sizeOf(c.refEntity_t));
+    std.debug.assert(@sizeOf(Skin) == @sizeOf(c.skin_t));
+    std.debug.assert(@sizeOf(SkinSurface) == @sizeOf(c.skinSurface_t));
 }
 
-const Shader = opaque {};
-
-extern fn R_MeshView(v: *MeshView) void;
-extern fn R_MeshModel() *md3.Model;
-extern fn R_MeshFogBounds(i: c_int) *const [2][3]f32;
-extern fn R_MeshCounters() *[6]c_int;
-extern fn R_MeshShader(handle: c_int) *Shader;
-extern fn R_MeshModelShader(index: c_int) *Shader;
-extern fn R_MeshSpecialShader(which: c_int) *Shader;
-extern fn R_MeshShaderOpaque(sh: *const Shader) c_int;
-extern fn R_MeshShaderIsDefault(sh: *const Shader) c_int;
-extern fn R_MeshShaderName(sh: *const Shader) [*:0]const u8;
-extern fn R_MeshSkin(handle: c_int) *Skin;
-extern fn R_MeshLighting(ent: *RefEntity) void;
-extern fn R_MeshPrint(level: c_int, msg: [*:0]const u8) void;
 extern fn R_CullLocalPointAndRadius(origin: *const [3]f32, radius: f32) c_int;
 extern fn R_CullLocalBox(bounds: *const [2][3]f32) c_int;
 extern fn R_AddDrawSurf(surface: *anyopaque, shader: *Shader, fogIndex: c_int, dlightMap: c_int) void;
@@ -117,7 +121,7 @@ fn print(level: c_int, comptime fmt: []const u8, args: anytype) void {
         buf[buf.len - 1] = 0;
         break :blk buf[0 .. buf.len - 1 :0];
     };
-    R_MeshPrint(level, msg.ptr);
+    c.ri.Printf.?(level, "%s", msg.ptr);
 }
 
 fn cstr(s: []const u8) []const u8 {
@@ -139,8 +143,7 @@ fn dot(a: [3]f32, b: [3]f32) f32 {
 
 /// The radius's height on screen, 0 when behind the eye; at most 1.
 fn projectRadius(v: *const MeshView, r: f32, location: [3]f32) f32 {
-    const c = dot(v.axis0, v.origin);
-    const dist = dot(v.axis0, location) - c;
+    const dist = dot(v.axis0, location) - dot(v.axis0, v.origin);
     if (dist <= 0) return 0;
 
     const p = [3]f32{ 0, @abs(r), -dist };
@@ -187,12 +190,14 @@ fn computeLod(v: *const MeshView, model: *md3.Model, ent: *const RefEntity) c_in
     return cast(c_int, lod);
 }
 
+fn currentModel() *md3.Model {
+    return @ptrCast(c.tr.currentModel);
+}
+
 /// tr_mesh.c's R_ComputeLOD (exported for the test: nothing else calls it
 /// since tr_animation.c went).
 export fn R_ComputeLOD(ent: *RefEntity) callconv(.c) c_int {
-    var v: MeshView = undefined;
-    R_MeshView(&v);
-    return computeLod(&v, R_MeshModel(), ent);
+    return computeLod(&.now(), currentModel(), ent);
 }
 
 /// (A model's frames need not be aligned: C is given a copy.)
@@ -202,7 +207,8 @@ fn sphereCull(f: *align(1) const md3.Md3Frame) c_int {
 }
 
 fn cullModel(header: *md3.Md3Header, ent: *const RefEntity) c_int {
-    const counts = R_MeshCounters();
+    // spheres that are in, cut and out, then boxes
+    const counts: *[6]c_int = @ptrCast(&c.tr.pc.c_sphere_cull_md3_in);
     const new = frameOf(header, ent.frame);
     const old = frameOf(header, ent.oldframe);
 
@@ -270,7 +276,7 @@ fn computeFogNum(v: *const MeshView, header: *md3.Md3Header, ent: *const RefEnti
     for (0..3) |j| o[j] = ent.origin[j] + frame.localOrigin[j];
     var i: c_int = 1;
     fogs: while (i < v.numFogs) : (i += 1) {
-        const b = R_MeshFogBounds(i);
+        const b = &c.tr.world.*.fogs[cast(usize, i)].bounds;
         for (0..3) |j| {
             if (b[1][j] <= o[j] - r) continue :fogs;
             if (o[j] + r <= b[0][j]) continue :fogs;
@@ -281,11 +287,11 @@ fn computeFogNum(v: *const MeshView, header: *md3.Md3Header, ent: *const RefEnti
 }
 
 fn surfaceShader(v: *const MeshView, ent: *const RefEntity, surface: *align(1) md3.Md3Surface) *Shader {
-    if (ent.customShader != 0) return R_MeshShader(ent.customShader);
+    if (ent.customShader != 0) return c.R_GetShaderByHandle(ent.customShader);
 
     if (0 < ent.customSkin and ent.customSkin < v.numSkins) {
-        const skin = R_MeshSkin(ent.customSkin);
-        const default = R_MeshSpecialShader(0);
+        const skin: *const Skin = @ptrCast(c.R_GetSkinByHandle(ent.customSkin));
+        const default: *Shader = c.tr.defaultShader;
 
         // match the surface name to something in the skin file
         var shader = default;
@@ -300,29 +306,28 @@ fn surfaceShader(v: *const MeshView, ent: *const RefEntity, surface: *align(1) m
         }
         if (shader == default) {
             print(PRINT_DEVELOPER, "WARNING: no shader for surface {s} in skin {s}\n", .{ name, cstr(&skin.name) });
-        } else if (R_MeshShaderIsDefault(shader) != 0) {
-            print(PRINT_DEVELOPER, "WARNING: shader {s} in skin {s} not found\n", .{ std.mem.span(R_MeshShaderName(shader)), cstr(&skin.name) });
+        } else if (shader.defaultShader != 0) {
+            print(PRINT_DEVELOPER, "WARNING: shader {s} in skin {s} not found\n", .{ cstr(&shader.name), cstr(&skin.name) });
         }
         return shader;
     }
 
-    if (surface.numShaders <= 0) return R_MeshSpecialShader(0);
+    if (surface.numShaders <= 0) return c.tr.defaultShader;
 
     const base: [*]u8 = @ptrCast(surface);
     const k = @mod(ent.skinNum, surface.numShaders);
     const off: usize = cast(usize, @as(i64, surface.ofsShaders) + @as(i64, k) * @sizeOf(md3.Md3Shader));
     const md3_shader: *align(1) md3.Md3Shader = @ptrCast(base + off);
-    return R_MeshModelShader(md3_shader.shaderIndex);
+    return c.tr.shaders[cast(usize, md3_shader.shaderIndex)];
 }
 
 export fn R_AddMD3Surfaces(ent: *RefEntity) callconv(.c) void {
-    var v: MeshView = undefined;
-    R_MeshView(&v);
-    const model = R_MeshModel();
+    const v: MeshView = .now();
+    const model = currentModel();
     const e = ent;
 
     // don't add third_person objects if not in a portal
-    const personal = e.renderfx & RF_THIRD_PERSON != 0 and v.isPortal == 0;
+    const personal = e.renderfx & RF_THIRD_PERSON != 0 and !v.isPortal;
 
     const frames = model.md3[0].?.numFrames;
     if (e.renderfx & RF_WRAP_FRAMES != 0) {
@@ -348,7 +353,7 @@ export fn R_AddMD3Surfaces(ent: *RefEntity) callconv(.c) void {
     if (cullModel(header, e) == CULL_OUT) return;
 
     // set up lighting now that we know we aren't culled
-    if (!personal or 1 < v.shadows) R_MeshLighting(ent);
+    if (!personal or 1 < v.shadows) c.R_SetupEntityLighting(&c.tr.refdef, @ptrCast(ent));
 
     // see if we are in a fog volume
     const fog_num = computeFogNum(&v, header, e);
@@ -358,18 +363,18 @@ export fn R_AddMD3Surfaces(ent: *RefEntity) callconv(.c) void {
     for (0..cast(usize, header.numSurfaces)) |_| {
         const surface: *align(1) md3.Md3Surface = @ptrCast(bytes(header) + off);
         const shader = surfaceShader(&v, e, surface);
-        const opaque_ = R_MeshShaderOpaque(shader) != 0;
+        const opaque_ = shader.sort == c.SS_OPAQUE;
 
         // we will add shadows even if the main object isn't visible in the view
 
         // stencil shadows can't do personal models unless I polyhedron clip
         if (!personal and v.shadows == 2 and fog_num == 0 and e.renderfx & (RF_NOSHADOW | RF_DEPTHHACK) == 0 and opaque_) {
-            R_AddDrawSurf(@ptrCast(surface), R_MeshSpecialShader(1), 0, 0);
+            R_AddDrawSurf(@ptrCast(surface), c.tr.shadowShader, 0, 0);
         }
 
         // projection shadows work fine with personal models
         if (v.shadows == 3 and fog_num == 0 and e.renderfx & RF_SHADOW_PLANE != 0 and opaque_) {
-            R_AddDrawSurf(@ptrCast(surface), R_MeshSpecialShader(2), 0, 0);
+            R_AddDrawSurf(@ptrCast(surface), c.tr.projectionShadowShader, 0, 0);
         }
 
         // don't add third_person objects if not viewing through a portal
