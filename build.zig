@@ -331,6 +331,14 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     }) });
     test_step.dependOn(&b.addRunArtifact(cast_test).step);
+    // where the window's pixels are in a supersampled scene
+    const supersample_test = b.addRunArtifact(b.addTest(.{ .root_module = zmod(b, .{
+        .root_source_file = b.path("src/render/supersample.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) }));
+    b.step("render-supersample-test", "Test where things are in a supersampled scene").dependOn(&supersample_test.step);
+    test_step.dependOn(&supersample_test.step);
     test_step.dependOn(&run_tests.step);
 
     // Trap name table (phase 0 of the recorder harness).

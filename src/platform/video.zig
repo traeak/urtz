@@ -143,7 +143,9 @@ fn createWindow(w: c_int, h: c_int, mode: i32, fullscreen: bool, display: c.SDL_
     const multisample = eng.cvarInt(eng.Cvar_Get("r_ext_multisample", "0", eng.CVAR_ARCHIVE | eng.CVAR_LATCH));
     // and with it, smooth edges for fences, grates and leaves
     const coverage = eng.cvarInt(eng.Cvar_Get("r_alphaToCoverage", "1", eng.CVAR_ARCHIVE | eng.CVAR_LATCH)) != 0;
-    if (!gpu.init(win, debug, eng.cvarInt(eng.r_swapInterval), multisample, coverage)) {
+    // everything drawn with more pixels, up to twice as many each way, and averaged down
+    const supersample = eng.cvarFloat(eng.Cvar_Get("r_supersample", "1", eng.CVAR_ARCHIVE | eng.CVAR_LATCH));
+    if (!gpu.init(win, debug, eng.cvarInt(eng.r_swapInterval), multisample, coverage, supersample)) {
         destroyWindow();
         return false;
     }

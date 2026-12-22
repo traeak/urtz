@@ -10,6 +10,8 @@
 //! uploads the arenas once and replays the records in a single render pass
 //! into an offscreen scene texture.  flush() runs at end of frame (then the
 //! scene is blitted to the swapchain) and before a readback (screenshots).
+//! With r_supersample the scene has more pixels than the window; everything
+//! that comes in counts in the window's (supersample.zig).
 //!
 //! Conventions: matrices come in OpenGL form; the vertex shader remaps clip
 //! z, SDL handles the Vulkan y flip.  Viewports come in GL window coords
@@ -19,6 +21,7 @@ const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("c");
 const eng = @import("../platform/engine.zig");
+const Size = @import("supersample.zig").Size;
 
 const gpa = std.heap.c_allocator;
 
@@ -128,12 +131,17 @@ var samples: c.SDL_GPUSampleCount = c.SDL_GPU_SAMPLECOUNT_1;
 /// its alpha
 var alpha_to_coverage = false;
 var depth_format: c.SDL_GPUTextureFormat = c.SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT;
+/// The longest side a texture can have with Vulkan, Metal and Direct3D 12 on
+/// the graphics cards there are; SDL can't tell the device's
+const longest_target = 16384;
 const scene_format = c.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 /// UrtGpu_TestDepth's target, made on first use
 var probe_tex: ?*c.SDL_GPUTexture = null;
 var probe_ms: ?*c.SDL_GPUTexture = null;
-var scene_w: u32 = 0;
-var scene_h: u32 = 0;
+/// The window's pixels, and with r_supersample the more there are of the scene
+var dims: Size = .{ .win = .{ 1, 1 }, .scene = .{ 1, 1 } };
+/// With r_supersample: the scene averaged down to the window's pixels, to read
+var small: ?*c.SDL_GPUTexture = null;
 var scene_fresh = true;
 
 var sh_q3_vert: ?*c.SDL_GPUShader = null;
@@ -187,8 +195,9 @@ fn sdlError() [*:0]const u8 {
 
 /// Create the device on `win` (a window created without SDL_WINDOW_OPENGL).
 /// `multisample`: the samples of a pixel wanted (r_ext_multisample), for
-/// smoother edges; fewer if the device can't
-pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i32, coverage: bool) bool {
+/// smoother edges; fewer if the device can't.  `supersample`: the pixels drawn
+/// for one of the window, in each direction (r_supersample)
+pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i32, coverage: bool, supersample: f32) bool {
     const dev = c.SDL_CreateGPUDevice(shipped_formats, debug, null) orelse {
         eng.print("SDL_CreateGPUDevice failed: {s}\n", .{sdlError()});
         return false;
@@ -230,11 +239,15 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
     var pw: c_int = 0;
     var ph: c_int = 0;
     _ = c.SDL_GetWindowSizeInPixels(win, &pw, &ph);
-    scene_w = cast(u32, @max(pw, 1));
-    scene_h = cast(u32, @max(ph, 1));
-    scene = createTexture(scene_format, scene_w, scene_h, 1, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    depth = createTarget(depth_format, c.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
-    if (samples != c.SDL_GPU_SAMPLECOUNT_1) scene_ms = createTarget(scene_format, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+    dims = .of(cast(u32, @max(pw, 1)), cast(u32, @max(ph, 1)), supersample, longest_target);
+    var have_targets = createTargets();
+    if (!have_targets and !dims.same()) {
+        // the setting is kept: it must not stop the game from starting
+        eng.print("GPU renderer: no room to draw at {d}x{d} (r_supersample): {s}\n", .{ dims.scene[0], dims.scene[1], sdlError() });
+        releaseTargets();
+        dims.scene = dims.win;
+        have_targets = createTargets();
+    }
     scene_fresh = true;
 
     sh_q3_vert = createShader(shader_q3_vert, c.SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
@@ -249,7 +262,7 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
     ramp_sampler = createSampler(c.SDL_GPU_FILTER_NEAREST);
 
     white = createTexture(scene_format, 1, 1, 1, c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    if (scene == null or depth == null or (samples != c.SDL_GPU_SAMPLECOUNT_1 and scene_ms == null) or white == null or sh_q3_vert == null or sh_q3_frag == null or
+    if (!have_targets or white == null or sh_q3_vert == null or sh_q3_frag == null or
         sh_clear_vert == null or sh_clear_frag == null or ramp == null or present_pipe == null or
         present_sampler == null or ramp_sampler == null)
     {
@@ -263,8 +276,9 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
     for (&ident, 0..) |*v, i| v.* = cast(u8, i);
     setGamma(&ident, &ident, &ident);
 
+    if (!dims.same()) eng.print("GPU renderer: drawing at {d}x{d}, r_supersample\n", .{ dims.scene[0], dims.scene[1] });
     eng.print("GPU renderer: {s}, {d}x{d}, depth {s}, {d} sample{s}\n", .{
-        driverName(),                                                                         scene_w,               scene_h,
+        driverName(),                                                                         dims.win[0],           dims.win[1],
         if (depth_format == c.SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT) "D24S8" else "D32FS8", sampleNumber(samples), if (samples == c.SDL_GPU_SAMPLECOUNT_1) "" else "s",
     });
     return true;
@@ -290,7 +304,8 @@ pub fn shutdown() void {
         if (s.*) |x| c.SDL_ReleaseGPUShader(dev, x);
         s.* = null;
     }
-    for ([_]*?*c.SDL_GPUTexture{ &scene, &scene_ms, &depth, &white, &ramp, &probe_tex, &probe_ms }) |t| {
+    releaseTargets();
+    for ([_]*?*c.SDL_GPUTexture{ &white, &ramp }) |t| {
         if (t.*) |x| c.SDL_ReleaseGPUTexture(dev, x);
         t.* = null;
     }
@@ -314,6 +329,29 @@ pub fn shutdown() void {
     window = null;
 }
 
+/// What is drawn into, of the scene's size
+fn createTargets() bool {
+    scene = createTexture(scene_format, dims.scene[0], dims.scene[1], 1, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    depth = createTarget(depth_format, c.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET);
+    if (scene == null or depth == null) return false;
+    if (samples != c.SDL_GPU_SAMPLECOUNT_1) {
+        scene_ms = createTarget(scene_format, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+        if (scene_ms == null) return false;
+    }
+    if (!dims.same()) {
+        small = createTexture(scene_format, dims.win[0], dims.win[1], 1, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+        if (small == null) return false;
+    }
+    return true;
+}
+
+fn releaseTargets() void {
+    for ([_]*?*c.SDL_GPUTexture{ &scene, &scene_ms, &depth, &small, &probe_tex, &probe_ms }) |t| {
+        if (t.*) |x| c.SDL_ReleaseGPUTexture(device, x);
+        t.* = null;
+    }
+}
+
 /// Finish the frame: replay what was recorded, then present.
 pub fn endFrame() void {
     const dev = device orelse return;
@@ -325,7 +363,8 @@ pub fn endFrame() void {
     var sh: u32 = 0;
     if (c.SDL_WaitAndAcquireGPUSwapchainTexture(cb, window, &sc, &sw, &sh)) {
         if (sc) |swap| {
-            // scene -> swapchain through the gamma ramps
+            // scene -> swapchain through the gamma ramps; at up to two by
+            // two of its pixels for one, the linear filter is their average
             var color = std.mem.zeroes(c.SDL_GPUColorTargetInfo);
             color.texture = swap;
             color.load_op = c.SDL_GPU_LOADOP_DONT_CARE;
@@ -412,8 +451,8 @@ fn createTarget(format: c.SDL_GPUTextureFormat, usage: c.SDL_GPUTextureUsageFlag
     info.type = c.SDL_GPU_TEXTURETYPE_2D;
     info.format = format;
     info.usage = usage;
-    info.width = scene_w;
-    info.height = scene_h;
+    info.width = dims.scene[0];
+    info.height = dims.scene[1];
     info.layer_count_or_depth = 1;
     info.num_levels = 1;
     info.sample_count = samples;
@@ -702,25 +741,24 @@ fn pipeline(key: Key) ?*c.SDL_GPUGraphicsPipeline {
 // ---- recording ---------------------------------------------------------------------
 
 fn currentViewport() struct { v: c.SDL_GPUViewport, s: c.SDL_Rect } {
-    // GL window coords have the origin at the bottom left
-    const y_top: i32 = cast(i32, scene_h) - (vp[1] + vp[3]);
+    const r = dims.rect(.{ .x = vp[0], .y = vp[1], .w = vp[2], .h = vp[3] });
     return .{
         .v = .{
-            .x = cast(f32, vp[0]),
-            .y = cast(f32, y_top),
-            .w = cast(f32, vp[2]),
-            .h = cast(f32, vp[3]),
+            .x = cast(f32, r.x),
+            .y = cast(f32, r.y),
+            .w = cast(f32, r.w),
+            .h = cast(f32, r.h),
             .min_depth = depth_range[0],
             .max_depth = depth_range[1],
         },
-        .s = clampRect(vp[0], y_top, vp[2], vp[3]),
+        .s = clampRect(r.x, r.y, r.w, r.h),
     };
 }
 
 /// GL clips the scissor box to the framebuffer; Vulkan requires it inside.
 fn clampRect(x: i32, y: i32, w: i32, h: i32) c.SDL_Rect {
-    const sw: i32 = cast(i32, scene_w);
-    const sh: i32 = cast(i32, scene_h);
+    const sw: i32 = cast(i32, dims.scene[0]);
+    const sh: i32 = cast(i32, dims.scene[1]);
     const x0 = std.math.clamp(x, 0, sw);
     const y0 = std.math.clamp(y, 0, sh);
     const x1 = std.math.clamp(x + w, 0, sw);
@@ -1041,7 +1079,7 @@ export fn UrtGpu_TestDepth(count: c_int, points: [*]const c.gpuDepthTest_t, visi
     const dev = device orelse return;
     if (n == 0) return;
     flush();
-    if (probe_tex == null) probe_tex = createTexture(scene_format, scene_w, scene_h, 1, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+    if (probe_tex == null) probe_tex = createTexture(scene_format, dims.scene[0], dims.scene[1], 1, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
     // as many samples as the depth buffer it is tested against
     if (samples != c.SDL_GPU_SAMPLECOUNT_1 and probe_ms == null) probe_ms = createTarget(scene_format, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
     if (samples != c.SDL_GPU_SAMPLECOUNT_1 and probe_ms == null) return;
@@ -1064,7 +1102,7 @@ export fn UrtGpu_TestDepth(count: c_int, points: [*]const c.gpuDepthTest_t, visi
         indices.appendSlice(gpa, &.{ 0, 1, 2 }) catch return;
         const view: u32 = cast(u32, views.items.len);
         views.append(gpa, .{
-            .viewport = .{ .x = 0, .y = 0, .w = cast(f32, scene_w), .h = cast(f32, scene_h), .min_depth = 0, .max_depth = 1 },
+            .viewport = .{ .x = 0, .y = 0, .w = cast(f32, dims.scene[0]), .h = cast(f32, dims.scene[1]), .min_depth = 0, .max_depth = 1 },
             .scissor = s,
             .vs = .{ .proj = identity, .modelview = identity, .clip_plane = .{ 0, 0, 0, 0 }, .flags = .{ 0, 0, 0, 0 } },
         }) catch return;
@@ -1108,12 +1146,10 @@ export fn UrtGpu_TestDepth(count: c_int, points: [*]const c.gpuDepthTest_t, visi
     }
 }
 
-/// The pixel of a point (GL counts rows from the bottom); null when outside.
+/// The scene's pixel for a point of the window; null when outside.
 fn probeRect(pt: c.gpuDepthTest_t) ?c.SDL_Rect {
-    const sw: i32 = cast(i32, scene_w);
-    const sh: i32 = cast(i32, scene_h);
-    if (pt.x < 0 or pt.y < 0 or sw <= pt.x or sh <= pt.y) return null;
-    return .{ .x = pt.x, .y = sh - 1 - pt.y, .w = 1, .h = 1 };
+    const p = dims.pixel(pt.x, pt.y) orelse return null;
+    return .{ .x = p[0], .y = p[1], .w = 1, .h = 1 };
 }
 
 fn texcoord(st: [*c]const f32, stride: c_int, i: usize) [2]f32 {
@@ -1130,7 +1166,7 @@ export fn UrtGpu_ReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, components: 
     flush();
     const uw: u32 = cast(u32, w);
     const uh: u32 = cast(u32, h);
-    const y_top: u32 = cast(u32, cast(i32, scene_h) - (y + h));
+    const y_top: u32 = cast(u32, cast(i32, dims.win[1]) - (y + h));
 
     var tinfo = std.mem.zeroes(c.SDL_GPUTransferBufferCreateInfo);
     tinfo.usage = c.SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
@@ -1139,9 +1175,17 @@ export fn UrtGpu_ReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, components: 
     defer c.SDL_ReleaseGPUTransferBuffer(dev, tb);
 
     const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
+    if (small != null) {
+        var blit = std.mem.zeroes(c.SDL_GPUBlitInfo);
+        blit.source = .{ .texture = scene, .w = dims.scene[0], .h = dims.scene[1] };
+        blit.destination = .{ .texture = small, .w = dims.win[0], .h = dims.win[1] };
+        blit.load_op = c.SDL_GPU_LOADOP_DONT_CARE;
+        blit.filter = c.SDL_GPU_FILTER_LINEAR;
+        c.SDL_BlitGPUTexture(cb, &blit);
+    }
     const copy = c.SDL_BeginGPUCopyPass(cb);
     var src = std.mem.zeroes(c.SDL_GPUTextureRegion);
-    src.texture = scene;
+    src.texture = small orelse scene;
     src.x = cast(u32, x);
     src.y = y_top;
     src.w = uw;

@@ -612,17 +612,56 @@ fn isThere(name: [*:0]const u8) bool {
     return false;
 }
 
-/// The game's graphics menus, which offer "Compress Textures:", something
-/// only OpenGL did; anti-aliasing takes its place
+/// The game's graphics menus, which offer "Compress Textures:" and "Color
+/// Depth:", something only OpenGL did; anti-aliasing and supersampling take
+/// their places
 fn isMenu(name: [*:0]const u8) bool {
     return same(name, "ui/system.menu") or same(name, "ui/ingame_system.menu");
 }
 
-/// The menu read from z (which it closes) with the item changed, if it is
-/// there as in Urban Terror 4.3, else as it was
+/// An item of a menu: from its type to its cvar, and what that can be
+const MenuItem = struct {
+    kind: []const u8,
+    label: []const u8,
+    cvar: []const u8,
+    /// after the cvar, up to a closing brace, if it isn't empty
+    list: []const u8 = "",
+};
+
+const menu_changes = [_][2]MenuItem{
+    .{
+        .{ .kind = "ITEM_TYPE_YESNO", .label = "\"Compress Textures:\"", .cvar = "cvar \"r_ext_compressed_textures\"" },
+        .{ .kind = "ITEM_TYPE_MULTI", .label = "\"Anti-aliasing:\"", .cvar = "cvar \"r_ext_multisample\"", .list = " cvarFloatList { \"Off\" 0 \"2x\" 2 \"4x\" 4 \"8x\" 8 }" },
+    },
+    .{
+        .{ .kind = "ITEM_TYPE_MULTI", .label = "\"Color Depth:\"", .cvar = "cvar \"r_colorbits\"", .list = "cvarFloatList {" },
+        .{ .kind = "ITEM_TYPE_MULTI", .label = "\"Supersampling:\"", .cvar = "cvar \"r_supersample\"", .list = " cvarFloatList { \"Off\" 1 \"1.5x\" 1.5 \"2x\" 2 }" },
+    },
+};
+
+/// The text (of allocator a) with an item changed; null if that isn't there
+/// as in Urban Terror 4.3
+fn changeItem(a: std.mem.Allocator, text: []const u8, from: MenuItem, to: MenuItem) ?[]u8 {
+    const at = std.mem.find(u8, text, from.label) orelse return null;
+    const k = std.mem.findLast(u8, text[0..at], from.kind) orelse return null;
+    if (40 <= at - k) return null;
+    const v = std.mem.find(u8, text[at..], from.cvar) orelse return null;
+    if (40 <= v) return null;
+    var end = at + v + from.cvar.len;
+    if (from.list.len != 0) {
+        const l = std.mem.find(u8, text[end..], from.list) orelse return null;
+        if (40 <= l) return null;
+        const e = std.mem.findScalar(u8, text[end + l ..], '}') orelse return null;
+        end += l + e + 1;
+    }
+    return std.mem.concat(a, u8, &.{ text[0..k], to.kind, text[k + from.kind.len .. at], to.label, text[at + from.label.len .. at + v], to.cvar, to.list, text[end..] }) catch null;
+}
+
+/// The menu read from z (which it closes) with the items changed that are
+/// there as in Urban Terror 4.3
 fn editMenu(z: *Pk3File, size: c_int) ?*FILE {
     const a = std.heap.c_allocator;
-    const text = a.alloc(u8, cast(usize, size)) catch {
+    var text = a.alloc(u8, cast(usize, size)) catch {
         PK3_CloseFile(z);
         return null;
     };
@@ -630,31 +669,13 @@ fn editMenu(z: *Pk3File, size: c_int) ?*FILE {
     const got = PK3_Read(z, text.ptr, size);
     PK3_CloseFile(z);
     if (got != size) return null;
+    for (menu_changes) |change| {
+        const new = changeItem(a, text, change[0], change[1]) orelse continue;
+        a.free(text);
+        text = new;
+    }
     const f = tmpfile() orelse return null;
-
-    const label = "\"Compress Textures:\"";
-    const cvar = "cvar \"r_ext_compressed_textures\"";
-    const kind = "ITEM_TYPE_YESNO";
-    const edited = edited: {
-        const at = std.mem.find(u8, text, label) orelse break :edited false;
-        const k = std.mem.findLast(u8, text[0..at], kind) orelse break :edited false;
-        if (40 <= at - k) break :edited false;
-        const v = std.mem.find(u8, text[at..], cvar) orelse break :edited false;
-        if (40 <= v) break :edited false;
-        const end = at + v + cvar.len;
-        const parts = [_][]const u8{
-            text[0..k],
-            "ITEM_TYPE_MULTI",
-            text[k + kind.len .. at],
-            "\"Anti-aliasing:\"",
-            text[at + label.len .. at + v],
-            "cvar \"r_ext_multisample\" cvarFloatList { \"Off\" 0 \"2x\" 2 \"4x\" 4 \"8x\" 8 }",
-            text[end..],
-        };
-        for (parts) |p| _ = fwrite(p.ptr, 1, p.len, f);
-        break :edited true;
-    };
-    if (!edited) _ = fwrite(text.ptr, 1, text.len, f);
+    _ = fwrite(text.ptr, 1, text.len, f);
     _ = fseek(f, 0, SEEK_SET);
     return f;
 }
