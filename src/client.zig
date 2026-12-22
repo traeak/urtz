@@ -3,6 +3,7 @@
 comptime {
     _ = @import("platform/root.zig");
     _ = @import("render/gpu.zig");
+    _ = @import("render/init.zig"); // the renderer's start, end and cvars, screenshots (was tr_init.c)
     _ = @import("render/rhi.zig"); // the seam between the renderer and gpu.zig (was tr_rhi_gpu.c)
     _ = @import("render/sky.zig"); // the sky, clouds and the sun (was tr_sky.c)
     _ = @import("render/flares.zig"); // the glare of lights (was tr_flares.c)

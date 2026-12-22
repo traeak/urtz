@@ -5,7 +5,7 @@
 #include "../../code/client/client.h"
 #include "../../code/botlib/botlib.h"
 
-/* the renderer's (tr_init.c): the card's limits */
+/* the renderer's (src/render/init.zig): the card's limits */
 extern glconfig_t glConfig;
 /* the bot library, whose script parser cgame and ui use (sv_game.c) */
 extern botlib_export_t *botlib_export;

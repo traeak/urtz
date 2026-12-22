@@ -1813,6 +1813,30 @@ FreeType wasn't compiled in, and isn't ported. Faults of the C, fixed in both
 - A picture's name that fills its 32 bytes went on into what is after it.
 - Nowhere to write the font to (address 0) crashed.
 
+The renderer's start and end, its cvars and the screenshots
+(`src/render/init.zig`, `screenshot.zig`): replace `code/renderer/tr_init.c`,
+the last of the renderer's C, which stays in the tree as the reference of
+`init_test.zig`. `zig build render-init-test` plays random games from the
+client's table of calls to the end on both, with the pictures read from a
+made-up screen into memory with guard bytes (`R_INIT_FUZZ=n` for n games).
+Faults of the C, fixed in both (the first three seen in the game; the memory's
+end and the last three with the fault put back in the C, in the test):
+
+- With a window whose width isn't a multiple of 4, TGA screenshots and
+  levelshots were skewed and without their colours, and were written past the
+  end of their memory: rows of three bytes a pixel come padded.
+- Several screenshots in one frame all went into the file of the last.
+- `screenshot levelshot` without a map crashed.
+- The rows of a video without compression weren't padded, as AVI wants it
+  (ffmpeg plays both); the size in the file's header too (`cl_avi.c`).
+- "Wrote" was printed for a screenshot that the frame had no room for, and
+  `shot9999.tga` was never used.
+- `r_maxpolys` and `r_maxpolyverts` had no limit, and the size of their memory
+  could be too big for an int: there was too little then. The most is 1048576
+  and 4194304 now.
+- An end before the first start read a cvar that isn't there yet. (No way
+  there was found in the game.)
+
 C sources and defines mirror the legacy Makefile (deliberate differences:
 no `-ffast-math`/`-funroll-loops` tuning flags; clang needs `-fgnu89-inline`). Engine modules are being
 ported to Zig one at a time under `src/`, each exporting the same C ABI as
@@ -1877,6 +1901,7 @@ the file it replaces and checked against it by a differential test:
 | `src/render/main.zig` | `code/renderer/tr_main.c` (the views of a frame: matrices, culling, the sorted list of surfaces, mirrors and portals; the renderer's state) |
 | `src/render/world.zig` | `code/renderer/tr_world.c` (the map's surfaces in a view: visible leaves, the tree, culling, the lights of each surface) |
 | `src/render/light.zig` | `code/renderer/tr_light.c` (the light of entities from the map's light grid and dynamic lights) |
+| `src/render/init.zig`, `src/render/screenshot.zig` | `code/renderer/tr_init.c` (the renderer's start and end, its cvars, the video modes, the client's table of calls; screenshots, levelshots and the frames of a video) |
 | `src/render/scene.zig` | `code/renderer/tr_scene.c` (what the game wants in a picture: entities, lights, polygons, the camera) |
 | `src/render/commands.zig` | `code/renderer/tr_cmds.c` (the list of commands for the back end, the frame's start and end, `r_speeds`) |
 | `src/render/backend.zig` | `code/renderer/tr_backend.c` (carries out the list of commands: views, 2D pictures, cinematics) |

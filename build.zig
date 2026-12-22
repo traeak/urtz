@@ -89,10 +89,6 @@ const snd_ref_src = [_][]const u8{
 // reference for its test (test/codec_ref.c renames their globals ref_*).
 const codec_ref_src = [_][]const u8{ "snd_codec.c", "snd_codec_wav.c", "snd_codec_ogg.c" };
 
-const renderer_src = [_][]const u8{
-    "code/renderer/tr_init.c",
-};
-
 // The IJG JPEG library 6, replaced by src/image/jpeg.zig and kept as the
 // reference for its test (`zig build test`).  test/jpeg_ref.c stands in for
 // jerror.c and jmemnobs.c, which include the renderer's headers;
@@ -1432,6 +1428,31 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&r_skin_test_run.step);
     b.step("render-skin-test", "Test skins").dependOn(&r_skin_test_run.step);
 
+    // The renderer's start, end and cvars, and the screenshots
+    // (src/render/init.zig, screenshot.zig) vs. tr_init.c, which stays in the
+    // tree as the reference (test/r_init_ref.c).  R_INIT_FUZZ=n plays n random
+    // games (400).
+    const r_init_test_mod = zmod(b, .{
+        .root_source_file = b.path("src/render/init_test.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "renderer_c", .module = renderer_c.createModule() }},
+    });
+    r_init_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/r_init_ref.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) r_init_test_mod.addCMacro(d[0], d[1]);
+    r_init_test_mod.addCMacro("NDEBUG", "1");
+    r_init_test_mod.linkSystemLibrary("m", .{});
+    const r_init_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_init_test_mod }));
+    if (b.graph.environ_map.get("R_INIT_FUZZ")) |v| {
+        r_init_test_run.setEnvironmentVariable("R_INIT_FUZZ", v);
+        r_init_test_run.has_side_effects = true;
+    }
+    test_step.dependOn(&r_init_test_run.step);
+    b.step("render-init-test", "Test the renderer's start and end, and screenshots").dependOn(&r_init_test_run.step);
+
     // Fonts (src/render/font.zig) vs. tr_font.c, which stays in the tree as the
     // reference (test/r_font_ref.c).  BSP_CORPUS=dir also loads the fonts of
     // dir/*.pk3; R_FONT_FUZZ=n plays n random games (2000).
@@ -2275,7 +2296,6 @@ pub fn build(b: *std.Build) void {
     platform.addDeps(b, cl_mod);
     for (clientDefines(use_vorbis)) |d| if (d[0].len != 0) cl_mod.addCMacro(d[0], d[1]);
     cl_mod.addCSourceFiles(.{ .files = &client_src, .flags = &c_flags });
-    cl_mod.addCSourceFiles(.{ .files = &renderer_src, .flags = &c_flags });
     cl_mod.addCSourceFiles(.{ .files = &unix_client_src, .flags = &c_flags });
     cl_mod.linkSystemLibrary("SDL3", .{ .use_pkg_config = .no });
     if (use_vorbis) for ([_][]const u8{ "vorbisfile", "vorbis", "ogg" }) |lib|

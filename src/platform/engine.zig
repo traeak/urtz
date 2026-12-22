@@ -21,7 +21,7 @@ pub extern fn Cbuf_AddText(text: [*:0]const u8) void;
 pub extern fn Sys_Quit() void;
 pub extern fn InitSig() void;
 
-// renderer cvars (tr_init.c)
+// renderer cvars (src/render/init.zig)
 pub extern var r_mode: ?*Cvar;
 pub extern var r_fullscreen: ?*Cvar;
 pub extern var r_noborder: ?*Cvar;

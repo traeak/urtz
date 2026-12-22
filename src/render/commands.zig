@@ -3,7 +3,7 @@
 //! stays in the tree as the reference of scene_test.zig (test/r_scene_ref.c).
 //!
 //! The commands lie one after the other without gaps, so a pointer in one may
-//! be unaligned.  The back end, the screenshots (tr_init.c) and
+//! be unaligned.  The back end, the screenshots (screenshot.zig) and
 //! shader.zig's fixCommands step through them by their C sizes.
 const std = @import("std");
 const cast = @import("cast").cast;

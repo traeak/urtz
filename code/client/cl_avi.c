@@ -294,8 +294,8 @@ void CL_WriteAVIHeader( void )
           else
           {
             WRITE_4BYTES( 0 );                  // BI_RGB
-            WRITE_4BYTES( afd.width *
-                afd.height * 3 );               //biSizeImage
+            WRITE_4BYTES( ( ( afd.width * 3 + 3 ) & ~3 ) *
+                afd.height );                   //biSizeImage: rows of whole ints
           }
 
           WRITE_4BYTES( 0 );                    //biXPelsPetMeter

@@ -142,6 +142,10 @@ cvar_t 	*r_centerWindow;
 int		max_polys;
 int		max_polyverts;
 
+// so that the size of both fits in an int
+#define	MAX_POLYS_LIMIT			0x100000
+#define	MAX_POLYVERTS_LIMIT		0x400000
+
 static void AssertCvarRange( cvar_t *cv, float minVal, float maxVal, qboolean shouldBeIntegral )
 {
 	if ( shouldBeIntegral )
@@ -298,9 +302,11 @@ RB_TakeScreenshot
 */  
 void RB_TakeScreenshot( int x, int y, int width, int height, char *fileName ) {
 	byte		*buffer;
-	int			i, c, temp;
-		
-	buffer = ri.Hunk_AllocateTempMemory(glConfig.vidWidth*glConfig.vidHeight*3+18);
+	int			i, c;
+	byte		red;
+
+	// four bytes a pixel: with three, ReadPixels pads each row to four bytes
+	buffer = ri.Hunk_AllocateTempMemory(width*height*4+18);
 
 	Com_Memset (buffer, 0, 18);
 	buffer[2] = 2;		// uncompressed type
@@ -310,19 +316,20 @@ void RB_TakeScreenshot( int x, int y, int width, int height, char *fileName ) {
 	buffer[15] = height >> 8;
 	buffer[16] = 24;	// pixel size
 
-	rhi.ReadPixels( x, y, width, height, 3, buffer+18 );
-
-	// swap rgb to bgr
-	c = 18 + width * height * 3;
-	for (i=18 ; i<c ; i+=3) {
-		temp = buffer[i];
-		buffer[i] = buffer[i+2];
-		buffer[i+2] = temp;
-	}
+	rhi.ReadPixels( x, y, width, height, 4, buffer+18 );
 
 	// gamma correct
 	if ( glConfig.deviceSupportsGamma ) {
-		R_GammaCorrect( buffer + 18, glConfig.vidWidth * glConfig.vidHeight * 3 );
+		R_GammaCorrect( buffer + 18, width * height * 4 );
+	}
+
+	// pack rgba to bgr
+	c = 18 + width * height * 3;
+	for ( i = 0 ; i < width * height ; i++ ) {
+		red = buffer[18 + i*4];
+		buffer[18 + i*3] = buffer[18 + i*4 + 2];
+		buffer[18 + i*3 + 1] = buffer[18 + i*4 + 1];
+		buffer[18 + i*3 + 2] = red;
 	}
 
 	ri.FS_WriteFile( fileName, buffer, c );
@@ -338,17 +345,17 @@ RB_TakeScreenshotJPEG
 void RB_TakeScreenshotJPEG( int x, int y, int width, int height, char *fileName ) {
 	byte		*buffer;
 
-	buffer = ri.Hunk_AllocateTempMemory(glConfig.vidWidth*glConfig.vidHeight*4);
+	buffer = ri.Hunk_AllocateTempMemory(width*height*4);
 
 	rhi.ReadPixels( x, y, width, height, 4, buffer );
 
 	// gamma correct
 	if ( glConfig.deviceSupportsGamma ) {
-		R_GammaCorrect( buffer, glConfig.vidWidth * glConfig.vidHeight * 4 );
+		R_GammaCorrect( buffer, width * height * 4 );
 	}
 
 	ri.FS_WriteFile( fileName, buffer, 1 );		// create path
-	SaveJPG( fileName, 90, glConfig.vidWidth, glConfig.vidHeight, buffer);
+	SaveJPG( fileName, 90, width, height, buffer);
 
 	ri.Hunk_FreeTempMemory( buffer );
 }
@@ -364,9 +371,9 @@ const void *RB_TakeScreenshotCmd( const void *data ) {
 	cmd = (const screenshotCommand_t *)data;
 	
 	if (cmd->jpeg)
-		RB_TakeScreenshotJPEG( cmd->x, cmd->y, cmd->width, cmd->height, cmd->fileName);
+		RB_TakeScreenshotJPEG( cmd->x, cmd->y, cmd->width, cmd->height, (char *)cmd->fileName);
 	else
-		RB_TakeScreenshot( cmd->x, cmd->y, cmd->width, cmd->height, cmd->fileName);
+		RB_TakeScreenshot( cmd->x, cmd->y, cmd->width, cmd->height, (char *)cmd->fileName);
 	
 	return (const void *)(cmd + 1);	
 }
@@ -376,13 +383,13 @@ const void *RB_TakeScreenshotCmd( const void *data ) {
 R_TakeScreenshot
 ==================
 */
-void R_TakeScreenshot( int x, int y, int width, int height, char *name, qboolean jpeg ) {
-	static char	fileName[MAX_OSPATH]; // bad things if two screenshots per frame?
+qboolean R_TakeScreenshot( int x, int y, int width, int height, char *name, qboolean jpeg ) {
 	screenshotCommand_t	*cmd;
 
 	cmd = R_GetCommandBuffer( sizeof( *cmd ) );
 	if ( !cmd ) {
-		return;
+		ri.Printf( PRINT_ALL, "ScreenShot: too many in one frame\n" );
+		return qfalse;
 	}
 	cmd->commandId = RC_SCREENSHOT;
 
@@ -390,9 +397,9 @@ void R_TakeScreenshot( int x, int y, int width, int height, char *name, qboolean
 	cmd->y = y;
 	cmd->width = width;
 	cmd->height = height;
-	Q_strncpyz( fileName, name, sizeof(fileName) );
-	cmd->fileName = fileName;
+	Q_strncpyz( cmd->fileName, name, sizeof(cmd->fileName) );
 	cmd->jpeg = jpeg;
+	return qtrue;
 }
 
 /* 
@@ -404,7 +411,7 @@ void R_ScreenshotFilename( int lastNumber, char *fileName ) {
 	int		a,b,c,d;
 
 	if ( lastNumber < 0 || lastNumber > 9999 ) {
-		Com_sprintf( fileName, MAX_OSPATH, "screenshots/shot9999.tga" );
+		Com_sprintf( fileName, MAX_SCREENSHOT_NAME, "screenshots/shot9999.tga" );
 		return;
 	}
 
@@ -416,7 +423,7 @@ void R_ScreenshotFilename( int lastNumber, char *fileName ) {
 	lastNumber -= c*10;
 	d = lastNumber;
 
-	Com_sprintf( fileName, MAX_OSPATH, "screenshots/shot%i%i%i%i.tga"
+	Com_sprintf( fileName, MAX_SCREENSHOT_NAME, "screenshots/shot%i%i%i%i.tga"
 		, a, b, c, d );
 }
 
@@ -429,7 +436,7 @@ void R_ScreenshotFilenameJPEG( int lastNumber, char *fileName ) {
 	int		a,b,c,d;
 
 	if ( lastNumber < 0 || lastNumber > 9999 ) {
-		Com_sprintf( fileName, MAX_OSPATH, "screenshots/shot9999.jpg" );
+		Com_sprintf( fileName, MAX_SCREENSHOT_NAME, "screenshots/shot9999.jpg" );
 		return;
 	}
 
@@ -441,7 +448,7 @@ void R_ScreenshotFilenameJPEG( int lastNumber, char *fileName ) {
 	lastNumber -= c*10;
 	d = lastNumber;
 
-	Com_sprintf( fileName, MAX_OSPATH, "screenshots/shot%i%i%i%i.jpg"
+	Com_sprintf( fileName, MAX_SCREENSHOT_NAME, "screenshots/shot%i%i%i%i.jpg"
 		, a, b, c, d );
 }
 
@@ -454,7 +461,7 @@ the menu system, sampled down from full screen distorted images
 ====================
 */
 void R_LevelShot( void ) {
-	char		checkname[MAX_OSPATH];
+	char		checkname[MAX_SCREENSHOT_NAME];
 	byte		*buffer;
 	byte		*source;
 	byte		*src, *dst;
@@ -463,9 +470,13 @@ void R_LevelShot( void ) {
 	float		xScale, yScale;
 	int			xx, yy;
 
-	sprintf( checkname, "levelshots/%s.tga", tr.world->baseName );
+	if ( !tr.world ) {
+		ri.Printf( PRINT_ALL, "ScreenShot: no map for a levelshot\n" );
+		return;
+	}
+	Com_sprintf( checkname, sizeof( checkname ), "levelshots/%s.tga", tr.world->baseName );
 
-	source = ri.Hunk_AllocateTempMemory( glConfig.vidWidth * glConfig.vidHeight * 3 );
+	source = ri.Hunk_AllocateTempMemory( glConfig.vidWidth * glConfig.vidHeight * 4 );
 
 	buffer = ri.Hunk_AllocateTempMemory( 128 * 128*3 + 18);
 	Com_Memset (buffer, 0, 18);
@@ -474,7 +485,7 @@ void R_LevelShot( void ) {
 	buffer[14] = 128;
 	buffer[16] = 24;	// pixel size
 
-	rhi.ReadPixels( 0, 0, glConfig.vidWidth, glConfig.vidHeight, 3, source );
+	rhi.ReadPixels( 0, 0, glConfig.vidWidth, glConfig.vidHeight, 4, source );
 
 	// resample from source
 	xScale = glConfig.vidWidth / 512.0f;
@@ -484,7 +495,7 @@ void R_LevelShot( void ) {
 			r = g = b = 0;
 			for ( yy = 0 ; yy < 3 ; yy++ ) {
 				for ( xx = 0 ; xx < 4 ; xx++ ) {
-					src = source + 3 * ( glConfig.vidWidth * (int)( (y*3+yy)*yScale ) + (int)( (x*4+xx)*xScale ) );
+					src = source + 4 * ( glConfig.vidWidth * (int)( (y*3+yy)*yScale ) + (int)( (x*4+xx)*xScale ) );
 					r += src[0];
 					g += src[1];
 					b += src[2];
@@ -523,7 +534,7 @@ Doesn't print the pacifier message if there is a second arg
 ================== 
 */  
 void R_ScreenShot_f (void) {
-	char	checkname[MAX_OSPATH];
+	char	checkname[MAX_SCREENSHOT_NAME];
 	static	int	lastNumber = -1;
 	qboolean	silent;
 
@@ -540,7 +551,7 @@ void R_ScreenShot_f (void) {
 
 	if ( ri.Cmd_Argc() == 2 && !silent ) {
 		// explicit filename
-		Com_sprintf( checkname, MAX_OSPATH, "screenshots/%s.tga", ri.Cmd_Argv( 1 ) );
+		Com_sprintf( checkname, MAX_SCREENSHOT_NAME, "screenshots/%s.tga", ri.Cmd_Argv( 1 ) );
 	} else {
 		// scan for a free filename
 
@@ -560,7 +571,7 @@ void R_ScreenShot_f (void) {
       }
 		}
 
-		if ( lastNumber >= 9999 ) {
+		if ( lastNumber == 10000 ) {
 			ri.Printf (PRINT_ALL, "ScreenShot: Couldn't create a file\n"); 
 			return;
  		}
@@ -568,7 +579,9 @@ void R_ScreenShot_f (void) {
 		lastNumber++;
 	}
 
-	R_TakeScreenshot( 0, 0, glConfig.vidWidth, glConfig.vidHeight, checkname, qfalse );
+	if ( !R_TakeScreenshot( 0, 0, glConfig.vidWidth, glConfig.vidHeight, checkname, qfalse ) ) {
+		return;
+	}
 
 	if ( !silent ) {
 		ri.Printf (PRINT_ALL, "Wrote %s\n", checkname);
@@ -576,7 +589,7 @@ void R_ScreenShot_f (void) {
 } 
 
 void R_ScreenShotJPEG_f (void) {
-	char		checkname[MAX_OSPATH];
+	char		checkname[MAX_SCREENSHOT_NAME];
 	static	int	lastNumber = -1;
 	qboolean	silent;
 
@@ -593,7 +606,7 @@ void R_ScreenShotJPEG_f (void) {
 
 	if ( ri.Cmd_Argc() == 2 && !silent ) {
 		// explicit filename
-		Com_sprintf( checkname, MAX_OSPATH, "screenshots/%s.jpg", ri.Cmd_Argv( 1 ) );
+		Com_sprintf( checkname, MAX_SCREENSHOT_NAME, "screenshots/%s.jpg", ri.Cmd_Argv( 1 ) );
 	} else {
 		// scan for a free filename
 
@@ -621,7 +634,9 @@ void R_ScreenShotJPEG_f (void) {
 		lastNumber++;
 	}
 
-	R_TakeScreenshot( 0, 0, glConfig.vidWidth, glConfig.vidHeight, checkname, qtrue );
+	if ( !R_TakeScreenshot( 0, 0, glConfig.vidWidth, glConfig.vidHeight, checkname, qtrue ) ) {
+		return;
+	}
 
 	if ( !silent ) {
 		ri.Printf (PRINT_ALL, "Wrote %s\n", checkname);
@@ -639,7 +654,9 @@ const void *RB_TakeVideoFrameCmd( const void *data )
 {
 	const videoFrameCommand_t	*cmd;
 	int												frameSize;
-	int												i;
+	int												rowSize;
+	int												x, y;
+	byte											*src, *dst;
 	
 	cmd = (const videoFrameCommand_t *)data;
 	
@@ -657,16 +674,22 @@ const void *RB_TakeVideoFrameCmd( const void *data )
 	}
 	else
 	{
-		frameSize = cmd->width * cmd->height;
-
-		for( i = 0; i < frameSize; i++)    // Pack to 24bpp and swap R and B
+		// Pack to 24bpp and swap R and B; a row is a multiple of 4 bytes
+		rowSize = ( cmd->width * 3 + 3 ) & ~3;
+		for( y = 0; y < cmd->height; y++ )
 		{
-			cmd->encodeBuffer[ i*3 ]     = cmd->captureBuffer[ i*4 + 2 ];
-			cmd->encodeBuffer[ i*3 + 1 ] = cmd->captureBuffer[ i*4 + 1 ];
-			cmd->encodeBuffer[ i*3 + 2 ] = cmd->captureBuffer[ i*4 ];
+			src = cmd->captureBuffer + y * cmd->width * 4;
+			dst = cmd->encodeBuffer + y * rowSize;
+			for( x = 0; x < cmd->width; x++, src += 4, dst += 3 )
+			{
+				dst[ 0 ] = src[ 2 ];
+				dst[ 1 ] = src[ 1 ];
+				dst[ 2 ] = src[ 0 ];
+			}
+			Com_Memset( dst, 0, rowSize - cmd->width * 3 );
 		}
 
-		ri.CL_WriteAVIVideoFrame( cmd->encodeBuffer, frameSize * 3 );
+		ri.CL_WriteAVIVideoFrame( cmd->encodeBuffer, rowSize * cmd->height );
 	}
 
 	return (const void *)(cmd + 1);	
@@ -747,9 +770,9 @@ void R_Register( void )
 	r_ext_max_anisotropy = ri.Cvar_Get( "r_ext_max_anisotropy", "2", CVAR_ARCHIVE | CVAR_LATCH );
 
 	r_picmip = ri.Cvar_Get ("r_picmip", "0", CVAR_ARCHIVE | CVAR_LATCH ); //@Barbatos: defaulted to 0
+	AssertCvarRange( r_picmip, 0, 16, qtrue );
 	r_roundImagesDown = ri.Cvar_Get ("r_roundImagesDown", "1", CVAR_ARCHIVE | CVAR_LATCH );
 	r_colorMipLevels = ri.Cvar_Get ("r_colorMipLevels", "0", CVAR_LATCH );
-	AssertCvarRange( r_picmip, 0, 16, qtrue );
 	r_detailTextures = ri.Cvar_Get( "r_detailtextures", "1", CVAR_ARCHIVE | CVAR_LATCH );
 	r_texturebits = ri.Cvar_Get( "r_texturebits", "0", CVAR_ARCHIVE | CVAR_LATCH );
 	r_overBrightBits = ri.Cvar_Get ("r_overBrightBits", "0", CVAR_ARCHIVE | CVAR_LATCH | CVAR_CHEAT );
@@ -937,10 +960,14 @@ void R_Init( void ) {
 	max_polys = r_maxpolys->integer;
 	if (max_polys < MAX_POLYS)
 		max_polys = MAX_POLYS;
+	if (max_polys > MAX_POLYS_LIMIT)
+		max_polys = MAX_POLYS_LIMIT;
 
 	max_polyverts = r_maxpolyverts->integer;
 	if (max_polyverts < MAX_POLYVERTS)
 		max_polyverts = MAX_POLYVERTS;
+	if (max_polyverts > MAX_POLYVERTS_LIMIT)
+		max_polyverts = MAX_POLYVERTS_LIMIT;
 
 	ptr = ri.Hunk_Alloc( sizeof( *backEndData[0] ) + sizeof(srfPoly_t) * max_polys + sizeof(polyVert_t) * max_polyverts, h_low);
 	backEndData[0] = (backEndData_t *) ptr;
@@ -981,18 +1008,16 @@ void RE_Shutdown( qboolean destroyWindow ) {
 
 	ri.Printf( PRINT_ALL, "RE_Shutdown( %i )\n", destroyWindow );
 
-	ri.Cmd_RemoveCommand ("modellist");
-	ri.Cmd_RemoveCommand ("screenshotJPEG");
-	ri.Cmd_RemoveCommand ("screenshot");
-	ri.Cmd_RemoveCommand ("imagelist");
-	ri.Cmd_RemoveCommand ("shaderlist");
-	ri.Cmd_RemoveCommand ("skinlist");
-	ri.Cmd_RemoveCommand ("gfxinfo");
+	ri.Cmd_RemoveCommand( "imagelist" );
+	ri.Cmd_RemoveCommand( "shaderlist" );
+	ri.Cmd_RemoveCommand( "skinlist" );
+	ri.Cmd_RemoveCommand( "modellist" );
 	ri.Cmd_RemoveCommand( "modelist" );
-	ri.Cmd_RemoveCommand( "shaderstate" );
+	ri.Cmd_RemoveCommand( "screenshot" );
+	ri.Cmd_RemoveCommand( "screenshotJPEG" );
+	ri.Cmd_RemoveCommand( "gfxinfo" );
 
-
-	if ( r_rhiStats->integer ) {
+	if ( r_rhiStats && r_rhiStats->integer ) {	// no cvars yet before the first R_Init
 		RHI_PrintStats();
 	}
 

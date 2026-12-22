@@ -16,6 +16,8 @@
 //!    end: no index, no lengths, and the index file left behind.
 //!  - The two picture buffers leaked when the index couldn't be read back.
 //!  - Sound left over from the last recording began the next one.
+//!  - The size of a picture without compression didn't count that its rows
+//!    are padded to 4 bytes (render/screenshot.zig pads them).
 //!
 //! Known and not fixed (the same in both): with glibc FS_Write misses a
 //! full disk (fwrite counts bytes it lost), so that the file is cut short
@@ -202,7 +204,8 @@ fn writeHeader() void {
     put2(1); // biPlanes
     put2(24); // biBitCount
     if (jpeg) putString("MJPG") else put4(0); // biCompression
-    put4(if (jpeg) pixels else pixels *% 3); // biSizeImage
+    // biSizeImage; without compression a row is a multiple of 4 bytes
+    put4(if (jpeg) pixels else (afd.width *% 3 +% 3 & ~@as(c_int, 3)) *% afd.height);
     put4(0); // biXPelsPetMeter
     put4(0); // biYPelsPetMeter
     put4(0); // biClrUsed

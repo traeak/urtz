@@ -1526,13 +1526,16 @@ typedef struct {
 	int		numDrawSurfs;
 } drawSurfsCommand_t;
 
+// not MAX_OSPATH, whose size depends on what was included before
+#define	MAX_SCREENSHOT_NAME		256
+
 typedef struct {
 	int commandId;
 	int x;
 	int y;
 	int width;
 	int height;
-	char *fileName;
+	char fileName[MAX_SCREENSHOT_NAME];
 	qboolean jpeg;
 } screenshotCommand_t;
 
