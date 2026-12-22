@@ -13,6 +13,7 @@
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
+const noise = @import("noise.zig");
 const tess = &@import("shade.zig").tess;
 
 pub const Color = [4]u8;
@@ -181,7 +182,7 @@ fn deformNormals(ds: *const c.deformStage_t) void {
         const at = scaled(xyzOf(v), 0.98);
         for (0..3, [_]f32{ 0, 100, 200 }) |i, off| {
             // adding 0 to the first would turn a -0 into 0, the same noise
-            n[i] += w.amplitude * c.R_NoiseGet4f(off + at[0], at[1], at[2], time);
+            n[i] += w.amplitude * noise.R_NoiseGet4f(off + at[0], at[1], at[2], time);
         }
         n[0..3].* = normalizedFast(n[0..3].*);
     }
@@ -387,7 +388,7 @@ pub fn setAlpha(a: u8) void {
 
 pub fn waveColor(w: *const c.waveForm_t) void {
     const glow = if (w.func == c.GF_NOISE)
-        w.base + c.R_NoiseGet4f(0, 0, 0, (tess.shaderTime + w.phase) * w.frequency) * w.amplitude
+        w.base + noise.R_NoiseGet4f(0, 0, 0, (tess.shaderTime + w.phase) * w.frequency) * w.amplitude
     else
         evalWave(w) * c.tr.identityLight;
     const v = toByte(255 * unit(glow));

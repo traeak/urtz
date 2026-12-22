@@ -87,6 +87,14 @@ static void R_ChopPolyBehindPlane( int numInPoints, vec3_t inPoints[MAX_VERTS_ON
 
 	for ( i = 0 ; i < numInPoints ; i++ ) {
 		p1 = inPoints[i];
+
+		// (a polygon that isn't convex, from coordinates too large for their
+		// precision, can cross the plane more than twice: this wrote past the
+		// end)
+		if ( *numOutPoints + ( sides[i] != SIDE_BACK ) + ( sides[i] != SIDE_ON && sides[i+1] != SIDE_ON && sides[i+1] != sides[i] ) > MAX_VERTS_ON_POLY ) {
+			*numOutPoints = 0;
+			return;
+		}
 		clip = outPoints[ *numOutPoints ];
 		
 		if ( sides[i] == SIDE_ON ) {
@@ -274,6 +282,13 @@ int R_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projectio
 	//increment view count for double check prevention
 	tr.viewCount++;
 
+	// (without points one was read, and the planes written before their start
+	// for fewer than none; without room for a fragment as many were written as
+	// there are; and without a map this crashed)
+	if ( numPoints < 1 || maxFragments < 1 || !tr.world ) {
+		return 0;
+	}
+
 	//
 	VectorNormalize2( projection, projectionDir );
 	// find all the brushes that are to be considered
@@ -413,7 +428,9 @@ int R_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projectio
 			if (DotProduct(normal, projectionDir) > -0.5) continue;
 			*/
 			indexes = (int *)( (byte *)surf + surf->ofsIndices );
-			for ( k = 0 ; k < surf->numIndices ; k += 3 ) {
+			// (whole triangles: a map can have an index or two more, and what is
+			// after them was read)
+			for ( k = 0 ; k + 2 < surf->numIndices ; k += 3 ) {
 				for ( j = 0 ; j < 3 ; j++ ) {
 					v = surf->points[0] + VERTEXSIZE * indexes[k+j];;
 					VectorMA( v, MARKER_OFFSET, surf->plane.normal, clipPoints[0][j] );

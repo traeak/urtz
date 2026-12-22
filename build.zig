@@ -94,12 +94,9 @@ const renderer_src = [_][]const u8{
     "code/renderer/tr_curve_glue.c",
     "code/renderer/tr_font.c",
     "code/renderer/tr_init.c",
-    "code/renderer/tr_marks.c",
     "code/renderer/tr_mesh_glue.c",
     "code/renderer/tr_model_glue.c",
-    "code/renderer/tr_noise.c",
     "code/renderer/tr_shader_glue.c",
-    "code/renderer/tr_skin.c",
 };
 
 // The IJG JPEG library 6, replaced by src/image/jpeg.zig and kept as the
@@ -677,7 +674,7 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "renderer_c", .module = renderer_c.createModule() }},
     });
     r_shade_test_mod.addCSourceFiles(.{ .files = &.{
-        "test/r_shade_ref.c", "code/renderer/tr_noise.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+        "test/r_shade_ref.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
     }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
     for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) r_shade_test_mod.addCMacro(d[0], d[1]);
     r_shade_test_mod.linkSystemLibrary("m", .{});
@@ -1385,27 +1382,55 @@ pub fn build(b: *std.Build) void {
     }
     test_step.dependOn(&r_curve_test_run.step);
 
-    // Skins (code/renderer/tr_skin.c) over stubs that catch writes past an
-    // allocation and reads past a file (test/r_skin_ref.c).
-    // BSP_CORPUS=dir also loads every .skin of dir/*.pk3.
+    // Marks on the map and the shaders' noise (src/render/marks.zig,
+    // noise.zig) vs. tr_marks.c and tr_noise.c, which stay in the tree as the
+    // reference (test/r_marks_ref.c).  R_MARKS_FUZZ=n and R_MARKS_BENCH=1 as
+    // with the shaders' above.
+    const r_marks_test_mod = zmod(b, .{
+        .root_source_file = b.path("src/render/marks_test.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "renderer_c", .module = renderer_c.createModule() }},
+    });
+    r_marks_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/r_marks_ref.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{ "-ffp-contract=off", "-DNDEBUG" }) });
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) r_marks_test_mod.addCMacro(d[0], d[1]);
+    r_marks_test_mod.linkSystemLibrary("m", .{});
+    const r_marks_test = b.addTest(.{ .root_module = r_marks_test_mod });
+    const r_marks_test_run = b.addRunArtifact(r_marks_test);
+    test_step.dependOn(&r_marks_test_run.step);
+    b.step("render-marks-test", "Test marks on the map and the noise").dependOn(&r_marks_test_run.step);
+    b.step("render-marks-test-bin", "Install the binary of that test").dependOn(&b.addInstallArtifact(r_marks_test, .{ .dest_sub_path = "render-marks-test" }).step);
+
+    // Skins (src/render/skin.zig) vs. tr_skin.c, which stays in the tree as the
+    // reference, over stubs that catch writes past an allocation and reads
+    // past a file (test/r_skin_ref.c).
+    // BSP_CORPUS=dir also loads every .skin of dir/*.pk3; R_SKIN_FUZZ=n reads
+    // n random files (20000).
     const r_skin_test_mod = zmod(b, .{
         .root_source_file = b.path("src/render/skin_test.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{.{ .name = "pk3", .module = pk3_mod }},
+        .imports = &.{
+            .{ .name = "pk3", .module = pk3_mod },
+            .{ .name = "renderer_c", .module = renderer_c.createModule() },
+        },
     });
     r_skin_test_mod.addCSourceFiles(.{ .files = &.{
         "test/r_skin_ref.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
     }, .flags = &c_flags });
-    for (common_defines) |d| r_skin_test_mod.addCMacro(d[0], d[1]);
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) r_skin_test_mod.addCMacro(d[0], d[1]);
     r_skin_test_mod.addCMacro("NDEBUG", "1");
     const r_skin_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_skin_test_mod }));
-    if (b.graph.environ_map.get("BSP_CORPUS")) |v| {
-        r_skin_test_run.setEnvironmentVariable("BSP_CORPUS", v);
+    inline for (.{ "BSP_CORPUS", "R_SKIN_FUZZ" }) |name| if (b.graph.environ_map.get(name)) |v| {
+        r_skin_test_run.setEnvironmentVariable(name, v);
         r_skin_test_run.has_side_effects = true;
-    }
+    };
     test_step.dependOn(&r_skin_test_run.step);
+    b.step("render-skin-test", "Test skins").dependOn(&r_skin_test_run.step);
 
     // MD3 drawing (src/render/mesh.zig with tr_mesh_glue.c) vs. tr_mesh.c,
     // which stays in the tree as the reference (test/r_mesh_ref.c).

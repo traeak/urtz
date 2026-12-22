@@ -19,6 +19,9 @@ comptime {
     _ = @import("render/surface.zig"); // surfaces into the batch (was tr_surface.c)
     _ = @import("render/shader.zig"); // the shader system (was tr_shader.c)
     _ = @import("render/model.zig"); // model loading (was tr_model.c)
+    _ = @import("render/marks.zig"); // marks on the map (was tr_marks.c)
+    _ = @import("render/skin.zig"); // skins (was tr_skin.c)
+    _ = @import("render/noise.zig"); // the shaders' noise (was tr_noise.c)
     _ = @import("render/mesh.zig"); // MD3 drawing (was tr_mesh.c)
     _ = @import("image"); // src/image: JPEG, TGA, BMP, PCX and PNG decoding
     _ = @import("sound/mixer.zig"); // the dmaHD sound mixer (was snd_dma.c, snd_dmahd.c)

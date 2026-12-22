@@ -1758,24 +1758,47 @@ What is left of the bot library in C are the printf-like functions
 `RB_DrawSun` isn't called, as in the C. `RB_AddDlightFlares`, which wasn't
 either, is gone.
 
-Skins (`code/renderer/tr_skin.c`, moved out of `tr_image.c` so a test can
-build it alone) stay C, with these fixes:
-* a skin file with more than 32 surfaces wrote past `skin_t` into the
-  hunk; the rest are now left out with a warning (as ioquake3 does);
-* a shader name used as a skin, and the default skin, got a surface the
-  size of a pointer, and its shader was written past it;
-* a name shorter than `.skin` was compared from before its start;
-* in the skin parser, a quoted token as long as the token buffer wrote its
-  0 past the end, and a quote left open at the end of a file went on
-  reading past it.
+Skins, marks and the shaders' noise (`src/render/skin.zig`, `marks.zig`,
+`noise.zig`): replace `code/renderer/tr_skin.c` (moved out of `tr_image.c`),
+`tr_marks.c` and `tr_noise.c`, which stay in the tree as the reference of
+`skin_test.zig`, `marks_test.zig` and `shade_test.zig`.
 
-`zig build test` runs `tr_skin.c` over a hunk that puts guard bytes after
+`zig build render-marks-test` cuts marks out of random maps both ways and
+compares every fragment, what the map's surfaces remember, and what is past
+the room there was; `R_MARKS_FUZZ=n` is for n random maps (run the binary of
+`render-marks-test-bin` directly) and `R_MARKS_BENCH=1` for the speed. Without
+multiply-adds fused in the C the two are the same to the last bit, also for
+6.3 million marks on the walls and curves of the 35 maps of UrT 4.3.4 (once,
+in a client changed for that). Clang does fuse them for a CPU that can, as in
+the engine before: corners were up to 0.02 units elsewhere. Faults of the C,
+fixed in both (each shown by AddressSanitizer):
+
+- With no room for a fragment, as many were written as there are.
+- For fewer than no points the planes were written before their start.
+- Without a map it crashed.
+- For a wall whose number of indexes isn't a multiple of 3, the ones after its
+  last were read.
+- A polygon that isn't convex could be cut into more corners than there is
+  room for. (By calling the cutting itself; no random map got there.)
+
+`zig build render-skin-test` runs both over a hunk that puts guard bytes after
 every allocation and files followed by bytes that would read as one more
-surface. Undoing the surface limit, either surface size, or the open
-quote fix makes a test fail; the short name's read and the token's extra
-byte only a memory checker would see. `BSP_CORPUS=dir`
-loads all 437 skins of UrT 4.3.4 and checks each against a plain reading
-of its lines (the most has 22 surfaces; none uses quotes).
+surface, and compares skins, messages and calls for random files
+(`R_SKIN_FUZZ=n`). `BSP_CORPUS=dir` loads all 437 skins of UrT 4.3.4 with each
+and checks them against a plain reading of their lines (the most has 22
+surfaces; none uses quotes). Faults of the C, fixed in both:
+
+- A skin file with more than 32 surfaces wrote past `skin_t` into the hunk;
+  the rest are now left out with a warning (as ioquake3 does).
+- A shader name used as a skin, and the default skin, got a surface the size of
+  a pointer, and its shader was written past it.
+- A name shorter than `.skin` was compared from before its start.
+- In the skin parser, a quoted token as long as the token buffer wrote its 0
+  past the end, and a quote left open at the end of a file went on reading past
+  it.
+
+The noise comes from the C library's `rand`, so it isn't the same on every
+system, as before.
 
 C sources and defines mirror the legacy Makefile (deliberate differences:
 no `-ffast-math`/`-funroll-loops` tuning flags; clang needs `-fgnu89-inline`). Engine modules are being
@@ -1845,6 +1868,9 @@ the file it replaces and checked against it by a differential test:
 | `src/render/commands.zig` | `code/renderer/tr_cmds.c` (the list of commands for the back end, the frame's start and end, `r_speeds`) |
 | `src/render/backend.zig` | `code/renderer/tr_backend.c` (carries out the list of commands: views, 2D pictures, cinematics) |
 | `src/render/rhi.zig` | `code/renderer/tr_rhi_gpu.c` (the renderer's draw calls for `gpu.zig`, `r_rhiStats`) |
+| `src/render/marks.zig` | `code/renderer/tr_marks.c` (marks on the map: the game's polygon, cut to the walls and curves it falls on) |
+| `src/render/skin.zig` | `code/renderer/tr_skin.c` (skins: which shader each surface of a player's model has) |
+| `src/render/noise.zig` | `code/renderer/tr_noise.c` (the noise of the shaders) |
 | `src/render/sky.zig` | `code/renderer/tr_sky.c` (the sky box, clouds, the sun) |
 | `src/render/flares.zig` | `code/renderer/tr_flares.c` (the glare of lights) |
 | `src/render/shadows.zig` | `code/renderer/tr_shadows.c` (shadow volumes and flat shadows) |

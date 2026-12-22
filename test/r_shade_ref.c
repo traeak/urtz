@@ -13,6 +13,12 @@
 #include <stdint.h>
 #include "../code/renderer/tr_local.h"
 
+#define R_NoiseInit ref_R_NoiseInit
+#define R_NoiseGet4f ref_R_NoiseGet4f
+#include "../code/renderer/tr_noise.c"
+#undef VAL
+#undef INDEX
+#undef LERP
 #define RB_CalcModulateColorsByFog ref_RB_CalcModulateColorsByFog
 void ref_RB_CalcModulateColorsByFog( unsigned char *colors );
 #include "../code/renderer/tr_shade_calc.c"
@@ -23,6 +29,8 @@ void ref_RB_CalcModulateColorsByFog( unsigned char *colors );
 #define RB_StageIteratorLightmappedMultitexture ref_RB_StageIteratorLightmappedMultitexture
 #include "../code/renderer/tr_shade.c"
 #undef RB_CalcModulateColorsByFog
+#undef R_NoiseInit
+#undef R_NoiseGet4f
 #undef RB_BeginSurface
 #undef RB_EndSurface
 #undef RB_StageIteratorGeneric
@@ -213,7 +221,8 @@ void s_init( void ) {
 			tr.triangleTable[i] = -tr.triangleTable[i - FUNCTABLE_SIZE / 2];
 		}
 	}
-	R_NoiseInit();
+	ref_R_NoiseInit();
+	R_NoiseInit();	/* src/render/noise.zig's */
 }
 
 /* Draws the batch in tess with one side; s_log has what it did */

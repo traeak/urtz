@@ -1,5 +1,7 @@
 /*
- * Skins (code/renderer/tr_skin.c) over stubs, for src/render/skin_test.zig.
+ * The reference and the stubs of src/render/skin_test.zig: the original
+ * code/renderer/tr_skin.c (what it exports renamed ref_*) and what it and
+ * src/render/skin.zig need of the renderer. s_side picks which of them runs.
  *
  * Every hunk allocation is followed by guard bytes, checked after each
  * call, so writing past one is seen. A file read is followed, after its
@@ -11,7 +13,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../code/renderer/tr_local.h"
+
+#define RE_RegisterSkin ref_RE_RegisterSkin
+#define R_InitSkins ref_R_InitSkins
+#define R_GetSkinByHandle ref_R_GetSkinByHandle
+#define R_SkinList_f ref_R_SkinList_f
 #include "../code/renderer/tr_skin.c"
+#undef RE_RegisterSkin
+#undef R_InitSkins
+#undef R_GetSkinByHandle
+#undef R_SkinList_f
+
+static int ref;
+void s_side( int is_ref ) { ref = is_ref; }
 
 trGlobals_t tr;
 refimport_t ri;
@@ -55,6 +70,7 @@ static void QDECL stub_Printf( int level, const char *fmt, ... ) {
 }
 
 void R_SyncRenderThread( void ) {
+	logf_( "sync\n" );
 }
 
 /* ---- shaders: one per name ---------------------------------------------- */
@@ -66,7 +82,7 @@ static shader_t default_shader;
 
 shader_t *R_FindShader( const char *name, int lightmapIndex, qboolean mipRawImage ) {
 	int i;
-	(void)lightmapIndex; (void)mipRawImage;
+	logf_( "shader %s %d %d\n", name, lightmapIndex, mipRawImage );
 	for ( i = 0; i < num_shaders; i++ ) {
 		if ( !strcmp( shaders[i]->name, name ) ) {
 			return shaders[i];
@@ -90,7 +106,7 @@ static int num_blocks;
 
 static void *stub_Hunk_Alloc( int size, ha_pref pref ) {
 	byte *p;
-	(void)pref;
+	logf_( "alloc %d %d\n", size, pref );
 	if ( num_blocks == MAX_BLOCKS ) {
 		abort();
 	}
@@ -179,6 +195,10 @@ void s_reset( void ) {
 		free( blocks[i] );
 	}
 	num_blocks = 0;
+	for ( i = 0; i < num_shaders; i++ ) {
+		free( shaders[i] );
+	}
+	num_shaders = 0;
 	log_len = 0;
 	log_buf[0] = 0;
 	memset( &tr, 0, sizeof tr );
@@ -188,11 +208,15 @@ void s_reset( void ) {
 	ri.FS_ReadFile = stub_FS_ReadFile;
 	ri.FS_FreeFile = stub_FS_FreeFile;
 	ri.Printf = stub_Printf;
-	R_InitSkins();
+	( ref ? ref_R_InitSkins : R_InitSkins )();
 }
 
 int s_register( const char *name ) {
-	return RE_RegisterSkin( name );
+	return ( ref ? ref_RE_RegisterSkin : RE_RegisterSkin )( name );
+}
+
+void s_list( void ) {
+	( ref ? ref_R_SkinList_f : R_SkinList_f )();
 }
 
 int s_num_skins( void ) {
@@ -210,7 +234,7 @@ const char *s_log( void ) {
 /* Skin h as text: its name, then a line per surface, "name shader". */
 const char *s_dump( int h ) {
 	static char out[1 << 16];
-	skin_t *skin = R_GetSkinByHandle( h );
+	skin_t *skin = ( ref ? ref_R_GetSkinByHandle : R_GetSkinByHandle )( h );
 	size_t n;
 	int j;
 	n = snprintf( out, sizeof out, "%s %d\n", skin->name, skin->numSurfaces );
