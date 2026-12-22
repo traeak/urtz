@@ -1089,6 +1089,10 @@ pub var mrs_debug: bool = false;
 pub fn setPmoveDebug(on: bool) void {
     pmove.debug_dump = on;
 }
+pub fn setStepDebug(on: bool) void {
+    pmove.step_debug = on;
+}
+
 pub fn setWaterDebug(on: bool) void {
     pmove.water_debug = on;
 }
@@ -1371,9 +1375,14 @@ fn mrsentryThink(idx: usize) void {
     var pi: usize = 0;
     while (pi < MAX_CLIENTS) : (pi += 1) {
         if (!clients[pi].active or !clients[pi].spawned) continue;
-        const target = clients[pi].spawn_origin;
+        // During the spawn freeze the oracle's sentry sweeps the pre-settle spawn
+        // origin; once live it tracks the player's current position.
+        const target = if (clients[pi].state.pm_type == @backingInt(pmove.PmType.freeze)) clients[pi].spawn_origin else blk: {
+            const o = clients[pi].state.origin;
+            break :blk .{ @trunc(o[0]), @trunc(o[1]), @trunc(o[2]) };
+        };
         if (mrs_debug) {
-            std.debug.print("  -> target ({d:.0},{d:.0},{d:.0})\n", .{ target[0], target[1], target[2] });
+            std.debug.print("  -> target ({d:.0},{d:.0},{d:.0}) pm_type={d} freeze={d} state_o=({d:.2},{d:.2},{d:.2})\n", .{ target[0], target[1], target[2], clients[pi].state.pm_type, clients[pi].spawn_freeze, clients[pi].state.origin[0], clients[pi].state.origin[1], clients[pi].state.origin[2] });
         }
         const mins = [3]f32{ 0, 0, 0 };
         const maxs = [3]f32{ 0, 0, 0 };
@@ -1650,7 +1659,9 @@ fn spawnCompletionFrom(cn: usize, already_swept: bool) void {
     // a single pass.
     if (isCtf()) {
         pmovePassMsec(cn, true, 66);
+        if (pmove.step_debug) std.debug.print("SETTLE1 cn={d} v=({d:.4},{d:.4},{d:.4}) o=({d:.4},{d:.4},{d:.4})\n", .{ cn, clients[cn].state.velocity[0], clients[cn].state.velocity[1], clients[cn].state.velocity[2], clients[cn].state.origin[0], clients[cn].state.origin[1], clients[cn].state.origin[2] });
         pmovePassMsec(cn, true, 34);
+        if (pmove.step_debug) std.debug.print("SETTLE2 cn={d} v=({d:.4},{d:.4},{d:.4}) o=({d:.4},{d:.4},{d:.4})\n", .{ cn, clients[cn].state.velocity[0], clients[cn].state.velocity[1], clients[cn].state.velocity[2], clients[cn].state.origin[0], clients[cn].state.origin[1], clients[cn].state.origin[2] });
         syncPlayerState(cn);
         linkPlayer(cn);
     } else {

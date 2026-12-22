@@ -661,7 +661,9 @@ fn urtStepUp(
     // start and the end arg are `Y+20`, which the arg dump confirms.
     var chk = TraceResult{};
     tf(&chk, state.origin, state.mins, state.maxs, state.origin, state.client_num, state.tracemask);
-    return !chk.allsolid and !chk.start_solid;
+    const accepted = !chk.allsolid and !chk.start_solid;
+    if (step_debug) std.debug.print("STEPUP cn={d} step={d:.1} pre_z={d:.4} post_z={d:.4} accepted={d}\n", .{ state.client_num, step, saved_origin[2], state.origin[2], @intFromBool(accepted) });
+    return accepted;
 }
 
 /// URT's `PM_StepSlideMove`, translated from `func60091`
@@ -937,6 +939,7 @@ pub const SURF_SLICK: i32 = 0x2;
 /// Set by the differential harness to dump per-think walk vectors to stderr.
 pub var debug_dump: bool = false;
 pub var water_debug: bool = false;
+pub var step_debug: bool = false;
 /// `PMF_TIME_KNOCKBACK` (bg_public.h) — pm_time is an air-accelerate only time.
 pub const PMF_TIME_KNOCKBACK: i32 = 64;
 /// `PMF_DUCKED` (bg_public.h:149).
@@ -1095,7 +1098,7 @@ pub fn walkMove(
     }
 
     // hit players temporarily lose full control
-    const accel = if (slick or knockback) p.air_accelerate else p.friction + 0.05;
+    const accel = if (slick or knockback) p.air_accelerate else if (state.waterlevel > 0) p.accelerate else p.friction + 0.05;
     accelerate(state, wishdir, wishspeed, accel, frametime);
 
     // slick/knockback pulls you down; otherwise don't reset z for slopes
@@ -1107,10 +1110,26 @@ pub fn walkMove(
 
     // slide along the ground plane
     state.velocity = clipVelocity(state.velocity, ground.plane_normal, OVERCLIP);
+    const clipped = state.velocity;
 
     // don't decrease velocity going up/down a slope: renormalize to `vel`
     _ = normalize(&state.velocity);
     state.velocity = scale(state.velocity, vel);
+
+    if (step_debug) std.debug.print("SLOPE vel_pre={d:.4} clip=({d:.3},{d:.3},{d:.3}) final=({d:.3},{d:.3},{d:.3}) n=({d:.3},{d:.3},{d:.3}) accel={d:.3} ws={d:.1}\n", .{
+        vel,
+        clipped[0],
+        clipped[1],
+        clipped[2],
+        state.velocity[0],
+        state.velocity[1],
+        state.velocity[2],
+        ground.plane_normal[0],
+        ground.plane_normal[1],
+        ground.plane_normal[2],
+        accel,
+        wishspeed,
+    });
 
     // standing still horizontally -> nothing to do
     if (state.velocity[0] == 0 and state.velocity[1] == 0) return .walked;
