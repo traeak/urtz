@@ -239,7 +239,7 @@ pub const Engine = struct {
             const oy: f32 = @bitCast(img[(@as(usize, @as(u32, @bitCast(Y + 24))) & mask) / 4]);
             const vx: f32 = @bitCast(img[(@as(usize, @as(u32, @bitCast(Y + 32))) & mask) / 4]);
             const vy: f32 = @bitCast(img[(@as(usize, @as(u32, @bitCast(Y + 36))) & mask) / 4]);
-            self.rec.line("    Y+20/24 origin=({d:.2},{d:.2}) angle={d:.2}   Y+32/36 vel=({d:.2},{d:.2}) angle={d:.2}", .{
+            self.rec.line("    Y+20/24 origin=({d:.5},{d:.5}) angle={d:.2}   Y+32/36 vel=({d:.5},{d:.5}) angle={d:.2}", .{
                 ox, oy, std.math.atan2(oy, ox) * 180.0 / std.math.pi,
                 vx, vy, std.math.atan2(vy, vx) * 180.0 / std.math.pi,
             });

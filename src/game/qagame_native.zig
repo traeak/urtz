@@ -3213,6 +3213,7 @@ fn pmovePassMsec(cn: usize, spawn_shape: bool, msec: i32) void {
         .trace = if (engine_mode) engineTraceFn else worldtrace.traceFn,
         .pointcontents = if (engine_mode) enginePointContentsFn else worldtrace.pointContentsFn,
     });
+    if (pmove.debug_dump) std.debug.print("PRESNAP v=({d:.6},{d:.6},{d:.6}) o=({d:.6},{d:.6},{d:.6})\n", .{ c.state.velocity[0], c.state.velocity[1], c.state.velocity[2], c.state.origin[0], c.state.origin[1], c.state.origin[2] });
     trapSnapVector(&c.state.velocity);
 }
 
