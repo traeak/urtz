@@ -529,3 +529,16 @@ watchpoints across a LONG warmup (they must contain a
 roundActivate/roundTime/warmupTime triple; look for the field that would
 hold level.time+5000 had warmup armed — i.e. watch which field the
 init-time sprintf at 0x1975b reads alongside g_warmup).
+
+## round-machine recon round 3 — stimulus log (all negative, recorded so
+   nobody repeats them): g_matchMode=0 latched via Cvar_Update handle
+   only; addbot/bot_add console = silent no-op in QVM harness (botlib
+   needs bot files); userinfo ready\1 + clantag\1 = no effect; the
+   ccprint "5"/"4" pair at init is chat-COLORS for the Resawner join
+   message, not a countdown (level_time 0 both).
+   Remaining hypothesis (needs static walk): the round/warmup start
+   gate lives in the G_RunFrame tail (writer pcs 0x15a40–0x16418 →
+   0x2083160–0x2083230 staging block, or 0x26xxx refresh area) and
+   consumes a level timer that G_InitGame arms only under some
+   condition we have not triggered (candidates: numPlaying counts
+   gameState not clients; or level.intermission/nextmap latch).

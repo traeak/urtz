@@ -468,7 +468,7 @@ pub fn main(init: std.process.Init) !void {
         // gate admits, and slot 0 is 'Free For All', which is gametype 0 in
         // every URT release.  Pre-seed it so G_CVAR_REGISTER keeps 7 over
         // the module's default of 8, then play a live round.
-        const ui = "\\name\\Flagman\\team\\red\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
+        const ui = "\\name\\Flagman\\ready\\1\\clantag\\1\\team\\red\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
         @memcpy(eng.userinfo[0][0..ui.len], ui);
         eng.ui_len[0] = ui.len;
         const gt = if (init.environ_map.get("QVMREC_GAMETYPE")) |v| v else "7";
@@ -609,6 +609,13 @@ pub fn main(init: std.process.Init) !void {
                 ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             }
             if (f == 6) {
+                if (init.environ_map.get("QVMREC_ADDBOT") != null) {
+                    var bi: usize = 0;
+                    while (bi < 8) : (bi += 1) {
+                        eng.setArgv(&.{ "bot_add", "3", "", "" });
+                        ok = ok and call(vm, &rec, GAME_CONSOLE_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+                    }
+                }
                 eng.setArgv(&.{ "g_maxrounds", "5", "", "" });
                 ok = ok and call(vm, &rec, GAME_CONSOLE_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
                 eng.setArgv(&.{"spec"});
