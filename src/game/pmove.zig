@@ -532,7 +532,12 @@ pub fn airMove(
             }
         }
         var impact: f32 = 0;
-        urtStepSlideMove(state, tf, frametime, true, ground_plane, ground_normal, &impact);
+        if (@as(PmType, @fromBackingInt(@intCast(state.pm_type))) == .dead) {
+            // The URT death camera never runs the step-slide probe suite:
+            // its move traces are plain slides (the oracle shows only the
+            // two 0.25 probes plus one clean f=1.0 move trace per frame).
+            _ = slideMove(state, tf, frametime, true, ground_plane, ground_normal, &impact);
+        } else urtStepSlideMove(state, tf, frametime, true, ground_plane, ground_normal, &impact);
     }
 }
 
@@ -1726,8 +1731,12 @@ pub fn checkDuck(state: *State, cmd: Cmd, tf: TraceFn) void {
     state.mins[2] = MINS_Z;
 
     if (@as(PmType, @fromBackingInt(@intCast(state.pm_type))) == .dead) {
-        state.maxs[2] = DEAD_HEIGHT;
+        // URT keeps the FULL player box for the death camera — its
+        // traces report maxs.z=45, not q3's DEAD_HEIGHT(-8).  Only the
+        // viewheight follows the dead body, and the trace mask switches
+        // to the death-cam contents clip (SOLID|MIST).
         state.viewheight = DEAD_VIEWHEIGHT;
+        state.tracemask = 65537;
         return;
     }
 

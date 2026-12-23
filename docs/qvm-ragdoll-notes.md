@@ -330,3 +330,14 @@ step-slide (PMF_URT_SLIDE path) while pm_type == dead.
 D note: with the port's plane normal (-0.2053,-0.0892,0.9746) the
 quantization windows fit D=53 (oracle's own plane suggests 55; the
 stored 0.25-grid makes them indistinguishable).
+
+## open: death-frame move uses dt ~0.0744 not 0.05 (the ×1.488)
+
+With v now pinned to the exact part vector every frame (pre+post pmove),
+the death-cam MOVE trace still ends at o + v*0.0744 (0.7997 = 10.75*
+0.0744; ratio identical on all three axes and across frames).  So the
+last 55-vs-green delta is a *timing* bug, not a physics one: pml.msec is
+~74 on dead-think frames somewhere upstream (suspect the usercmd msec
+byte read from a zeroed UserCmd{} interacting with an anti-lag/clamp
+branch, or the resync ordering vs pmove's internal msec loop).  Find
+where 74 comes from -> mandolin dmg should drop sharply.
