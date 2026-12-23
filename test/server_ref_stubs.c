@@ -71,7 +71,7 @@ void QDECL Com_Error(int code, const char *fmt, ...) {
 static cvar_t cv[16], cvsave[16];
 static int nslots, nslots_save; /* svs.numClients */
 cvar_t *com_timescale = &cv[0], *sv_fps = &cv[1], *sv_maxclients = &cv[2], *sv_padPackets = &cv[3], *sv_minRate = &cv[4], *sv_maxRate = &cv[5],
-	*sv_lanForceRate = &cv[6], *sv_floodProtect = &cv[7], *cl_shownet = &cv[8];
+	*sv_lanForceRate = &cv[6], *sv_floodProtect = &cv[7], *cl_shownet = &cv[8], *sv_antiWallhack = &cv[9]; /* 0 but in src/server/hide_test.zig */
 void Cvar_Set(const char *n, const char *v) {
 	tf("Cvar_Set %s %s", n, v); HIT(24);
 	if (!Q_stricmp(n, "sv_maxRate")) sv_maxRate->integer = atoi(v);
@@ -107,6 +107,9 @@ clipHandle_t CM_InlineModel(int i) { tf("CM_InlineModel %d", i); return i + 1; }
 clipHandle_t CM_TempBoxModel(const vec3_t a, const vec3_t b, int cap) { tf("CM_TempBoxModel %d", cap); th(a, 12); th(b, 12); return 255 - cap; }
 void CM_ModelBounds(clipHandle_t h, vec3_t a, vec3_t b) { tf("CM_ModelBounds %d", h); VectorCopy(wmins, a); VectorCopy(wmaxs, b); }
 static int eyes;
+/* sv_antiWallhack is off here: src/server/hide_test.zig tests it */
+int CM_SightLineBlocked(const vec3_t a, const vec3_t b) { abort(); }
+int CM_SightBoxHidden(const vec3_t a, const vec3_t b, const vec3_t c, float spacing) { abort(); }
 int CM_PointLeafnum(const vec3_t p) { tv("CM_PointLeafnum", p); if (eyes++) HIT(12); return rn(LEAFS); }
 int CM_LeafArea(int l) { return leaf_area[l]; }
 int CM_LeafCluster(int l) { return leaf_cluster[l]; }

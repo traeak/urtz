@@ -53,6 +53,7 @@
 #define sv_dropSuffix ref_sv_dropSuffix
 #define sv_dropSignature ref_sv_dropSignature
 #define sv_checkClientGuid ref_sv_checkClientGuid
+#define sv_antiWallhack ref_sv_antiWallhack
 #define SV_BroadcastMessageToClient ref_SV_BroadcastMessageToClient
 #define SV_LogPrintf ref_SV_LogPrintf
 #define SV_LoadPositionFromFile ref_SV_LoadPositionFromFile

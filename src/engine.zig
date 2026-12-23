@@ -10,6 +10,7 @@ comptime {
     _ = @import("cm/load.zig"); // replaces code/qcommon/cm_load.c (BSP collision maps)
     _ = @import("cm/query.zig"); // replaces code/qcommon/cm_test.c (leaf, contents, PVS and area queries)
     _ = @import("cm/boxtrace.zig"); // replaces code/qcommon/cm_trace.c (box, point and capsule traces)
+    _ = @import("cm/sight.zig"); // who can be seen past the map's walls (sv_antiWallhack)
     _ = @import("cm/patchcollide.zig"); // replaces code/qcommon/cm_patch.c and cm_polylib.c (curved surfaces)
     _ = @import("vm"); // replaces code/qcommon/vm.c and vm_interpreted.c
     _ = @import("qcommon/common.zig"); // replaces code/qcommon/common.c (errors, events, the start, the frame; memory.zig, complete.zig)

@@ -207,9 +207,10 @@ static const char *const cvar_names[] = {
 	"sv_dropSuffix",
 	"sv_dropSignature",
 	"sv_checkClientGuid",
+	"sv_antiWallhack",
 	0 };
 #define DEF(n) extern cvar_t *ref_##n;
-DEF(sv_fps) DEF(sv_netstats) DEF(sv_timeout) DEF(sv_zombietime) DEF(sv_rconPassword) DEF(sv_rconRecoveryPassword) DEF(sv_rconAllowedSpamIP) DEF(sv_privatePassword) DEF(sv_allowDownload) DEF(sv_maxclients) DEF(sv_privateClients) DEF(sv_hostname) DEF(sv_reconnectlimit) DEF(sv_showloss) DEF(sv_padPackets) DEF(sv_killserver) DEF(sv_mapname) DEF(sv_mapChecksum) DEF(sv_serverid) DEF(sv_minRate) DEF(sv_maxRate) DEF(sv_minPing) DEF(sv_maxPing) DEF(sv_gametype) DEF(sv_pure) DEF(sv_floodProtect) DEF(sv_lanForceRate) DEF(sv_strictAuth) DEF(sv_clientsPerIp) DEF(sv_demoNotice) DEF(sv_tellPrefix) DEF(sv_sayPrefix) DEF(sv_demoFolder) DEF(sv_authServerIP) DEF(sv_auth_engine) DEF(sv_disableRadio) DEF(sv_callvoteWaitTime) DEF(sv_ghostRadius) DEF(sv_hideChatCmd) DEF(sv_autoDemo) DEF(sv_noStamina) DEF(sv_noKnife) DEF(sv_dropSuffix) DEF(sv_dropSignature) DEF(sv_checkClientGuid)
+DEF(sv_fps) DEF(sv_netstats) DEF(sv_timeout) DEF(sv_zombietime) DEF(sv_rconPassword) DEF(sv_rconRecoveryPassword) DEF(sv_rconAllowedSpamIP) DEF(sv_privatePassword) DEF(sv_allowDownload) DEF(sv_maxclients) DEF(sv_privateClients) DEF(sv_hostname) DEF(sv_reconnectlimit) DEF(sv_showloss) DEF(sv_padPackets) DEF(sv_killserver) DEF(sv_mapname) DEF(sv_mapChecksum) DEF(sv_serverid) DEF(sv_minRate) DEF(sv_maxRate) DEF(sv_minPing) DEF(sv_maxPing) DEF(sv_gametype) DEF(sv_pure) DEF(sv_floodProtect) DEF(sv_lanForceRate) DEF(sv_strictAuth) DEF(sv_clientsPerIp) DEF(sv_demoNotice) DEF(sv_tellPrefix) DEF(sv_sayPrefix) DEF(sv_demoFolder) DEF(sv_authServerIP) DEF(sv_auth_engine) DEF(sv_disableRadio) DEF(sv_callvoteWaitTime) DEF(sv_ghostRadius) DEF(sv_hideChatCmd) DEF(sv_autoDemo) DEF(sv_noStamina) DEF(sv_noKnife) DEF(sv_dropSuffix) DEF(sv_dropSignature) DEF(sv_checkClientGuid) DEF(sv_antiWallhack)
 extern cvar_t *ref_sv_master[MAX_MASTER_SERVERS];
 static cvar_t *named(const char *n) {
 	int i;
@@ -267,6 +268,7 @@ static void cvars_init(void) {
 	sv_dropSuffix = ref_sv_dropSuffix = &cv[k++];
 	sv_dropSignature = ref_sv_dropSignature = &cv[k++];
 	sv_checkClientGuid = ref_sv_checkClientGuid = &cv[k++];
+	sv_antiWallhack = ref_sv_antiWallhack = &cv[k++];
 	for (i = 0; i < MAX_MASTER_SERVERS; i++) { sprintf(master_names[i], "sv_master%d", i + 1); sv_master[i] = ref_sv_master[i] = &cv[k++]; sv_master[i]->name = master_names[i]; }
 	com_dedicated = &cv[k++]; com_cl_running = &cv[k++]; com_sv_running = &cv[k++]; com_timescale = &cv[k++]; com_speeds = &cv[k++];
 	cl_paused = &cv[k++]; sv_paused = &cv[k++]; cl_shownet = &cv[k++]; com_developer = &cv[k++];

@@ -1269,6 +1269,29 @@ pub fn build(b: *std.Build) void {
     }
     test_step.dependOn(&msg_test_run.step);
 
+    // Who is sent to whom with sv_antiWallhack (src/server/hide.zig), and which
+    // walls hide (src/cm/sight.zig).
+    const sight_mod = zmod(b, .{
+        .root_source_file = b.path("src/cm/sight_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "bsp", .module = bsp_mod }},
+    });
+    const hide_mod = zmod(b, .{
+        .root_source_file = b.path("src/server/hide_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "server_c", .module = server_c.createModule() }},
+    });
+    const sight_step = b.step("test-sight", "Test sv_antiWallhack");
+    for ([_]*std.Build.Module{ sight_mod, hide_mod }) |m| {
+        const run = b.addRunArtifact(b.addTest(.{ .root_module = m }));
+        sight_step.dependOn(&run.step);
+        test_step.dependOn(&run.step);
+    }
+
     // Collision map loading, queries, traces and curved surfaces
     // (src/cm/load.zig, query.zig, boxtrace.zig, patchcollide.zig) vs.
     // cm_load.c, cm_test.c, cm_trace.c, cm_patch.c and cm_polylib.c, which
