@@ -709,3 +709,26 @@ Port checklist (native):
     relink trio + snapshot as in frames 36-60 kill sequence.
 [ ] oracle regen: QVMREC_LONG=1 + NATIVE_LONG=1 sweep (700f dmg window).
 Knobs ready: NATIVE_LONG (qvmdiff), QVMREC_LONG 700f aligned.
+
+## long-window diff status (dmg 700f, mandolin)
+Native matches the oracle through logic trap #15554 — i.e. the ENTIRE
+boot, death, ragdoll, per-frame cvar-flush machinery (the flush runs in
+RUN_FRAME every frame in BOTH; earlier "CT flush" reading was a parsing
+artifact of block attribution).  First divergence = the transition
+frame's extra waterlevel pair: oracle does two additional
+G_POINT_CONTENTS probes right after G_GET_USERCMD of CT#601 (the
+dead→spawned ClientSpawn pass re-runs pmove which checks waterlevel a
+second time before its move traces).
+
+Full respawn port = re-entering the existing spawn machinery at
+level_time>30000 during CLIENT_THINK for a dead client:
+  ClientSpawn (existing spawnLivePlayer/spawnCompletion paths, with the
+  ps field init from the initial spawn spec) + corpse-part unlink×3
+  (ragdoll cleanup: gentities seen 34266488/34267368/34374728 = limbs +
+  flag, mask-1024 EIB before each LINK) + event memcpy pair +
+  snapshot IN_PVS burst + spawnprotection 800ms countdown +
+  second pmove tail (that's where the 2 extra POINT_CONTENTS live).
+This is one focused session of porting; all specs captured (docs
+'frame-601 transition spec' above + oracle file
+/tmp/oracles/mandolin_dmg_long.jsonl, regen via
+REGEN=1 QVMREC_LONG=1 + NATIVE_LONG=1).
