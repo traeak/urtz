@@ -242,3 +242,24 @@ the raw ejection).  Port hypothesis to test natively:
   v0 = death_slope_normal * 51;   then normal PM_Friction+slide rules.
 Verified the rest of the death-cam frames are plain pmove (friction
 1e839.., gravity 1e97f.., the quarter-quantized store at frame end).
+
+## death-cam model — status after differential fitting (mandolin dmg: 125 -> 54)
+
+Captured raw ejection store (func59710, watchpoint 0x2ac50/0x2ac91/0x2acd2):
+  v0_raw = (-10.8251, -4.5932, -2.5949)
+Fit: v0 ≈ clipVelocity((0,0,-55), n, OVERCLIP); a D=51 clip against the
+port's stored ground normal reproduces the oracle's f37 ps bit-exactly:
+  f37 o=(-856.5369,-384.2332,-311.5907) v=(-10.75,-4.75,-2.75)  [identical]
+Config that got there (shipped as stage-2a): kill -> pm_type=PM_DEAD +
+handler-side clip(d=-51) ejection; the pmove .dead branch (q3 PM_DeadMove
+gravity+slide) exists but is gated OFF (dead_gravity_slide=false): the
+oracle's first post-kill frames follow the full pipeline more closely.
+f38+ the drift grows where the oracle keeps v constant — the residual
+54 diffs are (a) the death-cam's exact steady-state rule (constant v
+implies slide clips that neither add tangential gravity nor friction;
+needs the oracle's exact plane — the death probes trace mask=65537, a
+different plane-clip than the standing 33619969 probe) and (b) the
+ragdoll part integrator func224921 bone dynamics.
+Side fixes kept: flyMove had a mistranslated PM_Friction call (q3
+PM_SpectatorMove has none) — removed; pmove now copies pml.ground_trace
+plane into State.ground_normal for callers.

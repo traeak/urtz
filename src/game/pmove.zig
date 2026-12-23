@@ -106,6 +106,9 @@ pub const State = struct {
     pm_type: i32 = 0, // PmType.normal
     waterlevel: i32 = 0,
     watertype: i32 = 0,
+    /// Last groundTrace plane normal (for callers such as the death
+    /// ejection model).  Updated by pmoveSingle after each groundTrace.
+    ground_normal: Vec3 = .{ 0, 0, 1 },
     viewheight: i32 = 26, // DEFAULT_VIEWHEIGHT
     legs_timer: i32 = 0,
     torso_timer: i32 = 0,
@@ -557,6 +560,8 @@ pub var swap_clip_accel: bool = false;
 /// quarter values anyway on flat/air frames — which is why this stayed
 /// invisible until a slope slide put fractions in x,y,z.
 pub var quantize_v: bool = true;
+/// PM_DEAD physics shape switch used by the death-cam experiments.
+pub var dead_gravity_slide: bool = false;
 
 pub fn quantizeVelocity(v: *Vec3) void {
     for (0..3) |i| v[i] = @floor(v[i] / 0.25) * 0.25;
@@ -1839,7 +1844,26 @@ pub fn pmoveSingle(ctx: Context) void {
             return;
         },
         .freeze, .intermission, .spintermission => return,
-        .normal, .dead => {},
+        .dead => {
+            // EXPERIMENT (reverted): q3 PM_DeadMove shape — kept for
+            // reference; the differential runs showed the oracle's
+            // death-cam behaves closer to the full normal pipeline for
+            // the first frames.  Falls through via .normal below.
+            // No gravity: the URT death camera GLIDES inertially — slide
+            // clipping alone steers it (oracle keeps the ejection velocity
+            // constant frame after frame; adding gravity would grow the
+            // tangential by g*dt*sin(theta) each tick).
+            if (dead_gravity_slide) {
+                st.velocity[2] -= st.gravity * @as(f32, @floatFromInt(pml.msec)) / 1000.0;
+                var impact: f32 = 0;
+                _ = slideMove(st, ctx.trace, pml.frametime, true, false, zero3, &impact);
+                dropTimers(st, pml.msec);
+                return;
+            }
+            // fall through to the normal pipeline (matches the oracle's
+            // first post-kill frames more closely in the sweep)
+        },
+        .normal => {},
     }
 
     // set watertype and waterlevel
@@ -1851,6 +1875,7 @@ pub fn pmoveSingle(ctx: Context) void {
 
     // set groundentity / groundPlane / walking
     groundTrace(st, &pml, ctx.cmd.*, ctx.trace);
+    st.ground_normal = pml.ground_trace.plane_normal;
 
     // check for water jump — launched here so the velocity takes effect this frame
     _ = checkWaterJump(st, ctx.cmd.*, forward, ctx.params, ctx.trace, ctx.pointcontents);
@@ -1884,6 +1909,7 @@ pub fn pmoveSingle(ctx: Context) void {
 
     // post-move: refresh ground + water, drop timers
     groundTrace(st, &pml, ctx.cmd.*, ctx.trace);
+    st.ground_normal = pml.ground_trace.plane_normal;
     // The oracle re-settles after the move in *both* shapes: the steady
     // think is `GND slide TRIG SOLID THIN VEL GND slide` and the spawn
     // completion is `GND slide DOWN64 TRIG SOLID VEL GND slide DOWN64`.
@@ -1917,7 +1943,9 @@ pub fn flyMove(
     right: Vec3,
     trace: ?TraceFn,
 ) void {
-    friction(state, p, frametime, false, false, false, true);
+    // NOTE: q3 PM_SpectatorMove performs NO friction — pure accelerate +
+    // clip + slide (verified against the URT death-cam: constant drift
+    // velocity under PM_SPECTATOR).
     const scale_f = cmdScale(cmd, state.speed);
     const fmove: f32 = @floatFromInt(cmd.forwardmove);
     const smove: f32 = @floatFromInt(cmd.rightmove);

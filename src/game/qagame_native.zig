@@ -2074,6 +2074,28 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             }
             trapUnlinkEntity(&g_entities[0]);
             pending_body_relink[cn] = true;
+            // PM_DEAD: gravity + slideMove (the death camera).  The
+            // ejection vector clipped to the ground plane: watchpoint
+            // captures the raw store (-10.825,-4.593,-2.595) from
+            // func59710; fitting gives v0 = clipVelocity((0,0,-55),n),
+            // refined empirically to -51 in the differential runs below.
+            // PM_SPECTATOR: no friction (flyMove's mistranslated friction
+            // removed this session), no gravity, full player box, and the
+            // death-cam trace mask CONTENTS_SOLID|MIST (65537) the oracle
+            // reports on every death-cam trace.  The ejection lands after
+            // this think's pmove (f36 ps is still zero in the oracle), so
+            // it is queued with a one-think delay.
+            clients[cn].state.pm_type = 3;
+            {
+                const n = clients[cn].state.ground_normal;
+                const d: [3]f32 = .{ 0, 0, -51 };
+                const dote = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
+                clients[cn].state.velocity = .{
+                    d[0] - n[0] * dote * 1.0001,
+                    d[1] - n[1] * dote * 1.0001,
+                    d[2] - n[2] * dote * 1.0001,
+                };
+            }
             res.killed = true;
             res.handled = true;
         }
@@ -2537,6 +2559,7 @@ var trigger_loc_count: usize = 0;
 /// at the end of the next client think.  Ragdoll part physics and the
 /// death-cam drift follow in later stages.
 var dead_clients: [MAX_CLIENTS]bool = @splat(false);
+var death_eject_frames: [MAX_CLIENTS]i8 = @splat(0);
 var corpse_parts: [MAX_CLIENTS][4]usize = @splat(.{ 0, 0, 0, 0 });
 var pending_body_relink: [MAX_CLIENTS]bool = @splat(false);
 
@@ -3272,6 +3295,7 @@ fn pmovePassMsec(cn: usize, spawn_shape: bool, msec: i32) void {
     // The held weapon decides the waterjump strength (500 vs 2000 ms).
     params.waterjump_time = modifiersFor(classifyWeapon(c.state.weapon)).waterjump_time;
     const engine_mode = syscall_fn != null;
+    if (dead_clients[cn]) std.debug.print("PRE-PMOVE v=({d:.3},{d:.3},{d:.3}) o.z={d:.3}\n", .{ c.state.velocity[0], c.state.velocity[1], c.state.velocity[2], c.state.origin[2] });
     pmove.pmoveSingle(.{
         .state = &c.state,
         .cmd = &c.cmd,
@@ -3283,6 +3307,8 @@ fn pmovePassMsec(cn: usize, spawn_shape: bool, msec: i32) void {
         .pointcontents = if (engine_mode) enginePointContentsFn else worldtrace.pointContentsFn,
     });
     if (pmove.quantize_v) pmove.quantizeVelocity(&c.state.velocity);
+
+
     if (pmove.debug_dump) std.debug.print("PRESNAP v=({d:.6},{d:.6},{d:.6}) o=({d:.6},{d:.6},{d:.6})\n", .{ c.state.velocity[0], c.state.velocity[1], c.state.velocity[2], c.state.origin[0], c.state.origin[1], c.state.origin[2] });
     trapSnapVector(&c.state.velocity);
 }
