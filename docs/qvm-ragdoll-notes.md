@@ -552,3 +552,34 @@ init-time sprintf at 0x1975b reads alongside g_warmup).
   are not the gate.  NEXT: capture srvcmd per client + read gameState
   numPlaying/numClients (0x215F1xx block fields) to know ground truth
   after 2P connect.
+
+## round-machine BREAKTHROUGH (same night, round 5) — the rearm loop
+
+levelState_t is at ~0x19B40+ (time mirror 0x19E70 == s_gameState.levelTime;
+warmup deadline 0x19CD8; numClients-ish 0x19D68; frame-ish 0x19D74).
+
+Dynamic proof (ctf scenario, mandolin, 460 frames):
+  warmup_deadline(0x19CD8) == level.time + 15000 EVERY SAMPLE —
+  i.e. the game REARMS the warmup deadline each second while a gate
+  condition fails; the deadline therefore never passes and cs[1007]
+  (CS_WARMUP) stays "5".  This is q3's per-second warmup block
+  (G_RunFrame: on each second boundary, if still not startable, print
+  warmup line + push deadline).
+
+Stimulus that did NOT release the gate (verified live):
+  * 2nd client fully connected: "BlueBot^7 connected", cs[545] userinfo
+    slot written with t\3 (team blue), gentity slot1 inuse=1, gclient
+    @0x1a560 spawned with pm_type=PM_NORMAL (alive, playing!).
+    Warmup still rearms.  So the gate is NOT connected-clients, NOT
+    two-teams-with-players.
+
+Entry for next session (exact): QVMREC_WATCH=0x19cd8,4 → the rearm pc
+→ read the enclosing branch condition of that store (single function,
+likely the q3 G_RunFrame warmup block: candidates for the real gate:
+level.intermissiontime, vote pending, g_autorecord, **client 'ready'
+via ps.persistant** (URT rounds: every player must be ready),
+or sv_fps/gameState spawn wait).  One branch = done.
+
+Harness notes: scenario block names: boot/shot/live/move/ctf/dmg/resp —
+the 'ctf' block is the instrumented playground now (QVMREC_GSDUMP=1
+wtrk + slot probes; f<460; QVMREC_2P connects BlueBot there).

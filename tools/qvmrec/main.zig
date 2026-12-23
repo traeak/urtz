@@ -479,6 +479,20 @@ pub fn main(init: std.process.Init) !void {
         ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         eng.setArgv(&.{ "team", "red" });
         ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        if (init.environ_map.get("QVMREC_GSDUMP") != null) {
+            // gameState head: ps lives at 0x18CA0; q3 gameState_t header is
+            // 0x18C bytes: [infoTargets,spawnParm,levelTime,round,roundTime,
+            // numClients,numSpecators,numAliveClients,...] at base 0x18B14.
+            var gi: usize = 0;
+            var row: [1024]u8 = undefined;
+            var n: usize = 0;
+            // scan header candidates: 0x200 words before ps (0x18CA0)
+            while (gi < 128) : (gi += 1) {
+                const v = eng.readGlobalInt(0x18CA0 - 512 + gi * 4);
+                if (v != 0) n += (try std.fmt.bufPrint(row[n..], "{x}:{d} ", .{ 0x18CA0 - 512 + gi * 4, v })).len;
+            }
+            std.debug.print("gsdump {s}\n", .{row[0..n]});
+        }
         if (init.environ_map.get("QVMREC_2P") != null) {
             const ui2 = "\\name\\BlueBot\\team\\blue\\model\\gungnir\\ready\\1";
             @memcpy(eng.userinfo[1][0..ui2.len], ui2);
@@ -489,7 +503,7 @@ pub fn main(init: std.process.Init) !void {
             ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }
         var f: c_int = 0;
-        while (ok and f < 40) : (f += 1) {
+        while (ok and f < 460) : (f += 1) {
             eng.tick(50);
             var cmd = qvm_engine.UserCmd{};
             cmd.forwardmove = 127;
@@ -499,6 +513,41 @@ pub fn main(init: std.process.Init) !void {
             eng.setUsercmd(0, cmd);
             ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            if (init.environ_map.get("QVMREC_GSDUMP") != null and f == 41) {
+                var sl: usize = 1;
+                while (sl <= 4) : (sl += 1) {
+                    const clp = eng.readGlobalInt(34091368 + 880 * sl + 520);
+                    const inuse = eng.readGlobalInt(34091368 + 880 * sl + 4);
+                    const ox = if (clp > 0) eng.readGlobalInt(@as(usize, @intCast(clp)) + 20) else 0;
+                    const pmv = if (clp > 0) eng.readGlobalInt(@as(usize, @intCast(clp)) + 4) else 0;
+                    std.debug.print("slot{d} inuse={d} client={x} ox={d} pm={d}\n", .{ sl, inuse, clp, ox, pmv });
+                }
+            }
+            if (init.environ_map.get("QVMREC_GSDUMP") != null and @rem(f, 20) == 0) {
+                std.debug.print("wtrk f={d} 19cd8={d} gs={d} d68={d} d74={d} d88={d} da0={d} e70={d} cs40={d} cs44={d}\n", .{ f, eng.readGlobalInt(0x19cd8), eng.readGlobalInt(0x215f194), eng.readGlobalInt(0x19d68), eng.readGlobalInt(0x19d74), eng.readGlobalInt(0x19d88), eng.readGlobalInt(0x19da0), eng.readGlobalInt(0x19e70), eng.readGlobalInt(0x19c40), eng.readGlobalInt(0x19c44) });
+            }
+            if (init.environ_map.get("QVMREC_GSDUMP") != null and @rem(f, 5) == 0) {
+                std.debug.print("trk f={d} 1c0={x} 1bc={x} 1c4={d} 1c8={d} 1cc={d} 1a4={d}\n", .{ f, eng.readGlobalInt(0x20831c0), eng.readGlobalInt(0x20831bc), eng.readGlobalInt(0x215f1c4), eng.readGlobalInt(0x215f1c8), eng.readGlobalInt(0x215f1cc), eng.readGlobalInt(0x215f1a4) });
+            }
+            if (init.environ_map.get("QVMREC_GSDUMP") != null and f == 60) {
+                if (eng.readGlobalInt(0x200000) == 0x7f) {}
+                var si: usize = 0x1000;
+                while (si < 0x21a0000 / 4 - 1) : (si += 1) {
+                    const a: usize = si * 4;
+                    const v = eng.readGlobalInt(a);
+                    if (v >= 4998 and v <= 5002) std.debug.print("timehit {x}={d}\n", .{ a, v });
+                }
+                const regs = [_][2]i32{ .{ 0x19b40, 0x1a000 } };
+                for (regs) |rg| {
+                    var gj: usize = 0;
+                    const words: usize = @intCast(@divTrunc(rg[1] - rg[0], 4));
+                    while (gj < words) : (gj += 1) {
+                        const a: usize = @intCast(rg[0] + @as(i32, @intCast(gj * 4)));
+                        const v = eng.readGlobalInt(a);
+                        if (v != 0) std.debug.print("gsd{d} {x}={d}\n", .{ f, a, v });
+                    }
+                }
+            }
             // QVMREC_PROBE: per-frame ps event bookkeeping of client 0
             // (gentity_t+520 -> gclient_t; ps at client+0: eventSequence
             // @108, events[2] @112.., lastConsumedSeq @464), plus the
@@ -536,7 +585,24 @@ pub fn main(init: std.process.Init) !void {
         eng.setArgv(&.{ "team", "red" });
         ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         var f: c_int = 0;
-        while (ok and f < 60) : (f += 1) {
+        const fmax: c_int = if (init.environ_map.get("QVMREC_LONG") != null) 400 else 60;
+        while (ok and f < fmax) : (f += 1) {
+            if (init.environ_map.get("QVMREC_RSDUMP") != null and @rem(f, 10) == 0 and f > 33) {
+                std.debug.print("trk f={d} now={d} ps468={d} ps472={d} pm={d} health~={d}\n", .{ f, eng.clock_ms, eng.readGlobalInt(101536 + 468), eng.readGlobalInt(101536 + 472), eng.readGlobalInt(101536 + 4), eng.readGlobalInt(101536 + 1016) });
+            }
+            if (init.environ_map.get("QVMREC_RSDUMP") != null and f == 37) {
+                const cl = eng.readGlobalInt(34091368 + 520);
+                if (cl > 0) {
+                    var oi: usize = 0;
+                    while (oi < 512) : (oi += 1) {
+                        const v = eng.readGlobalInt(@as(usize, @intCast(cl)) + oi * 4);
+                        if (v > 1700 and v < 60000) std.debug.print("rsd +{d}={d}\n", .{ oi * 4, v });
+                        const w = eng.readGlobalInt(101536 + oi * 4);
+                        if (w != 0 and oi > 100) std.debug.print("psd +{d}={d}\n", .{ oi * 4, w });
+                    }
+                    std.debug.print("rsd now={d}\n", .{eng.clock_ms});
+                }
+            }
             eng.tick(50);
             var dmg_cmd = qvm_engine.UserCmd{};
             if (init.environ_map.get("QVMREC_YAW90") != null) dmg_cmd.angles = .{ 0, 16384, 0 };
