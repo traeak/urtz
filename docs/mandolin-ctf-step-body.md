@@ -289,12 +289,25 @@ the residual is ordering of friction/slide/clip, not the constant).
 A `PM_SLIDE_ACCEL` knob has zero effect (wishdir acceleration adds
 nothing at speeds above wishspeed).
 
-WHY IT IS NOT ENABLED: mandolin/move's oracle has the identical flag
-timeline (jump f28, bit 12 set, ground f38, same drive profile) yet its
-landing-frame physics matches plain pm_frict = 4.0 exactly — applying
-the fitted 3.72 there REGRESSES move from 0 to 7 diffs.  So bit 12 is
-not the discriminator; whatever gates the reduced friction is some
-other state that differs between the two scenarios at landing (their
-oracles differ from each other somewhere upstream).  The knobs
-(`PM_SLIDE_FRICT`, `PM_SLIDE_ACCEL`) and PMF_URT_SLIDE plumbing are in
-place for whoever cracks that.
+FRICTION WAS THE WRONG KNOB.  mandolin/move's oracle has the identical
+flag timeline yet its landing frame matches plain pm_frict = 4.0, and
+applying 3.72 there regresses move 0 -> 7.  The correct discriminator
+turned out to be the wishdir ACCELERATION on the slide-flag frames:
+`PM_SLIDE_ACCEL` >= 4.5 (tested through 10) reproduces the oracle's
+landing vx,vy EXACTLY with standard friction — (128.75, 236.0) where
+4.05 gives (127.5, 232.5).  Any value >= 4.5 saturates identically
+(the wishdir deficit is fully consumed), which is consistent with a
+trailing `PM_Accelerate(wishdir, wishspeed, pm_accelerate=10)` — the
+ioq3 PM_StepSlideMove `both` tail the port does not replay.  mandolin/
+move is unaffected (its landing frame is accel-insensitive).
+
+Shipped with slide_accel = 10 (the q3 pm_accelerate constant, on the
+plateau): mandolin/ctf value diffs 4 -> 2, zero regressions anywhere.
+
+WHAT REMAINS (2 diffs): landing-frame vz 10.0 vs oracle 9.75 and
+origin z off by 0.012 — a settle/snap difference at the commit-slide
+endpoint, not velocity magnitude.  A clip-before-accelerate reordering
+(PM_SWAP_CLIP_ACCEL) was tried and is destructively wrong (14 diffs,
+4 missing traces) — q3's friction->accelerate->clip order stands.
+The residual needs the commit-slide endpoint handling in func54981
+decoded op-by-op (trace endpos usage, step-up restore bias).

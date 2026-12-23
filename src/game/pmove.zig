@@ -542,6 +542,11 @@ pub const URT_SOLID_MASK: i32 = 33619969; // 0x2010001
 
 /// Debug: print raw bits of the step-slide gravity-branch probe vectors.
 pub var step_probe_dbg: bool = false;
+
+/// Experiment knob: clip velocity to the ground plane BEFORE the wishdir
+/// acceleration in walkMove (see mandolin/ctf f39 notes in
+/// docs/mandolin-ctf-step-body.md).
+pub var swap_clip_accel: bool = false;
 pub const URT_TRIGGER_MASK: i32 = 65537; // 0x10001
 
 /// The head probe sits this far above the origin (`playerState+164`, read
@@ -1139,6 +1144,12 @@ pub fn walkMove(
     }
 
     // hit players temporarily lose full control
+    // Landing-frame ordering experiment (mandolin/ctf f39): with a big
+    // vz, clip-then-accelerate moves velocity into the plane BEFORE the
+    // wishdir projection, which is exactly where the oracle's landing
+    // frame differs.  On steady ground frames vz is already planar so
+    // the swap is arithmetically invisible there.
+    if (swap_clip_accel) state.velocity = clipVelocity(state.velocity, ground.plane_normal, OVERCLIP);
     const accel = if (slick or knockback) p.air_accelerate else if (state.waterlevel > 0) p.accelerate else if (state.pm_flags & PMF_URT_SLIDE != 0 and p.slide_accel > 0) p.slide_accel else p.friction + 0.05;
     accelerate(state, wishdir, wishspeed, accel, frametime);
 
@@ -1150,7 +1161,7 @@ pub fn walkMove(
     const vel = length(state.velocity);
 
     // slide along the ground plane
-    state.velocity = clipVelocity(state.velocity, ground.plane_normal, OVERCLIP);
+    if (!swap_clip_accel) state.velocity = clipVelocity(state.velocity, ground.plane_normal, OVERCLIP);
     const clipped = state.velocity;
 
     // don't decrease velocity going up/down a slope: renormalize to `vel`

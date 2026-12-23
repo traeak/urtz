@@ -1115,11 +1115,21 @@ pub fn probeState(cn: usize) *pmove.State {
 /// flag timeline is identical yet wants pm_frict 4.0 — so the real rule
 /// depends on state beyond the flag and is still open.  Left OFF.
 pub var slide_friction_override: f32 = 0;
-pub var slide_accel_override: f32 = 0;
+/// Landing-frame wishdir acceleration (mandolin/ctf f39).  Any value
+/// >= 4.5 reproduces the oracle's vx,vy exactly (the wishdir deficit
+/// saturates); 4.05 (pm_frict+0.05) undershoots by (1.25,3.5).  Using
+/// the q3 `pm_accelerate` constant 10 -- the value a trailing
+/// PM_Accelerate(wishdir, wishspeed, pm_accelerate) after the first
+/// slide would pass (ioq3 PM_StepSlideMove's `both` tail).
+pub var slide_accel_override: f32 = 10;
 
 pub fn setStepDebug(on: bool) void {
     pmove.step_debug = on;
     pmove.step_probe_dbg = on;
+}
+
+pub fn setSwapClipAccelerate(on: bool) void {
+    pmove.swap_clip_accel = on;
 }
 
 pub fn setWaterDebug(on: bool) void {
