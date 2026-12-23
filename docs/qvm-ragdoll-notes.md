@@ -542,3 +542,13 @@ init-time sprintf at 0x1975b reads alongside g_warmup).
    consumes a level timer that G_InitGame arms only under some
    condition we have not triggered (candidates: numPlaying counts
    gameState not clients; or level.intermission/nextmap latch).
+
+## round-machine recon round 4 — QVMREC_2P scaffolding
+* qvmrec resp scenario can now connect a second client (userinfo[1],
+  CONNECT svNetId 2 + BEGIN + `team blue` via CLIENT_COMMAND(1)).
+  Result: game executes CONNECT(1) (trace ok, 420 frames run) but
+  no BlueBot print (srvcmd[1] is not captured by the shim) and cs[1007]
+  still "5".  Either the connect is rejected in-game or 2x1-man teams
+  are not the gate.  NEXT: capture srvcmd per client + read gameState
+  numPlaying/numClients (0x215F1xx block fields) to know ground truth
+  after 2P connect.

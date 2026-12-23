@@ -479,6 +479,15 @@ pub fn main(init: std.process.Init) !void {
         ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         eng.setArgv(&.{ "team", "red" });
         ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        if (init.environ_map.get("QVMREC_2P") != null) {
+            const ui2 = "\\name\\BlueBot\\team\\blue\\model\\gungnir\\ready\\1";
+            @memcpy(eng.userinfo[1][0..ui2.len], ui2);
+            eng.ui_len[1] = ui2.len;
+            ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 1, 2, 0, 0, 0, 0, 0, 0, 0, 0 });
+            ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            eng.setArgv(&.{ "team", "blue" });
+            ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        }
         var f: c_int = 0;
         while (ok and f < 40) : (f += 1) {
             eng.tick(50);
