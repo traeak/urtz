@@ -732,3 +732,30 @@ This is one focused session of porting; all specs captured (docs
 'frame-601 transition spec' above + oracle file
 /tmp/oracles/mandolin_dmg_long.jsonl, regen via
 REGEN=1 QVMREC_LONG=1 + NATIVE_LONG=1).
+
+## native respawn port: STATUS (long-window mandolin dmg, 700f)
+
+Implemented (all in qagame_native.zig):
+* respawn_due/respawnFlush + func9287 gate `game_clock >= 30000`, where
+  the game clock = harness milliseconds = level_time + 50 (it leads the
+  G_RunFrame arg mirror by one frame — root cause of three off-by-one
+  chases; oracle CT#601 already thinks LIVE).
+* flip (in runPmove right after the usercmd read): pm=0, vel=0,
+  chosenSpawn +9, yaw re-seed, spawn contents probe, corpse slot
+  unlink pending @+100 (fires next RUN = oracle #602 ✓).
+* death handler: flying-limb parts expire at death+30000 (oracle #636 ✓).
+* RUN burst: spawn-point sweep + userinfo/usercmd + unlink/link pair +
+  `scoress … deaths=1 …` (real PERS_DEATHS) + corpse_part[0] relink with
+  +450 expiry (oracle #609 ✓).
+Result: whole burst matches; RUN#601 residual = step-body pair caused by
+WRONG respawn placement; CT#602 +1 probe same root.
+
+REMAINING (next):
+1. Respawn placement = oracle RNG draw from the red spawn pool
+   (oracle point ~(-1096,-698,-411) — a deep pool entry; native
+   rotation picked (-998,-448,-336)). Port Com_Random draw parity for
+   PickPlayerSpawnIndex: sequence incl. the 4 death-ejection draws.
+2. The pre-existing order divergence at logic #15555 = CT#36 slip-body
+   phase (mandolin dmg known item), NOT respawn.
+Sweep unchanged (all 60f windows green/known). Long-window check:
+NATIVE_LONG=1 + /tmp/oracles/mandolin_dmg_long.jsonl (regen: QVMREC_LONG=1).

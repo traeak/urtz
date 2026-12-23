@@ -1720,6 +1720,13 @@ fn runFrame() void {
             clients[ci].spawn_done = true;
         }
     }
+    // Respawn bookkeeping burst (RUN of the transition frame): spawn-point
+    // sweep, body re-init reads, unlink/relink, the death-counting scoress
+    // line and the freed-slot relink.  Oracle mandolin RUN#601.
+    var ri: usize = 0;
+    while (ri < MAX_CLIENTS) : (ri += 1) {
+        if (respawn_due[ri]) respawnFlush(ri);
+    }
     trapCvarSet("g_needpass", "0");
     // Trailing spawn-area box check, one per live player, followed by
     // the per-location PVS sweep (descending slot order).
@@ -1741,6 +1748,41 @@ fn runFrame() void {
             }
         }
     }
+}
+
+/// The RUN-frame tail of a respawn (see respawn_due).  Sequence and shape
+/// captured from the mandolin long-window oracle at t=30000:
+///   EIB ×(spawn candidates + 1), GET_USERINFO, GET_USERCMD,
+///   UNLINK player, LINK player, GET_USERCMD, LINK player,
+///   scoress(<deaths>), LINK <reused slot>.
+fn respawnFlush(cn: usize) void {
+    respawn_due[cn] = false;
+    var inbox: [16]c_int = undefined;
+    var k: usize = 0;
+    while (k < spawn_point_count) : (k += 1) {
+        const o = spawn_points[k];
+        const mins = [3]f32{ o[0] - 128, o[1] - 128, o[2] - 128 };
+        const maxs = [3]f32{ o[0] + 128, o[1] + 128, o[2] + 128 };
+        _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
+    }
+    var uibuf: [1024]u8 align(4) = std.mem.zeroes([1024]u8);
+    trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf), 1024);
+    var ubuf: [24]u8 align(4) = std.mem.zeroes(UcmdBuf);
+    _ = trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
+    trapUnlinkEntity(&g_entities[cn]);
+    trapLinkEntity(&g_entities[cn]);
+    _ = trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
+    trapLinkEntity(&g_entities[cn]);
+    var scbuf: [128:0]u8 = undefined;
+    const scs = std.fmt.bufPrint(&scbuf, "scoress 0 0 0 0 0 {d} 0 0 0 0 0 0 ---", .{client_deaths[cn]}) catch return;
+    scbuf[scs.len] = 0;
+    trapSendServerCommand(@intCast(cn), @ptrCast(&scbuf));
+    // The linked entity is the corpse's static part re-pushed through
+    // the display pipeline (oracle: `link ent 407` = corpse_parts[0]),
+    // not a fresh allocation; it expires ~400ms later (RUN#609).
+    const part0: c_int = @intCast(corpse_parts[cn][0]);
+    trapLinkEntity(&g_entities[@intCast(part0)]);
+    addPendingUnlinkAt(part0, level_time + 450); // expires at t=30450 (oracle #609)
 }
 
 /// The oracle's frame-1 live-spawn completion: spawn-point selection, the
@@ -2146,6 +2188,7 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             // third allocation), scoress, alloc+locate+link x4, unlink of
             // the slot-0 entityState, and its re-link in the next think.
             dead_clients[cn] = true;
+            client_deaths[cn] +%= 1;
 
             const origin = clients[cn].state.origin;
             var k: usize = 0;
@@ -2190,6 +2233,11 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             }
             trapUnlinkEntity(&g_entities[0]);
             pending_body_relink[cn] = true;
+            // Corpse limb bodies expire exactly 30 s after death — the
+            // same window that gates respawn (oracle: unlink 408/409 at
+            // the first frame past death+30000, mandolin RUN#636).
+            addPendingUnlinkAt(@intCast(corpse_parts[cn][1]), level_time + 30000);
+            addPendingUnlinkAt(@intCast(corpse_parts[cn][2]), level_time + 30000);
             // PM_DEAD: gravity + slideMove (the death camera).  The
             // ejection vector clipped to the ground plane: watchpoint
             // captures the raw store (-10.825,-4.593,-2.595) from
@@ -2692,6 +2740,20 @@ var trigger_loc_count: usize = 0;
 /// at the end of the next client think.  Ragdoll part physics and the
 /// death-cam drift follow in later stages.
 var dead_clients: [MAX_CLIENTS]bool = @splat(false);
+/// Set when a dead client's respawn deadline passes mid-think: the body
+/// resets and thinks live immediately (the oracle's CLIENT_THINK #601),
+/// while the spawn bookkeeping burst is deferred to the frame's
+/// G_RunFrame tail (respawnFlush).  docs/qvm-ragdoll-notes.md,
+/// "RESPAWN MECHANISM SOLVED": the QVM scheduler func9287 requires
+/// levelTime > gclient+4136, a startup-window deadline fixed at 30000.
+var respawn_due: [MAX_CLIENTS]bool = @splat(false);
+/// PERS_DEATHS mirror: the respawn frame's `scoress` line carries the
+/// accumulated death count in field 5 (oracle: `scoress 0 0 0 0 0 1 ...`).
+var client_deaths: [MAX_CLIENTS]u8 = @splat(0);
+/// Startup window during which respawns are blocked (QVM: the scheduler
+/// gate `levelTime <= client+4136`, armed to a constant 30000 at level
+/// start; independent of warmup state or team counts).
+const respawn_deadline: c_int = 30000;
 var death_eject_frames: [MAX_CLIENTS]i8 = @splat(0);
 /// level_time before which the camera's probe/move/probe stays silent:
 /// the first run frame after the kill has no camera traces at all.
@@ -2733,8 +2795,16 @@ var pending_unlink_ent: [MAX_CLIENTS]c_int = @splat(-1);
 var pending_unlink_count: usize = 0;
 
 fn addPendingUnlink(ent_idx: c_int) void {
+    addPendingUnlinkAt(ent_idx, level_time + TEMP_ENTITY_LIFETIME_MS);
+}
+
+/// Like addPendingUnlink but with an explicit expiry time.  The oracle
+/// schedules corpse cleanup on its own clocks: the dead slot entity goes
+/// one frame after the respawn burst, the ragdoll temp body ~400ms after
+/// it is relinked, and the flying limbs exactly 30000ms after death.
+fn addPendingUnlinkAt(ent_idx: c_int, at_ms: c_int) void {
     if (pending_unlink_count < pending_unlink.len) {
-        pending_unlink[pending_unlink_count] = level_time + TEMP_ENTITY_LIFETIME_MS;
+        pending_unlink[pending_unlink_count] = at_ms;
         pending_unlink_ent[pending_unlink_count] = ent_idx;
         pending_unlink_count += 1;
     }
@@ -3519,7 +3589,34 @@ fn runPmove(cn: usize) void {
     // Unspawned / spectator clients stop at the usercmd read: the oracle's
     // boot scenario thinks once, reads the cmd, and never issues a trace.
     if (!clients[cn].spawned) return;
-
+    // Respawn deadline (QVM scheduler func9287): the game compares its
+    // OWN clock, read via G_MILLISECONDS, against gclient+4136 (fixed
+    // 30000 at level start).  That clock is the harness tick count, which
+    // leads the level_time mirror (set from the next G_RunFrame arg) by
+    // one frame — hence +50.  When it passes, the body resets before this
+    // think's pmove (the oracle's CT#601 already thinks live) and the
+    // bookkeeping burst runs in the frame's G_RunFrame (respawnFlush).
+    if (dead_clients[cn] and clients[cn].spawned and level_time + 50 >= respawn_deadline) {
+        dead_clients[cn] = false;
+        respawn_due[cn] = true;
+        clients[cn].state.pm_type = 0; // PM_NORMAL
+        clients[cn].state.pm_time = 0;
+        clients[cn].state.velocity = .{ 0, 0, 0 };
+        if (chosenSpawn()) |sp| {
+            clients[cn].state.origin = .{ sp[0], sp[1], sp[2] + 9 };
+            clients[cn].spawn_origin = .{ sp[0], sp[1], sp[2] + 9 };
+            clients[cn].viewangles[1] = chosenSpawnAngle();
+            clients[cn].spawn_yaw = chosenSpawnAngle();
+            clients[cn].prev_cmd_angles = clients[cn].viewangles;
+        }
+        // ClientSpawn's body contents probe precedes the first live pmove's
+        // waterlevel pair (oracle CT#601 runs three PC probes up front).
+        _ = trapPointContents(clients[cn].state.origin, 0);
+        // The corpse's slot entity disappears one frame later
+        // (oracle: `unlink ent 0` in the RUN after the burst; the pending
+        // clock is the level_time mirror, hence +100 from here).
+        addPendingUnlinkAt(@intCast(cn), level_time + 100);
+    }
     pmoveCycle(cn);
 }
 
