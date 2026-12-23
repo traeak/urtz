@@ -283,3 +283,35 @@ plane into State.ground_normal for callers.
 - Shipped state unchanged: pm_type=3 + clip((0,0,-51),ground_normal) at
   kill; mandolin dmg = 54 missing (mostly func224921 part probes + the
   cam's steady frames), zero extras, live scenarios unaffected.
+
+## PART tool: live corpse-part state — the camera IS a part
+
+QVMREC_PART=224921 dumps entityState slots 407..414 on every entry of
+the part integrator.  Captured on mandolin dmg death:
+
+  407: o=(-856,-384,-311) v=0                 (head? stays at death spot)
+  408: v=(-86.5519, 119.1285, 240.0313)       (huge random throw part)
+  409: v=(140.0439, -45.5030, 157.2804)       (huge random throw part)
+  410: v=0, m588=100663297, f824 counts 0,3,6 (torso: mask-carrier, tick
+       counter increments by 3 per frame — 3 = its trace calls?)
+  411: v=(-10.7500,-4.7500,-2.7500) o moves   *** == the death-cam ps
+       velocity EXACTLY, constant f37..41.  The camera IS part 411.
+
+func224921 fully decoded (213 instrs): per-frame part think:
+  ent->f824++;  if (==1) func224698(ent,0);
+  v[2] -= 4.0;                        # dt-baked per-frame gravity
+  newpos = o + v;                     # NOT v*dt — v is already per-frame
+  trap_Trace(&tr, o, ent->f436, ent->f448, newpos, 0, ent->f588);
+  if (tr contents/fraction path) { o = result; v = 0; ent->f488 = o;
+                                   func(-31-ish time, ent); }
+Notes: velocities are PER-FRAME (o += v directly) — that fixes the
+factor-of-20 in all my earlier fits (raw ejection (-10.825,-4.593,-2.595)
+is a per-frame step; the ps move delta -0.5375/frame ≈ v/20 seen earlier
+was the CAMERA being ps-style integrated by the client think instead).
+Part 411's dynamics (constant while grounded at f37-41, ramping when it
+leaves the ledge at f42) match 'gravity-when-airborne' — the failed V2
+overshot only because the ejection used the wrong plane normal
+(standing 33619969 probe vs the part's mask) and because slideMove's
+multi-clip loop re-amplifies.  Next: implement 411 with the per-frame
+integrator above and its OWN ground probe mask; the huge 408/409 throws
+explain the ragdoll relink bursts.
