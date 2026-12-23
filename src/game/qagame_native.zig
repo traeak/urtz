@@ -2272,14 +2272,18 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             death_eject_frames[cn] = 2; // re-eject once the new mask has
             // produced a fresh groundTrace plane (end of the f36 think)
             {
+                // Watchpoint law (QVMREC_WP 0x18cc0, frame-stamped): the
+                // dead camera's velocity is recomputed EVERY dead think as
+                // the unit downslope direction of the ground plane scaled
+                // to exactly 12 units/s:
+                //     t = clip((0,0,-12), n) ; v = t/|t| * 12
+                // (mandolin: (-10.737994,-4.663978,-2.634921), |v|=12.0007;
+                // flat planes yield exactly 0 — firingrange snaps v=0.)
                 const n = clients[cn].state.ground_normal;
-                const d: [3]f32 = .{ 0, 0, -53 };
-                const dote = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
-                const eject_v = [3]f32{
-                    d[0] - n[0] * dote * 1.0001,
-                    d[1] - n[1] * dote * 1.0001,
-                    d[2] - n[2] * dote * 1.0001,
-                };
+                const dote = -12.0 * n[2];
+                const t: [3]f32 = .{ -n[0] * dote, -n[1] * dote, -12.0 - n[2] * dote };
+                const m = @sqrt(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]);
+                const eject_v = if (m > 0) [3]f32{ t[0] * (12.0 / m), t[1] * (12.0 / m), t[2] * (12.0 / m) } else t;
                 death_part_v[cn] = eject_v; // ps stays zero on the death frame;
                 // the delayed ejector after the first dead pmove applies it,
                 // matching the oracle's f36 = v 0 / no move trace.
@@ -3605,31 +3609,6 @@ fn pmovePassMsec(cn: usize, spawn_shape: bool, msec: i32) void {
         .trace = if (engine_mode) engineTraceFn else worldtrace.traceFn,
         .pointcontents = if (engine_mode) enginePointContentsFn else worldtrace.pointContentsFn,
     });
-    if (death_eject_frames[cn] > 0) {
-        // Re-derive the ejection from the death-cam ground plane (the
-        // mask-65537 groundTrace has now run once; its normal reproduces
-        // the oracle's raw part-411 store (-10.8251,-4.5932,-2.5949)).
-        death_eject_frames[cn] -= 1;
-        if (death_eject_frames[cn] == 0) {
-            const n = c.state.ground_normal;
-            const d: [3]f32 = .{ 0, 0, -53 };
-            const dote = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
-            death_part_v[cn] = .{
-                d[0] - n[0] * dote * 1.0001,
-                d[1] - n[1] * dote * 1.0001,
-                d[2] - n[2] * dote * 1.0001,
-            };
-        }
-        if (death_eject_frames[cn] == 0) c.state.velocity = death_part_v[cn];
-    }
-    if (dead_clients[cn] and death_eject_frames[cn] == 0) {
-        // The camera's velocity is the part's, immune to pmove drift.
-        // Its z ramps only through the glide's plane clips (the ledge
-        // frames), so no external adjustment here.  The first two dead
-        // thinks keep v at zero (the oracle's corpse settles before the
-        // camera comes loose: no mid waterlevel probe until CT#38).
-        c.state.velocity = death_part_v[cn];
-    }
     if (pmove.quantize_v) pmove.quantizeVelocity(&c.state.velocity);
 
     if (pmove.debug_dump) std.debug.print("PRESNAP v=({d:.6},{d:.6},{d:.6}) o=({d:.6},{d:.6},{d:.6})\n", .{ c.state.velocity[0], c.state.velocity[1], c.state.velocity[2], c.state.origin[0], c.state.origin[1], c.state.origin[2] });

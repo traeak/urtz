@@ -1904,13 +1904,34 @@ pub fn pmoveSingle(ctx: Context) void {
                 st.watertype = 0;
                 groundTrace(st, &pml, ctx.cmd.*, ctx.trace);
                 st.ground_normal = pml.ground_trace.plane_normal;
-                // The mid-height read rides on thinks with a live glide
-                // velocity.  (mandolin CT#43+ shows the QVM zeroes ps
-                // velocity once the corpse camera truly rests — our RUN
-                // glide keeps a micro-slide alive on gentle slopes; the
-                // rest-detection is the open z-term-family physics item.)
-                const v_moving = st.velocity[0] != 0 or st.velocity[1] != 0 or st.velocity[2] != 0;
-                if (v_moving) {
+                // Dead-camera velocity law (watchpoint-proven, frame
+                // stamped): starting with the THIRD dead think (oracle
+                // CT#38; the first two thinks run no chain) the QVM
+                // recomputes ps.velocity from THIS think's ground plane
+                // as the unit downslope direction scaled to 12/s:
+                //     t = clip((0,0,-12), n);  v = t/|t| * 12
+                // Flat planes clip to the zero vector (firingrange
+                // camera snaps v=0 every think).  Recomputed fresh —
+                // nothing carries across thinks.
+                if (st.dead_thinks >= 2) {
+                    const n = pml.ground_trace.plane_normal;
+                    std.debug.print("CHAIN t={d} n=({d},{d},{d})\n", .{ st.dead_thinks, n[0], n[1], n[2] });
+                    const dote = -12.0 * n[2] * 1.001;
+                    const t: [3]f32 = .{ -n[0] * dote, -n[1] * dote, -12.0 - n[2] * dote };
+                    const m = @sqrt(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]);
+                    st.velocity = if (m > 0) [3]f32{ t[0] * (12.0 / m), t[1] * (12.0 / m), t[2] * (12.0 / m) } else zero3;
+                }
+                // The mid-height water recheck fires while the camera
+                // both has a live glide vector AND its ground trace is
+                // bedded into the surface (fraction <= 0.05): mandolin
+                // CT#38..42 (f = 0.0000..0.0429, probes) vs CT#43+
+                // (f = 0.0537+ as the slide steepens, silent).
+                // The mid read fires only when the camera actually SLIDES
+                // (horizontal component nonzero — on a flat plane the clip
+                // leaves only the +0.012 overClip residue, which the oracle
+                // never probes), AND the hull is bedded (fraction <= 0.05).
+                const v_slide = st.velocity[0] != 0 or st.velocity[1] != 0;
+                if (v_slide and pml.ground_trace.fraction <= 0.05) {
                     var pt = st.origin;
                     pt[2] -= 7;
                     _ = ctx.pointcontents(pt, st.client_num);

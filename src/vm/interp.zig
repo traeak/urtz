@@ -70,6 +70,12 @@ pub var last_enter_caller_pc: u32 = 0;
 /// target lands in [watch_addr, watch_addr + watch_len) prints pc and
 /// old/new words to stderr.  Used to replay ps.velocity / ps.origin
 /// writes opcode by opcode (mandolin f39 clip/accelerate chain).
+/// Current harness clock (ms) mirrored by the driver so watchpoint lines
+/// can be attributed to a frame without interleaving the trap stream.
+pub var frame_ms: i64 = -1;
+/// When non-negative, every store4 executing at this pc dumps the enclosing
+/// frame's locals and the QVM globals window (mechanism RE aid).
+pub var watch_pc_dump: i32 = -1;
 pub var watch_addr: i32 = 0;
 pub var watch_len: i32 = 0;
 /// When true every OP_STORE4 prints pc+addr (write-histogram forensics).
@@ -239,8 +245,22 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                     if (store_trace_on) {
                         std.debug.print("WS {x} {x}\n", .{ pc, r1 });
                     }
+                    if (watch_pc_dump == pc) {
+                        std.debug.print("WPD ps={x} addr={x} val={d:.5} locals:", .{ ps, r1, @as(f32, @bitCast(r0)) });
+                        var oi: i32 = 60;
+                        while (oi <= 168) : (oi += 4) {
+                            const a = ps +% @as(i32, @intCast(oi));
+                            std.debug.print(" {d}:{d:.4}", .{ oi, @as(f32, @bitCast(ld32(image, mask, a))) });
+                        }
+                        std.debug.print("\n  glo:", .{});
+                        var vi: i32 = 0x18cb8;
+                        while (vi <= 0x18cd0) : (vi += 4) std.debug.print(" ps{x}:{d:.4}", .{ vi, @as(f32, @bitCast(ld32(image, mask, vi))) });
+                        var gi: i32 = 0x2166c80;
+                        while (gi <= 0x2166cd4) : (gi += 4) std.debug.print(" {x}:{d:.4}", .{ gi, @as(f32, @bitCast(ld32(image, mask, gi))) });
+                        std.debug.print("\n", .{});
+                    }
                     if (watch_len > 0 and r1 >= watch_addr and r1 < watch_addr +% watch_len) {
-                        std.debug.print("W pc={x} addr={x} {x} -> {x}\n", .{ pc, r1, ld32(image, mask, r1), r0 });
+                        std.debug.print("W ms={d} pc={x} addr={x} {x} -> {x}\n", .{ frame_ms, pc, r1, ld32(image, mask, r1), r0 });
                     }
                     st32(image, mask, r1, r0);
                     sp -%= 2;

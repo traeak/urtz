@@ -642,6 +642,7 @@ pub fn main(init: std.process.Init) !void {
                 }
             }
             eng.tick(50);
+            interp.frame_ms = eng.clock_ms;
             var dmg_cmd = qvm_engine.UserCmd{};
             if (init.environ_map.get("QVMREC_YAW90") != null) dmg_cmd.angles = .{ 0, 16384, 0 };
             eng.setUsercmd(0, dmg_cmd);
