@@ -418,3 +418,34 @@ Knockback coverage needs G_Damage ported first.  Facts established:
   the damage math (armor/vest absorption, knockback velocity,
   PMF_TIME_KNOCKBACK + pm_time set) should then port against qvmrec
   watchpoint captures of ps once any damage source fires.
+
+## damage recon round 2 — the death sequence fires (dmg scenario)
+
+The `dmg` scenario (ctf boot, team red, `kill` console command at f35)
+DOES execute the damage subsystem — confirmed facts:
+
+- `kill` is a real dispatcher command (its string block also carries
+  `noclip`, `notarget`, `god`, `give`, `setviewpos`, `follow*`…).
+  Timing: effect lands ~2 frames after the command; earlier attempts
+  (f10) hit while the client was still not fully spawned and were
+  silently dropped.
+- Inside the CLIENT_COMMAND frame itself the game:
+  - spawns and links FOUR corpse entities (407…410) — URT death =
+    body-part entities, each via G_LINKENTITY, plus G_LOCATE_GAME_DATA
+    (34091368, numEnts=410→411, **stride 880**, ps=101536=0x18CA0,
+    size 6336) — this re-proves the entityState-array base and stride
+    our GEDUMP/scan tooling uses;
+  - sends `scoress 0 0 0 0 1 1 0 0 0 0 0 0 ---` to the victim;
+  - sets cs[1007]="5" (death/intermission related) and later relinks
+    the corpse ents every frame (ragdoll steps);
+  - afterwards the victim's ps slowly DRIFTS with quarter-quantized
+    velocity (death-cam following the ragdoll) — no respawn within
+    25 frames (wave respawn waits).
+- ps during the fall keeps fl=0x0 with ground ent flipping 1022↔1023.
+
+Native port scope now precisely scoped by this stream: G_Damage entry
+(suicide variant first), corpse entity spawn+link ×4, scoress string
+shape, cs[1007] write, ragdoll entity physics loop, and the later
+respawn sequence.  The KB branch rides the same code path once a
+weapon-explosion source is reachable (rocket pickup positions remain
+the open item; runtime gentity-state scan is the chosen route).

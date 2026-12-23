@@ -477,6 +477,50 @@ pub fn main(init: std.process.Init) !void {
             }
         }
         _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    } else if (std.mem.eql(u8, scenario, "dmg")) {
+        // Damage recon: spawn a live ctf player, then issue the `kill`
+        // console command (suicide => G_Damage with MOD_SUICIDE).  The
+        // trap stream records the whole damage/death/respawn subsystem:
+        // prints, events, configstring deltas, corpse entities.  This is
+        // the specification for the native G_Damage port.
+        const ui = "\\name\\DamageMan\\team\\red\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
+        @memcpy(eng.userinfo[0][0..ui.len], ui);
+        eng.ui_len[0] = ui.len;
+        eng.preSeed("g_gametype", "7");
+        eng.preSeed("g_warmup", "0");
+        ok = ok and call(vm, &rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
+        ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
+        ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        eng.setArgv(&.{ "team", "red" });
+        ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        var f: c_int = 0;
+        while (ok and f < 60) : (f += 1) {
+            eng.tick(50);
+            eng.setUsercmd(0, qvm_engine.UserCmd{});
+            ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            if (f == 35) {
+                eng.setArgv(&.{ "kill", "", "", "" });
+                ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            }
+            if (init.environ_map.get("QVMREC_PROBE") != null and f > 8) {
+                const client = eng.readGlobalInt(34091368 + 520);
+                const cbase: usize = if (client > 0) @intCast(client) else 0;
+                std.debug.print("dmgprobe f={d} o=({d:.3},{d:.3},{d:.3}) v=({d:.3},{d:.3},{d:.3}) fl=0x{x} pt={d} ge={d}\n", .{
+                    f,
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 20))),
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 24))),
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 28))),
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 32))),
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 36))),
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 40))),
+                    eng.readGlobalInt(cbase + 12),
+                    eng.readGlobalInt(cbase + 16),
+                    eng.readGlobalInt(cbase + 68),
+                });
+            }
+        }
+        _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
     } else if (std.mem.eql(u8, scenario, "rj")) {
         // Rocket jump.  Boots like ctf (gametype 7, live red player),
         // waits for the spawn settle, takes a weapon via the console
@@ -533,6 +577,55 @@ pub fn main(init: std.process.Init) !void {
                     eng.readGlobalInt(cbase + 16),
                     eng.readGlobalInt(cbase + 68),
                 });
+            }
+            if (init.environ_map.get("QVMREC_GEDUMP")) |gd| {
+                // Raw hexdump of one gentity (int + float readings per word)
+                // to pin down currentOrigin/mins/maxs field offsets.
+                if (f == 15) {
+                    if (std.mem.eql(u8, gd, "scan")) {
+                        // Each gentity slot (globals+4920, stride 880) starts
+                        // with a heap pointer; scan each block for the live
+                        // player's float origin (-856,-384) to pin the layout.
+                        var i: usize = 0;
+                        while (i < 1400) : (i += 1) {
+                            const paddr = eng.readGlobalInt(34091368 + 4920 + i * 880);
+                            if (paddr <= 0x1000 or paddr >= 0x4000000) continue;
+                            const pu: usize = @intCast(paddr);
+                            var w: usize = 0;
+                            while (w < 1584) : (w += 1) {
+                                const v = eng.readGlobalInt(pu + w * 4);
+                                const fx: f32 = @bitCast(v);
+                                if (fx > -856.01 and fx < -855.99) {
+                                    const n = eng.readGlobalInt(pu + w * 4 + 4);
+                                    const g: f32 = @bitCast(n);
+                                    if (g > -384.01 and g < -383.99) {
+                                        std.debug.print("HIT ent={d} block=0x{x} off={d} z={d:.3}\n", .{ i, pu, w * 4, @as(f32, @bitCast(eng.readGlobalInt(pu + w * 4 + 8))) });
+                                    }
+                                }
+                            }
+                        }
+                    } else if (std.mem.eql(u8, gd, "globals")) {
+                        // Dump the globals region; pointer-looking words are
+                        // candidate gentities/gclientMap_t bases.
+                        var g: usize = 0;
+                        while (g < 32768) : (g += 4) {
+                            const v = eng.readGlobalInt(34091368 + g);
+                            const u: u32 = @bitCast(v);
+                            if (u & 15 == 0 and ((u > 0x20000 and u < 0x300000) or (u > 0x1000000 and u < 0x4000000))) {
+                                std.debug.print("GLOB+{d} -> 0x{x}\n", .{ g, u });
+                            }
+                        }
+                    } else {
+                    const idx = std.fmt.parseInt(usize, gd, 0) catch 1023;
+                    const base: usize = 34091368 + idx * 880;
+                    var w: usize = 0;
+                    while (w < 220) : (w += 1) {
+                        const v = eng.readGlobalInt(base + w * 4);
+                        const fv: f32 = @bitCast(v);
+                        std.debug.print("GE{d}+{d:>3} 0x{x:0>8} {d:.4}\n", .{ idx, w * 4, @as(u32, @bitCast(v)), fv });
+                    }
+                    }
+                }
             }
         }
         _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
