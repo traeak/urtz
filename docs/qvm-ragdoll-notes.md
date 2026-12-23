@@ -673,3 +673,39 @@ last_enter_caller_pc), interp watch covers the exact resp windows via
 WDIFF+WA/WB frames; Engine.writeGlobalInt (QVMREC_FORCE_STATE knob).
 State word 0x2082F24: values 0..12 (boot=7); `state` console command =
 read-only printer (func2592); win-condition evaluator = func9427.
+
+## frame-601 transition spec (t=30.0s, mandolin dmg oracle)
+
+Trigger lands in CLIENT_THINK #601 (player LINKENTITY 34091368 first,
+then the flush).  Contents, exact order:
+1. Normal dead-client pmove tail (traces/pointcontents/snapvector).
+2. LINKENTITY player.
+3. **MatchBegin cvar flush** — for every latched cvar (CVAR_UPDATE,
+   handle order = descending globals 34089000..35000608, 121 updates):
+   if changed-during-warmup → SEND_SERVER_COMMAND(-1,
+   `print "Server: <name> changed to <value>`);  a few names print
+   `changed for next map.` instead (g_bombPlantTime, g_matchMode,
+   g_swaproles, g_instagib, g_hardcore, g_randomorder).
+   Interleaved inserts:
+   * SET_CONFIGSTRING(1007, "5") right after g_bombPlantTime line
+   * WARNING print "…e can be used only in Jump mode" (g_jumpruns)
+   * SET_CONFIGSTRING(1009, "0") + WARNING (g_noVest "...only in Jump")
+   * SET_CONFIGSTRING(1010, "1") after g_funstuff; WARNING "...Bomb and
+     Team Survivor modes" (g_stratTime) after g_randomorder.
+   * auth_* block (12 cvars) closes the flush.
+4. Corpse-part relink ×3: UNLINK / ENTITIES_IN_BOX(mask 1024) / LINK for
+   gentities 34266488, 34267368, 34374728 (= ragdoll limbs + flag?).
+5. EVENT snapshot: MEMCPY 1600/1520 (eventState buffer → ps events),
+   G_CVAR_SET g_speed..., then ENTITIES_IN_BOX + 47×IN_PVS (broadcast
+   build of the respawn snapshot).
+cs VALUES are unchanged by the flush (same strings re-set).
+
+Port checklist (native):
+[ ] latch all 121 cvars with modcount; at t>=30000 (once) run the flush
+    in registration order w/ the special "next map" set + 3 cs writes +
+    3 WARNING prints (exact strings/interleave above).
+[ ] dead client must arm respawn request; when flush completes and
+    t>30000 → ClientSpawn path (existing spawn code reused) w/ part
+    relink trio + snapshot as in frames 36-60 kill sequence.
+[ ] oracle regen: QVMREC_LONG=1 + NATIVE_LONG=1 sweep (700f dmg window).
+Knobs ready: NATIVE_LONG (qvmdiff), QVMREC_LONG 700f aligned.

@@ -608,7 +608,7 @@ pub fn main(init: std.process.Init) !void {
             ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }
         var f: c_int = 0;
-        const fmax: c_int = if (init.environ_map.get("QVMREC_LONG") != null) 900 else 60;
+        const fmax: c_int = if (init.environ_map.get("QVMREC_LONG") != null) 700 else 60;
         while (ok and f < fmax) : (f += 1) {
             if (init.environ_map.get("QVMREC_RSDUMP") != null and @rem(f, 10) == 0 and f > 33) {
                 const cl0 = eng.readGlobalInt(34091368 + 520);
@@ -648,9 +648,13 @@ pub fn main(init: std.process.Init) !void {
                         var nbuf: [32:0]u8 = undefined;
                         var vbuf: [32:0]u8 = undefined;
                         const nm = std.fmt.bufPrint(&nbuf, "{s}", .{cv1[0..sp]}) catch return;
-                        const vl = std.fmt.bufPrint(&vbuf, "{s}", .{cv1[sp+1..]}) catch return;
-                        var nb: [32:0]u8 = undefined; @memcpy(nb[0..nm.len], nm); nb[nm.len] = 0;
-                        var vb: [32:0]u8 = undefined; @memcpy(vb[0..vl.len], vl); vb[vl.len] = 0;
+                        const vl = std.fmt.bufPrint(&vbuf, "{s}", .{cv1[sp + 1 ..]}) catch return;
+                        var nb: [32:0]u8 = undefined;
+                        @memcpy(nb[0..nm.len], nm);
+                        nb[nm.len] = 0;
+                        var vb: [32:0]u8 = undefined;
+                        @memcpy(vb[0..vl.len], vl);
+                        vb[vl.len] = 0;
                         eng.setArgv(&.{ &nb, &vb, "", "" });
                         ok = ok and call(vm, &rec, GAME_CONSOLE_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
                     }
@@ -668,7 +672,9 @@ pub fn main(init: std.process.Init) !void {
             if (init.environ_map.get("QVMREC_WDIFF") != null) {
                 const wa: c_int = if (init.environ_map.get("QVMREC_WA")) |x| std.fmt.parseInt(c_int, x, 0) catch 598 else 598;
                 const wb: c_int = if (init.environ_map.get("QVMREC_WB")) |x| std.fmt.parseInt(c_int, x, 0) catch 602 else 602;
-                if (f == wa) { harness.interp.store_trace_on = true; }
+                if (f == wa) {
+                    harness.interp.store_trace_on = true;
+                }
                 if (f == wb) harness.interp.store_trace_on = false;
             }
             if (init.environ_map.get("QVMREC_PROBE") != null and f > 8) {
@@ -735,14 +741,16 @@ pub fn main(init: std.process.Init) !void {
                 eng.setArgv(&.{ "vote", "", "", "" });
                 ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             }
-            if (f == 6) { if (init.environ_map.get("QVMREC_STATE")) |svv| {
-                var sbuf: [8:0]u8 = undefined;
-                const sv = std.fmt.bufPrint(&sbuf, "{s}", .{svv}) catch "9";
-                eng.setArgv(&.{ "state", sv, "", "" });
-                ok = ok and call(vm, &rec, GAME_CONSOLE_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
-                eng.setArgv(&.{ "state", sv, "", "" });
-                ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
-            } }
+            if (f == 6) {
+                if (init.environ_map.get("QVMREC_STATE")) |svv| {
+                    var sbuf: [8:0]u8 = undefined;
+                    const sv = std.fmt.bufPrint(&sbuf, "{s}", .{svv}) catch "9";
+                    eng.setArgv(&.{ "state", sv, "", "" });
+                    ok = ok and call(vm, &rec, GAME_CONSOLE_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+                    eng.setArgv(&.{ "state", sv, "", "" });
+                    ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+                }
+            }
             if (f == 6 and init.environ_map.get("QVMREC_STATUS") != null) {
                 const cands = [_][]const u8{ "status", "!status", "g_status", "debugstatus", "matchstatus", "roundstatus", "stat" };
                 for (cands) |cn| {

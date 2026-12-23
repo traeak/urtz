@@ -419,7 +419,8 @@ pub fn main(init: std.process.Init) !void {
         eng.setArgv(&.{ "team", "red" });
         _ = callNative(&rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         var f: c_int = 0;
-        while (f < 60) : (f += 1) {
+        const fmax: c_int = if (init.environ_map.get("NATIVE_LONG") != null) 700 else 60;
+        while (f < fmax) : (f += 1) {
             eng.tick(50);
             eng.setUsercmd(0, qvm_engine.UserCmd{});
             _ = callNative(&rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
