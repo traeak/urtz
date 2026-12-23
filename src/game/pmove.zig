@@ -1960,17 +1960,19 @@ pub fn pmoveSingle(ctx: Context) void {
                 groundTrace(st, &pml, ctx.cmd.*, ctx.trace);
                 st.ground_normal = pml.ground_trace.plane_normal;
                 {
-                    // Trailing waterlevel trio, with the early exit: on
-                    // flat ground the foot read finds the same contents as
-                    // the body and the pair is skipped (mandolin's sloped
-                    // corpse bed reads all three; the three flat dmg
-                    // oracles read only the foot probe — this was the
-                    // long-standing "two conditional content reads" order
-                    // hit on firingrange/abbey/austria).
+                    // Trailing waterlevel reads: the foot probe always
+                    // runs; on flat ground the pair is skipped (the foot
+                    // read already sees the same contents as the body —
+                    // the three flat dmg oracles end every dead think with
+                    // exactly ONE content read), while a sloped corpse bed
+                    // reads all three (mandolin).
+                    const slope_now = @abs(st.ground_normal[0]) > 1e-6 or @abs(st.ground_normal[1]) > 1e-6;
+                    const ntrail: usize = if (slope_now) 3 else 1;
                     const offs = [3]f32{ -23, -7, 9 };
-                    for (offs) |dz| {
+                    var ti: usize = 0;
+                    while (ti < ntrail) : (ti += 1) {
                         var pt = st.origin;
-                        pt[2] += dz;
+                        pt[2] += offs[ti];
                         _ = ctx.pointcontents(pt, st.client_num);
                     }
                 }

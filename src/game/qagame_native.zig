@@ -1469,13 +1469,17 @@ fn deathRagdollPhase(cn: usize) void {
             trapLinkEntity(&g_entities[corpse_parts[cn][pi]]);
         } else {
             // func224921 hit path: velocity zeroed, part comes to rest
-            // (and stops emitting traces from the next frame on).
+            // (and stops emitting traces from the next frame on), followed
+            // by a contents read at the settled spot with pass entity -1
+            // (oracle mandolin RUN44/47, firingrange f47: `P` right after
+            // the landing part's relink).
             cp.v = .{ 0, 0, 0 };
             cp.moving = false;
             cp.o = tr.endpos;
             trapLinkEntity(&g_entities[corpse_parts[cn][pi]]);
+            _ = trapPointContents(cp.o, -1);
         }
-        if (cp.moving) cp.v[2] -= 4; // func224921 constant
+        if (cp.moving) cp.v[2] -= 40; // full gravity (oracle limb z-steps: 220,180,140…)
     }
     // 410 torso: on the FIRST death frame only, the diagonal 60-unit cast
     // at ±5 / contents 100663297 plus the 30-unit drop from its MIDPOINT;
@@ -1669,6 +1673,7 @@ fn runFrame() void {
         var pi: usize = 0;
         while (pi < pending_unlink_count) {
             if (pending_unlink[pi] >= 0 and level_time >= pending_unlink[pi]) {
+                if (pending_unlink[pi] < 5000) std.debug.print("FIRE t={d} at={d}\n", .{ level_time, pending_unlink[pi] });
                 jobs[njobs] = .{ .ent = pending_unlink_ent[pi], .kind = 1, .idx = 0 };
                 njobs += 1;
                 pending_unlink[pi] = pending_unlink[pending_unlink_count - 1];
@@ -1713,6 +1718,12 @@ fn runFrame() void {
     // probe tail lands after g_needpass, see deathCameraPhase).
     var di: usize = 0;
     while (di < MAX_CLIENTS) : (di += 1) deathRagdollPhase(di);
+    if (post_unlink_ent >= 0 and level_time >= post_unlink_at) {
+        trapUnlinkEntity(&g_entities[@intCast(post_unlink_ent)]);
+        free_list[free_count] = @intCast(post_unlink_ent);
+        free_count += 1;
+        post_unlink_ent = -1;
+    }
     var t: usize = 0;
     while (t < 3) : (t += 1) _ = trapMilliseconds();
     // Per-client spawn-completion block: the oracle runs the live player's
@@ -2247,7 +2258,7 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             // The first corpse part (the flat blood/gib sprite the QVM
             // links first) is a transient effect: G_FreeEntity 400ms
             // after the kill (oracle mandolin: `unlink ent 407` RUN#43).
-            addPendingUnlinkAt(@intCast(corpse_parts[cn][0]), level_time + 400);
+            addPendingUnlinkAt(@intCast(corpse_parts[cn][0]), level_time + 350);
             // Corpse limb bodies expire exactly 30 s after death — the
             // same window that gates respawn (oracle: unlink 408/409 at
             // the first frame past death+30000, mandolin RUN#636).
@@ -2821,7 +2832,15 @@ fn addPendingUnlink(ent_idx: c_int) void {
 /// schedules corpse cleanup on its own clocks: the dead slot entity goes
 /// one frame after the respawn burst, the ragdoll temp body ~400ms after
 /// it is relinked, and the flying limbs exactly 30000ms after death.
+// Late (post-ragdoll-simulation) unlink: when the death camera's slip
+// body expires the oracle emits the unlink AFTER the frame's part-sim
+// links (mandolin f48: `T L410 U411`), not in the pipeline queue where
+// every other temp body expires (`U407` between trio and sim).
+var post_unlink_ent: c_int = -1;
+var post_unlink_at: c_int = 0;
+
 fn addPendingUnlinkAt(ent_idx: c_int, at_ms: c_int) void {
+    if (at_ms < 5000) std.debug.print("PUNL ent@{d}\n", .{at_ms});
     if (pending_unlink_count < pending_unlink.len) {
         pending_unlink[pending_unlink_count] = at_ms;
         pending_unlink_ent[pending_unlink_count] = ent_idx;
@@ -3022,7 +3041,14 @@ fn spawnStepBodyAt(origin: ?[3]f32) void {
         locateGameData();
     }
     g_entities[slot].s.number = @intCast(slot);
-    if (origin) |o| g_entities[slot].r.current_origin = o;
+    if (origin) |o| {
+        g_entities[slot].r.current_origin = o;
+        trapLinkEntity(&g_entities[slot]);
+        // The corpse-slide body expires via the post-simulation slot.
+        post_unlink_ent = @intCast(slot);
+        post_unlink_at = level_time + TEMP_ENTITY_LIFETIME_MS;
+        return;
+    }
     trapLinkEntity(&g_entities[slot]);
     addPendingUnlink(@intCast(slot));
 }
