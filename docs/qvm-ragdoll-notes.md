@@ -815,3 +815,13 @@ Flat dmg maps unchanged (0/1/0 with their positional order item — the
 two conditional reads are POSITION-swapped between lead/trail on some
 frames, counts identical; ntrail-gating experiment disproved: trailing
 is uniformly 3, ordering is what moves).
+
+## FINAL sweep state this session: ZERO missing/extra across all 24 scenarios.
+Remaining: dmg order-halts (all maps) = death-cam glide rest physics —
+oracle zeroes ps.velocity when the corpse camera comes to rest (mid
+waterlevel probe switches off, then micro-step slides continue at
+fraction~0.01 quanta); native keeps sliding at the raw clipped velocity.
+30 mandolin value-diffs are this same drift exposed (previously masked
+by an earlier order halt). Root: implement rest-detection + micro-step
+slide semantics in deathCameraPhase/CT glide, sharing the landing
+momentum model with the ctf z-term item (func118891 rescale, 269.2).

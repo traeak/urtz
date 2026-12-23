@@ -101,9 +101,10 @@ pub const State = struct {
     /// Number of PM_DEAD thinks executed (URT corpses glide after a
     /// two-frame settle; the oracle's lead probe count follows it).
     dead_thinks: u8 = 0,
-    /// Set by the game's RUN-phase camera glide when it displaced the
-    /// corpse body; gates the next dead think's mid-height content read.
-    dead_cam_moved: bool = false,
+    /// Set by any camera glide (CT or RUN phase) whose move trace was
+    /// blocked (fraction < 1); gates the next dead think's mid-height
+    /// content read.
+    dead_contact_last: bool = false,
     velocity: Vec3 = zero3,
     origin: Vec3 = zero3,
     speed: f32 = 320.0,
@@ -1904,9 +1905,10 @@ pub fn pmoveSingle(ctx: Context) void {
                 groundTrace(st, &pml, ctx.cmd.*, ctx.trace);
                 st.ground_normal = pml.ground_trace.plane_normal;
                 // The mid-height read rides on thinks with a live glide
-                // velocity; the camera's own RUN-phase glide zeroes the
-                // ps velocity when the corpse comes to rest, which is
-                // what switches the probe off again (mandolin CT#43+).
+                // velocity.  (mandolin CT#43+ shows the QVM zeroes ps
+                // velocity once the corpse camera truly rests — our RUN
+                // glide keeps a micro-slide alive on gentle slopes; the
+                // rest-detection is the open z-term-family physics item.)
                 const v_moving = st.velocity[0] != 0 or st.velocity[1] != 0 or st.velocity[2] != 0;
                 if (v_moving) {
                     var pt = st.origin;
@@ -1931,6 +1933,7 @@ pub fn pmoveSingle(ctx: Context) void {
                         st.velocity = zero3;
                         final_end = o;
                     }
+                    st.dead_contact_last = mv.fraction < 1.0;
                     st.origin = final_end;
                 }
                 groundTrace(st, &pml, ctx.cmd.*, ctx.trace);

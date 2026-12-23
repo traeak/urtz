@@ -1505,7 +1505,6 @@ fn deathRagdollPhase(cn: usize) void {
 fn deathCameraPhase(cn: usize) void {
     if (!dead_clients[cn] or !clients[cn].spawned) return;
     if (level_time < death_cam_start[cn]) return;
-    const o_before = clients[cn].state.origin;
     if (body_debug) std.debug.print("CAM @time={d}\n", .{level_time});
     const m24: [3]f32 = .{ -15, -15, -24 };
     const x24: [3]f32 = .{ 15, 15, 45 };
@@ -1516,6 +1515,7 @@ fn deathCameraPhase(cn: usize) void {
     var trm: TraceT = undefined;
     const end = [3]f32{ o[0] + v[0] * 0.05, o[1] + v[1] * 0.05, o[2] + v[2] * 0.05 };
     trapTrace(&trm, o, m24, x24, end, 0, 65537);
+    clients[cn].state.dead_contact_last = trm.fraction < 1.0;
     clients[cn].state.origin = trm.endpos;
     var tr2: TraceT = undefined;
     const o2 = trm.endpos;
@@ -1525,7 +1525,6 @@ fn deathCameraPhase(cn: usize) void {
     // probe appears exactly while the corpse is sliding, mandolin
     // CT#38-42, and never on flat maps where the camera glides inertially
     // without leaving its settle spot).
-    clients[cn].state.dead_cam_moved = @abs(o2[0] - o_before[0]) + @abs(o2[1] - o_before[1]) + @abs(o2[2] - o_before[2]) > 0.001;
 }
 
 fn runFrame() void {
@@ -2245,6 +2244,10 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             }
             trapUnlinkEntity(&g_entities[0]);
             pending_body_relink[cn] = true;
+            // The first corpse part (the flat blood/gib sprite the QVM
+            // links first) is a transient effect: G_FreeEntity 400ms
+            // after the kill (oracle mandolin: `unlink ent 407` RUN#43).
+            addPendingUnlinkAt(@intCast(corpse_parts[cn][0]), level_time + 400);
             // Corpse limb bodies expire exactly 30 s after death — the
             // same window that gates respawn (oracle: unlink 408/409 at
             // the first frame past death+30000, mandolin RUN#636).
