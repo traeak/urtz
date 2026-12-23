@@ -226,3 +226,19 @@ notes used the wrong base and mis-named func200270 which never executes).
 225132(036f6c) 668698(00a341a) OP_PUSH             
 225133(036f6d) 668699(00a341b) OP_LEAVE  156        ; END func224921
 ```
+
+## death-ejection velocity (watchpoint + YAW90 experiment)
+
+QVMREC_WATCH on ps.velocity caught the first non-zero store at
+pc 0x2ac50 in func59710 (uses gclient viewangles at +32 and per-axis
+constants 1.018/0.95 — spread multipliers — plus scale global 0x2166ca0).
+Empirically the ejected drift is (-10.750,-4.750,-2.750) at the mandolin
+slope spawn, and rotating viewangles to yaw=90deg (QVMREC_YAW90) leaves
+it BIT-IDENTICAL: the ejection is view-independent.  Against the slope
+normal (-0.2108,-0.0903,0.9746) it is essentially  n * 51.0
+(n.xy*51 = (-10.75,-4.61); z = n.z*51 = 49.7 vs stored -2.75, so the
+stored z is post-friction — the first friction pass at 1d3b6 scales
+the raw ejection).  Port hypothesis to test natively:
+  v0 = death_slope_normal * 51;   then normal PM_Friction+slide rules.
+Verified the rest of the death-cam frames are plain pmove (friction
+1e839.., gravity 1e97f.., the quarter-quantized store at frame end).

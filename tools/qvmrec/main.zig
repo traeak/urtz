@@ -502,7 +502,9 @@ pub fn main(init: std.process.Init) !void {
         var f: c_int = 0;
         while (ok and f < 60) : (f += 1) {
             eng.tick(50);
-            eng.setUsercmd(0, qvm_engine.UserCmd{});
+            var dmg_cmd = qvm_engine.UserCmd{};
+            if (init.environ_map.get("QVMREC_YAW90") != null) dmg_cmd.angles = .{ 0, 16384, 0 };
+            eng.setUsercmd(0, dmg_cmd);
             ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             if (f == 35) {

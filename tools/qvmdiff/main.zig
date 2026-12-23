@@ -424,6 +424,10 @@ pub fn main(init: std.process.Init) !void {
             eng.setUsercmd(0, qvm_engine.UserCmd{});
             _ = callNative(&rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             _ = callNative(&rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            if (init.environ_map.get("NATIVE_PROBE") != null) {
+                const st = native.probeState(0);
+                std.debug.print("nprobe f={d} o=({d:.4},{d:.4},{d:.4}) v=({d:.4},{d:.4},{d:.4}) fl=0x{x} pt={d}\n", .{ f, st.origin[0], st.origin[1], st.origin[2], st.velocity[0], st.velocity[1], st.velocity[2], st.pm_flags, st.pm_time });
+            }
             if (f == 35) {
                 eng.setArgv(&.{ "kill", "", "", "" });
                 _ = callNative(&rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
