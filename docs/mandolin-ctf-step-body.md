@@ -449,3 +449,27 @@ shape, cs[1007] write, ragdoll entity physics loop, and the later
 respawn sequence.  The KB branch rides the same code path once a
 weapon-explosion source is reachable (rocket pickup positions remain
 the open item; runtime gentity-state scan is the chosen route).
+
+## death port stage 1 results + URTMAP gotcha + what stage 2 needs
+
+- Stage 1 (kill frame) landed; mandolin dmg 190 -> 125 missing traps,
+  zero regressions on the 20 green scenarios.
+- GOTCHA (burned an hour): running qvmdiff WITHOUT the URTMAP=maps/...
+  env var produces a degenerate native (falling spawn, phantom
+  divergences, phantom "idle slope probe" mismatch).  Sweep sets it;
+  ALWAYS reproduce diffs with URTMAP=maps/ut4_<map>.bsp.
+- With URTMAP set the native dmg idle profile matches the oracle
+  exactly through the kill frame (static -311.459, pt=0 — the earlier
+  "freeze/velocity -80.25" readings were the phantom build).
+- Residual 125 traps decompose as: ragdoll per-frame probes
+  (box±15 mask=1023 part traces with the death-ejection directions,
+  box±5 mask=410 diagonal 45° + 30-down ground probes, box24 mask=0
+  clip=100663297 upcast with start=1), conditional part relinks
+  (410 every death frame; 407-409 only when a part moves/collides),
+  the death-cam quarter-quantized slope drift, and 1 value-diff.
+  G_IN_PVS totals match exactly (2632 both sides) — only intra-frame
+  probe ordering interleaves.
+- Stage 2 = decode the ragdoll update loop (callees of func200270:
+  func200716 among them; it consumes death state -> part velocities).
+  Death-cam drift starts at (-10.75,-4.75,-2.75) — same magnitude
+  class as the part ejection vectors, likely the same source.
