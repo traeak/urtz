@@ -270,3 +270,31 @@ The last firingrange/ctf value diff is G_TRACE #7995: identical start
 Left as the single known value-diff on firingrange/ctf: cosmetic,
 1 ulp on one trace of 9303 compared calls, and the direction source has
 no deterministically reproducible native model yet.
+
+## mandolin f39 — friction fit, rule still open
+
+The four mandolin/ctf value diffs are the step-slide probes on the two
+landing frames (f39/40).  State from QVMREC_PROBE (ctf): the jump at
+f28 sets pm_flags 0x3020; 0x2000 is a one-frame bit, 0x1000 (bit 12)
+persists through the arc and past landing, and 0x20 (PMF_TIME_LAND) is
+cleared the frame the ground trace first hits (f38).  Landing f39:
+oracle v=(128.75,236.00,9.75) where native has (127.5,232.5,9.75).
+
+Solving the friction drop backwards (speed 222.1, frametime 0.05): the
+oracle lost 41.0 on that frame, the native 44.5 = speed*pm_frict(4.0)*ft
+=> effective oracle friction 3.72.  A `PM_SLIDE_FRICT` knob (slide
+friction while bit 12 is set, set at jump like the oracle does) with
+3.72 cuts ctf's diffs 4 -> 2 (vx and vy want 3.68..3.8 asymmetrically —
+the residual is ordering of friction/slide/clip, not the constant).
+A `PM_SLIDE_ACCEL` knob has zero effect (wishdir acceleration adds
+nothing at speeds above wishspeed).
+
+WHY IT IS NOT ENABLED: mandolin/move's oracle has the identical flag
+timeline (jump f28, bit 12 set, ground f38, same drive profile) yet its
+landing-frame physics matches plain pm_frict = 4.0 exactly — applying
+the fitted 3.72 there REGRESSES move from 0 to 7 diffs.  So bit 12 is
+not the discriminator; whatever gates the reduced friction is some
+other state that differs between the two scenarios at landing (their
+oracles differ from each other somewhere upstream).  The knobs
+(`PM_SLIDE_FRICT`, `PM_SLIDE_ACCEL`) and PMF_URT_SLIDE plumbing are in
+place for whoever cracks that.

@@ -297,6 +297,8 @@ pub fn main(init: std.process.Init) !void {
 
     std.debug.print("qvmdiff: running native '{s}' scenario...\n", .{scenario});
     if (init.environ_map.get("PMV_DEBUG") != null) native.setPmoveDebug(true);
+    if (init.environ_map.get("PM_SLIDE_FRICT")) |v| native.slide_friction_override = std.fmt.parseFloat(f32, v) catch 0;
+    if (init.environ_map.get("PM_SLIDE_ACCEL")) |v| native.slide_accel_override = std.fmt.parseFloat(f32, v) catch 0;
     if (init.environ_map.get("YAW_DEBUG") != null) native.yaw_debug = true;
     if (init.environ_map.get("MRS_DEBUG") != null) native.mrs_debug = true;
     if (init.environ_map.get("BODY_DEBUG") != null) native.setBodyDebug(true);

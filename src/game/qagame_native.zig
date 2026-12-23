@@ -1107,6 +1107,16 @@ pub fn setBodyDebug(on: bool) void {
 pub fn probeState(cn: usize) *pmove.State {
     return &clients[cn].state;
 }
+/// Tuning knob for `pmove.Params.slide_friction` (see PMF_URT_SLIDE).
+/// Tuning knob for the post-jump ground friction experiment (see
+/// PMF_URT_SLIDE in pmove.zig and the mandolin-f39 section of
+/// docs/mandolin-ctf-step-body.md).  3.72 fits the ctf landing frame and
+/// halves its diffs, but regresses mandolin/move (7 diffs) whose oracle
+/// flag timeline is identical yet wants pm_frict 4.0 — so the real rule
+/// depends on state beyond the flag and is still open.  Left OFF.
+pub var slide_friction_override: f32 = 0;
+pub var slide_accel_override: f32 = 0;
+
 pub fn setStepDebug(on: bool) void {
     pmove.step_debug = on;
     pmove.step_probe_dbg = on;
@@ -3201,6 +3211,8 @@ fn pmovePassMsec(cn: usize, spawn_shape: bool, msec: i32) void {
     const c = &clients[cn];
     c.state.wall_jumped = false;
     var params = pmove.Params{};
+    params.slide_friction = slide_friction_override;
+    params.slide_accel = slide_accel_override;
     params.spawn_shape = spawn_shape;
     updateCvars(&c.state);
     applyWeapon(&c.state);

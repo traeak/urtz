@@ -378,7 +378,7 @@ pub fn main(init: std.process.Init) !void {
             ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             if (init.environ_map.get("QVMREC_PROBE") != null) {
                 const pcb: usize = if (eng.readGlobalInt(34091368 + 520) > 0) @intCast(eng.readGlobalInt(34091368 + 520)) else 0;
-                std.debug.print("probe f={d} lt={d} acc215f194={d} sec2081a54={d} g2161088={d} g2161084={d} evseq={d} ev0={d} ev1={d} last464={d}\n", .{ f, f * 50, eng.readGlobalInt(0x215f194), eng.readGlobalInt(0x2081a54), eng.readGlobalInt(0x2161088), eng.readGlobalInt(0x2161084), eng.readGlobalInt(pcb + 108), eng.readGlobalInt(pcb + 112), eng.readGlobalInt(pcb + 116), eng.readGlobalInt(pcb + 464) });
+                std.debug.print("probe f={d} lt={d} acc215f194={d} sec2081a54={d} g2161088={d} g2161084={d} evseq={d} ev0={d} ev1={d} last464={d} fl=0x{x} ge={d}\n", .{ f, f * 50, eng.readGlobalInt(0x215f194), eng.readGlobalInt(0x2081a54), eng.readGlobalInt(0x2161088), eng.readGlobalInt(0x2161084), eng.readGlobalInt(pcb + 108), eng.readGlobalInt(pcb + 112), eng.readGlobalInt(pcb + 116), eng.readGlobalInt(pcb + 464), eng.readGlobalInt(pcb + 12), eng.readGlobalInt(pcb + 68) });
             }
         }
         _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });

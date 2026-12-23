@@ -70,6 +70,14 @@ pub const Params = struct {
     water_accelerate: f32 = 4.0,
     fly_accelerate: f32 = 8.0,
     friction: f32 = 4.0,
+    /// Friction applied on the ground while PMF_URT_SLIDE (bit 12) is set.
+    /// The oracle sets that bit at jump (f28) and keeps it while the jump
+    /// arc runs; landing frames on mandolin/ctf accelerate noticeably more
+    /// than plain pm_frict allows, so the ground-drop uses this value
+    /// instead (0 means "same as friction", i.e. disabled).
+    slide_friction: f32 = 0,
+    /// Ground PM_Accelerate value while PMF_URT_SLIDE is set (0 = default).
+    slide_accel: f32 = 0,
     water_friction: f32 = 1.0,
     flight_friction: f32 = 3.0,
     spectator_friction: f32 = 5.0,
@@ -235,7 +243,11 @@ pub fn friction(state: *State, p: Params, frametime: f32, walking: bool, slick: 
     if (state.waterlevel <= 1) {
         if (walking and !slick and !has_knockback) {
             const control = if (speed < p.stopspeed) p.stopspeed else speed;
-            drop += control * p.friction * frametime;
+            const frict = if (state.pm_flags & PMF_URT_SLIDE != 0 and p.slide_friction > 0)
+                p.slide_friction
+            else
+                p.friction;
+            drop += control * frict * frametime;
         }
     }
 
@@ -297,6 +309,13 @@ pub fn noclipMove(state: *State, cmd: Cmd, p: Params, frametime: f32, forward: V
 /// `JUMP_VELOCITY` (bg_local.h:29) — verified: float 270.0 appears as an
 /// OP_CONST immediate in the cgame jump code.
 pub const JUMP_VELOCITY: f32 = 270.0;
+
+/// URT pm_flags bit 12.  The oracle sets it (together with PMF_TIME_LAND
+/// and a one-frame 0x2000 animation bit) on every jump, on all four
+/// maps' ctf scenarios, and keeps it while the arc runs; the ground
+/// friction on the frames after such a jump lands follows
+/// `Params.slide_friction`, not pm_frict.
+pub const PMF_URT_SLIDE: i32 = 0x1000;
 /// `OVERCLIP` (bg_local.h:34) — verified: float 1.001 appears 13x in cgame.
 pub const OVERCLIP: f32 = 1.001;
 
@@ -348,6 +367,7 @@ pub fn checkJump(state: *State, cmd: *Cmd) JumpResult {
     state.pm_flags |= PMF.JUMP_HELD;
     state.ground_entity = ENTITYNUM_NONE; // leave the ground (ioq3 PM_Jump)
     state.velocity[2] = JUMP_VELOCITY;
+    state.pm_flags |= PMF_URT_SLIDE;
     addEvent(state, Event.jump);
     const backwards = cmd.forwardmove < 0;
     if (backwards) {
@@ -1119,7 +1139,7 @@ pub fn walkMove(
     }
 
     // hit players temporarily lose full control
-    const accel = if (slick or knockback) p.air_accelerate else if (state.waterlevel > 0) p.accelerate else p.friction + 0.05;
+    const accel = if (slick or knockback) p.air_accelerate else if (state.waterlevel > 0) p.accelerate else if (state.pm_flags & PMF_URT_SLIDE != 0 and p.slide_accel > 0) p.slide_accel else p.friction + 0.05;
     accelerate(state, wishdir, wishspeed, accel, frametime);
 
     // slick/knockback pulls you down; otherwise don't reset z for slopes
