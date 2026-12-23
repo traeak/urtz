@@ -878,3 +878,16 @@ death_part_v (done today but must also stop the CT37-eager glide);
 Committed configuration (0/0/1order/1value) kept pending that; the
 residual -856.53-vs-54 x-step and CT37 timing are the remaining two
 sub-mm issues, all in the same 5-frame window.
+
+## death-cam ejection normal — precise open item
+Native derives death_part_v from the dead-think groundTrace normal
+(-0.20516,-0.08799,0.97465) giving (-10.6056,-4.6065,-2.6501); the
+oracle's stored vector (-10.8251,-4.5932,-2.5949) is exactly
+clip((0,0,-53), n)·1.0001 with n = (-0.20927,-0.08887,0.97518) —
+a ~2% flatter/different face than any trace the dead thinks run.
+Suspect source: the plane captured on the DEATH frame (live gT at
+kill time, RUN35) or the mask-65537 groundTrace issued during the
+kill path itself — port should snapshot ground_normal at kill and use
+that for the derivation. Once v is bit-exact, the raw-head-republish
++ fraction<=0.05 probe law (above) should latch; together they likely
+zero mandolin dmg AND the parallel residuals on abbey/austria/firingrange.

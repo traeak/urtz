@@ -3610,14 +3610,16 @@ fn pmovePassMsec(cn: usize, spawn_shape: bool, msec: i32) void {
         // mask-65537 groundTrace has now run once; its normal reproduces
         // the oracle's raw part-411 store (-10.8251,-4.5932,-2.5949)).
         death_eject_frames[cn] -= 1;
-        const n = c.state.ground_normal;
-        const d: [3]f32 = .{ 0, 0, -53 };
-        const dote = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
-        death_part_v[cn] = .{
-            d[0] - n[0] * dote * 1.0001,
-            d[1] - n[1] * dote * 1.0001,
-            d[2] - n[2] * dote * 1.0001,
-        };
+        if (death_eject_frames[cn] == 0) {
+            const n = c.state.ground_normal;
+            const d: [3]f32 = .{ 0, 0, -53 };
+            const dote = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
+            death_part_v[cn] = .{
+                d[0] - n[0] * dote * 1.0001,
+                d[1] - n[1] * dote * 1.0001,
+                d[2] - n[2] * dote * 1.0001,
+            };
+        }
         if (death_eject_frames[cn] == 0) c.state.velocity = death_part_v[cn];
     }
     if (dead_clients[cn] and death_eject_frames[cn] == 0) {
