@@ -253,6 +253,12 @@ pub fn main(init: std.process.Init) !void {
     }
     if (init.environ_map.get("QVMREC_SCANTGT")) |tg| eng.scan_target = std.fmt.parseInt(i32, tg, 0) catch eng.scan_target;
     if (init.environ_map.get("QVMREC_SCANTRAP")) |tg| eng.scan_trace_pc = std.fmt.parseInt(u32, tg, 0) catch eng.scan_trace_pc;
+    if (init.environ_map.get("QVMREC_LINKES")) |le| {
+        eng.link_es = 1;
+        var it = std.mem.tokenizeScalar(u8, le, ',');
+        if (it.next()) |lo| eng.link_es_lo = std.fmt.parseInt(i32, lo, 0) catch eng.link_es_lo;
+        if (it.next()) |hi| eng.link_es_hi = std.fmt.parseInt(i32, hi, 0) catch eng.link_es_hi;
+    }
     if (init.environ_map.get("QVMREC_WATCH")) |v| {
         // QVMREC_WATCH=<addr>[,<len>]  (hex/dec, default len 4)
         var wit = std.mem.splitScalar(u8, v, ',');

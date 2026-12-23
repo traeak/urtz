@@ -167,6 +167,9 @@ pub const Engine = struct {
     team_scan: bool = false,
     scan_target: i32 = 0x4207f79d,
     scan_trace_pc: u32 = 0xFFFF_FFFF,
+    link_es: u8 = 0,
+    link_es_lo: i32 = 400,
+    link_es_hi: i32 = 420,
     dump_trace_n: usize = 0,
     /// Inclusive trace window for `dumpPmoveStruct` (see `hTrace`).
     dump_from: usize = 1,
@@ -691,6 +694,18 @@ pub const Engine = struct {
         // entityState_t.number is the first int of the sharedEntity
         const num = self.peekInt(call, args[1]);
         self.rec.line("    link ent {d}", .{num});
+        if (self.link_es != 0 and num >= self.link_es_lo and num <= self.link_es_hi) {
+            // QVMREC_LINKES: hexdump the linked entityState (ints and float
+            // readings) so the native port can replicate corpse/item states.
+            const base: usize = @intCast(args[1]);
+            var w: usize = 0;
+            while (w < 20) : (w += 1) {
+                const v = self.peekInt(call, @intCast(base + w * 4));
+                const u: u32 = @bitCast(@as(i32, @truncate(v)));
+                const fv: f32 = @bitCast(u);
+                std.debug.print("ES{d}+{d:>2} 0x{x:0>8} {d:.4}\n", .{ num, w * 4, u, fv });
+            }
+        }
         if (self.link_pc) {
             if (read_pc_hook) |pc| {
                 std.debug.print("LINK ent {d} from pc = {x}\n", .{ num, pc() });
