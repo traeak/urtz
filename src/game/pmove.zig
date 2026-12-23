@@ -98,6 +98,9 @@ pub const Params = struct {
 /// will read/write the engine's PlayerState (src/net/msg.zig); kept minimal here
 /// so the math is testable in isolation.
 pub const State = struct {
+    /// Number of PM_DEAD thinks executed (URT corpses glide after a
+    /// two-frame settle; the oracle's lead probe count follows it).
+    dead_thinks: u8 = 0,
     velocity: Vec3 = zero3,
     origin: Vec3 = zero3,
     speed: f32 = 320.0,
@@ -1873,10 +1876,19 @@ pub fn pmoveSingle(ctx: Context) void {
                 // move ground probe and a final content read.
                 const v_moving = st.velocity[0] != 0 or st.velocity[1] != 0 or st.velocity[2] != 0;
                 {
-                    // v>0 frames lead with three content reads, the still
-                    // death frame leads with two (oracle layouts P P P T P T T P
-                    // vs P P T T P P).
-                    const lead: usize = if (v_moving) 3 else 1;
+                    // Lead content reads = 1 + (on a slope) + (sliding).
+                    // Measured across all four dmg oracles: flat maps stay
+                    // at 1 every dead think; mandolin (sloped spawn) shows
+                    // 2 while the corpse is settled-but-not-sliding
+                    // (CT#36/37) and 3 from the slide's first frame (CT#38+).
+                    const slope = @abs(st.ground_normal[0]) > 1e-6 or @abs(st.ground_normal[1]) > 1e-6;
+                    // On a slope the corpse camera keeps the mid-height
+                    // read (+1) from its third dead think on (mandolin
+                    // CT#36/37 lead 2, CT#38+ lead 3); flat maps never
+                    // grow past the single foot read (all dmg oracles).
+                    st.dead_thinks +%= 1;
+                    const gliding = slope and st.dead_thinks > 2;
+                    const lead: usize = 1 + @as(usize, @intFromBool(slope)) + @as(usize, @intFromBool(gliding));
                     var h: usize = 0;
                     while (h < lead) : (h += 1) {
                         var pt = st.origin;

@@ -759,3 +759,31 @@ REMAINING (next):
    phase (mandolin dmg known item), NOT respawn.
 Sweep unchanged (all 60f windows green/known). Long-window check:
 NATIVE_LONG=1 + /tmp/oracles/mandolin_dmg_long.jsonl (regen: QVMREC_LONG=1).
+
+## dead-think lead-probe table (mandolin, exact — refines open item #4)
+
+oracle CT#36..42 leads (PC count between USERCMD and first TRACE):
+    36:2  37:2  38:3  39:3  40:3  41:3  42:3 …
+and mid-stream shape also varies: 37-42 `TRA POI TRA TRA`, 43+ plain
+`TRA TRA TRA`, 49-50 grow more TRACEs (ledge glide).  Native currently
+reproduces everything except CT#37's second lead probe (the ONE known
+mandolin dmg missing trap) — the same family as the abbey/austria
+"death-frame conditional content reads" order hits.  Hypothesis
+ranking for next session: (a) probes skipped while `pml.ground_h`
+unchanged since last frame → CT36 fresh ground (2), CT37 same ground
+(2 recompute? no…), (b) read-count follows waterlevel *change* events:
+2 when waterlevel stayed 0 since spawn-frame read, 3 when… — measure
+the oracle's z on 36/37/38 vs the map water surfaces: unlikely on
+mandolin; (c) simplest: `lead = 2 while time_since_death <= 2*50` —
+fits 36/37 = 2, 38+ = 3 EXACTLY and map-independent; TEST FIRST on
+abbey/austria 60f oracles for their order hits.
+
+## dead-think lead probes: SOLVED (mechanism)
+lead = 1 + (ground slope) + (slope && dead_thinks > 2).
+All four dmg oracles fit exactly: flat maps constant 1; mandolin
+CT#36/37 = 2 (settle), CT#38+ = 3 (camera gliding on the slope).
+The `slid`/PMF_URT_SLIDE and v_moving theories were both wrong (dead
+clients never carry the slide flag; their ps.velocity stays quantized-
+nonzero forever).  State.dead_thinks counts dead thinks per client.
+Residual mandolin dmg (1 missing + 1 order) is the pre-existing
+RUN#37 body-relink phase item only.
