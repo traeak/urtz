@@ -1876,7 +1876,7 @@ pub fn pmoveSingle(ctx: Context) void {
                     // v>0 frames lead with three content reads, the still
                     // death frame leads with two (oracle layouts P P P T P T T P
                     // vs P P T T P P).
-                    const lead: usize = if (v_moving) 3 else 2;
+                    const lead: usize = if (v_moving) 3 else 1;
                     var h: usize = 0;
                     while (h < lead) : (h += 1) {
                         var pt = st.origin;
@@ -1917,6 +1917,9 @@ pub fn pmoveSingle(ctx: Context) void {
                 st.ground_normal = pml.ground_trace.plane_normal;
                 {
                     // Every death think trails with three content reads.
+                    // (A slope-count hypothesis for the two maps that
+                    // short-circuit to one regressed abbey/austria — the
+                    // real conditional is elsewhere; kept uniform 3.)
                     const offs = [3]f32{ -23, -7, 9 };
                     for (offs) |dz| {
                         var pt = st.origin;
