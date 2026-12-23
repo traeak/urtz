@@ -236,6 +236,7 @@ pub fn main(init: std.process.Init) !void {
     }
     if (init.environ_map.get("QVMREC_DUMP") != null) eng.dump_pmove = true;
     if (init.environ_map.get("LINK_PC_DEBUG") != null) eng.link_pc = true;
+    if (init.environ_map.get("QVMREC_TEAMSCAN") != null) eng.team_scan = true;
     if (init.environ_map.get("QVMREC_VSQRT") != null) eng.dump_vsqrt = true;
     // Optional trace window for the struct dump; defaults to 1..25.
     if (init.environ_map.get("QVMREC_DUMP_FROM")) |v| {

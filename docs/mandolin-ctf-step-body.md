@@ -192,3 +192,30 @@ a neutral/base team, or an extra registered name) that the red|blue
 bitmask model cannot express.  Needs a decode of func2344's control
 flow (or probing `ent+612`/`+532`/`+552` per entity at the print moment
 in the QVM) before it can be modeled — do not guess.
+
+## austria team-count — rule pinned, cause open
+
+`QVMREC_TEAMSCAN=1` replays func2344's filter over the QVM's gentities at
+the moment the line prints.  The oracle's "teams" number is NOT distinct
+team names — it is **team-carrying entities lacking the trigger-contents
+bit** (`gentity+552 & 1024` — with entityState size 508 that field is
+`r.contents`, CONTENTS_TRIGGER):
+
+| map    | team entities | without trigger contents | oracle prints |
+|--------|---------------|--------------------------|---------------|
+| austria| 96            | 3 (bsp idx 88, 104, +1 game-spawned) | "3 teams with 96" |
+| abbey  | 31            | 2                        | "2 teams with 31" |
+| mandolin| 162          | 2                        | "2 teams with 162" |
+| firingrange | 0        | 0                        | "0 teams with 0" |
+
+The skipped ones have team + svFlags but origin (0,0,0) and no contents —
+they were allocated and got `ent->team` but never initialised.  Their BSP
+counterparts (austria 88/104) carry plain `g_gametype "7"` + team, no
+distinguishing spawnarg vs their 93 accepted siblings; the three
+counted-passing teams strings are still only {red, blue}.  The skip rule
+(proximity? solid-at-origin? per-team limit?) needs G_SpawnGEntities
+decoding of the info_ut_spawn branch — the naive "unlinked team entities"
+port prints "31 teams" on abbey because the native never writes the
+(contents, origin) initialisation the oracle performs silently (no traps
+involved), so the native currently keeps the distinct-name mask, which is
+exact on firingrange/abbey/mandolin and off by one only on austria.

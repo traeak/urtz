@@ -164,6 +164,7 @@ pub const Engine = struct {
     dump_pmove: bool = false,
     dump_vsqrt: bool = false,
     link_pc: bool = false,
+    team_scan: bool = false,
     dump_trace_n: usize = 0,
     /// Inclusive trace window for `dumpPmoveStruct` (see `hTrace`).
     dump_from: usize = 1,
@@ -289,6 +290,30 @@ pub const Engine = struct {
     }
 
     /// Read a raw int from the VM data segment (debug: session accumulators).
+    /// Replay func2344's filter (`gentity+532 != 0 && +612 != 0 &&
+    /// +552 & 1024`) over the entity array and print every survivor.
+    fn dumpTeamScan(self: *Engine, call: i32) void {
+        const ents: i32 = self.readGlobalInt(34992508); // numEntities global
+        self.rec.line("    TEAMSCAN num_entities={d}", .{ents});
+        var i: i32 = 1;
+        var n: i32 = 0;
+        while (i < ents and i < 1024) : (i += 1) {
+            const e: usize = @intCast(34091368 + i * 880);
+            const f532 = self.readGlobalInt(e + 532);
+            const p612 = self.readGlobalInt(e + 612);
+            const f552 = self.readGlobalInt(e + 552);
+            if (p612 != 0) {
+                const team = self.str(call, @intCast(p612));
+                const snum = self.readGlobalInt(e);
+                const etype = self.readGlobalInt(e + 4);
+                const gfb = struct { fn asf(iv: i32) f32 { const u: u32 = @bitCast(iv); return @bitCast(u); } }.asf;
+                self.rec.line("      ent {d} (idx {d}) type={d} 532={d} 552={d} team=\"{s}\" o=({d:.1},{d:.1},{d:.1})", .{ snum, i, etype, f532, f552, team, gfb(self.readGlobalInt(e + 596)), gfb(self.readGlobalInt(e + 600)), gfb(self.readGlobalInt(e + 604)) });
+                n += 1;
+            }
+        }
+        self.rec.line("    TEAMSCAN counted={d}", .{n});
+    }
+
     pub fn readGlobalInt(self: *Engine, addr: usize) i32 {
         const mask: usize = @intCast(self.vm.dataMask);
         const im: [*]align(1) i32 = @ptrCast(self.vm.dataBase.?);
@@ -998,6 +1023,11 @@ pub const Engine = struct {
 
         if (num == trapNum("G_PRINT")) {
             self.rec.line("    print: \"{s}\"", .{self.str(num, args[1])});
+            // QVMREC_TEAMSCAN=1: when G_InitGame's "%i teams with %i
+            // entities" line prints (fmt string at data offset 36449),
+            // replay func2344's scan over g_entities so the counted
+            // entities and their team strings (gentity_t+612) are visible.
+            if (self.team_scan and args[2] == 36449) self.dumpTeamScan(num);
             return 0;
         } else if (num == trapNum("G_ERROR")) return self.hError(args) else if (num == trapNum("G_MILLISECONDS")) return @intCast(self.clock_ms) else if (num == trapNum("G_CVAR_REGISTER")) return self.hCvarRegister(args) else if (num == trapNum("G_CVAR_UPDATE")) return self.hCvarUpdate(args) else if (num == trapNum("G_CVAR_SET")) return self.hCvarSet(args) else if (num == trapNum("G_CVAR_VARIABLE_INTEGER_VALUE")) return self.hCvarIntValue(args) else if (num == trapNum("G_CVAR_VARIABLE_STRING_BUFFER")) return self.hCvarStringBuffer(args) else if (num == trapNum("G_ARGC")) return @intCast(self.argc) else if (num == trapNum("G_ARGV")) {
             const n: usize = @intCast(@max(args[1], 0));

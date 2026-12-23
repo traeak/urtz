@@ -708,9 +708,9 @@ fn spawnEntities() void {
         ent.r.mins = .{ -1, -1, -1 };
         ent.r.maxs = .{ 1, 1, 1 };
         // G_InitGame's startup line counts entities that carry a `team`
-        // spawnarg, and the number of distinct teams among them.  Exact
-        // on every map checked: firingrange 0/0, abbey 2/31, austria
-        // 2/96, mandolin 2/162.
+        // spawnarg; the "teams" number is those never linked (see the
+        // global's doc comment).  Linking bumps the companion counter in
+        // the link block below.
         if (team_val.len > 0) {
             team_entity_count += 1;
             if (std.ascii.eqlIgnoreCase(team_val, "red")) teams_seen |= 1;
@@ -2431,10 +2431,13 @@ var dm_spawn_count: usize = 0;
 var start_spawns: [MAX_GENTITIES][3]f32 = undefined;
 var start_spawn_count: usize = 0;
 
-/// G_InitGame's "%i teams with %i entities" line.  `entities` counts the
-/// map entities that carry a `team` spawnarg; `teams` is how many
-/// distinct team values appear among them.  Exact on every map checked:
-/// firingrange 0/0, abbey 2/31, austria 2/96, mandolin 2/162.
+/// G_InitGame's "%i teams with %i entities" line (func2344, replayed by
+/// `QVMREC_TEAMSCAN`).  `entities` counts map entities carrying a `team`
+/// spawnarg; `teams` counts those that end the spawn loop UNLINKED —
+/// team-carrying spawns the active gametype never brings to life (austria
+/// 3, abbey 2, mandolin 2, firingrange 0).  The distinct-name reading the
+/// old bitmask model assumed is wrong: austria has only red|blue yet
+/// prints 3.
 var team_entity_count: usize = 0;
 var teams_seen: u32 = 0;
 
