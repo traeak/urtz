@@ -315,3 +315,18 @@ overshot only because the ejection used the wrong plane normal
 multi-clip loop re-amplifies.  Next: implement 411 with the per-frame
 integrator above and its OWN ground probe mask; the huge 408/409 throws
 explain the ragdoll relink bursts.
+
+## part-411 mirror shipped (v bit-exact, f37+)
+
+Native now: kill -> pm DEAD, tracemask 65537, eject clip((0,0,-53),n),
+death_part_v stored; each think re-syncs ps.velocity to death_part_v
+(v.z -= 1 only while ground_entity == ENTITYNUM_NONE).  ps.velocity is
+now EXACTLY the oracle's every death frame (-10.75,-4.75,-2.75).
+Remaining: position advances 0.799/frame vs oracle 0.5375 (=v/20) —
+the port's death-cam move still trips the step-slide commit (its move
+trace hits transiently); the oracle's death-cam move trace is a clean
+f=1.0 slide with only the two 0.25 probes around it.  Next step: skip
+step-slide (PMF_URT_SLIDE path) while pm_type == dead.
+D note: with the port's plane normal (-0.2053,-0.0892,0.9746) the
+quantization windows fit D=53 (oracle's own plane suggests 55; the
+stored 0.25-grid makes them indistinguishable).

@@ -621,9 +621,9 @@ pub fn stepSlideMoveURT(
             start[2] + dir[2] * 10.0,
         };
         if (step_probe_dbg) std.debug.print("STEPPROBE dir=({x},{x},{x}) start=({x},{x},{x}) end=({x},{x},{x})\n", .{
-            @as(u32, @bitCast(dir[0])), @as(u32, @bitCast(dir[1])), @as(u32, @bitCast(dir[2])),
+            @as(u32, @bitCast(dir[0])),   @as(u32, @bitCast(dir[1])),   @as(u32, @bitCast(dir[2])),
             @as(u32, @bitCast(start[0])), @as(u32, @bitCast(start[1])), @as(u32, @bitCast(start[2])),
-            @as(u32, @bitCast(end[0])), @as(u32, @bitCast(end[1])), @as(u32, @bitCast(end[2])),
+            @as(u32, @bitCast(end[0])),   @as(u32, @bitCast(end[1])),   @as(u32, @bitCast(end[2])),
         });
         tf(&tr, start, state.mins, state.maxs, end, state.client_num, URT_SOLID_MASK);
         return;

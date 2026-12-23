@@ -2086,15 +2086,23 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             // this think's pmove (f36 ps is still zero in the oracle), so
             // it is queued with a one-think delay.
             clients[cn].state.pm_type = 3;
+            // Death-cam traces all report clip=65537 (SOLID|MIST); the
+            // ground plane under that mask is what part 411 slides on —
+            // its normal differs slightly from the standing solid probe.
+            clients[cn].state.tracemask = 65537;
+            death_eject_frames[cn] = 1; // re-eject once the new mask has
+            // produced a fresh groundTrace plane (end of the f36 think)
             {
                 const n = clients[cn].state.ground_normal;
-                const d: [3]f32 = .{ 0, 0, -51 };
+                const d: [3]f32 = .{ 0, 0, -53 };
                 const dote = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
-                clients[cn].state.velocity = .{
+                const eject_v = [3]f32{
                     d[0] - n[0] * dote * 1.0001,
                     d[1] - n[1] * dote * 1.0001,
                     d[2] - n[2] * dote * 1.0001,
                 };
+                clients[cn].state.velocity = eject_v;
+                death_part_v[cn] = eject_v;
             }
             res.killed = true;
             res.handled = true;
@@ -2560,6 +2568,10 @@ var trigger_loc_count: usize = 0;
 /// death-cam drift follow in later stages.
 var dead_clients: [MAX_CLIENTS]bool = @splat(false);
 var death_eject_frames: [MAX_CLIENTS]i8 = @splat(0);
+/// The death camera mirrors corpse part 411 (QVMREC_PART evidence): a
+/// per-frame velocity carried by the part; ps.velocity is re-synced to it
+/// every think so pmove's friction/slide drift cannot leak into ps.
+var death_part_v: [MAX_CLIENTS][3]f32 = @splat(.{ 0, 0, 0 });
 var corpse_parts: [MAX_CLIENTS][4]usize = @splat(.{ 0, 0, 0, 0 });
 var pending_body_relink: [MAX_CLIENTS]bool = @splat(false);
 
@@ -3306,6 +3318,27 @@ fn pmovePassMsec(cn: usize, spawn_shape: bool, msec: i32) void {
         .trace = if (engine_mode) engineTraceFn else worldtrace.traceFn,
         .pointcontents = if (engine_mode) enginePointContentsFn else worldtrace.pointContentsFn,
     });
+    if (death_eject_frames[cn] > 0) {
+        // Re-derive the ejection from the death-cam ground plane (the
+        // mask-65537 groundTrace has now run once; its normal reproduces
+        // the oracle's raw part-411 store (-10.8251,-4.5932,-2.5949)).
+        death_eject_frames[cn] -= 1;
+        const n = c.state.ground_normal;
+        const d: [3]f32 = .{ 0, 0, -53 };
+        const dote = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
+        death_part_v[cn] = .{
+            d[0] - n[0] * dote * 1.0001,
+            d[1] - n[1] * dote * 1.0001,
+            d[2] - n[2] * dote * 1.0001,
+        };
+        if (death_eject_frames[cn] == 0) c.state.velocity = death_part_v[cn];
+    }
+    if (dead_clients[cn]) {
+        // part-411 rule: velocity is the part's, not pmove's; it changes
+        // only while airborne (the oracle ramps z from the ledge frame).
+        if (c.state.ground_entity == 1023) death_part_v[cn][2] -= 1;
+        c.state.velocity = death_part_v[cn];
+    }
     if (pmove.quantize_v) pmove.quantizeVelocity(&c.state.velocity);
 
 
