@@ -393,3 +393,28 @@ So `rj` currently serves as a reconnaissance scenario (it exercises
 the spawn-settle + jump frames and confirmed all of the above); the
 KB physics stays differential-tested only by unit tests until damage
 lands.
+
+## damage subsystem — recon notes (next milestone)
+
+Knockback coverage needs G_Damage ported first.  Facts established:
+
+- g_knockback default 800 (registered with the other gameplay cvars in
+  the block at func117731; default strings sit adjacent in data:
+  "g_knockback", "800").
+- No existing oracle ever takes damage: no deaths/kills appear in any
+  ctf/live stream through f40, no player weapon fires anywhere, and
+  the map trigger_hurts (mandolin entity: dmg 50, spawnflags 4, brush
+  submodel *83) carry no origin spawnarg — submodel bounds are not a
+  plain BSP lump in v47, so map geometry positions cannot be read
+  without full leaf/brush walking.
+- Practical driving route for a damage scenario: locate live trigger
+  entities by dumping the game's own gentity array at runtime (a
+  QVMREC_ENTS-style scan, gentity base 34091368 stride 880 — field
+  offsets for currentOrigin/mins/maxs still to pin down against the
+  linked-entity traces that pass through them), then steer the player
+  into the nearest hurt brush using yaw+forwardmove drives.
+- Static route meanwhile: G_Damage can be pinned by following the
+  g_knockback cvar handle from its registration into its use site;
+  the damage math (armor/vest absorption, knockback velocity,
+  PMF_TIME_KNOCKBACK + pm_time set) should then port against qvmrec
+  watchpoint captures of ps once any damage source fires.
