@@ -787,3 +787,31 @@ clients never carry the slide flag; their ps.velocity stays quantized-
 nonzero forever).  State.dead_thinks counts dead thinks per client.
 Residual mandolin dmg (1 missing + 1 order) is the pre-existing
 RUN#37 body-relink phase item only.
+
+## session end-state (respawn port + dead-think probes)
+
+DONE and verified vs long oracle:
+* Respawn subsystem (scheduler gate, CT flip, RUN burst, scoress deaths,
+  corpse expiries) — burst matches through trap #16954.
+* Slip body on slope = 6th dead-think, spawned IN the think at the
+  camera origin (spawnStepBodyAt); flat maps keep the idle≥13 trigger
+  (restored after the slope-only refactor).
+* Dead-think lead probes: 1 + slope + (slope && dead_thinks>=2) — CT37
+  and CT38+ fixed (state: pmove.State.dead_thinks persists via
+  clients[].state).
+KNOWN remaining (mandolin dmg, 60f):
+* mid-probe extra on CT#43-ish (`v_moving` still true natively after the
+  camera comes to rest — oracle zeroes ps.velocity at rest; wire the
+  zeroing into deathCameraPhase's terminal hit).
+* 1 missing G_UNLINKENTITY: slip-body expiry slot.
+* 30 value-diffs = previously MASKED by the early order halt: death-cam
+  glide step physics (native fraction=0 slide-stops where oracle takes
+  0.01-fraction micro-steps downhill, torso probe start offset by the
+  resulting drift, ±15 limb traces diverge late) — this is the same
+  family as the mandolin ctf z-term item: the landing momentum rescale
+  (func118841 block, rescale speed 269.2).  Next physics session should
+  start there; both scenarios' residuals share that root.
+Flat dmg maps unchanged (0/1/0 with their positional order item — the
+two conditional reads are POSITION-swapped between lead/trail on some
+frames, counts identical; ntrail-gating experiment disproved: trailing
+is uniformly 3, ordering is what moves).

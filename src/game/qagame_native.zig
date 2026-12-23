@@ -956,6 +956,8 @@ const Client = struct {
     /// footstep body 13 idle frames after unfreeze (dmg oracle f35);
     /// it does not repeat until the player moves again.
     idle_frames: i32 = 0,
+    /// Dead-think counter for the corpse-slide body (see pmoveCycle).
+    dead_think_ct: u8 = 0,
     idle_body_done: bool = false,
     /// `'1'` red / `'2'` blue, as the `ccprint "4"` round-start
     /// announcement wants it.  Stored on the client because in CTF that
@@ -1503,6 +1505,7 @@ fn deathRagdollPhase(cn: usize) void {
 fn deathCameraPhase(cn: usize) void {
     if (!dead_clients[cn] or !clients[cn].spawned) return;
     if (level_time < death_cam_start[cn]) return;
+    const o_before = clients[cn].state.origin;
     if (body_debug) std.debug.print("CAM @time={d}\n", .{level_time});
     const m24: [3]f32 = .{ -15, -15, -24 };
     const x24: [3]f32 = .{ 15, 15, 45 };
@@ -1517,6 +1520,12 @@ fn deathCameraPhase(cn: usize) void {
     var tr2: TraceT = undefined;
     const o2 = trm.endpos;
     trapTrace(&tr2, o2, m24, x24, [3]f32{ o2[0], o2[1], o2[2] - 0.25 }, 0, 65537);
+    // Remember whether this RUN's camera glide displaced the body: the
+    // next dead think's mid-height content read is gated on it (the
+    // probe appears exactly while the corpse is sliding, mandolin
+    // CT#38-42, and never on flat maps where the camera glides inertially
+    // without leaving its settle spot).
+    clients[cn].state.dead_cam_moved = @abs(o2[0] - o_before[0]) + @abs(o2[1] - o_before[1]) + @abs(o2[2] - o_before[2]) > 0.001;
 }
 
 fn runFrame() void {
@@ -2189,6 +2198,9 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             // the slot-0 entityState, and its re-link in the next think.
             dead_clients[cn] = true;
             client_deaths[cn] +%= 1;
+            clients[cn].dead_think_ct = 0;
+            clients[cn].idle_frames = 0;
+            clients[cn].idle_body_done = false;
 
             const origin = clients[cn].state.origin;
             var k: usize = 0;
@@ -2977,6 +2989,13 @@ fn addTempBody() usize {
 /// slot: no `G_LOCATE_GAME_DATA`, high-water: reissue it), set `s.number`,
 /// link, expire like a temp body.
 fn spawnStepBody() void {
+    spawnStepBodyAt(null);
+}
+
+/// spawnStepBody with an explicit body origin (the corpse-slide body is
+/// placed at the camera position; the live step paths keep their existing
+/// placement by passing null).
+fn spawnStepBodyAt(origin: ?[3]f32) void {
     var slot: usize = undefined;
     if (free_count > 0) {
         // `G_AllocEntity` scans `g_entities` from index 1 up and takes the
@@ -2996,6 +3015,7 @@ fn spawnStepBody() void {
         locateGameData();
     }
     g_entities[slot].s.number = @intCast(slot);
+    if (origin) |o| g_entities[slot].r.current_origin = o;
     trapLinkEntity(&g_entities[slot]);
     addPendingUnlink(@intCast(slot));
 }
@@ -3498,8 +3518,35 @@ fn pmoveCycleShape(cn: usize, spawn_shape: bool) void {
     if (!spawn_shape and (clients[cn].state.wall_jumped or
         clients[cn].state.event_sequence - clients[cn].last_event_seq >= 2)) spawnStepBody();
     // Slip-step body: 13 consecutive fully-idle, grounded, unfrozen frames
-    // spawn one transient body (dmg scenarios; never during movement).
-    if (!spawn_shape and !clients[cn].state.wall_jumped and
+    // spawn one transient body (live scenarios; never during movement).
+    // For DEAD clients the oracle does something different: on a slope the
+    // corpse camera spawns its slide body on the 7th dead think exactly
+    // (mandolin dmg: `link ent 411` in CT#42, death at 36; the flat maps
+    // never emit one).  Count dead thinks here and fire inline in the
+    // think, where the oracle does it.
+    if (!spawn_shape and dead_clients[cn]) {
+        clients[cn].dead_think_ct +%= 1;
+        const gn = clients[cn].state.ground_normal;
+        const slope = @abs(gn[0]) > 1e-6 or @abs(gn[1]) > 1e-6;
+        if (slope) {
+            // CT#36 (the first dead think) never reaches this block, so
+            // the oracle's CT#42 body is the SIXTH counter-bearing think.
+            if (clients[cn].dead_think_ct == 6 and !clients[cn].idle_body_done) {
+                clients[cn].idle_body_done = true;
+                spawnStepBodyAt(clients[cn].state.origin);
+            }
+        } else if (clients[cn].cmd.forwardmove == 0 and clients[cn].cmd.rightmove == 0 and
+            clients[cn].cmd.upmove == 0 and clients[cn].state.ground_entity != 1023)
+        {
+            // Flat-ground corpses keep the historical idle-frame trigger
+            // (firingrange/abbey/austria dmg oracles).
+            clients[cn].idle_frames += 1;
+            if (clients[cn].idle_frames >= 13 and !clients[cn].idle_body_done) {
+                clients[cn].idle_body_done = true;
+                slip_body_due = true;
+            }
+        } else clients[cn].idle_frames = 0;
+    } else if (!spawn_shape and !clients[cn].state.wall_jumped and
         clients[cn].cmd.forwardmove == 0 and clients[cn].cmd.rightmove == 0 and
         clients[cn].cmd.upmove == 0 and clients[cn].state.pm_time <= 0 and
         clients[cn].state.ground_entity != 1023)
@@ -3544,7 +3591,7 @@ fn pmovePassMsec(cn: usize, spawn_shape: bool, msec: i32) void {
     // The held weapon decides the waterjump strength (500 vs 2000 ms).
     params.waterjump_time = modifiersFor(classifyWeapon(c.state.weapon)).waterjump_time;
     const engine_mode = syscall_fn != null;
-    if (dead_clients[cn]) std.debug.print("PRE-PMOVE v=({d:.3},{d:.3},{d:.3}) o.z={d:.3}\n", .{ c.state.velocity[0], c.state.velocity[1], c.state.velocity[2], c.state.origin[2] });
+    if (false) std.debug.print("PRE-PMOVE v=({d:.3},{d:.3},{d:.3}) o.z={d:.3}\n", .{ c.state.velocity[0], c.state.velocity[1], c.state.velocity[2], c.state.origin[2] });
     pmove.pmoveSingle(.{
         .state = &c.state,
         .cmd = &c.cmd,

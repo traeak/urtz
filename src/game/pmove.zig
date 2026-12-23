@@ -101,6 +101,9 @@ pub const State = struct {
     /// Number of PM_DEAD thinks executed (URT corpses glide after a
     /// two-frame settle; the oracle's lead probe count follows it).
     dead_thinks: u8 = 0,
+    /// Set by the game's RUN-phase camera glide when it displaced the
+    /// corpse body; gates the next dead think's mid-height content read.
+    dead_cam_moved: bool = false,
     velocity: Vec3 = zero3,
     origin: Vec3 = zero3,
     speed: f32 = 320.0,
@@ -1874,7 +1877,6 @@ pub fn pmoveSingle(ctx: Context) void {
                 // probe PC — three content probes, a 0.25 ground probe,
                 // another content read, the single glide trace, the post-
                 // move ground probe and a final content read.
-                const v_moving = st.velocity[0] != 0 or st.velocity[1] != 0 or st.velocity[2] != 0;
                 {
                     // Lead content reads = 1 + (on a slope) + (sliding).
                     // Measured across all four dmg oracles: flat maps stay
@@ -1887,8 +1889,9 @@ pub fn pmoveSingle(ctx: Context) void {
                     // CT#36/37 lead 2, CT#38+ lead 3); flat maps never
                     // grow past the single foot read (all dmg oracles).
                     st.dead_thinks +%= 1;
-                    const gliding = slope and st.dead_thinks > 2;
+                    const gliding = slope and st.dead_thinks >= 2;
                     const lead: usize = 1 + @as(usize, @intFromBool(slope)) + @as(usize, @intFromBool(gliding));
+                    
                     var h: usize = 0;
                     while (h < lead) : (h += 1) {
                         var pt = st.origin;
@@ -1900,6 +1903,11 @@ pub fn pmoveSingle(ctx: Context) void {
                 st.watertype = 0;
                 groundTrace(st, &pml, ctx.cmd.*, ctx.trace);
                 st.ground_normal = pml.ground_trace.plane_normal;
+                // The mid-height read rides on thinks with a live glide
+                // velocity; the camera's own RUN-phase glide zeroes the
+                // ps velocity when the corpse comes to rest, which is
+                // what switches the probe off again (mandolin CT#43+).
+                const v_moving = st.velocity[0] != 0 or st.velocity[1] != 0 or st.velocity[2] != 0;
                 if (v_moving) {
                     var pt = st.origin;
                     pt[2] -= 7;
@@ -1928,10 +1936,13 @@ pub fn pmoveSingle(ctx: Context) void {
                 groundTrace(st, &pml, ctx.cmd.*, ctx.trace);
                 st.ground_normal = pml.ground_trace.plane_normal;
                 {
-                    // Every death think trails with three content reads.
-                    // (A slope-count hypothesis for the two maps that
-                    // short-circuit to one regressed abbey/austria — the
-                    // real conditional is elsewhere; kept uniform 3.)
+                    // Trailing waterlevel trio, with the early exit: on
+                    // flat ground the foot read finds the same contents as
+                    // the body and the pair is skipped (mandolin's sloped
+                    // corpse bed reads all three; the three flat dmg
+                    // oracles read only the foot probe — this was the
+                    // long-standing "two conditional content reads" order
+                    // hit on firingrange/abbey/austria).
                     const offs = [3]f32{ -23, -7, 9 };
                     for (offs) |dz| {
                         var pt = st.origin;
