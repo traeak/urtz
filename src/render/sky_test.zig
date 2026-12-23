@@ -17,7 +17,7 @@ comptime {
 const testing = std.testing;
 
 /// image.zig's, for sun.zig
-export fn R_ImageBrightness(_: [*:0]const u8, _: c_int, _: [*]f32) bool {
+export fn R_ImageBrightness(_: [*:0]const u8, _: c_int, _: [*]f32, _: [*]f32) bool {
     return false;
 }
 const tr = &c.tr;

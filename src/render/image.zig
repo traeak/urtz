@@ -522,8 +522,8 @@ export fn R_FindImageFile(name_in: ?[*:0]const u8, mipmap: c.qboolean, allow_pic
 }
 
 /// For sun.zig: how bright each of `size` by `size` parts of an image is, 0 to
-/// 1; false if it isn't there or is smaller
-export fn R_ImageBrightness(name: [*:0]const u8, size: c_int, out: [*]f32) bool {
+/// 1, and its brightest pixel; false if it isn't there or is smaller
+export fn R_ImageBrightness(name: [*:0]const u8, size: c_int, out: [*]f32, peaks: [*]f32) bool {
     const pic = loadImage(name) orelse return false;
     defer c.ri.Free.?(pic.pixels);
     const n = cast(usize, size);
@@ -535,10 +535,14 @@ export fn R_ImageBrightness(name: [*:0]const u8, size: c_int, out: [*]f32) bool 
         const rows = [2]usize{ y * h / n, (y + 1) * h / n };
         const columns = [2]usize{ x * w / n, (x + 1) * w / n };
         var sum: f32 = 0;
+        var peak: f32 = 0;
         for (rows[0]..rows[1]) |row| for (pixels[row * w ..][columns[0]..columns[1]]) |p| {
             const rgb = [3]f32{ cast(f32, p[0]), cast(f32, p[1]), cast(f32, p[2]) };
-            sum += @max(rgb[0], rgb[1], rgb[2]) / 2 + (rgb[0] + rgb[1] + rgb[2]) / 6;
+            const b = @max(rgb[0], rgb[1], rgb[2]) / 2 + (rgb[0] + rgb[1] + rgb[2]) / 6;
+            sum += b;
+            peak = @max(peak, b);
         };
+        peaks[y * n + x] = peak / 255;
         out[y * n + x] = sum / cast(f32, (rows[1] - rows[0]) * (columns[1] - columns[0]) * 255);
     };
     return true;

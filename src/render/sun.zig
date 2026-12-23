@@ -7,9 +7,9 @@ const c = @import("renderer_c");
 
 const Vec3 = [3]f32;
 
-/// Of a side's picture, how bright it is in `size` by `size` parts of it
-/// (image.zig); false if there is none
-extern fn R_ImageBrightness(name: [*:0]const u8, size: c_int, out: [*]f32) bool;
+/// Of a side's picture, how bright `size` by `size` parts of it are, and the
+/// brightest pixel of each (image.zig); false if there is none
+extern fn R_ImageBrightness(name: [*:0]const u8, size: c_int, out: [*]f32, peaks: [*]f32) bool;
 
 /// Parts of a picture in each direction: three degrees each
 const size = 32;
@@ -47,7 +47,7 @@ fn degrees(comptime x: comptime_float) f32 {
 /// The spot above the horizon, of about ten degrees, that is brighter than the
 /// sky at some distance around it by the most, if it is by much: a bright
 /// horizon isn't
-pub fn find(sides: *const [side_count]Side) ?Vec3 {
+pub fn find(sides: *const [side_count]Side, peaks: *const [side_count]Side) ?Vec3 {
     var ways: [count]Vec3 = undefined;
     for (&ways, 0..) |*way, i| way.* = direction(i / (size * size), i % size, i / size % size);
     const bright: *const [count]f32 = @ptrCast(sides);
@@ -73,15 +73,25 @@ pub fn find(sides: *const [side_count]Side) ?Vec3 {
     }
     if (best == 0.15 or best + around - beside(&ways, bright, near) < 0.1) return null;
 
-    // its middle, by how much brighter each part is
+    // The sun is the middle of what is brightest there.  The glow around it can
+    // be nearly as bright, and be cut off by trees and hills, so that its own
+    // middle is far above a low sun.
+    const pixels: *const [count]f32 = @ptrCast(peaks);
+    var top: f32 = 0;
+    for (ways, pixels) |way, p| {
+        if (low <= way[2] and degrees(20) < dot(way, near)) top = @max(top, p);
+    }
     var sum: Vec3 = .{ 0, 0, 0 };
-    for (ways, bright) |way, b| {
-        if (way[2] <= 0 or dot(way, near) < degrees(12) or b <= around) continue;
-        const weight = (b - around) * (b - around);
-        for (&sum, way) |*x, w| x.* += w * weight;
+    for (ways, pixels) |way, p| {
+        const over = p - (top - 0.03);
+        if (way[2] < low or dot(way, near) <= degrees(20) or over <= 0) continue;
+        for (&sum, way) |*x, w| x.* += w * over * over;
     }
     return unit(sum);
 }
+
+/// The sun can be this low: three degrees
+const low = @sin(3 * std.math.pi / 180.0);
 
 /// How bright the sky is around `at`, from the cosine `least` to below `most`
 fn mean(ways: *const [count]Vec3, bright: *const [count]f32, at: Vec3, least: f32, most: f32) ?f32 {
@@ -131,14 +141,16 @@ pub export fn R_FindSun() void {
 
 fn inSky(shader: *const c.shader_t) ?Vec3 {
     var sides: [side_count]Side = undefined;
-    for (&sides, [side_count]usize{ 0, 2, 1, 3, 4 }) |*side, picture| {
+    var peaks: [side_count]Side = undefined;
+    for (&sides, &peaks, [side_count]usize{ 0, 2, 1, 3, 4 }) |*side, *peak, picture| {
         const image = shader.sky.outerbox[picture];
-        if (image == null or image == c.tr.defaultImage or !R_ImageBrightness(@ptrCast(&image.*.imgName), size, side)) {
+        if (image == null or image == c.tr.defaultImage or !R_ImageBrightness(@ptrCast(&image.*.imgName), size, side, peak)) {
             if (picture != 4) return null;
             side.* = @splat(0); // some skies have nothing above
+            peak.* = @splat(0);
         }
     }
-    return find(&sides);
+    return find(&sides, &peaks);
 }
 
 // ---- tests -----------------------------------------------------------------
@@ -155,6 +167,25 @@ fn testSky(at: Vec3, radius: f32, grey: f32, bright: f32) [side_count]Side {
     return sides;
 }
 
+/// With the parts all of one brightness
+fn findIn(sides: *const [side_count]Side) ?Vec3 {
+    return find(sides, sides);
+}
+
+test "a low sun under its own glow, which trees cut off" {
+    const at: Vec3 = .{ @cos(12.0 * std.math.pi / 180.0), 0, @sin(12.0 * std.math.pi / 180.0) };
+    var sides: [side_count]Side = undefined;
+    var peaks: [side_count]Side = undefined;
+    for (&sides, &peaks, 0..) |*side, *peak, s| for (side, peak, 0..) |*b, *p, i| {
+        const way = direction(s, i % size, i / size);
+        const far = std.math.radiansToDegrees(std.math.acos(@min(dot(way, at), 1)));
+        b.* = if (way[2] < @sin(10.0 * std.math.pi / 180.0)) 0.1 else if (far < 20) 0.95 else 0.4;
+        p.* = if (far < 4) 0.99 else b.*;
+    };
+    const sun = find(&sides, &peaks) orelse return error.NoSun;
+    try testing.expect(degrees(3) < dot(sun, at));
+}
+
 test "the sun is found wherever it is" {
     var prng = std.Random.DefaultPrng.init(1);
     const r = prng.random();
@@ -164,29 +195,29 @@ test "the sun is found wherever it is" {
         const flat = @sqrt(1 - up * up);
         const at: Vec3 = .{ flat * @cos(a), flat * @sin(a), up };
         const sky = testSky(at, 6, 0.4, 0.95);
-        const sun = find(&sky) orelse return error.NoSun;
+        const sun = findIn(&sky) orelse return error.NoSun;
         try testing.expect(degrees(2.5) < dot(sun, at));
     }
 }
 
 test "no sun: an even sky, black, hardly brighter, something below, a bright horizon" {
-    try testing.expect(find(&testSky(.{ 0, 0, 1 }, 6, 0.5, 0.5)) == null);
-    try testing.expect(find(&testSky(.{ 0, 0, 1 }, 6, 0, 0)) == null);
-    try testing.expect(find(&testSky(.{ 0, 0, 1 }, 6, 0.5, 0.6)) == null);
-    try testing.expect(find(&testSky(.{ 0.8, 0, -0.6 }, 6, 0.4, 1)) == null);
-    try testing.expect(find(&testSky(.{ 0.995, 0, 0.1 }, 3, 0.4, 1)) == null); // a building
+    try testing.expect(findIn(&testSky(.{ 0, 0, 1 }, 6, 0.5, 0.5)) == null);
+    try testing.expect(findIn(&testSky(.{ 0, 0, 1 }, 6, 0, 0)) == null);
+    try testing.expect(findIn(&testSky(.{ 0, 0, 1 }, 6, 0.5, 0.6)) == null);
+    try testing.expect(findIn(&testSky(.{ 0.8, 0, -0.6 }, 6, 0.4, 1)) == null);
+    try testing.expect(findIn(&testSky(.{ 0.995, 0, 0.1 }, 3, 0.4, 1)) == null); // a building
     // brighter all around, as far as 8 degrees up
     var sides: [side_count]Side = undefined;
     for (&sides, 0..) |*side, s| for (side, 0..) |*b, i| {
         b.* = if (direction(s, i % size, i / size)[2] < @sin(8 * std.math.pi / 180.0)) 0.7 else 0.4;
     };
-    try testing.expect(find(&sides) == null);
+    try testing.expect(findIn(&sides) == null);
     // and with a sun above it
     const sun = testSky(.{ 0.8, 0, 0.6 }, 6, 0, 1);
     for (&sides, sun) |*side, with| for (side, with) |*b, w| {
         b.* = @max(b.*, w);
     };
-    try testing.expect(degrees(3) < dot(find(&sides) orelse return error.NoSun, .{ 0.8, 0, 0.6 }));
+    try testing.expect(degrees(3) < dot(findIn(&sides) orelse return error.NoSun, .{ 0.8, 0, 0.6 }));
 }
 
 test "the sides are where sky.zig draws them" {
