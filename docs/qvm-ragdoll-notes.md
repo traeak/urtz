@@ -490,3 +490,42 @@ Entry points pinned:
   static walk of func3877 (G_InitGame) round-init tail + find the timer
   consumer of whatever cs[1007] reflects; the resp scenario now has
   QVMREC_RESPECT/QVMREC_NOWARM/QVMREC_TL knobs for further stimulus.
+
+## round-machine recon round 2 (dynamic forensics tooling + leads)
+
+New engine knobs (all merged):
+- QVMREC_CSPC=<n> now also prints the SOURCE STRING BUFFER address of the
+  cs write (cs[1007] buf = 0x2168ca8 steady-state, 0x21709a8 at init —
+  both are STATIC "5" buffers: the warmup cs NEVER changes value).
+- QVMREC_CVARGLOB=<name> prints the handle-global address of a cvar at
+  registration (g_warmup handle global = 0x20815a8) and every
+  INTEGER_VALUE/UPDATE access with caller pc.  Finding: g_warmup is read
+  EXACTLY ONCE, from inside a Com_sprintf arg chain (pc 0x1975b) — no
+  per-frame cvar polling; the warmup countdown is timer-state driven,
+  and the timer (level.warmupTime analogue) is evidently never armed in
+  our solo harness → cs stays "5" forever.
+- QVMREC_WDIFF=1 (dmg scenario): traces every OP_STORE4 (pc+addr) for
+  frames 40 and 41; diffing the two steady-frame write sets isolates the
+  live per-frame state globals (interp store-trace hook).
+  Findings: 528 addrs written in both steady frames; two structural
+  regions repeat per-entity (0x209axxx/0x209caxxx/0x20d0axxx stride
+  0x2334 = per-client blocks; 0x20adf60 stride …) plus:
+  * 0x215f190-0x215f19c written by pcs 0xb9xx (G_RunFrame head area)
+  * 0x2166c14-c44 written by pcs 0x264xx-0x26axx — same function that
+    hosts the SetConfigstring refresh loop = strong G_RunFrame signal;
+    0x2166ca0 in this block is the float the death-ejection func59710
+    reads as 'scale', so this block IS game/level state (likely the
+    gameData_t mirror + levelState_t head).
+  * 0x2083160-0x2083230: single writer pcs 0x15a40-0x16418, per-frame
+    (contains floats like 1700.0/312.0 and packed ints — looks like the
+    per-frame command/results staging block).
+
+Sources: official URT43 MOD source is NOT in FrozenSand/ioq3-for-UrbanTerror-4
+(engine only) and the cdn source zip is CrowdSec-walled; archive.org offline.
+Static + dynamic binary RE remains the path.
+
+Next session entry plan: read the 0x2166c14..c44 field roles by value
+watchpoints across a LONG warmup (they must contain a
+roundActivate/roundTime/warmupTime triple; look for the field that would
+hold level.time+5000 had warmup armed — i.e. watch which field the
+init-time sprintf at 0x1975b reads alongside g_warmup).

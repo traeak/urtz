@@ -164,6 +164,10 @@ pub const Engine = struct {
     dump_pmove: bool = false,
     dump_vsqrt: bool = false,
     link_pc: bool = false,
+    /// When set (>=0), every G_SET_CONFIGSTRING for this cs number prints
+    /// the calling VM pc, to pin down state-machine writers like cs[1007].
+    cs_pc_watch: i32 = -1,
+    cvar_glob_watch: []const u8 = "",
     team_scan: bool = false,
     scan_target: i32 = 0x4207f79d,
     scan_trace_pc: u32 = 0xFFFF_FFFF,
@@ -552,6 +556,9 @@ pub const Engine = struct {
         const default = self.str(trapNum("G_CVAR_REGISTER"), args[3]);
         const flags: i32 = @truncate(args[4]);
         self.rec.line("    cvar: {s} = \"{s}\" flags={d}", .{ name, default, flags });
+        if (self.cvar_glob_watch.len != 0 and std.mem.eql(u8, name, self.cvar_glob_watch)) {
+            std.debug.print("CVARGLOB {s} handle@{x}\n", .{ name, @as(u32, @bitCast(@as(i32, @truncate(args[1])))) });
+        }
         const idx = self.findCvar(name) orelse blk: {
             if (self.ncvars >= MAX_CVARS) return 0;
             const i = self.ncvars;
@@ -597,6 +604,9 @@ pub const Engine = struct {
         const call = trapNum("G_CVAR_VARIABLE_INTEGER_VALUE");
         const name = self.str(call, args[1]);
         self.rec.line("    readint: {s}", .{name});
+        if (self.cvar_glob_watch.len != 0 and std.mem.eql(u8, name, self.cvar_glob_watch)) {
+            if (read_pc_hook) |pc| std.debug.print("CVARACC readint {s} pc={x}\n", .{ name, pc() });
+        }
         if (self.findCvar(name)) |idx| return self.cvars[idx].integer;
         return 0;
     }
@@ -771,6 +781,11 @@ pub const Engine = struct {
         const num: usize = @intCast(@max(args[1], 0));
         if (num >= MAX_CONFIGSTRINGS) return 0;
         const s = self.str(call, args[2]);
+        if (self.cs_pc_watch >= 0 and num == @as(usize, @intCast(self.cs_pc_watch))) {
+            if (read_pc_hook) |pc| {
+                std.debug.print("CSPC cs[{d}] <- \"{s}\" pc={x} buf={x}\n", .{ num, s, pc(), @as(u32, @bitCast(@as(i32, @truncate(args[2])))) });
+            }
+        }
         self.setConfigstring(num, s);
         self.rec.line("    cs[{d}] = \"{s}\"", .{ num, s });
         return 0;

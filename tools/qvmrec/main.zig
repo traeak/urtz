@@ -278,6 +278,7 @@ pub fn main(init: std.process.Init) !void {
     if (init.environ_map.get("QVMREC_SCANTGT")) |tg| eng.scan_target = std.fmt.parseInt(i32, tg, 0) catch eng.scan_target;
     if (init.environ_map.get("QVMREC_SCANTRAP")) |tg| eng.scan_trace_pc = std.fmt.parseInt(u32, tg, 0) catch eng.scan_trace_pc;
     if (init.environ_map.get("QVMREC_CSPC")) |cp| eng.cs_pc_watch = std.fmt.parseInt(i32, cp, 0) catch -1;
+    if (init.environ_map.get("QVMREC_CVARGLOB")) |cg| eng.cvar_glob_watch = cg;
     if (init.environ_map.get("QVMREC_LINKES")) |le| {
         eng.link_es = 1;
         var it = std.mem.tokenizeScalar(u8, le, ',');
@@ -537,6 +538,12 @@ pub fn main(init: std.process.Init) !void {
                 eng.setArgv(&.{ "kill", "", "", "" });
                 ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             }
+            if (init.environ_map.get("QVMREC_WDIFF") != null) {
+                // trace frame 40's stores then frame 42's, tagging phase
+                if (f == 40) { harness.interp.store_trace_on = true; std.debug.print("PHASE A\n", .{}); }
+                if (f == 41) { harness.interp.store_trace_on = false; std.debug.print("PHASE B start\n", .{}); harness.interp.store_trace_on = true; }
+                if (f == 42) harness.interp.store_trace_on = false;
+            }
             if (init.environ_map.get("QVMREC_PROBE") != null and f > 8) {
                 const client = eng.readGlobalInt(34091368 + 520);
                 const cbase: usize = if (client > 0) @intCast(client) else 0;
@@ -572,7 +579,7 @@ pub fn main(init: std.process.Init) !void {
         ok = ok and call(vm, &rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
         ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
         ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
-                if (init.environ_map.get("QVMREC_NOWARM") != null) {
+        if (init.environ_map.get("QVMREC_NOWARM") != null) {
             eng.setArgv(&.{ "g_warmup", "0", "", "" });
             ok = ok and call(vm, &rec, GAME_CONSOLE_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }
@@ -582,7 +589,7 @@ pub fn main(init: std.process.Init) !void {
             eng.setArgv(&.{ "timelimit", tls, "", "" });
             ok = ok and call(vm, &rec, GAME_CONSOLE_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }
-eng.setArgv(&.{ "team", "red" });
+        eng.setArgv(&.{ "team", "red" });
         ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         var f: c_int = 0;
         while (ok and f < 420) : (f += 1) {
@@ -604,7 +611,7 @@ eng.setArgv(&.{ "team", "red" });
             if (f == 6) {
                 eng.setArgv(&.{ "g_maxrounds", "5", "", "" });
                 ok = ok and call(vm, &rec, GAME_CONSOLE_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
-                eng.setArgv(&.{ "spec" });
+                eng.setArgv(&.{"spec"});
                 ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
                 eng.setArgv(&.{ "team", "red" });
                 ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });

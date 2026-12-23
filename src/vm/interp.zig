@@ -70,6 +70,8 @@ pub var enter_fn: ?*const fn () void = null;
 /// writes opcode by opcode (mandolin f39 clip/accelerate chain).
 pub var watch_addr: i32 = 0;
 pub var watch_len: i32 = 0;
+/// When true every OP_STORE4 prints pc+addr (write-histogram forensics).
+pub var store_trace_on: bool = false;
 
 fn dumpSyscallArgs(image: [*]u8, mask: u32, pc: u32, args: *const [16]isize) void {
     std.debug.print("  [syscall pc={x} args", .{pc});
@@ -232,6 +234,9 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                 // UrT's QVMs make unaligned 2/4-byte accesses; the data segment
                 // has 4 spare bytes past dataMask for one straddling the end.
                 .store4 => {
+                    if (store_trace_on) {
+                        std.debug.print("WS {x} {x}\n", .{ pc, r1 });
+                    }
                     if (watch_len > 0 and r1 >= watch_addr and r1 < watch_addr +% watch_len) {
                         std.debug.print("W pc={x} addr={x} {x} -> {x}\n", .{ pc, r1, ld32(image, mask, r1), r0 });
                     }
