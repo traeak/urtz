@@ -860,3 +860,21 @@ would change) or `pml.ground_entity`-derived. Requires the QVM water
 machine RE (PM_WaterLevel in func40xxx region), not curve-fitting.
 Current committed best kept: 0/0/1order/1value mandolin dmg, 24 scenarios
 all 0 missing/0 extra.
+
+## dead-cam probe item — FULL DIAGNOSIS (next-session seed)
+The complete oracle law, all pieces proven today:
+1. ejection vector = clipVelocity((0,0,-53), gT-normal), RAW value
+   (-10.8251,-4.5932,-2.5949) [watchpoint pc 0x2ac50];
+2. ps.velocity is re-published RAW from the part at the HEAD of each
+   dead think — the per-frame network quantization must NEVER feed the
+   pmove input (0.0075-unit error beds the hull: CT#38 f=1 → f=0);
+3. probes (mid -7 PC) fire while `v_raw ≠ 0 AND groundTrace fraction <=
+   0.05` (CT#38..42: f 0.0000→0.0429; CT#43 f=0.0537 closes);
+4. glide step = v*dt (fraction f=1 pure pass while f<=~0.043 blocked —
+   the oracle's first steps move -0.54,-0.24,-0.13 with NO clip).
+Native status: (1) ok; (2)+(4) fixable via head-assert of the raw
+death_part_v (done today but must also stop the CT37-eager glide);
+(3) implemented (f-gate) — will latch once trajectory is bit-exact.
+Committed configuration (0/0/1order/1value) kept pending that; the
+residual -856.53-vs-54 x-step and CT37 timing are the remaining two
+sub-mm issues, all in the same 5-frame window.
