@@ -553,6 +553,56 @@ pub fn main(init: std.process.Init) !void {
             }
         }
         _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    } else if (std.mem.eql(u8, scenario, "resp")) {
+        // Respawn recon: ctf boot, spawn, suicide at f35, then hold the
+        // attack button from f45 — q3 respawns on the attack button when
+        // dead, so this records the full death -> respawn-input ->
+        // spawn-body sequence (respawnDelay, forcerespawn interplay).
+        const ui = "\\name\\Resawner\\team\\red\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
+        @memcpy(eng.userinfo[0][0..ui.len], ui);
+        eng.ui_len[0] = ui.len;
+        // QVMREC_RESPECT lets us probe which gametype actually honors a
+        // per-player respawnDelay in solo: default 8 (gun game), 7 = ctf
+        // (wave respawns, verified NOT to fire solo within 12s).
+        const rg = init.environ_map.get("QVMREC_RESPECT") orelse "8";
+        eng.preSeed("g_gametype", rg);
+        if (init.environ_map.get("QVMREC_NOWARM") != null) eng.preSeed("g_warmup", "0");
+        ok = ok and call(vm, &rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
+        ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
+        ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        eng.setArgv(&.{ "team", "red" });
+        ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        var f: c_int = 0;
+        while (ok and f < 420) : (f += 1) {
+            eng.tick(50);
+            var cmd = qvm_engine.UserCmd{};
+            // q3 binds respawn to the jump (moveup) edge; press at f50.
+            if (f == 50) cmd.upmove = 127;
+            eng.setUsercmd(0, cmd);
+            ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            if (f == 35) {
+                eng.setArgv(&.{ "kill", "", "", "" });
+                ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            }
+            if (init.environ_map.get("QVMREC_PROBE") != null and f > 33) {
+                const client = eng.readGlobalInt(34091368 + 520);
+                const cbase: usize = if (client > 0) @intCast(client) else 0;
+                std.debug.print("rspprobe f={d} o=({d:.3},{d:.3},{d:.3}) v=({d:.3},{d:.3},{d:.3}) fl=0x{x} pt={d} ge={d}\n", .{
+                    f,
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 20))),
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 24))),
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 28))),
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 32))),
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 36))),
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 40))),
+                    eng.readGlobalInt(cbase + 12),
+                    eng.readGlobalInt(cbase + 16),
+                    eng.readGlobalInt(cbase + 68),
+                });
+            }
+        }
+        _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
     } else if (std.mem.eql(u8, scenario, "rj")) {
         // Rocket jump.  Boots like ctf (gametype 7, live red player),
         // waits for the spawn settle, takes a weapon via the console

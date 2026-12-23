@@ -443,3 +443,21 @@ Net: the entire damage/death/ragdoll subsystem now reproduces the oracle
 trap-for-trap and value-for-value except (a) that one conditional slot
 pair, (b) one frame of slip-phase on one map, (c) the pre-existing
 mandolin z-term and the two documented QVM engine artifacts.
+
+## respawn recon (resp scenario) — gated on the round/wave state machine
+
+- gt8 (gun game): the `kill` dispatcher command is IGNORED entirely
+  (no corpse, no death stream; player stood at spawn f0..159).
+- gt7 (ctf, warmup OR g_warmup=0): suicide kills normally, but NO respawn
+  fires through f260+ (13s > respawnDelay 10s; tried attack held, jump
+  tap).  The per-player respawnDelay/wave logic evidently keys off the
+  round state machine (round start/wave cycling), which a solo,
+  never-scored match never advances.  This is the same missing
+  subsystem as the native port's "no match state machine" — porting the
+  roundtimer/wave cycle is the prerequisite for respawn coverage.
+- GOLD BONUS: the death-cam glide ran f37..f260 (220+ frames, z -311 →
+  -390) with velocity EXACTLY constant (-26.25,-17,-6.25) for long
+  plateaus and clip-caused changes only — powerful confirmation of the
+  pure inertial slide model (no friction, gravity only at surface loss,
+  quarter-quantized stores) over an order of magnitude more frames than
+  the dmg scenario tested.
