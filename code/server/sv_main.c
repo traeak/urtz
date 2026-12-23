@@ -80,6 +80,7 @@ cvar_t    *sv_dropSuffix;
 cvar_t    *sv_dropSignature;
 cvar_t    *sv_checkClientGuid;
 cvar_t    *sv_antiWallhack;                 // src/server/hide.zig: the C doesn't have it
+cvar_t    *sv_maxRewind;                    // src/server/lagcap.zig: the C doesn't have it
 
 #define SV_OUTPUTBUF_LENGTH (1024 - 16)
 

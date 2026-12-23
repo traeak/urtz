@@ -231,6 +231,7 @@ The old `Makefile` no longer builds anything: the code it expects is now in Zig.
 * `sv_dropSignature` - a signature to be attached to the drop suffix message
 * `sv_checkClientGuid` - check guid validity upon client connection
 * `sv_antiWallhack` - 1 (the default): players behind walls aren't sent to those who can't see or hear them, so that cheats that show players through walls have less to show; 0: off. Players of the same team, and those a spectator watches, are always sent, and so is anyone who is close, about to come into view or making a sound nearby. Only solid walls hide anyone, not glass, fences, doors or curved surfaces; through a crack narrower than 8 units a player may be missing. With 32 players it takes up to about 7% of one processor core (a Ryzen 7 5700X; on many maps far less)
+* `sv_maxRewind` - Urban Terror moves everyone back to where the shooter saw them before it checks a shot. This is the most milliseconds it goes back, 200 by default, so that players with a high ping can't hit someone who took cover long ago; 0: no limit but the game's own of about a second. A shot goes back by the ping and about 40 ms more, so with 200 those with a ping above about 160 have to aim a little ahead of someone who moves. Only for Urban Terror 4.3's own game
 * `sv_noKnife` - totally removes the knife from the server
 
 ### *Client*

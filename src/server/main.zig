@@ -91,6 +91,7 @@ pub export var sv_dropSuffix: [*c]c.cvar_t = null;
 pub export var sv_dropSignature: [*c]c.cvar_t = null;
 pub export var sv_checkClientGuid: [*c]c.cvar_t = null;
 pub export var sv_antiWallhack: [*c]c.cvar_t = null;
+pub export var sv_maxRewind: [*c]c.cvar_t = null;
 
 /// What lasts from one call to the next (static in the C's functions)
 var master_adr: [c.MAX_MASTER_SERVERS]c.netadr_t = std.mem.zeroes([c.MAX_MASTER_SERVERS]c.netadr_t);

@@ -24,6 +24,7 @@
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("server_c");
+const lagcap = @import("lagcap.zig");
 const slots = @import("slots.zig");
 
 extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
@@ -333,6 +334,7 @@ const milliseconds = if (@import("builtin").os.tag == .windows) struct {
 
 /// SV_GameSystemCalls: the game module is making a system call
 export fn SV_GameSystemCalls(a: Args) callconv(.c) isize {
+    lagcap.restore();
     checkBotClient(a);
     checkBotLibrary(a);
     switch (a[0]) {
@@ -367,7 +369,11 @@ export fn SV_GameSystemCalls(a: Args) callconv(.c) isize {
         },
         c.G_SEND_SERVER_COMMAND => sendServerCommand(int(a, 1), str(a, 2)),
         c.G_LINKENTITY => c.SV_LinkEntity(typed(c.sharedEntity_t, a, 1)),
-        c.G_UNLINKENTITY => c.SV_UnlinkEntity(typed(c.sharedEntity_t, a, 1)),
+        c.G_UNLINKENTITY => {
+            const ent = typed(c.sharedEntity_t, a, 1);
+            c.SV_UnlinkEntity(ent);
+            lagcap.unlinked(ent);
+        },
         c.G_ENTITIES_IN_BOX => return c.SV_AreaEntities(vec(a, 1), vec(a, 2), array(c_int, a, 3, a[4]), int(a, 4)),
         c.G_ENTITY_CONTACT => return entityContact(vec(a, 1), vec(a, 2), typed(c.sharedEntity_t, a, 3), 0),
         c.G_ENTITY_CONTACTCAPSULE => return entityContact(vec(a, 1), vec(a, 2), typed(c.sharedEntity_t, a, 3), 1),
@@ -606,6 +612,7 @@ fn initGameVM(restart: bool) void {
 export fn SV_RestartGameProgs() void {
     if (c.gvm == null) return;
     _ = c.VM_Call(c.gvm, c.GAME_SHUTDOWN, @as(c_int, c.qtrue));
+    lagcap.reset();
     c.gvm = c.VM_Restart(c.gvm);
     if (c.gvm == null) Com_Error(c.ERR_FATAL, "VM_Restart on game failed");
     initGameVM(true);
@@ -630,6 +637,7 @@ export fn SV_InitGameProgs() void {
     }
 
     // load the dll or bytecode
+    lagcap.reset();
     c.gvm = c.VM_Create("qagame", SV_GameSystemCalls, toUint(c.Cvar_VariableValue("vm_game")));
     if (c.gvm == null) Com_Error(c.ERR_FATAL, "VM_Create on game failed");
     initGameVM(false);

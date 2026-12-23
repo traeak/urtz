@@ -20,6 +20,7 @@ server_t sv, ref_sv;
 serverStatic_t svs, ref_svs;
 vm_t *gvm, *ref_gvm;
 int bot_enable, ref_bot_enable;
+static cvar_t maxrewind; cvar_t *sv_maxRewind = &maxrewind; /* 0 here: src/server/lagcap_test.zig tests it */
 cvar_t *sv_maxclients, *ref_sv_maxclients, *sv_master[MAX_MASTER_SERVERS], *ref_sv_master[MAX_MASTER_SERVERS];
 extern botlib_export_t *botlib_export, *ref_botlib_export;
 

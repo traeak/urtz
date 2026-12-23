@@ -83,7 +83,7 @@ cvar_t *com_dedicated = &cv[0], *com_cl_running = &cv[1], *com_sv_running = &cv[
 	*sv_lanForceRate = &cv[7], *sv_floodProtect = &cv[8], *sv_checkClientGuid = &cv[9], *sv_reconnectlimit = &cv[10], *sv_clientsPerIp = &cv[11], *sv_minPing = &cv[12],
 	*sv_maxPing = &cv[13], *sv_privatePassword = &cv[14], *sv_privateClients = &cv[15], *sv_mapname = &cv[16], *sv_dropSuffix = &cv[17], *sv_dropSignature = &cv[18],
 	*sv_gametype = &cv[19], *sv_allowDownload = &cv[20], *sv_pure = &cv[21], *sv_hideChatCmd = &cv[22], *sv_disableRadio = &cv[23], *sv_callvoteWaitTime = &cv[24],
-	*sv_ghostRadius = &cv[25], *sv_noStamina = &cv[26], *sv_noKnife = &cv[27], *cl_shownet = &cv[28], *com_developer = &cv[29];
+	*sv_ghostRadius = &cv[25], *sv_noStamina = &cv[26], *sv_noKnife = &cv[27], *cl_shownet = &cv[28], *com_developer = &cv[29], *sv_maxRewind = &cv[30]; /* 0 here: src/server/lagcap_test.zig tests it */
 void Cvar_Set(const char *n, const char *v) {
 	tf("Cvar_Set %s %s", n, v);
 	if (!Q_stricmp(n, "sv_maxRate")) sv_maxRate->integer = atoi(v);

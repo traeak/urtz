@@ -50,6 +50,7 @@
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("server_c");
+const lagcap = @import("lagcap.zig");
 const slots = @import("slots.zig");
 const toInt = @import("num.zig").toInt;
 
@@ -1112,7 +1113,9 @@ export fn SV_ClientThink(client: *c.client_t, cmd: *const c.usercmd_t) void {
     if (client.state != c.CS_ACTIVE) return; // thrown out by the move before
     const ps: *c.playerState_t = c.SV_GameClientNum(slotOf(client));
     SV_GhostThink(client);
+    lagcap.begin(slotOf(client), cmd.serverTime);
     _ = c.VM_Call(c.gvm, c.GAME_CLIENT_THINK, slotOf(client));
+    lagcap.end();
     if (0 < c.sv_noStamina.*.integer) fillStamina(ps);
     // hopefully the last slot is empty: the first has the knife
     if (0 < c.sv_noKnife.*.integer) ps.powerups[0] = ps.powerups[c.MAX_POWERUPS - 1];
