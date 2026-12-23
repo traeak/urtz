@@ -193,29 +193,50 @@ bitmask model cannot express.  Needs a decode of func2344's control
 flow (or probing `ent+612`/`+532`/`+552` per entity at the print moment
 in the QVM) before it can be modeled — do not guess.
 
-## austria team-count — rule pinned, cause open
+## austria team-count — fully solved
 
-`QVMREC_TEAMSCAN=1` replays func2344's filter over the QVM's gentities at
-the moment the line prints.  The oracle's "teams" number is NOT distinct
-team names — it is **team-carrying entities lacking the trigger-contents
-bit** (`gentity+552 & 1024` — with entityState size 508 that field is
-`r.contents`, CONTENTS_TRIGGER):
+`QVMREC_TEAMSCAN=1` replays func2344 (G_InitGame's "%i teams with %i
+entities" scanner) inside the oracle.  The scan is a union-find-ish
+grouping: every entity with `+532 != 0 && +612 (team string) != 0 &&
+!(+552 & 1024)` becomes a chain head ("team"), and every later entity
+whose team string matches a head joins its chain and gets the 1024
+visited bit; the print is `heads` teams with `visited total` entities.
+State at func2344 entry (QVMREC_TEAMSCAN): 96 team entities on austria,
+all unvisited; strings are only {blue: 48, red: 48}.  Two distinct
+names, but the oracle prints THREE heads.
 
-| map    | team entities | without trigger contents | oracle prints |
-|--------|---------------|--------------------------|---------------|
-| austria| 96            | 3 (bsp idx 88, 104, +1 game-spawned) | "3 teams with 96" |
-| abbey  | 31            | 2                        | "2 teams with 31" |
-| mandolin| 162          | 2                        | "2 teams with 162" |
-| firingrange | 0        | 0                        | "0 teams with 0" |
+The QVM's own chains (dumped via the +732 prev / +728 next pointers it
+leaves behind) show why: head 88 blue = 47 nodes, head 104 red = 48,
+head 167 blue = 1.  One blue never joined the blue chain.
 
-The skipped ones have team + svFlags but origin (0,0,0) and no contents —
-they were allocated and got `ent->team` but never initialised.  Their BSP
-counterparts (austria 88/104) carry plain `g_gametype "7"` + team, no
-distinguishing spawnarg vs their 93 accepted siblings; the three
-counted-passing teams strings are still only {red, blue}.  The skip rule
-(proximity? solid-at-origin? per-team limit?) needs G_SpawnGEntities
-decoding of the info_ut_spawn branch — the naive "unlinked team entities"
-port prints "31 teams" on abbey because the native never writes the
-(contents, origin) initialisation the oracle performs silently (no traps
-involved), so the native currently keeps the distinct-name mask, which is
-exact on firingrange/abbey/mandolin and off by one only on austria.
+`func36306`, the comparator, is a word-at-a-time strcmp: it compares
+four bytes at once; equal words fall through to a zero-byte test, and
+only *then* advance.  For a string whose length is a multiple of four
+("blue") the NUL lives in the FOLLOWING word, so the words-equal test
+for the post-terminator bytes runs FIRST — and those bytes are
+uninitialised heap.  Head 88's string has tail `00 91 76 01`, entity
+167's (a game-spawned entity, allocated separately from the 96) has
+tail `00 91 75 01`; the lane-2 byte differs, func36306 returns
+nonzero, and "blue" != "blue" for exactly one pair.  That is the third
+team.
+
+Consequences:
+- The oracle's teams number on austria is a QVM heap-layout artifact,
+  not a semantic fact.  abbey/mandolin/firingrange print the honest
+  distinct-name count (2/2/0) because no multiple-of-4 team string has
+  a split tail word there.
+- The native port keeps the distinct-name mask (exact on three maps,
+  off by one only on austria/ctf — the single remaining value-diff in
+  the sweep).  Replicating it would mean modelling the QVM allocator's
+  free-list contents at spawn time, which no engine-visible state
+  exposes.
+- func36306's overrun is a real QVM bug (word-wise compare testing
+  equality BEFORE the terminator check); worth remembering if a
+  team/string comparison ever looks heap-sensitive again.
+
+Tooling added with this finding: `QVMREC_TEAMSCAN=1` (print-time
+filter replay + chain dump), `enter_instr/enter_fn` + entry snapshot
+(`teamScanEntry`), and fixed `trace_call_instr`/`QVMREC_CALL`, which
+compared the jump-table BYTE ADDRESS instead of the function index and
+had stopped matching entirely (the `; > funcN` labels are function
+indices; `ips[N]` is their byte address).

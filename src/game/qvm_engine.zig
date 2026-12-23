@@ -292,7 +292,30 @@ pub const Engine = struct {
     /// Read a raw int from the VM data segment (debug: session accumulators).
     /// Replay func2344's filter (`gentity+532 != 0 && +612 != 0 &&
     /// +552 & 1024`) over the entity array and print every survivor.
-    fn dumpTeamScan(self: *Engine, call: i32) void {
+    /// Snapshot at func2344 ENTRY (before its scan sets visit bits):
+    /// every entity with a team string, its contents bit and bytes.
+    pub fn teamScanEntry(self: *Engine) void {
+        var n: i32 = 0;
+        var i: i32 = 1;
+        while (i < 1024) : (i += 1) {
+            const e: usize = @intCast(34091368 + i * 880);
+            const p612 = self.readGlobalInt(e + 612);
+            if (p612 == 0) continue;
+            var buf: [32]u8 = undefined;
+            var l: usize = 0;
+            const pp: usize = @intCast(p612);
+            while (l < 16) : (l += 1) {
+                const c = self.readByte(pp + l);
+                if (c == 0) break;
+                buf[l] = c;
+            }
+            self.rec.line("    ENTRY idx {d} 532={d} 552={d} team=\"{s}\"", .{ i, self.readGlobalInt(e + 532), self.readGlobalInt(e + 552), buf[0..l] });
+            n += 1;
+        }
+        self.rec.line("    ENTRY total={d}", .{n});
+    }
+
+    pub fn dumpTeamScan(self: *Engine, call: i32) void {
         const ents: i32 = self.readGlobalInt(34992508); // numEntities global
         self.rec.line("    TEAMSCAN num_entities={d}", .{ents});
         var i: i32 = 1;
@@ -302,16 +325,75 @@ pub const Engine = struct {
             const f532 = self.readGlobalInt(e + 532);
             const p612 = self.readGlobalInt(e + 612);
             const f552 = self.readGlobalInt(e + 552);
-            if (p612 != 0) {
+            if (f532 != 0 and p612 != 0 and (f552 & 1024) == 0) {
                 const team = self.str(call, @intCast(p612));
                 const snum = self.readGlobalInt(e);
                 const etype = self.readGlobalInt(e + 4);
-                const gfb = struct { fn asf(iv: i32) f32 { const u: u32 = @bitCast(iv); return @bitCast(u); } }.asf;
-                self.rec.line("      ent {d} (idx {d}) type={d} 532={d} 552={d} team=\"{s}\" o=({d:.1},{d:.1},{d:.1})", .{ snum, i, etype, f532, f552, team, gfb(self.readGlobalInt(e + 596)), gfb(self.readGlobalInt(e + 600)), gfb(self.readGlobalInt(e + 604)) });
+                var hxe: [40]u8 = undefined;
+                const pue: usize = @intCast(p612);
+                for (0..8) |k| _ = std.fmt.bufPrint(hxe[k * 4 ..], "{x:0>2} ", .{self.readByte(pue + k)}) catch {};
+                self.rec.line("      ent {d} (idx {d}) type={d} 532={d} 552={d} team=\"{s}\" ptr={d} hex={s}", .{ snum, i, etype, f532, f552, team, p612, hxe });
                 n += 1;
             }
         }
         self.rec.line("    TEAMSCAN counted={d}", .{n});
+        // Simulate func2344 exactly: chain heads = teams, visited bit 1024.
+        var visited: [1024]bool = @splat(false);
+        var heads: i32 = 0;
+        var matches: i32 = 0;
+        var a: i32 = 1;
+        while (a < ents and a < 1024) : (a += 1) {
+            const ea: usize = @intCast(34091368 + a * 880);
+            if (self.readGlobalInt(ea + 532) == 0) continue;
+            if (self.readGlobalInt(ea + 612) == 0) continue;
+            if ((self.readGlobalInt(ea + 552) & 1024) != 0 or visited[@intCast(a)]) continue;
+            heads += 1;
+            const ha = self.readGlobalInt(ea + 612);
+            const sa = self.str(call, @intCast(ha));
+            var hx: [40]u8 = undefined;
+            const hp: usize = @intCast(ha);
+            for (0..8) |k| _ = std.fmt.bufPrint(hx[k * 4 ..], "{x:0>2} ", .{self.readByte(hp + k)}) catch {};
+            self.rec.line("      HEAD idx {d} team=\"{s}\" ptr={d} hex={s}", .{ a, sa, ha, hx });
+            var b: i32 = a + 1;
+            while (b < ents and b < 1024) : (b += 1) {
+                const eb: usize = @intCast(34091368 + b * 880);
+                if (self.readGlobalInt(eb + 532) == 0) continue;
+                if (self.readGlobalInt(eb + 612) == 0) continue;
+                if ((self.readGlobalInt(eb + 552) & 1024) != 0 or visited[@intCast(b)]) continue;
+                const pb = self.readGlobalInt(eb + 612);
+                const sb = self.str(call, @intCast(pb));
+                if (b < a + 6 or a < 30) {
+                    var hb: [40]u8 = undefined;
+                    const pbu: usize = @intCast(pb);
+                    for (0..8) |k| _ = std.fmt.bufPrint(hb[k * 4 ..], "{x:0>2} ", .{self.readByte(pbu + k)}) catch {};
+                    self.rec.line("      next idx {d} ptr={d} s={s} hex={s}", .{ b, pb, sb, hb });
+                }
+                if (std.mem.eql(u8, sa, sb)) {
+                    visited[@intCast(b)] = true;
+                    matches += 1;
+                }
+            }
+        }
+        self.rec.line("    SIM teams={d} entities={d}", .{ heads, heads + matches });
+        // Read the chains the QVM itself built: +732 = prev/head pointer,
+        // +728 = next.  Which head does each of the 96 report?
+        var ck: i32 = 1;
+        while (ck < ents and ck < 1024) : (ck += 1) {
+            const e2: usize = @intCast(34091368 + ck * 880);
+            const p2v = self.readGlobalInt(e2 + 612);
+            if (p2v == 0) continue;
+            const prev = self.readGlobalInt(e2 + 732);
+            const head_idx: i32 = if (prev >= 34091368) @divTrunc(prev - 34091368, 880) else -1;
+            const nxt = self.readGlobalInt(e2 + 728);
+            const next_idx: i32 = if (nxt >= 34091368) @divTrunc(nxt - 34091368, 880) else -1;
+            self.rec.line("    CHAIN idx {d} prev={d} next={d} 552={d}", .{ ck, head_idx, next_idx, self.readGlobalInt(e2 + 552) });
+        }
+    }
+
+    fn readByte(self: *Engine, addr: usize) u8 {
+        const mask: usize = @intCast(self.vm.dataMask);
+        const b: [*]u8 = @ptrCast(self.vm.dataBase.?);
+        return b[addr & mask];
     }
 
     pub fn readGlobalInt(self: *Engine, addr: usize) i32 {

@@ -57,6 +57,13 @@ pub var dump_args_pc: u32 = 0xFFFF_FFFF;
 /// issues its own distinguishing traps).  Set with QVMREC_CALL=<decimal>.
 pub var trace_call_instr: u32 = 0xFFFF_FFFF;
 
+/// Fire `enter_fn()` once per OP_CALL whose target entry equals
+/// `enter_instr`.  Used to snapshot VM state at a function's entry,
+/// before it mutates anything.
+pub var enter_instr: u32 = 0xFFFF_FFFF;
+pub var dbg_calls: u32 = 0;
+pub var enter_fn: ?*const fn () void = null;
+
 fn dumpSyscallArgs(image: [*]u8, mask: u32, pc: u32, args: *const [16]isize) void {
     std.debug.print("  [syscall pc={x} args", .{pc});
     for (0..8) |j| {
@@ -280,8 +287,15 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                     } else if (code_len <= u(r0) or n_instr <= u(r0)) {
                         t.Com_Error(t.ERR_DROP, "VM program counter out of range in OP_CALL");
                     } else {
-                        if (trace_call_instr == u(ips[cast(usize, r0)])) {
+                        if (dbg_calls > 0) {
+                            dbg_calls -= 1;
+                            std.debug.print("call r0={d} ips={d}\n", .{ r0, u(ips[cast(usize, r0)]) });
+                        }
+                        if (trace_call_instr == u(r0)) {
                             std.debug.print("CALL {d} from pc={x}\n", .{ r0, pc });
+                        }
+                        if (enter_instr == u(r0)) {
+                            if (enter_fn) |ef| ef();
                         }
                         pc = cast(u32, ips[cast(usize, r0)]);
                     }

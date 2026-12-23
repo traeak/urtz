@@ -187,6 +187,12 @@ fn callVmMain(vm: *Vm, rec: *Recorder, callnum: c_int, a: [10]c_int) c_int {
     return result;
 }
 
+var g_eng: ?*qvm_engine.Engine = null;
+
+fn teamscanEnter() void {
+    if (g_eng) |e| e.teamScanEntry();
+}
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.arena.allocator();
@@ -212,6 +218,7 @@ pub fn main(init: std.process.Init) !void {
     eng.io = io;
     eng.fs_root = "extracted/pk3";
     qvm_engine.attach(&eng);
+    g_eng = &eng;
     vm.systemCall = qvm_engine.engineSyscall;
     // QVMREC_PC=1 dumps `TRAP <num> pc=<hex>` to stderr for every trap,
     // so a trap seen in the oracle trace can be tied back to a line of
@@ -236,7 +243,15 @@ pub fn main(init: std.process.Init) !void {
     }
     if (init.environ_map.get("QVMREC_DUMP") != null) eng.dump_pmove = true;
     if (init.environ_map.get("LINK_PC_DEBUG") != null) eng.link_pc = true;
-    if (init.environ_map.get("QVMREC_TEAMSCAN") != null) eng.team_scan = true;
+    if (init.environ_map.get("QVMREC_DBGCALLS")) |v| {
+        harness.interp.dbg_calls = std.fmt.parseInt(u32, v, 10) catch 20;
+    }
+    if (init.environ_map.get("QVMREC_TEAMSCAN") != null) {
+        eng.team_scan = true;
+        harness.interp.enter_instr = 2344;
+        harness.interp.trace_call_instr = 2344;
+        harness.interp.enter_fn = &teamscanEnter;
+    }
     if (init.environ_map.get("QVMREC_VSQRT") != null) eng.dump_vsqrt = true;
     // Optional trace window for the struct dump; defaults to 1..25.
     if (init.environ_map.get("QVMREC_DUMP_FROM")) |v| {
