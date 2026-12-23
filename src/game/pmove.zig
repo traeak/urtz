@@ -566,7 +566,7 @@ pub var swap_clip_accel: bool = false;
 /// invisible until a slope slide put fractions in x,y,z.
 pub var quantize_v: bool = true;
 /// PM_DEAD physics shape switch used by the death-cam experiments.
-pub var dead_gravity_slide: bool = false; // part-411 integrator (validated trajectory, awaiting exact-plane match)
+pub var dead_gravity_slide: bool = true; // probes-only dead think; ragdoll+cam sim lives in runFrame
 
 pub fn quantizeVelocity(v: *Vec3) void {
     for (0..3) |i| v[i] = @floor(v[i] / 0.25) * 0.25;
@@ -1863,29 +1863,31 @@ pub fn pmoveSingle(ctx: Context) void {
             // constant frame after frame; adding gravity would grow the
             // tangential by g*dt*sin(theta) each tick).
             if (dead_gravity_slide) {
-                // Part-411 mirror (QVMREC_PART + ramp analysis): the
-                // camera's velocity is constant while the part rides the
-                // slope, and every airborne frame adds the per-frame
-                // gravity step clipped to the plane: dv = clip((0,0,-25), n)
-                // (matches the oracle's ledge ramp deltas of ~-5.1,-2.2,-1.3).
-                // Movement is a plain box-45 slide at the death-cam mask.
-                groundTrace(st, &pml, ctx.cmd.*, ctx.trace);
-                st.ground_normal = pml.ground_trace.plane_normal;
-                if (!pml.ground_plane) {
-                    const g: Vec3 = .{ 0, 0, -25 };
-                    const n = pml.ground_trace.plane_normal;
-                    const dote = g[0] * n[0] + g[1] * n[1] + g[2] * n[2];
-                    st.velocity = .{
-                        st.velocity[0] + g[0] - n[0] * dote * 1.0001,
-                        st.velocity[1] + g[1] - n[1] * dote * 1.0001,
-                        st.velocity[2] + g[2] - n[2] * dote * 1.0001,
-                    };
+                // The death camera's THINK phase is probes only — the
+                // slide (and the part-gravity velocity model) moved to
+                // qagame_native.deathCameraPhase in the run frame, per
+                // the oracle's RUN_FRAME trace layout.
+                setWaterLevel(st, ctx.pointcontents);
+                if (@as(PmType, @fromBackingInt(@intCast(st.pm_type))) == .dead) {
+                    st.waterlevel = 0;
+                    st.watertype = 0;
                 }
-                var impact: f32 = 0;
-                _ = slideMove(st, ctx.trace, pml.frametime, false, pml.ground_plane, pml.ground_trace.plane_normal, &impact);
                 groundTrace(st, &pml, ctx.cmd.*, ctx.trace);
                 st.ground_normal = pml.ground_trace.plane_normal;
-                dropTimers(st, pml.msec);
+                groundTrace(st, &pml, ctx.cmd.*, ctx.trace);
+                st.ground_normal = pml.ground_trace.plane_normal;
+                {
+                    // Post-probe content triple (feet/waist/chest) the
+                    // oracle's death think re-reads every frame.
+                    var h: usize = 0;
+                    while (h < 3) : (h += 1) {
+                        var pt = st.origin;
+                        pt[2] = st.origin[2] + @as(f32, @floatFromInt(@as(i32, @intCast(h)))) * 16 - 23;
+                        _ = ctx.pointcontents(pt, st.client_num);
+                    }
+                }
+                st.waterlevel = 0;
+                st.watertype = 0;
                 return;
             }
         },

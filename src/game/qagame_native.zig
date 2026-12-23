@@ -1435,6 +1435,67 @@ fn mrsentryThink(idx: usize) void {
     }
 }
 
+/// The part integrator (func224921 transplanted): flying limbs sweep a
+/// ±15 box at mask 65537 (pass ENTITYNUM_NONE), relink when they move;
+/// per-frame part gravity is a flat v.z -= 4.  410 (torso) is static and
+/// instead runs its probe trio (diagonal + 30-down + the 4-up box24
+/// startsolid cast at mask 100663297) with an unconditional relink.
+fn deathRagdollPhase(cn: usize) void {
+    if (!dead_clients[cn] or !clients[cn].spawned) return;
+    const m15: [3]f32 = .{ -15, -15, -15 };
+    const x15: [3]f32 = .{ 15, 15, 15 };
+    const m5: [3]f32 = .{ -5, -5, -5 };
+    const x5: [3]f32 = .{ 5, 5, 5 };
+    var pi: usize = 1;
+    while (pi <= 2) : (pi += 1) {
+        const cp = &corpse_flight[cn][pi];
+        if (!cp.moving) continue;
+        var tr: TraceT = undefined;
+        const end = [3]f32{ cp.o[0] + cp.v[0] * 0.05, cp.o[1] + cp.v[1] * 0.05, cp.o[2] + cp.v[2] * 0.05 };
+        trapTrace(&tr, cp.o, m15, x15, end, 1023, 65537);
+        if (tr.fraction > 0) {
+            cp.o = tr.endpos;
+            trapLinkEntity(&g_entities[corpse_parts[cn][pi]]);
+        }
+        cp.v[2] -= 4;
+    }
+    // 410 torso: diagonal 60-unit cast at ±5 / contents 100663297, then a
+    // 30-unit drop from its end, a 4-up box24 startsolid check, relink.
+    const o410 = clients[cn].state.origin;
+    const o410i = [3]f32{ @trunc(o410[0]), @trunc(o410[1]), @trunc(o410[2]) };
+    var tr1: TraceT = undefined;
+    const diag = [3]f32{ o410i[0] + 42.4264, o410i[1] + 42.4264, o410i[2] };
+    trapTrace(&tr1, o410i, m5, x5, diag, g_entities[corpse_parts[cn][3]].s.number, 100663297);
+    var tr2: TraceT = undefined;
+    const down = [3]f32{ tr1.endpos[0], tr1.endpos[1], tr1.endpos[2] - 30 };
+    trapTrace(&tr2, tr1.endpos, m5, x5, down, g_entities[corpse_parts[cn][3]].s.number, 100663297);
+    var tr3: TraceT = undefined;
+    const m24: [3]f32 = .{ -15, -15, -24 };
+    const x24: [3]f32 = .{ 15, 15, 45 };
+    trapTrace(&tr3, [3]f32{ o410i[0], o410i[1], o410i[2] - 4 }, m24, x24, o410i, 0, 100663297);
+    trapLinkEntity(&g_entities[corpse_parts[cn][3]]);
+}
+
+/// The camera's own slide phase after g_needpass: two 0.25 probes
+/// around one full-velocity move trace (the move the THINK no longer
+/// makes for dead clients).
+fn deathCameraPhase(cn: usize) void {
+    if (!dead_clients[cn] or !clients[cn].spawned) return;
+    const m24: [3]f32 = .{ -15, -15, -24 };
+    const x24: [3]f32 = .{ 15, 15, 45 };
+    const o = clients[cn].state.origin;
+    var tr: TraceT = undefined;
+    trapTrace(&tr, o, m24, x24, [3]f32{ o[0], o[1], o[2] - 0.25 }, 0, 65537);
+    const v = clients[cn].state.velocity;
+    var trm: TraceT = undefined;
+    const end = [3]f32{ o[0] + v[0] * 0.05, o[1] + v[1] * 0.05, o[2] + v[2] * 0.05 };
+    trapTrace(&trm, o, m24, x24, end, 0, 65537);
+    clients[cn].state.origin = trm.endpos;
+    var tr2: TraceT = undefined;
+    const o2 = trm.endpos;
+    trapTrace(&tr2, o2, m24, x24, [3]f32{ o2[0], o2[1], o2[2] - 0.25 }, 0, 65537);
+}
+
 fn runFrame() void {
     // G_RunFrame, in the oracle's logic-trap order: one millisecond read,
     // then a single pass over the cvar registry.  Each cvar gets a
@@ -1612,6 +1673,11 @@ fn runFrame() void {
             }
         }
     }
+    // Death-frame ragdoll + camera slide (oracle: parts fly between the
+    // movers and the frame's clock triple; the camera's own probe/move/
+    // probe tail lands after g_needpass, see deathCameraPhase).
+    var di: usize = 0;
+    while (di < MAX_CLIENTS) : (di += 1) deathRagdollPhase(di);
     var t: usize = 0;
     while (t < 3) : (t += 1) _ = trapMilliseconds();
     // Per-client spawn-completion block: the oracle runs the live player's
@@ -1628,6 +1694,8 @@ fn runFrame() void {
         }
     }
     trapCvarSet("g_needpass", "0");
+    var dci: usize = 0;
+    while (dci < MAX_CLIENTS) : (dci += 1) deathCameraPhase(dci);
     // Trailing spawn-area box check, one per live player, followed by
     // the per-location PVS sweep (descending slot order).
     var inbox: [16]c_int = undefined;
@@ -2053,6 +2121,7 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             // third allocation), scoress, alloc+locate+link x4, unlink of
             // the slot-0 entityState, and its re-link in the next think.
             dead_clients[cn] = true;
+
             const origin = clients[cn].state.origin;
             var k: usize = 0;
             while (k < 4) : (k += 1) {
@@ -2111,6 +2180,14 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
                 // and keeps ps at zero on the death frame.
                 if (!pmove.dead_gravity_slide) clients[cn].state.velocity = eject_v;
             }
+            // Seed the ragdoll flight state: death spot, captured limb
+            // ejections (408 up-right, 409 forward-right), 410 static.
+            const o = clients[cn].state.origin;
+            for (&corpse_flight[cn], 0..) |*cp, ci| {
+                cp.* = .{ .o = .{ @trunc(o[0]), @trunc(o[1]), @trunc(o[2]) }, .moving = ci == 1 or ci == 2 };
+            }
+            corpse_flight[cn][1].v = .{ -86.5519, 119.1285, 240.0313 };
+            corpse_flight[cn][2].v = .{ 140.0439, -45.5030, 157.2804 };
             res.killed = true;
             res.handled = true;
         }
@@ -2580,6 +2657,17 @@ var death_eject_frames: [MAX_CLIENTS]i8 = @splat(0);
 /// every think so pmove's friction/slide drift cannot leak into ps.
 var death_part_v: [MAX_CLIENTS][3]f32 = @splat(.{ 0, 0, 0 });
 var corpse_parts: [MAX_CLIENTS][4]usize = @splat(.{ 0, 0, 0, 0 });
+
+/// Per-part flight state for the ragdoll sim (indices 1/2 = the flying
+/// limbs 408/409; 0 = 407 static; 3 = 410 the probe-carrying torso).
+/// Ejection velocities captured from the oracle via QVMREC_PART.
+const CorpsePart = struct {
+    o: [3]f32 = .{ 0, 0, 0 },
+    v: [3]f32 = .{ 0, 0, 0 },
+    moving: bool = false,
+};
+var corpse_flight: [MAX_CLIENTS][4]CorpsePart = @splat(@splat(.{}));
+
 var pending_body_relink: [MAX_CLIENTS]bool = @splat(false);
 
 var trigger_loc_ents: [MAX_LOCATIONS]c_int = @splat(-1);

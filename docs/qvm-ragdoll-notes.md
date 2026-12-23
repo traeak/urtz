@@ -372,3 +372,22 @@ the move-phase into a runFrame death-block + porting the part sim
 (captured ejections 408=(-86.5519,119.1285,240.0313)
 409=(140.0439,-45.5030,157.2804), 410 static + probes) is the remaining
 work — everything up to oracle logic trap #15761 now matches.
+
+## ragdoll part-sim ported to runFrame (mandolin dmg: 54 -> 33)
+
+- qagame_native: deathRagdollPhase (after movers): 408/409 fly with the
+  captured ejections (v.z -= 4/frame, ±15 box, pass=1023, contents 65537,
+  relink when moved); 410 torso does its diagonal(42.43,42.43,0)+30-down
+  ±5-box casts at contents 100663297 (pass = torso number) + the box24
+  4-up start=1 cast + unconditional relink.  deathCameraPhase (after
+  g_needpass): probe / full-velocity move / probe at 65537 — the cam
+  move no longer happens in THINK (pmove .dead is probes-only now).
+- Part origins are INTEGER-truncated copies of the death spot (es grid).
+- Known remaining gap #1: corpse entity NUMBERS skew +2/+3 vs oracle
+  (native pops its step-body free list 407/408 first; the oracle's free
+  list is empty at kill, so it allocates 407..410 fresh).  Root cause is
+  the step-body EXPIRY model (native frees two bodies the oracle keeps);
+  fixing that realigns LocateGameData counts and ~4 value diffs too.
+- Known remaining gap #2: the cam move trace still needs exact-plane
+  tangency (unchanged); a couple of part traces hit slightly differently
+  at the ledge frames.
