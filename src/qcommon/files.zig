@@ -613,9 +613,10 @@ fn isThere(name: [*:0]const u8) bool {
     return false;
 }
 
-/// The game's graphics menus, which system_menu.zig changes
+/// The game's graphics and controls menus, which system_menu.zig changes
 fn isMenu(name: [*:0]const u8) bool {
-    return same(name, "ui/system.menu") or same(name, "ui/ingame_system.menu");
+    return same(name, "ui/system.menu") or same(name, "ui/ingame_system.menu") or
+        same(name, "ui/controls.menu") or same(name, "ui/ingame_controls.menu");
 }
 
 /// The menu read from z (which it closes), changed if it is that of Urban

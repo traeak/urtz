@@ -5,6 +5,9 @@
 //! "Quality", has this renderer's settings.  It is where the page "Special FX"
 //! was, which the menus still have as a comment, and still hide by its name,
 //! "bumpy".
+//! The sensitivity slider of the controls menus (ui/controls.menu and
+//! ui/ingame_controls.menu) went from 1 to 30, with what players use in its
+//! first bit: it goes from 0.5 to 10.
 
 const std = @import("std");
 const cast = @import("cast").cast;
@@ -146,9 +149,14 @@ const Item = struct {
     }
 };
 
+/// The slider's default, least and most
+const old_slider = "cvarfloat \"sensitivity\" 5 1 30";
+const new_slider = "cvarfloat \"sensitivity\" 5 0.5 10";
+
 /// The menu changed (of allocator a); null if it isn't as in Urban Terror 4.3,
 /// or without memory
 pub fn change(a: Allocator, text: []const u8) ?[]u8 {
+    if (std.mem.count(u8, text, old_slider) == 1) return std.mem.replaceOwned(u8, a, text, old_slider, new_slider) catch null;
     const menu = for (&menus) |*m| {
         if (std.mem.find(u8, text, m.name) != null) break m;
     } else return null;
@@ -243,6 +251,13 @@ test "what does nothing goes, and what is below it moves up" {
         try testing.expect(at < std.mem.find(u8, new, "Video Mode:").?);
     }
     try testing.expectEqual(std.mem.count(u8, new, "{"), std.mem.count(u8, new, "}"));
+}
+
+test "the sensitivity slider is finer" {
+    const new = change(testing.allocator, "itemDef {\r\n\tcvarfloat \"sensitivity\" 5 1 30\r\n\trect 1 2 3 4\r\n}") orelse return error.NotChanged;
+    defer testing.allocator.free(new);
+    try testing.expectEqualStrings("itemDef {\r\n\tcvarfloat \"sensitivity\" 5 0.5 10\r\n\trect 1 2 3 4\r\n}", new);
+    try testing.expect(change(testing.allocator, "cvarfloat \"sensitivity\" 5 1 20") == null);
 }
 
 test "another menu stays as it is" {
