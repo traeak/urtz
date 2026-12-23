@@ -952,6 +952,11 @@ const Client = struct {
     /// abbey/move f36 (adv 2 → spawn) are the only advances past 1, and
     /// the only mid-run spawns; every adv-1 frame spawns nothing.
     last_event_seq: i32 = 0,
+    /// URT micro-slip on a slope while standing still pushes a one-shot
+    /// footstep body 13 idle frames after unfreeze (dmg oracle f35);
+    /// it does not repeat until the player moves again.
+    idle_frames: i32 = 0,
+    idle_body_done: bool = false,
     /// `'1'` red / `'2'` blue, as the `ccprint "4"` round-start
     /// announcement wants it.  Stored on the client because in CTF that
     /// announcement fires from the spawn-completion tail, far from the
@@ -1468,7 +1473,7 @@ fn deathRagdollPhase(cn: usize) void {
             cp.o = tr.endpos;
             trapLinkEntity(&g_entities[corpse_parts[cn][pi]]);
         }
-        if (cp.moving) cp.v[2] -= 4;   // func224921 constant
+        if (cp.moving) cp.v[2] -= 4; // func224921 constant
     }
     // 410 torso: on the FIRST death frame only, the diagonal 60-unit cast
     // at ±5 / contents 100663297 plus the 30-unit drop from its MIDPOINT;
@@ -1568,6 +1573,10 @@ fn runFrame() void {
         } else if (std.mem.eql(u8, name, "g_funstuff")) {
             trapSetConfigstring(1010, "1");
         }
+    }
+    if (slip_body_due) {
+        slip_body_due = false;
+        spawnStepBody();
     }
     _ = trapCvarIntegerValue("sv_allowDownload");
     _ = trapMilliseconds();
@@ -2687,6 +2696,7 @@ var death_eject_frames: [MAX_CLIENTS]i8 = @splat(0);
 /// level_time before which the camera's probe/move/probe stays silent:
 /// the first run frame after the kill has no camera traces at all.
 var death_cam_start: [MAX_CLIENTS]i32 = @splat(0);
+var slip_body_due = false;
 /// The death camera mirrors corpse part 411 (QVMREC_PART evidence): a
 /// per-frame velocity carried by the part; ps.velocity is re-synced to it
 /// every think so pmove's friction/slide drift cannot leak into ps.
@@ -3417,6 +3427,24 @@ fn pmoveCycleShape(cn: usize, spawn_shape: bool) void {
     // never on adv-1 frames.
     if (!spawn_shape and (clients[cn].state.wall_jumped or
         clients[cn].state.event_sequence - clients[cn].last_event_seq >= 2)) spawnStepBody();
+    // Slip-step body: 13 consecutive fully-idle, grounded, unfrozen frames
+    // spawn one transient body (dmg scenarios; never during movement).
+    if (!spawn_shape and !clients[cn].state.wall_jumped and
+        clients[cn].cmd.forwardmove == 0 and clients[cn].cmd.rightmove == 0 and
+        clients[cn].cmd.upmove == 0 and clients[cn].state.pm_time <= 0 and
+        clients[cn].state.ground_entity != 1023)
+    {
+        clients[cn].idle_frames += 1;
+        if (clients[cn].idle_frames >= 13 and level_time >= 1750 and
+            !clients[cn].idle_body_done) {
+            clients[cn].idle_body_done = true;
+            slip_body_due = true; // the oracle flushes it from runFrame's
+            // own post-latch body-event block, not from the think
+        }
+    } else {
+        clients[cn].idle_frames = 0;
+        clients[cn].idle_body_done = false;
+    }
     clients[cn].last_event_seq = @intCast(clients[cn].state.event_sequence);
     linkPlayer(cn);
     if (body_debug and isCtf()) {

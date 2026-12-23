@@ -412,3 +412,17 @@ Remaining 3 (mandolin) / 1 (other maps): a late LOCATE(412)+LINK ent 411
 +unlink pair — a transient event entity (blood/body-que?) the death path
 allocates once, linked with angle sincos and freed later; plus mandolin-
 only value drift at the ledge frames (the exact-plane tangency question).
+
+## slip-step body — near-complete (dmg: 0 missing traps on 3/4 maps)
+
+Standing still, grounded, unfrozen for 13+ frames triggers ONE transient
+step body (the URT micro-slip footstep event flush): SNAP + LOCATE +
+LINK(body) + LINK(0) + angle sincos, emitted from runFrame right after
+the cvar latch block (NOT from the think), self-expiring via the regular
+TEMP_ENTITY_LIFETIME pending-unlink.  firingrange/abbey now 0 missing /
+0 extra / 0 value on dmg; mandolin 1 (its oracle flush lands one frame
+later — legsTimer/slope phase); austria value-diff = the known
+"3 teams with 96 entities" heap-garbage line.  The remaining "1 order"
+per map is the same flush sitting one slot off in the latch/queue
+interleave.  All remaining dmg deltas are this single mechanism's phase,
+plus the mandolin ledge value drift (exact-plane question).
