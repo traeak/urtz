@@ -26,6 +26,8 @@ const settings = [_]Setting{
     .{ .label = "Soft Smoke:", .cvar = "r_softSmoke", .list = "\"Off\" 0 \"On\" 1" },
     .{ .label = "Player Shadows:", .cvar = "r_playerShadows", .list = "\"Off\" 0 \"Light\" 0.5 \"Dark\" 1" },
     .{ .label = "Dynamic Lights:", .cvar = "r_dlightMode", .list = "\"Simple\" 0 \"Per-pixel\" 1" },
+    .{ .label = "Contrast:", .cvar = "r_contrast", .list = "\"Low\" 0.75 \"Normal\" 1 \"High\" 1.25 \"Highest\" 1.5" },
+    .{ .label = "Colors:", .cvar = "r_saturation", .list = "\"Pale\" 0.75 \"Normal\" 1 \"Rich\" 1.25 \"Vivid\" 1.5" },
     .{ .label = "Gun Size:", .cvar = "r_gunScale", .list = "\"Normal\" 1 \"85%\" 0.85 \"70%\" 0.7 \"55%\" 0.55 \"40%\" 0.4" },
 };
 
@@ -44,7 +46,7 @@ const Menu = struct {
 const menus = [_]Menu{
     .{
         .name = "name \"system_menu\"",
-        .row = .{ 150, 60, 200 },
+        .row = .{ 150, 40, 200 },
         .text_align = .{ 40, 20 },
         .buttons = button("ctr_quality", "visible 1", "Quality", 68, "hide graphics ; hide sound ; hide network ; show bumpy", "ctr_quality") ++
             button("bumpy", "visible 0", "Apply", 145, "open vid_restart_popmenu", "bumpy"),
@@ -52,7 +54,7 @@ const menus = [_]Menu{
     },
     .{
         .name = "name \"ingame_system\"",
-        .row = .{ 30, 80, 259 },
+        .row = .{ 30, 60, 259 },
         .text_align = .{ 140, 15 },
         .buttons =
         \\itemDef {

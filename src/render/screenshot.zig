@@ -34,11 +34,9 @@ fn tgaHeader(width: c_int, height: c_int) [tga_header]u8 {
     return h;
 }
 
-/// The screen as RGBA, from the bottom up, with the gamma that the display
-/// would have added
+/// The screen as RGBA, from the bottom up, as it's seen: the gamma is in it
 fn readPixels(x: c_int, y: c_int, width: c_int, height: c_int, to: [*]u8) void {
     c.rhi.ReadPixels.?(x, y, width, height, 4, to);
-    if (c.glConfig.deviceSupportsGamma != 0) c.R_GammaCorrect(to, width * height * 4);
 }
 
 /// A row of RGBA as BGR; `to` may be the same memory or before it
@@ -121,7 +119,7 @@ fn levelShot() void {
     defer c.ri.Hunk_FreeTempMemory.?(buffer);
 
     buffer[0..tga_header].* = tgaHeader(side, side);
-    c.rhi.ReadPixels.?(0, 0, c.glConfig.vidWidth, c.glConfig.vidHeight, 4, source);
+    readPixels(0, 0, c.glConfig.vidWidth, c.glConfig.vidHeight, source);
 
     const x_scale = cast(f32, width) / 512.0;
     const y_scale = cast(f32, height) / 384.0;
@@ -136,7 +134,6 @@ fn levelShot() void {
         const average: @Vector(3, u8) = @intCast(sum / @as(@Vector(3, u32), @splat(12)));
         buffer[tga_header + 3 * (y * side + x) ..][0..3].* = average;
     };
-    if (c.glConfig.deviceSupportsGamma != 0) c.R_GammaCorrect(buffer + tga_header, side * side * 3);
 
     c.ri.FS_WriteFile.?(&name, buffer, size);
     printf(c.PRINT_ALL, "Wrote %s\n", &name);

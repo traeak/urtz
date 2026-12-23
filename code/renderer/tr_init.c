@@ -329,11 +329,6 @@ void RB_TakeScreenshot( int x, int y, int width, int height, char *fileName ) {
 
 	rhi.ReadPixels( x, y, width, height, 4, buffer+18 );
 
-	// gamma correct
-	if ( glConfig.deviceSupportsGamma ) {
-		R_GammaCorrect( buffer + 18, width * height * 4 );
-	}
-
 	// pack rgba to bgr
 	c = 18 + width * height * 3;
 	for ( i = 0 ; i < width * height ; i++ ) {
@@ -359,11 +354,6 @@ void RB_TakeScreenshotJPEG( int x, int y, int width, int height, char *fileName 
 	buffer = ri.Hunk_AllocateTempMemory(width*height*4);
 
 	rhi.ReadPixels( x, y, width, height, 4, buffer );
-
-	// gamma correct
-	if ( glConfig.deviceSupportsGamma ) {
-		R_GammaCorrect( buffer, width * height * 4 );
-	}
 
 	ri.FS_WriteFile( fileName, buffer, 1 );		// create path
 	SaveJPG( fileName, 90, width, height, buffer);
@@ -519,11 +509,6 @@ void R_LevelShot( void ) {
 		}
 	}
 
-	// gamma correct
-	if ( glConfig.deviceSupportsGamma ) {
-		R_GammaCorrect( buffer + 18, 128 * 128 * 3 );
-	}
-
 	ri.FS_WriteFile( checkname, buffer, 128 * 128*3 + 18 );
 
 	ri.Hunk_FreeTempMemory( buffer );
@@ -672,10 +657,6 @@ const void *RB_TakeVideoFrameCmd( const void *data )
 	cmd = (const videoFrameCommand_t *)data;
 	
 	rhi.ReadPixels( 0, 0, cmd->width, cmd->height, 4, cmd->captureBuffer );
-
-	// gamma correct
-	if( glConfig.deviceSupportsGamma )
-		R_GammaCorrect( cmd->captureBuffer, cmd->width * cmd->height * 4 );
 
 	if( cmd->motionJpeg )
 	{
