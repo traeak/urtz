@@ -426,3 +426,20 @@ later — legsTimer/slope phase); austria value-diff = the known
 per map is the same flush sitting one slot off in the latch/queue
 interleave.  All remaining dmg deltas are this single mechanism's phase,
 plus the mandolin ledge value drift (exact-plane question).
+
+## dmg residuals — final characterization (all counts+values match)
+
+firingrange/abbey: 0 missing, 0 extra, 0 value; the single "order" hit is
+the v==0 (death-frame) think's two CONDITIONAL content reads — mandolin's
+oracle emits trail-3 there, firingrange's emits trail-1 (likely a
+waterlevel/breath-timer condition; flat spawn vs slope spawn).  A layout
+constant cannot satisfy both; needs the actual URT conditional (breath
+timer or water-tick parity) — two slots in one frame.
+mandolin additionally: its slip body flush fires one frame later in the
+oracle than the 13-idle+1750ms gate produces (legsTimer phase differs
+with the map's spawn settle velocity — mandolin lands from vz -80.25
+settling later).  austria dmg value-diff is the known QVM teams heap bug.
+Net: the entire damage/death/ragdoll subsystem now reproduces the oracle
+trap-for-trap and value-for-value except (a) that one conditional slot
+pair, (b) one frame of slip-phase on one map, (c) the pre-existing
+mandolin z-term and the two documented QVM engine artifacts.
