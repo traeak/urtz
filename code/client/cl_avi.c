@@ -25,6 +25,13 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #define INDEX_FILE_EXTENSION ".index.dat"
 
+// the picture buffers: too big for the zone
+#ifndef AVI_MALLOC
+#include <stdlib.h>
+#define AVI_MALLOC malloc
+#define AVI_FREE free
+#endif
+
 #define MAX_RIFF_CHUNKS 16
 
 typedef struct audioFormat_s
@@ -95,9 +102,9 @@ static void CL_ReleaseAVI( void )
   afd.idxF = 0;
 
   if( afd.cBuffer )
-    Z_Free( afd.cBuffer );
+    AVI_FREE( afd.cBuffer );
   if( afd.eBuffer )
-    Z_Free( afd.eBuffer );
+    AVI_FREE( afd.eBuffer );
   afd.cBuffer = afd.eBuffer = NULL;
 
   if( afd.f > 0 )
@@ -382,8 +389,22 @@ qboolean CL_OpenAVIForWriting( const char *fileName )
     return qfalse;
   }
 
-  if( ( afd.f = FS_FOpenFileWrite( fileName ) ) <= 0 )
+  afd.width = cls.glconfig.vidWidth;
+  afd.height = cls.glconfig.vidHeight;
+  afd.cBuffer = AVI_MALLOC( (size_t)afd.width * afd.height * 4 );
+  afd.eBuffer = AVI_MALLOC( (size_t)afd.width * afd.height * 4 );
+  if( !afd.cBuffer || !afd.eBuffer )
+  {
+    CL_ReleaseAVI( );
+    Com_Printf( S_COLOR_RED "Not enough memory to record a video\n" );
     return qfalse;
+  }
+
+  if( ( afd.f = FS_FOpenFileWrite( fileName ) ) <= 0 )
+  {
+    CL_ReleaseAVI( );
+    return qfalse;
+  }
 
   if( ( afd.idxF = FS_FOpenFileWrite(
           va( "%s" INDEX_FILE_EXTENSION, fileName ) ) ) <= 0 )
@@ -396,16 +417,11 @@ qboolean CL_OpenAVIForWriting( const char *fileName )
 
   afd.frameRate = cl_aviFrameRate->integer;
   afd.framePeriod = (int)( 1000000.0f / afd.frameRate );
-  afd.width = cls.glconfig.vidWidth;
-  afd.height = cls.glconfig.vidHeight;
 
   if( cl_aviMotionJpeg->integer )
     afd.motionJpeg = qtrue;
   else
     afd.motionJpeg = qfalse;
-
-  afd.cBuffer = Z_Malloc( afd.width * afd.height * 4 );
-  afd.eBuffer = Z_Malloc( afd.width * afd.height * 4 );
 
   afd.a.rate = dma.speed;
   afd.a.format = WAV_FORMAT_PCM;

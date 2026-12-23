@@ -2221,6 +2221,7 @@ pub fn build(b: *std.Build) void {
     for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) avi_test_mod.addCMacro(d[0], d[1]);
     avi_test_mod.linkSystemLibrary("m", .{});
     const avi_test_run = b.addRunArtifact(b.addTest(.{ .root_module = avi_test_mod }));
+    b.step("avi-test", "Recording video: Zig against the C").dependOn(&avi_test_run.step);
     test_step.dependOn(&avi_test_run.step);
 
     // The server browser (src/client/servers.zig) vs. cl_servers.c, which

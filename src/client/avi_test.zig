@@ -26,6 +26,8 @@ export fn zig_avi_pcm() *c_int {
     return &avi.bytesInBuffer;
 }
 
+extern fn avi_malloc(size: usize) callconv(.c) ?*anyopaque;
+extern fn avi_free(p: ?*anyopaque) callconv(.c) void;
 extern fn avi_run(seed: u32, nops: c_int, verbose: c_int, why: [*]u8, whylen: c_int) c_int;
 extern fn avi_unmarked() ?[*:0]const u8;
 extern var avi_stats: [16]c_int;
@@ -36,6 +38,8 @@ fn envInt(name: [*:0]const u8, default: usize) usize {
 }
 
 test "cl_avi: Zig and C record the same" {
+    avi.allocate = &avi_malloc;
+    avi.free = &avi_free;
     const runs = envInt("AVI_FUZZ", 200);
     const nops = envInt("AVI_OPS", 600);
     const first = envInt("AVI_FIRST", 0);

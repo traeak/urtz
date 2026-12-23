@@ -9,6 +9,10 @@
 #define CL_TakeVideoFrame ref_CL_TakeVideoFrame
 #define CL_CloseAVI ref_CL_CloseAVI
 #define CL_VideoRecording ref_CL_VideoRecording
+void *avi_malloc(size_t size);
+void avi_free(void *p);
+#define AVI_MALLOC avi_malloc
+#define AVI_FREE avi_free
 #include "../code/client/cl_avi.c"
 
 void *ref_avi_data(void) { return &afd; }

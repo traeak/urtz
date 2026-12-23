@@ -18,6 +18,10 @@
 //!  - Sound left over from the last recording began the next one.
 //!  - The size of a picture without compression didn't count that its rows
 //!    are padded to 4 bytes (render/screenshot.zig pads them).
+//!  - The two picture buffers came from the zone, whose size no setting
+//!    changes in time: at 3440x1440 it had no room for them, and the game
+//!    was gone.  They're the system's memory now, and without enough of it
+//!    there's a message and no recording.
 //!
 //! Known and not fixed (the same in both): with glibc FS_Write misses a
 //! full disk (fwrite counts bytes it lost), so that the file is cut short
@@ -86,6 +90,10 @@ pub const FileData = extern struct {
 
 pub var afd: FileData = std.mem.zeroes(FileData);
 
+/// Where the picture buffers come from; the test has its own
+pub var allocate: *const fn (usize) callconv(.c) ?*anyopaque = &std.c.malloc;
+pub var free: *const fn (?*anyopaque) callconv(.c) void = &std.c.free;
+
 var buffer: [max_avi_buffer]u8 = @splat(0);
 var bufIndex: usize = 0;
 
@@ -97,8 +105,8 @@ fn release() void {
     afd.fileOpen = c.qfalse;
     if (0 < afd.idxF) c.FS_FCloseFile(afd.idxF);
     afd.idxF = 0;
-    if (afd.cBuffer) |p| c.Z_Free(p);
-    if (afd.eBuffer) |p| c.Z_Free(p);
+    if (afd.cBuffer) |p| free(p);
+    if (afd.eBuffer) |p| free(p);
     afd.cBuffer = null;
     afd.eBuffer = null;
     if (0 < afd.f) c.FS_FCloseFile(afd.f);
@@ -263,8 +271,22 @@ export fn CL_OpenAVIForWriting(fileName: [*:0]const u8) c.qboolean {
         return c.qfalse;
     }
 
+    afd.width = c.cls.glconfig.vidWidth;
+    afd.height = c.cls.glconfig.vidHeight;
+    const size = cast(usize, afd.width) * cast(usize, afd.height) * 4;
+    afd.cBuffer = @ptrCast(allocate(size));
+    afd.eBuffer = @ptrCast(allocate(size));
+    if (afd.cBuffer == null or afd.eBuffer == null) {
+        release();
+        Com_Printf(c.S_COLOR_RED ++ "Not enough memory to record a video\n");
+        return c.qfalse;
+    }
+
     afd.f = c.FS_FOpenFileWrite(fileName);
-    if (afd.f <= 0) return c.qfalse;
+    if (afd.f <= 0) {
+        release();
+        return c.qfalse;
+    }
     afd.idxF = c.FS_FOpenFileWrite(c.va(@constCast("%s" ++ index_extension), fileName));
     if (afd.idxF <= 0) {
         release();
@@ -274,11 +296,7 @@ export fn CL_OpenAVIForWriting(fileName: [*:0]const u8) c.qboolean {
 
     afd.frameRate = frameRate;
     afd.framePeriod = cast(c_int, @as(f32, 1000000.0) / cast(f32, frameRate));
-    afd.width = c.cls.glconfig.vidWidth;
-    afd.height = c.cls.glconfig.vidHeight;
     afd.motionJpeg = @intFromBool(c.cl_aviMotionJpeg.*.integer != 0);
-    afd.cBuffer = @ptrCast(c.Z_Malloc(afd.width *% afd.height *% 4));
-    afd.eBuffer = @ptrCast(c.Z_Malloc(afd.width *% afd.height *% 4));
 
     const a = &afd.a;
     a.rate = dma.speed;

@@ -57,6 +57,7 @@ static const char *marks[] = {
 	"openw failed 0", "openw failed 1", "openr failed", "openr empty", "next file", "sound goes on", "index past the buffer", "read back with sound",
 	"read back without sound", "read back jpeg", "read back raw", "long name", "close in the drop", "odd video",
 	"odd sound", "write failed in open", "write failed in close", "write failed in a frame", "sound left over",
+	"malloc failed 0", "malloc failed 1", "Not enough memory",
 };
 #define NMARKS ((int)(sizeof(marks) / sizeof(marks[0])))
 static int mark_hits[NMARKS];
@@ -78,6 +79,7 @@ static int pick(int n) { return n <= 0 ? 0 : (int)(rnd() % (unsigned)n); }
 
 /* ---- what goes wrong in this operation, the same for both ---------------- */
 static int fail_write, fail_openw, fail_openr; /* the nth from now, 0: none */
+static int fail_malloc, mallocs;
 static int writes, openws;
 static int initsound;
 static const char *doing;
@@ -201,18 +203,19 @@ static int blockof(const void *p) {
 	for (i = 0; i < NB; i++) if (p && blocks[side][i].p == p) return i;
 	return -1;
 }
-void *Z_Malloc(int size) {
+void *avi_malloc(size_t size) {
 	int i;
-	tr("Z_Malloc %d", size);
+	tr("malloc %d", (int)size);
+	if (++mallocs == fail_malloc) { tr("malloc failed %d", mallocs - 1); return NULL; }
 	for (i = 0; i < NB && blocks[side][i].p; i++) ;
 	if (i == NB) { BAD("out of blocks"); return calloc(1, size); }
 	blocks[side][i].p = calloc(1, size ? size : 1);
 	blocks[side][i].n = size;
 	return blocks[side][i].p;
 }
-void Z_Free(void *p) {
+void avi_free(void *p) {
 	int i = blockof(p);
-	tr("Z_Free %d", i);
+	tr("free %d", i);
 	if (i < 0) { BAD("frees what isn't allocated"); return; }
 	free(blocks[side][i].p);
 	blocks[side][i].p = NULL;
@@ -313,7 +316,7 @@ static int run_op(int op) {
 	int *size = (int *)(data + ref_avi_filesize_at());
 	int *pcm = side ? zig_avi_pcm() : ref_avi_pcm();
 	int r = 0;
-	writes = openws = errors = 0;
+	writes = openws = errors = mallocs = 0;
 	if (setjmp(errjmp)) { if (CALL(CL_VideoRecording)) BAD("still recording after a failed write"); return -1; }
 	switch (op) {
 	case OP_OPEN:
@@ -419,6 +422,7 @@ int avi_run(unsigned seed, int nops, int verb, char *why, int whylen) {
 		fail_write = !pick(calm ? 3000 : 60) ? 1 + pick(6) : 0;
 		if (!calm && op <= OP_CLOSE && !pick(4)) fail_write = 1 + pick(6);
 		fail_openw = !pick(8) ? 1 + pick(2) : 0;
+		fail_malloc = !pick(12) ? 1 + pick(2) : 0;
 		fail_openr = !pick(10) ? 1 + pick(2) : 0; /* 2: it's there, but empty */
 		frame_size = pick(9000);
 		frame_at = pick(60000);
