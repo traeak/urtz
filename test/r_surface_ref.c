@@ -39,9 +39,9 @@ refimport_t		ri;
 rhiApi_t		rhi;
 shaderCommands_t tess;
 
-static cvar_t cvars[6];
+static cvar_t cvars[7];
 cvar_t *r_railWidth = &cvars[0], *r_railCoreWidth = &cvars[1], *r_railSegmentLength = &cvars[2], *r_lodCurveError = &cvars[3],
-	*r_flares = &cvars[4], *r_curveDetail = &cvars[5];
+	*r_flares = &cvars[4], *r_curveDetail = &cvars[5], *r_plantSway = &cvars[6]; /* 0 here: src/render/sway_test.zig tests it */
 void u_cvar( int i, float value, int integer ) { cvars[i].value = value; cvars[i].integer = integer; }
 
 /* ---- the log --------------------------------------------------------------- */

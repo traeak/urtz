@@ -13,6 +13,8 @@ const noise = @import("noise.zig");
 
 const testing = std.testing;
 const tr = &c.tr;
+var sway: c.cvar_t = std.mem.zeroes(c.cvar_t);
+export var r_plantSway: [*c]c.cvar_t = &sway;
 const Vec3 = [3]f32;
 
 extern fn ref_R_MarkFragments(num_points: c_int, points: [*c]const Vec3, projection: *const Vec3, max_points: c_int, point_buffer: [*c]f32, max_fragments: c_int, fragment_buffer: [*c]c.markFragment_t) c_int;
@@ -559,6 +561,35 @@ test "what is left out by its bounds would have had no mark" {
         try testing.expectEqualSlices(u8, std.mem.asBytes(&with.points), std.mem.asBytes(&outs[0].points));
     }
     try testing.expect(500 < hits);
+}
+
+test "none on plants that sway" {
+    var prng = std.Random.DefaultPrng.init(10);
+    const r = prng.random();
+    defer sway.value = 0;
+    var fewer: usize = 0;
+    for (0..3000) |_| {
+        setup(r);
+        const m = randomMark(r);
+        const before = surfs;
+        shaders[0].isPlant = 1;
+        sway.value = 0;
+        const still = alone(&m);
+        surfs = before;
+        sway.value = 1;
+        const swaying = alone(&m);
+        surfs = before;
+        shaders[0].isPlant = 0;
+        shaders[0].surfaceFlags = c.SURF_NOMARKS;
+        try testing.expectEqual(alone(&m), swaying);
+        fewer += @intFromBool(swaying < still);
+    }
+    try testing.expect(20 < fewer);
+}
+
+fn alone(m: *const Mark) c_int {
+    const out = &outs[0];
+    return marks.R_MarkFragments(m.num_points, &m.points, &m.projection, m.max_points, @ptrCast(&out.points), m.max_fragments, &out.fragments);
 }
 
 test "cutting any polygon, convex or not" {

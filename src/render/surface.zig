@@ -12,6 +12,7 @@
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
+const sway = @import("sway.zig");
 
 const tess = &c.tess;
 const Vec3 = [3]f32;
@@ -173,6 +174,7 @@ fn triangles(srf: *const c.srfTriangles_t) void {
     const first = at(tess.numVertexes);
     const needs_normal = tess.shader.*.needsNormal != 0;
     for (srf.verts[0..n], first..) |*v, i| putDrawVert(i, v, needs_normal);
+    if (sway.on()) sway.move(first, first + n, srf);
     @memset(tess.vertexDlightBits[first..][0..n], dlight_bits);
     tess.numVertexes += srf.numVerts;
 }
@@ -198,6 +200,7 @@ fn face(surf: *const c.srfSurfaceFace_t) void {
         st.* = .{ v[3..5].*, v[5..7].* };
         color.* = @bitCast(v[7]);
     }
+    if (sway.on()) sway.move(first, first + n, surf);
     @memset(tess.vertexDlightBits[first..][0..n], dlight_bits);
     tess.numVertexes += surf.numPoints;
 }
@@ -343,6 +346,7 @@ fn grid(cv: *const c.srfGridMesh_t) void {
             }
         }
         @memset(tess.vertexDlightBits[first..i], dlight_bits);
+        if (sway.on()) sway.move(first, i, cv);
 
         var index = at(tess.numIndexes);
         for (0..rows - 1) |row| {

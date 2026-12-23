@@ -47,6 +47,7 @@
 #define r_ssaoRadius ref_r_ssaoRadius
 #define r_gunScale ref_r_gunScale
 #define r_softSmoke ref_r_softSmoke
+#define r_plantSway ref_r_plantSway
 #define r_playerShadows ref_r_playerShadows
 #define r_drawSun ref_r_drawSun
 #define r_drawentities ref_r_drawentities
