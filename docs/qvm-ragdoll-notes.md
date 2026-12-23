@@ -583,3 +583,22 @@ or sv_fps/gameState spawn wait).  One branch = done.
 Harness notes: scenario block names: boot/shot/live/move/ctf/dmg/resp —
 the 'ctf' block is the instrumented playground now (QVMREC_GSDUMP=1
 wtrk + slot probes; f<460; QVMREC_2P connects BlueBot there).
+
+## correction after deeper dig (round 6): 0x19CD8 was an inactivity stamp
+* g_entities[] is CLIENT-FIRST: clientN gentity = base + 880*N (world at
+  MAX_CLIENTS offset!), and gclient_t == &ps (ps at client+0, so
+  gclient0 == 0x18CA0 == ps address).
+* 0x19CD8 = gclient1(ps2)+692 — the LIVE player's field re-stamped
+  level.time+15000 every frame (pc 0x6a426, func147052) = an inactivity/
+  timeout keep-alive, NOT the warmup deadline.  Dead player: field 0.
+* No code ever writes a respawn deadline for the dead client — in URT
+  respawn goes exclusively through G_RoundRespawn() which requires
+  roundActive → **the round machine is confirmed the single root
+  blocker for respawn/knockback-live/round cycles**.
+* func147052 = G_RunFrame's per-client tail (team name lookups
+  func276127('Red'/'Blue' via cs), stamps, round bookkeeping) — the
+  static walk should start there: find `roundActive` writes (watch
+  candidate level fields during the ROUND_BEGIN prints of a REAL
+  server trace; we have none in oracle → instead scan func147052 for
+  the branch that sets the state field consumed by cs1009/1010/1011
+  refresh loop, func53418).

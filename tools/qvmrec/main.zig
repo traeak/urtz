@@ -584,11 +584,20 @@ pub fn main(init: std.process.Init) !void {
         ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         eng.setArgv(&.{ "team", "red" });
         ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        if (init.environ_map.get("QVMREC_2P") != null) {
+            const ui2 = "\\name\\BlueBot\\team\\blue\\model\\gungnir";
+            @memcpy(eng.userinfo[1][0..ui2.len], ui2);
+            eng.ui_len[1] = ui2.len;
+            ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 1, 2, 0, 0, 0, 0, 0, 0, 0, 0 });
+            ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        }
         var f: c_int = 0;
         const fmax: c_int = if (init.environ_map.get("QVMREC_LONG") != null) 400 else 60;
         while (ok and f < fmax) : (f += 1) {
             if (init.environ_map.get("QVMREC_RSDUMP") != null and @rem(f, 10) == 0 and f > 33) {
-                std.debug.print("trk f={d} now={d} ps468={d} ps472={d} pm={d} health~={d}\n", .{ f, eng.clock_ms, eng.readGlobalInt(101536 + 468), eng.readGlobalInt(101536 + 472), eng.readGlobalInt(101536 + 4), eng.readGlobalInt(101536 + 1016) });
+                const cl0 = eng.readGlobalInt(34091368 + 520);
+                const b: usize = if (cl0 > 0) @intCast(cl0) else 0;
+                std.debug.print("trk f={d} now={d} cl={x} cl692={d} cl668={d} ps692={d} pm={d}\n", .{ f, eng.clock_ms, cl0, eng.readGlobalInt(b + 692), eng.readGlobalInt(b + 668), eng.readGlobalInt(101536 + 692), eng.readGlobalInt(101536 + 4) });
             }
             if (init.environ_map.get("QVMREC_RSDUMP") != null and f == 37) {
                 const cl = eng.readGlobalInt(34091368 + 520);
