@@ -263,3 +263,23 @@ ragdoll part integrator func224921 bone dynamics.
 Side fixes kept: flyMove had a mistranslated PM_Friction call (q3
 PM_SpectatorMove has none) — removed; pmove now copies pml.ground_trace
 plane into State.ground_normal for callers.
+
+## death-cam steady-state experiments (V1 tracemask 65537 = neutral, V2 gravity-when-airborne = worse)
+
+- Setting state.tracemask=65537 at kill (matching the oracle's death-cam
+  trace clips) leaves the count at 54 with f37 still bit-exact; it does
+  NOT fix the f38+ growth.
+- The oracle holds death-cam v constant f37..f41, then ramps
+  (-15.75,-7,-4) -> (-26.75,-12.5,-3) starting f42 — the same frame the
+  probe reports ground ent 1022 -> 1023 (ledge/airborne).  A .dead move
+  of 'gravity only while airborne + slide' OVERSHOT (197: it accumulates
+  from f37 because the ejection was handler-timed, and slideMove re-clip
+  adds tangential gravity every frame while v is not exactly tangent).
+- Leading hypothesis for the true model: the death camera COPIES a corpse
+  part's velocity into ps each frame (explains: constant-while-part-
+  grounded, ramp at the ledge, and the quantized stores).  That ties the
+  remaining cam diffs to the part integrator func224921 — decode the
+  parts first, then the cam is expected to fall out for free.
+- Shipped state unchanged: pm_type=3 + clip((0,0,-51),ground_normal) at
+  kill; mandolin dmg = 54 missing (mostly func224921 part probes + the
+  cam's steady frames), zero extras, live scenarios unaffected.
