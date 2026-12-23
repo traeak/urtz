@@ -311,3 +311,34 @@ endpoint, not velocity magnitude.  A clip-before-accelerate reordering
 4 missing traces) — q3's friction->accelerate->clip order stands.
 The residual needs the commit-slide endpoint handling in func54981
 decoded op-by-op (trace endpos usage, step-up restore bias).
+
+### f39 trace-sequence anatomy (what the residual is NOT)
+
+Oracle f38/f39 around the landing, from the recorded stream:
+
+- f38 commit slide: (-785.88,-284.05,-277.44)->(-779.75,-274.75,-285.61)
+  f=1.0 — airborne frame, clean move.
+- f38 post-move GND probe: 0.25-unit drop, f=0.6665, plane n=(-0.077,0,0.997)
+  — ground first seen; player floats ~0.17 above the slope.
+- f39 GND probe (same shape, f=0.6665) -> view-dir slide probe ->
+  commit move (-779.75,-274.75,-285.61)->(-773.31,-262.94,-285.12)
+  **f=1.0 — the landing frame commits as a CLEAN trace.** There is no
+  impact event on f39 at all: the player lands by arriving exactly on
+  the slope's float-offset, not by colliding.
+
+Consequences:
+- The 0.012 origin-z and 0.25 vz residuals are pure pre-move velocity
+  arithmetic (friction -> accelerate -> plane-clip), NOT slide endpoint
+  or step-up restore behaviour — nothing collision-shaped happens on
+  that frame.
+- (delta/0.05) of the oracle commit trace = (128.7, 236.2, 9.91): the
+  velocity the oracle moves with equals the printed ps velocity, so no
+  post-move settle is involved either.
+- The native's step-slide adds (23.6, 43.1, 1.85) to the plane-clipped
+  velocity — parallel to the clipped velocity itself (|v| scaled by
+  ~1.118), not to wishdir or the slope.  The oracle's clip output plus
+  a trailing wishdir-accelerate reaches the same place; the remaining
+  0.25 in vz (and hence 0.012 in z) says the port's clip inputs or the
+  trailing accelerate see a slightly different wishdir-z.  Next step is
+  an op-level replay of the clip/accelerate chain in func161842 with
+  QVMREC_ARGPC on each intermediate store — one focused sitting.
