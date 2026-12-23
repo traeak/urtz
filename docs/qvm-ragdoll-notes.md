@@ -844,3 +844,19 @@ the oracles:
     That clip-and-retry loop is the SAME landing-rescale mechanism
     family as the ctf z-term item (func118891) — next session's physics
     target, now with a 1-trap reproduction case in every dmg oracle.
+
+## probe-window experiments, RESULTS LOG (do-not-retry list)
+The last dmg order item = the single mid-probe misplacement around
+CT#42 (window 5/pre-decrement version: everything else exact, 1 value).
+Tried and WORSE: (a) head-of-think ejection with frames=3 — shifts v to
+CT#38 pmove, matches CT38-41 but adds probes until CT#43 and re-orbits
+the trajectory (32 value-diffs + a phantom mover-unlink pair);
+(b) fixed dead_thinks∈[2..6] window — same 2-PC overshoot;
+(c) contact-gated (fraction<1) — misses CT#38 entirely;
+(d) moved-prev-run-gate — kills flat-map probes.
+⇒ the probe is NOT a frame window and NOT raw v≠0; likely a waterlevel
+*transition* cache (read emitted when pm waterlevel/ground recompute
+would change) or `pml.ground_entity`-derived. Requires the QVM water
+machine RE (PM_WaterLevel in func40xxx region), not curve-fitting.
+Current committed best kept: 0/0/1order/1value mandolin dmg, 24 scenarios
+all 0 missing/0 extra.
