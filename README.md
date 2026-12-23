@@ -230,7 +230,7 @@ The old `Makefile` no longer builds anything: the code it expects is now in Zig.
 * `sv_dropSuffix` -  a custom message in the disconnect box when a client gets disconnected
 * `sv_dropSignature` - a signature to be attached to the drop suffix message
 * `sv_checkClientGuid` - check guid validity upon client connection
-* `sv_antiWallhack` - 1: players behind walls aren't sent to those who can't see or hear them, so that cheats that show players through walls have less to show; 0 (the default): off. Players of the same team, and those a spectator watches, are always sent, and so is anyone who is close, about to come into view or making a sound nearby. Only solid walls hide anyone, not glass, fences, doors or curved surfaces; through a crack narrower than 8 units a player may be missing. With 32 players it takes up to about 7% of one processor core (a Ryzen 7 5700X; on many maps far less)
+* `sv_antiWallhack` - 1 (the default): players behind walls aren't sent to those who can't see or hear them, so that cheats that show players through walls have less to show; 0: off. Players of the same team, and those a spectator watches, are always sent, and so is anyone who is close, about to come into view or making a sound nearby. Only solid walls hide anyone, not glass, fences, doors or curved surfaces; through a crack narrower than 8 units a player may be missing. With 32 players it takes up to about 7% of one processor core (a Ryzen 7 5700X; on many maps far less)
 * `sv_noKnife` - totally removes the knife from the server
 
 ### *Client*

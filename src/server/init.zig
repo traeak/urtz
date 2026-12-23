@@ -619,7 +619,7 @@ export fn SV_Init() void {
         .{ &c.sv_dropSuffix, "sv_dropSuffix", "", archive },
         .{ &c.sv_dropSignature, "sv_dropSignature", "", archive },
         .{ &c.sv_checkClientGuid, "sv_checkClientGuid", "1", archive },
-        .{ &c.sv_antiWallhack, "sv_antiWallhack", "0", archive },
+        .{ &c.sv_antiWallhack, "sv_antiWallhack", "1", archive },
     };
     for (cvars) |cvar| {
         const found = c.Cvar_Get(cvar[1], cvar[2], cvar[3]);
