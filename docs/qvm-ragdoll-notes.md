@@ -825,3 +825,22 @@ fraction~0.01 quanta); native keeps sliding at the raw clipped velocity.
 by an earlier order halt). Root: implement rest-detection + micro-step
 slide semantics in deathCameraPhase/CT glide, sharing the landing
 momentum model with the ctf z-term item (func118891 rescale, 269.2).
+
+## ejection delay = the camera's missing 2-frame settle (BREAKTHROUGH)
+death_eject_frames: 2 (was 1): ps.velocity stays ZERO for the first two
+dead thinks; the ejector applies the clipped (0,0,-53) vector at the end
+of the second dead think's sync.  Consequences, all confirmed against
+the oracles:
+  * mandolin CT#36/37: no mid waterlevel probe (v==0) — the order halt
+    that survived every earlier model dies;
+  * native camera trajectory now matches: mandolin dmg VALUE-DIFF COUNT
+    30 → 1 (the drift was born from the camera launching 2 frames early
+    and clipping into the slope);
+  * sweep: ALL 24 scenarios now 0 missing / 0 extra; every dmg map has
+    exactly 1 order item left = CT#38: the oracle's slide does
+    gT, mid-probe, glide, CLIP-RETRACEMENT-GLIDE (two move traces while
+    sliding) then 3 trail reads; CT#43+ (camera at rest, v zeroed again
+    by the blocked second trace) shows single TR and no mid-probe.
+    That clip-and-retry loop is the SAME landing-rescale mechanism
+    family as the ctf z-term item (func118891) — next session's physics
+    target, now with a 1-trap reproduction case in every dmg oracle.

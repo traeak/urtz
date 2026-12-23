@@ -2269,7 +2269,7 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             // ground plane under that mask is what part 411 slides on —
             // its normal differs slightly from the standing solid probe.
             clients[cn].state.tracemask = 65537;
-            death_eject_frames[cn] = 1; // re-eject once the new mask has
+            death_eject_frames[cn] = 2; // re-eject once the new mask has
             // produced a fresh groundTrace plane (end of the f36 think)
             {
                 const n = clients[cn].state.ground_normal;
@@ -3620,10 +3620,12 @@ fn pmovePassMsec(cn: usize, spawn_shape: bool, msec: i32) void {
         };
         if (death_eject_frames[cn] == 0) c.state.velocity = death_part_v[cn];
     }
-    if (dead_clients[cn]) {
+    if (dead_clients[cn] and death_eject_frames[cn] == 0) {
         // The camera's velocity is the part's, immune to pmove drift.
         // Its z ramps only through the glide's plane clips (the ledge
-        // frames), so no external adjustment here.
+        // frames), so no external adjustment here.  The first two dead
+        // thinks keep v at zero (the oracle's corpse settles before the
+        // camera comes loose: no mid waterlevel probe until CT#38).
         c.state.velocity = death_part_v[cn];
     }
     if (pmove.quantize_v) pmove.quantizeVelocity(&c.state.velocity);
