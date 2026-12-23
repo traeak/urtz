@@ -493,7 +493,8 @@ pub fn main(init: std.process.Init) !void {
         @memcpy(eng.userinfo[0][0..ui.len], ui);
         eng.ui_len[0] = ui.len;
         eng.preSeed("g_gametype", "7");
-                ok = ok and call(vm, &rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
+                const seed: i32 = if (init.environ_map.get("QVMREC_SEED")) |v| std.fmt.parseInt(i32, v, 0) catch 999 else 999;
+        ok = ok and call(vm, &rec, GAME_INIT, .{ 0, seed, 0, 0, 0, 0, 0, 0, 0, 0 });
         ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
         ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         eng.setArgv(&.{ "team", "red" });

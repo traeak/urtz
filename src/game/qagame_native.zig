@@ -2049,9 +2049,31 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
         }
     } else if (std.mem.eql(u8, cmd, "kill")) {
         if (client_num) |cn| {
-            clients[cn].state.velocity = .{ 0, 0, 0 };
-            clients[cn].state.origin = .{ 0, 0, 64 };
-            clients[cn].state.ground_entity = 1023;
+            // Oracle sequence: alloc+link x3 (one LocateGameData after the
+            // third allocation), scoress, alloc+locate+link x4, unlink of
+            // the slot-0 entityState, and its re-link in the next think.
+            dead_clients[cn] = true;
+            const origin = clients[cn].state.origin;
+            var k: usize = 0;
+            while (k < 4) : (k += 1) {
+                const idx: usize = @intCast(num_entities);
+                num_entities += 1;
+                g_entities[idx].s.number = @intCast(idx);
+                g_entities[idx].r.current_origin = origin;
+                corpse_parts[cn][k] = idx;
+                if (k < 3) {
+                    trapLinkEntity(&g_entities[idx]);
+                    // The oracle's first G_LOCATE_GAME_DATA lands after the
+                    // second part's link, not after the third.
+                    if (k == 1) locateGameData();
+                } else {
+                    trapSendServerCommand(@intCast(cn), "scoress 0 0 0 0 1 1 0 0 0 0 0 0 ---");
+                    locateGameData();
+                    trapLinkEntity(&g_entities[idx]);
+                }
+            }
+            trapUnlinkEntity(&g_entities[0]);
+            pending_body_relink[cn] = true;
             res.killed = true;
             res.handled = true;
         }
@@ -2508,6 +2530,16 @@ var trigger_loc_names: [MAX_LOCATIONS][128:0]u8 = std.mem.zeroes([MAX_LOCATIONS]
 var trigger_loc_count: usize = 0;
 /// Entity slots behind each collected `trigger_location` name, so the
 /// registration can be interleaved with the movers by entity index.
+/// Death sequence state (suicide / G_Damage port, stage 1).  The oracle's
+/// kill handler allocates four corpse-part entities at the high-water mark
+/// (numbers 407..410 on mandolin ctf), links three, sends the scores, links
+/// the fourth, unlinks the stale slot-0 entityState, and re-links that slot
+/// at the end of the next client think.  Ragdoll part physics and the
+/// death-cam drift follow in later stages.
+var dead_clients: [MAX_CLIENTS]bool = @splat(false);
+var corpse_parts: [MAX_CLIENTS][4]usize = @splat(.{ 0, 0, 0, 0 });
+var pending_body_relink: [MAX_CLIENTS]bool = @splat(false);
+
 var trigger_loc_ents: [MAX_LOCATIONS]c_int = @splat(-1);
 /// Names written into the CS_LOCATION table so far (excludes cs[640]).
 var loc_written: usize = 0;
@@ -3069,6 +3101,13 @@ pub export fn vmMain(
                 return 0;
             }
             runLiveThink(cn);
+            // The dead player's slot-0 entityState relink lands at the end
+            // of the first think after the kill (oracle: unlink in the
+            // command frame, link here).
+            if (pending_body_relink[cn]) {
+                pending_body_relink[cn] = false;
+                trapLinkEntity(&g_entities[0]);
+            }
             return 0;
         },
         @backingInt(GameCommand.run_frame) => {
