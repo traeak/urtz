@@ -477,6 +477,65 @@ pub fn main(init: std.process.Init) !void {
             }
         }
         _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    } else if (std.mem.eql(u8, scenario, "rj")) {
+        // Rocket jump.  Boots like ctf (gametype 7, live red player),
+        // waits for the spawn settle, takes a weapon via the console
+        // (QVMREC_GIVE overrides the command words), then looks
+        // straight down, jumps and fires.  Exercises the knockback
+        // branch of pmove (PMF_TIME_KNOCKBACK friction/accelerate) that
+        // no other scenario ever reached.
+        const ui = "\\name\\Rocketeer\\team\\red\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
+        @memcpy(eng.userinfo[0][0..ui.len], ui);
+        eng.ui_len[0] = ui.len;
+        eng.preSeed("g_gametype", "7");
+        ok = ok and call(vm, &rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
+        ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
+        ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        eng.setArgv(&.{ "team", "red" });
+        ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        // settle the spawn (same profile as ctf through f10)
+        var f: c_int = 0;
+        while (ok and f < 10) : (f += 1) {
+            eng.tick(50);
+            eng.setUsercmd(0, qvm_engine.UserCmd{});
+            ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        }
+        const gw = init.environ_map.get("QVMREC_GIVE") orelse "give 7";
+        var git = std.mem.tokenizeScalar(u8, gw, ' ');
+        var gargv: [4][]const u8 = .{ "give", "7", "", "" };
+        var gn: usize = 0;
+        while (git.next()) |w| : (gn += 1) gargv[gn] = w;
+        eng.setArgv(gargv[0..gn]);
+        ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        while (ok and f < 30) : (f += 1) {
+            eng.tick(50);
+            var cmd = qvm_engine.UserCmd{};
+            cmd.angles = .{ 8192, 0, 0 }; // pitch straight down
+            cmd.buttons = 1; // attack from f10 on
+            if (f == 12) cmd.upmove = 127; // hop so the rocket hits the floor near the feet
+            if (f >= 13) cmd.upmove = 127; // jump button held
+            eng.setUsercmd(0, cmd);
+            ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            if (init.environ_map.get("QVMREC_PROBE") != null) {
+                const client = eng.readGlobalInt(34091368 + 520);
+                const cbase: usize = if (client > 0) @intCast(client) else 0;
+                std.debug.print("rjprobe f={d} o=({d:.3},{d:.3},{d:.3}) v=({d:.3},{d:.3},{d:.3}) fl=0x{x} pt={d} ge={d}\n", .{
+                    f,
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 20))),
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 24))),
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 28))),
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 32))),
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 36))),
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 40))),
+                    eng.readGlobalInt(cbase + 12),
+                    eng.readGlobalInt(cbase + 16),
+                    eng.readGlobalInt(cbase + 68),
+                });
+            }
+        }
+        _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
     } else {
         std.debug.print("qvmrec: unknown scenario '{s}'\n", .{scenario});
         return error.UnknownScenario;

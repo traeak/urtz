@@ -366,3 +366,30 @@ func118891's 0x200c2..0x2072c region, which also calls
 trap_PointContents, the xorshift RNG (func36717) and several cvar
 gates (0x2182b48, 0x2182c58).  That block is the next decode target;
 it is URT's undocumented landing/slide subsystem.
+
+## knockback scenario probe — blocked by an unported subsystem (by design)
+
+Added a `rj` scenario to qvmrec (ctf boot, team red, settle, console
+command via QVMREC_GIVE, pitch-down + jump + attack).  Findings:
+
+- URT's `give` command is the BOMB-MODE give (its handler compares
+  argv1 against "bomb"/"bombmode" strings) — there is no weapon give
+  in URT 4.3's qagame.  Weapons are bought or picked up: no `weapon_*`
+  strings, no points cvars, and map BSPs carry no item entities —
+  items spawn from the game's internal per-map table.
+- No existing scenario ever FIRED a weapon: firingrange/shot has zero
+  point-size traces.  The far-away `mask=119/121` traces toward the
+  player are some other subsystem, not bot gunfire (native matches
+  them, and native certainly contains no bot AI).
+- The native port contains pmove's KNOCKBACK gates (friction/air
+  -accelerate honoring PMF_TIME_KNOCKBACK) but NO damage subsystem:
+  no health decrement, armor/vest, kill, or knockback application.
+  Knockback can only be introduced by G_Damage, so the honest next
+  milestone for KB coverage is PORTING THE DAMAGE SUBSYSTEM, then a
+  rocket-pickup/explosion scenario drives the pmove branches that are
+  already modeled.
+
+So `rj` currently serves as a reconnaissance scenario (it exercises
+the spawn-settle + jump frames and confirmed all of the above); the
+KB physics stays differential-tested only by unit tests until damage
+lands.
