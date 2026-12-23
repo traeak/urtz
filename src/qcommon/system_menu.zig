@@ -8,6 +8,9 @@
 //! The sensitivity slider of the controls menus (ui/controls.menu and
 //! ui/ingame_controls.menu) went from 1 to 30, with what players use in its
 //! first bit: it goes from 0.5 to 10.
+//! The gun's page of the options menus (ui/options.menu and
+//! ui/ingame_options.menu) gets this renderer's "Gun Size:", below the game's
+//! "Smaller Gun:".
 
 const std = @import("std");
 const cast = @import("cast").cast;
@@ -31,11 +34,11 @@ const settings = [_]Setting{
     .{ .label = "Sun Shafts:", .cvar = "r_sunShafts", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 2" },
     .{ .label = "Ambient Occlusion:", .cvar = "r_ssao", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 1.5" },
     .{ .label = "Soft Smoke:", .cvar = "r_softSmoke", .list = "\"Off\" 0 \"On\" 1" },
+    .{ .label = "Plant Sway:", .cvar = "r_plantSway", .list = "\"Off\" 0 \"Light\" 1 \"Strong\" 2" },
     .{ .label = "Player Shadows:", .cvar = "r_playerShadows", .list = "\"Off\" 0 \"Light\" 0.5 \"Dark\" 1" },
     .{ .label = "Dynamic Lights:", .cvar = "r_dlightMode", .list = "\"Simple\" 0 \"Per-pixel\" 1" },
     .{ .label = "Contrast:", .cvar = "r_contrast", .list = "\"Low\" 0.75 \"Normal\" 1 \"High\" 1.25 \"Highest\" 1.5" },
     .{ .label = "Colors:", .cvar = "r_saturation", .list = "\"Pale\" 0.75 \"Normal\" 1 \"Rich\" 1.25 \"Vivid\" 1.5" },
-    .{ .label = "Gun Size:", .cvar = "r_gunScale", .list = "\"Normal\" 1 \"85%\" 0.85 \"70%\" 0.7 \"55%\" 0.55 \"40%\" 0.4" },
 };
 
 /// What differs between the two menus
@@ -97,30 +100,31 @@ fn button(comptime name: []const u8, comptime visible: []const u8, comptime text
         "\n\ttextalignx 10\n\ttextaligny 18\n\tforecolor 1 1 1 1\n\tbackcolor 0 0 0 0\n\t" ++ visible ++ "\n\tdecoration\n}\n";
 }
 
-/// An item of the "Graphics" page's settings
+/// An item of a page's settings
 const Item = struct {
     from: usize,
     to: usize,
-    /// its rect's second number, and where that is
+    /// its rect's first number, its second, and where that is
+    x: u32,
     y: u32,
     y_from: usize,
     y_to: usize,
 
-    /// The next at or after `start`
-    fn next(text: []const u8, start: usize) ?Item {
+    /// The next at or after `start` that has `mark`
+    fn next(text: []const u8, start: usize, mark: []const u8) ?Item {
         var at = start;
         while (std.mem.findPos(u8, text, at, "itemDef")) |from| {
             const to = end(text, from) orelse return null;
             at = to;
             const item = text[from..to];
-            if (std.mem.find(u8, item, "name graphics") == null) continue;
+            if (std.mem.find(u8, item, mark) == null) continue;
             var i = from + (std.mem.find(u8, item, "rect ") orelse continue) + "rect ".len;
             const x = number(text, &i) orelse continue;
             if (290 <= x) continue; // a button
             while (text[i] == ' ') i += 1;
             const y_from = i;
             const y = number(text, &i) orelse continue;
-            return .{ .from = from, .to = to, .y = y, .y_from = y_from, .y_to = i };
+            return .{ .from = from, .to = to, .x = x, .y = y, .y_from = y_from, .y_to = i };
         }
         return null;
     }
@@ -153,10 +157,55 @@ const Item = struct {
 const old_slider = "cvarfloat \"sensitivity\" 5 1 30";
 const new_slider = "cvarfloat \"sensitivity\" 5 0.5 10";
 
+const small_gun = "cvar \"cg_gunSize\"";
+const gun_size =
+    \\itemDef {{
+    \\    cvartest cg_drawhands
+    \\    hideCvar {{ "0" }}
+    \\    name gunscale
+    \\    group gun
+    \\    type ITEM_TYPE_MULTI
+    \\    action {{ play "sound/misc/kcaction.wav" }}
+    \\    text "Gun Size:"
+    \\    cvar "r_gunScale"
+    \\    cvarFloatList {{ "Normal" 1 "85%" 0.85 "70%" 0.7 "55%" 0.55 "40%" 0.4 }}
+    \\    rect {d} {d} 250 20
+    \\    textalign 0
+    \\    textalignx 10
+    \\    textaligny 15
+    \\    textscale .25
+    \\    forecolor 1 1 1 1
+    \\    visible 1
+    \\}}
+    \\
+;
+
+/// "Gun Size:" below "Smaller Gun:", and what was there a row lower
+fn addGunSize(a: Allocator, text: []const u8) !?[]u8 {
+    var out: List = .empty;
+    defer out.deinit(a);
+    var below: ?u32 = null;
+    var at: usize = 0;
+    while (Item.next(text, at, "group gun")) |item| : (at = item.to) {
+        const y = item.y + if (if (below) |b| b < item.y else false) @as(u32, row_height) else 0;
+        try out.appendSlice(a, text[at..item.y_from]);
+        try out.print(a, "{d}", .{y});
+        try out.appendSlice(a, text[item.y_to..item.to]);
+        if (std.mem.find(u8, text[item.from..item.to], small_gun) == null) continue;
+        below = item.y;
+        try out.append(a, '\n');
+        try out.print(a, gun_size, .{ item.x, item.y + row_height });
+    }
+    if (below == null) return null;
+    try out.appendSlice(a, text[at..]);
+    return try out.toOwnedSlice(a);
+}
+
 /// The menu changed (of allocator a); null if it isn't as in Urban Terror 4.3,
 /// or without memory
 pub fn change(a: Allocator, text: []const u8) ?[]u8 {
     if (std.mem.count(u8, text, old_slider) == 1) return std.mem.replaceOwned(u8, a, text, old_slider, new_slider) catch null;
+    if (std.mem.count(u8, text, small_gun) == 1) return addGunSize(a, text) catch null;
     const menu = for (&menus) |*m| {
         if (std.mem.find(u8, text, m.name) != null) break m;
     } else return null;
@@ -165,7 +214,7 @@ pub fn change(a: Allocator, text: []const u8) ?[]u8 {
     var free_rows: [gone.len]u32 = undefined;
     var n: usize = 0;
     var at: usize = 0;
-    while (Item.next(text, at)) |item| : (at = item.to) {
+    while (Item.next(text, at, "name graphics")) |item| : (at = item.to) {
         if (!item.isGone(text)) continue;
         if (n == gone.len) return null;
         free_rows[n] = item.y;
@@ -185,7 +234,7 @@ pub fn change(a: Allocator, text: []const u8) ?[]u8 {
     addPage(a, &out, menu) catch return null;
 
     at = page;
-    while (Item.next(text, at)) |item| : (at = item.to) {
+    while (Item.next(text, at, "name graphics")) |item| : (at = item.to) {
         out.appendSlice(a, text[at..item.from]) catch return null;
         if (item.isGone(text)) continue;
         var up: u32 = 0;
@@ -258,6 +307,18 @@ test "the sensitivity slider is finer" {
     defer testing.allocator.free(new);
     try testing.expectEqualStrings("itemDef {\r\n\tcvarfloat \"sensitivity\" 5 0.5 10\r\n\trect 1 2 3 4\r\n}", new);
     try testing.expect(change(testing.allocator, "cvarfloat \"sensitivity\" 5 1 20") == null);
+}
+
+test "the gun's page has the size" {
+    const row = "itemDef {{\r\n\tname a\r\n\tgroup {s}\r\n\t{s}\r\n\trect 185 {d} 250 20\r\n}}\r\n";
+    const f = std.fmt.comptimePrint;
+    const old = "{ " ++ comptime (f(row, .{ "chat", "x", 95 }) ++ f(row, .{ "gun", "cvar \"cg_drawhands\"", 35 }) ++ f(row, .{ "gun", small_gun, 55 }) ++ f(row, .{ "gun", "y", 75 }) ++ f(row, .{ "gun", "z", 175 })) ++ "//END }\n";
+    const want = "{ " ++ comptime (f(row, .{ "chat", "x", 95 }) ++ f(row, .{ "gun", "cvar \"cg_drawhands\"", 35 }) ++ f(row, .{ "gun", small_gun, 55 })[0 .. f(row, .{ "gun", small_gun, 55 }).len - 2] ++
+        "\n" ++ f(gun_size, .{ 185, 75 }) ++ "\r\n" ++ f(row, .{ "gun", "y", 95 }) ++ f(row, .{ "gun", "z", 195 })) ++ "//END }\n";
+    const new = change(testing.allocator, old) orelse return error.NotChanged;
+    defer testing.allocator.free(new);
+    try testing.expectEqualStrings(want, new);
+    try testing.expect(change(testing.allocator, small_gun) == null);
 }
 
 test "another menu stays as it is" {

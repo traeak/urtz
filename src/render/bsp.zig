@@ -25,6 +25,7 @@ const bsp = @import("bsp");
 const curve = @import("curve.zig");
 const stitch = @import("stitch.zig");
 const c = @import("renderer_c");
+const sway = @import("sway.zig");
 
 const vec3 = [3]f32;
 
@@ -1067,6 +1068,7 @@ export fn RE_LoadWorldMap(map_name: [*:0]const u8) void {
 
     // only set tr.world now that we know the entire level has loaded properly
     c.tr.world = @ptrCast(&s_worldData);
+    if (s_worldData.surfaces) |all| sway.findFeet(@ptrCast(all[0..cast(usize, s_worldData.numsurfaces)]));
 
     file_buffer = null;
     c.ri.FS_FreeFile.?(buf);

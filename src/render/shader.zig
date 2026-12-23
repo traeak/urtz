@@ -29,6 +29,7 @@
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
+const isPlant = @import("sway.zig").isPlant;
 
 const MAX_QPATH = 64;
 const MAX_TOKEN_CHARS = 1024;
@@ -152,6 +153,8 @@ pub const Shader = extern struct {
     remappedShader: ?*Shader,
     shaderStates: [MAX_STATES_PER_SHADER]c_int,
     next: ?*Shader,
+    /// a plant that r_plantSway moves
+    isPlant: c_int,
 };
 
 // shaderSort_t
@@ -269,6 +272,7 @@ const GLS_DSTBLEND_BITS: c_uint = 0xf0;
 const GLS_DEPTHMASK_TRUE: c_uint = 0x100;
 const GLS_DEPTHTEST_DISABLE: c_uint = 0x10000;
 const GLS_DEPTHFUNC_EQUAL: c_uint = 0x20000;
+const GLS_ATEST_BITS: c_uint = 0x70000000;
 const GLS_ATEST_GT_0: c_uint = 0x10000000;
 const GLS_ATEST_LT_80: c_uint = 0x20000000;
 const GLS_ATEST_GE_80: c_uint = 0x40000000;
@@ -1656,6 +1660,11 @@ fn finishShader() *Shader {
 
     // determine which stage iterator function is appropriate
     computeStageIteratorFunc();
+
+    // the maps' plants that don't move by themselves
+    const cut_out = stages[0].active != 0 and stages[0].stateBits & GLS_ATEST_BITS != 0 and
+        stages[0].stateBits & (GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS) == 0;
+    if (cut_out and shader.numDeforms == 0 and isPlant(name())) shader.isPlant = 1;
 
     return generatePermanentShader();
 }

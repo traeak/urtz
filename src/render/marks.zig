@@ -126,6 +126,8 @@ fn boxSurfaces(start: *c.mnode_t, mins: *Vec3, maxs: *Vec3, found: *Surfaces, di
 fn takesMarks(surf: *const c.msurface_t, mins: *Vec3, maxs: *Vec3, dir: Vec3) bool {
     const shader = surf.shader;
     if (shader.*.surfaceFlags & (c.SURF_NOIMPACT | c.SURF_NOMARKS) != 0 or shader.*.contentFlags & c.CONTENTS_FOG != 0) return false;
+    // they would stay behind
+    if (shader.*.isPlant != 0 and 0 < c.r_plantSway.*.value) return false;
     switch (surf.data.*) {
         c.SF_GRID => {
             const g: *c.srfGridMesh_t = @ptrCast(@alignCast(surf.data));

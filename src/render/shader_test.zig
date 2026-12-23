@@ -289,6 +289,75 @@ fn checkInvariants() !void {
     }
 }
 
+test "plants that don't move already are found" {
+    var files: Files = .{};
+    defer files.deinit();
+    try files.add("scripts/a.shader",
+        \\textures/a/leaves
+        \\{
+        \\{
+        \\map textures/a.tga
+        \\alphaFunc GE128
+        \\}
+        \\}
+        \\textures/a/tree_moving
+        \\{
+        \\deformVertexes wave 5 sin 0 .3 0 .3
+        \\{
+        \\map textures/a.tga
+        \\alphaFunc GE128
+        \\}
+        \\}
+        \\textures/a/grass_field
+        \\{
+        \\{
+        \\map textures/b.tga
+        \\}
+        \\{
+        \\map textures/a.tga
+        \\alphaFunc GE128
+        \\blendFunc blend
+        \\}
+        \\}
+        \\textures/a/fern_blend
+        \\{
+        \\{
+        \\map textures/a.tga
+        \\alphaFunc GT0
+        \\blendFunc blend
+        \\}
+        \\}
+        \\textures/a/grille
+        \\{
+        \\{
+        \\map textures/a.tga
+        \\alphaFunc GE128
+        \\}
+        \\}
+        \\
+    );
+    (Settings{}).apply();
+    files.apply();
+    const names = [_][:0]const u8{ "textures/a/leaves", "textures/a/tree_moving", "textures/a/grass_field", "textures/a/fern_blend", "textures/a/grille" };
+    var calls: [names.len + 1]Call = undefined;
+    calls[0] = .{ .op = .init };
+    for (calls[1..], names) |*call, n| call.* = .{ .op = .find, .a = n, .i = -1, .j = 1 };
+    var z = try runSide(false, &calls, &.{});
+    defer z.deinit();
+    var found: usize = 0;
+    var i: c_int = 0;
+    while (i < s_num_shaders()) : (i += 1) {
+        const s = s_shader(i, 0).?;
+        const n = std.mem.sliceTo(&s.name, 0);
+        for (names, 0..) |want, k| if (std.mem.eql(u8, want, n)) {
+            found += 1;
+            try testing.expectEqual(1, s.explicitlyDefined);
+            try testing.expectEqual(@intFromBool(k == 0), s.isPlant);
+        };
+    }
+    try testing.expectEqual(names.len, found);
+}
+
 // ---- a shader text generator ------------------------------------------------------
 
 const Gen = struct {

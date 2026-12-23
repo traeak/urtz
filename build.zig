@@ -699,6 +699,18 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&r_shade_test_run.step);
     b.step("render-shade-test", "Test drawing with shaders").dependOn(&r_shade_test_run.step);
 
+    // Plants that sway (src/render/sway.zig).
+    const sway_test_mod = zmod(b, .{
+        .root_source_file = b.path("src/render/sway_test.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "renderer_c", .module = renderer_c.createModule() }},
+    });
+    const sway_test_run = b.addRunArtifact(b.addTest(.{ .root_module = sway_test_mod }));
+    test_step.dependOn(&sway_test_run.step);
+    b.step("render-sway-test", "Test plants that sway").dependOn(&sway_test_run.step);
+
     // Surfaces into the batch (src/render/surface.zig) vs. tr_surface.c,
     // which stays in the tree as the reference (test/r_surface_ref.c).
     // R_SURFACE_FUZZ=n and R_SURFACE_BENCH=1 as with the shaders' above.
