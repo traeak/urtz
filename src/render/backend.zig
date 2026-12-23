@@ -120,7 +120,8 @@ fn drawSurfaces(surfs: []const c.drawSurf_t) void {
     const in_world = refdef.rdflags & (c.RDF_NOWORLDMODEL | c.RDF_HYPERSPACE) == 0;
     const dark = in_world and 0 < c.r_ssao.*.value;
     const soften = in_world and hasSoft();
-    var occlude = dark or soften;
+    const shadows = in_world and 0 < c.r_playerShadows.*.value and backEnd.viewParms.isPortal == 0;
+    var occlude = dark or soften or shadows;
     backEnd.currentEntity = &tr.worldEntity;
     backEnd.pc.c_surfaces +%= cast(c_int, surfs.len);
 
@@ -150,6 +151,7 @@ fn drawSurfaces(surfs: []const c.drawSurf_t) void {
             if (old_shader != null) c.RB_EndSurface();
             if (occlude and c.SS_SEE_THROUGH < shader.*.sort) {
                 occlude = false;
+                if (shadows) c.RB_PlayerShadows();
                 occludeView(dark, soften);
             }
             c.RB_BeginSurface(shader, fog);
@@ -190,7 +192,10 @@ fn drawSurfaces(surfs: []const c.drawSurf_t) void {
     }
     refdef.floatTime = time;
     if (old_shader != null) c.RB_EndSurface();
-    if (occlude and dark) occludeView(true, false);
+    if (occlude and (dark or shadows)) {
+        if (shadows) c.RB_PlayerShadows();
+        occludeView(dark, false);
+    }
 
     c.rhi.SetModelView.?(&backEnd.viewParms.world.modelMatrix);
     if (close) setClose(false, scale);

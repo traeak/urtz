@@ -50,7 +50,7 @@ fn Side(comptime prefix: []const u8) type {
 const C = Side("ref_");
 const Z = Side("");
 
-const Cvar = enum(c_int) { shadows, fastsky, speeds, clear, show_images, smp, offset_factor, offset_units, edge_aa, bloom, bloom_threshold, ssao, ssao_radius, gun_scale, soft_smoke };
+const Cvar = enum(c_int) { shadows, fastsky, speeds, clear, show_images, smp, offset_factor, offset_units, edge_aa, bloom, bloom_threshold, ssao, ssao_radius, gun_scale, soft_smoke, player_shadows };
 
 fn set(which: Cvar, value: f32) void {
     u_cvar(@backingInt(which), value);
@@ -126,6 +126,7 @@ fn newDraw(r: std.Random) c.rhiDraw_t {
     if (chance(r, 3)) d.light = .{ num(r, 900), num(r, 900), num(r, 900), num(r, 1) };
     if (chance(r, 3)) d.soft = num(r, 90);
     d.map = @intFromBool(chance(r, 2));
+    if (chance(r, 5)) d.shadow = cast(c_int, pick(r, 33));
     if (!chance(r, 5)) d.image[0] = &images[pick(r, image_count)];
     if (chance(r, 3)) d.image[1] = &images[pick(r, image_count)];
     d.texEnv1 = if (chance(r, 300)) 0 else ([_]c_int{ c.GL_MODULATE, c.GL_ADD, c.GL_REPLACE, c.GL_DECAL })[pick(r, 4)];
@@ -200,6 +201,7 @@ const Game = struct {
         set(.ssao, ([_]f32{ 0, 0.5, 1, -1 })[pick(r, 4)]);
         set(.ssao_radius, ([_]f32{ 32, 50 })[pick(r, 2)]);
         set(.soft_smoke, ([_]f32{ 0, 1, 0.5, -1, std.math.nan(f32) })[pick(r, 5)]);
+        set(.player_shadows, ([_]f32{ 0, 1, 0.5, -1, std.math.nan(f32) })[pick(r, 5)]);
         set(.gun_scale, ([_]f32{ 1, 1, 0.75, 0.5, 0, 2, std.math.nan(f32) })[pick(r, 7)]);
         if (chance(r, 12)) set(.show_images, 2);
         set(.offset_factor, num(r, 2));
@@ -397,7 +399,7 @@ test "random frames" {
         "rotate",       "clear 7",    "clear 1 ",      "invalid blend",            "invalid env",  "power of 2",   "cinematic upload",
         "sub image",    "screenshot", "video",         "sleep, active",            "smpFrame 1",   "entity 2D or", "entity world or",
         "hyper 1",      "test 64",    "delete images", " 2000 verts",              "debug=",       "env 4",        "color 0 ",
-        "\nsmooth ",    "\nbloom ",   "\nocclude ",    " soft 1\n",
+        "\nsmooth ",    "\nbloom ",   "\nocclude ",    " soft 1\n",                "\nshadows 1 ",
     };
     var seen: [what.len]usize = @splat(0);
     for (0..times) |seed| {
@@ -598,6 +600,52 @@ test "the map's depth is there before smoke, if there may be some" {
         const place = std.mem.find(u8, logged(), says) orelse return error.Missing;
         const drawn_before: usize = if (t.sort == c.SS_OPAQUE) 2 else 1;
         try testing.expectEqual(drawn_before, std.mem.count(u8, logged()[0..place], ": 3 verts "));
+    };
+}
+
+test "players' shadows come after the opaque surfaces, before they are put on them" {
+    inline for (.{ C, Z }) |S| for ([_]struct { on: f32 = 1, ssao: f32 = 0, portal: bool = false, flags: c_int = 0, blend: bool = true, says: ?[]const u8 }{
+        .{ .says = "\nocclude 3 4 500 400 0 40 soft 0\n" },
+        .{ .blend = false, .says = "\nocclude 3 4 500 400 0 40 soft 0\n" },
+        .{ .ssao = 0.5, .says = "\nocclude 3 4 500 400 0.5 40 soft 0\n" },
+        .{ .on = 0, .says = null },
+        .{ .on = -1, .says = null },
+        .{ .on = std.math.nan(f32), .says = null },
+        .{ .portal = true, .says = null },
+        .{ .flags = c.RDF_NOWORLDMODEL, .says = null },
+        .{ .flags = c.RDF_HYPERSPACE, .says = null },
+    }) |t| {
+        var prng = std.Random.DefaultPrng.init(1);
+        const r = prng.random();
+        var l = ready(S);
+        set(.player_shadows, t.on);
+        set(.ssao, t.ssao);
+        set(.ssao_radius, 40);
+        l.view(r);
+        const cmd: *align(1) c.drawSurfsCommand_t = @ptrCast(l.p - @sizeOf(c.drawSurfsCommand_t));
+        for (0..3) |i| {
+            u_shaders[i].sort = if (t.blend and i == 2) c.SS_BLEND0 else c.SS_OPAQUE;
+            draw_surfs[i] = .{ .sort = cast(c_uint, c.ENTITYNUM_WORLD) << 8 | cast(c_uint, i) << 4, .surface = &surfaces[2] };
+        }
+        cmd.drawSurfs = &draw_surfs;
+        cmd.numDrawSurfs = 3;
+        cmd.refdef.rdflags = t.flags;
+        cmd.viewParms.isPortal = @intFromBool(t.portal);
+        cmd.viewParms.viewportX = 3;
+        cmd.viewParms.viewportY = 4;
+        cmd.viewParms.viewportWidth = 500;
+        cmd.viewParms.viewportHeight = 400;
+        finish(S, l);
+        const says = t.says orelse {
+            try testing.expectEqual(0, std.mem.count(u8, logged(), "\nplayer shadows\n"));
+            continue;
+        };
+        try testing.expectEqual(1, std.mem.count(u8, logged(), "\nplayer shadows\n"));
+        const at = std.mem.find(u8, logged(), "\nplayer shadows\n").?;
+        try testing.expectEqual(@as(usize, if (t.blend) 2 else 3), std.mem.count(u8, logged()[0..at], ": 3 verts "));
+        const then = std.mem.find(u8, logged(), says) orelse return error.Missing;
+        try testing.expect(at < then);
+        try testing.expectEqual(0, std.mem.count(u8, logged()[at..then], ": 3 verts "));
     };
 }
 

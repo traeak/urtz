@@ -47,6 +47,8 @@ typedef enum {
 	RHI_PRIM_LINES          /* two indexes per line, one pixel wide */
 } rhiPrimitive_t;
 
+#include "tr_gpu.h"		/* gpuShadow_t */
+
 /* stencil shadows; 0 leaves the stencil buffer alone */
 typedef enum {
 	RHI_STENCIL_OFF,
@@ -90,6 +92,10 @@ typedef struct {
 	   the game's units, from the map behind it (after Occlude with 'soft') */
 	float			soft;
 	qboolean		map;			/* the map and its doors: what that is measured to */
+
+	/* != 0: not to be seen, but in the light's picture of a player's shadow (Shadows): 1 + 2 * its
+	   number for the player, 2 + 2 * its number for the map near them */
+	int				shadow;
 } rhiDraw_t;
 
 typedef struct {
@@ -128,6 +134,9 @@ typedef struct {
 	/* the same for a glow around what is brighter than threshold (r_bloom) */
 	void	(*Bloom)( int x, int y, int w, int h, float strength, float threshold );
 
+	/* r_playerShadows: the shadows that the next Occlude puts on the map; after what is drawn for
+	   them */
+	void	(*Shadows)( int count, const gpuShadow_t *shadows );
 	/* less light where the opaque surfaces of this view meet (r_ssao), once they and nothing
 	   else are drawn; radius: how far apart they can be.  soft: what is drawn later in this
 	   view can fade towards the map (r_softSmoke); with strength 0, only that */
@@ -153,7 +162,7 @@ void	RHI_PrintStats( void );
 typedef enum {
 	RHI_CALL_SETVIEWPORT, RHI_CALL_SETPROJECTION, RHI_CALL_SETMODELVIEW,
 	RHI_CALL_SETDEPTHRANGE, RHI_CALL_SETCLIPPLANE, RHI_CALL_CLEAR,
-	RHI_CALL_READPIXELS, RHI_CALL_DRAW, RHI_CALL_TESTDEPTH, RHI_CALL_SMOOTH, RHI_CALL_BLOOM, RHI_CALL_OCCLUDE,
+	RHI_CALL_READPIXELS, RHI_CALL_DRAW, RHI_CALL_TESTDEPTH, RHI_CALL_SMOOTH, RHI_CALL_BLOOM, RHI_CALL_SHADOWS, RHI_CALL_OCCLUDE,
 	RHI_CALL_IMAGELEVEL, RHI_CALL_IMAGESUBLEVEL,
 	RHI_CALL_IMAGEFILTER, RHI_CALL_IMAGEWRAP,
 	RHI_CALL_IMAGESETFILTER, RHI_CALL_DELETEALLIMAGES,

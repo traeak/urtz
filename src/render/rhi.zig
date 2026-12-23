@@ -159,6 +159,7 @@ fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
     g.light = d.*.light;
     g.soft = d.*.soft;
     g.map = @intFromBool(d.*.map != 0);
+    g.shadow = d.*.shadow;
 
     g.tex[0] = texture(d.*.image[0]);
     g.st[0] = d.*.st[0];
@@ -196,6 +197,11 @@ fn smooth(mode: c_int, x: c_int, y: c_int, w: c_int, h: c_int) callconv(.c) void
 fn bloom(x: c_int, y: c_int, w: c_int, h: c_int, strength: f32, threshold: f32) callconv(.c) void {
     count(c.RHI_CALL_BLOOM);
     c.UrtGpu_Bloom(x, y, w, h, strength, threshold);
+}
+
+fn shadows(num: c_int, list: [*c]const c.gpuShadow_t) callconv(.c) void {
+    count(c.RHI_CALL_SHADOWS);
+    c.UrtGpu_Shadows(num, list);
 }
 
 fn occlude(x: c_int, y: c_int, w: c_int, h: c_int, strength: f32, radius: f32, soft: c.qboolean) callconv(.c) void {
@@ -252,6 +258,7 @@ pub export fn RHI_InitGPU() void {
         .TestDepth = &testDepth,
         .Smooth = &smooth,
         .Bloom = &bloom,
+        .Shadows = &shadows,
         .Occlude = &occlude,
         .ImageLevel = &imageLevel,
         .ImageSubLevel = &imageSubLevel,
@@ -266,10 +273,10 @@ pub export fn RHI_InitGPU() void {
 /// r_rhiStats 1, when the renderer ends: what a test has really used
 pub export fn RHI_PrintStats() void {
     const call_names = [c.RHI_CALL_COUNT][*:0]const u8{
-        "SetViewport", "SetProjection",  "SetModelView",    "SetDepthRange", "SetClipPlane",
-        "Clear",       "ReadPixels",     "Draw",            "TestDepth",     "Smooth",
-        "Bloom",       "Occlude",        "ImageLevel",      "ImageSubLevel", "ImageFilter",
-        "ImageWrap",   "ImageSetFilter", "DeleteAllImages",
+        "SetViewport", "SetProjection", "SetModelView",   "SetDepthRange",   "SetClipPlane",
+        "Clear",       "ReadPixels",    "Draw",           "TestDepth",       "Smooth",
+        "Bloom",       "Shadows",       "Occlude",        "ImageLevel",      "ImageSubLevel",
+        "ImageFilter", "ImageWrap",     "ImageSetFilter", "DeleteAllImages",
     };
     const source_names = [c.RHI_SRC_COUNT][*:0]const u8{
         "stage", "multitex", "vertexlit", "lightmapped", "fog", "dlight", "tris", "sky", "misc", "shadow", "debug",

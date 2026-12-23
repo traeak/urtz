@@ -199,7 +199,7 @@ fn expectSameTable(a: ?c.refexport_t, b: ?c.refexport_t) !void {
 /// Each pointer leads to the cvar that the C's leads to
 fn expectSameCvars() !void {
     @setEvalBranchQuota(40000);
-    try testing.expectEqual(90, init.cvars.len);
+    try testing.expectEqual(91, init.cvars.len);
     inline for (init.cvars) |v| {
         const name = comptime (v.pointer orelse v.name);
         const ours = @extern(*[*c]c.cvar_t, .{ .name = name });

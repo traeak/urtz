@@ -88,6 +88,7 @@ pub const cvars = [_]Cvar{
     .{ .name = "r_ssaoRadius", .default = "48", .flags = archive },
     .{ .name = "r_gunScale", .default = "1", .flags = archive },
     .{ .name = "r_softSmoke", .default = "0", .flags = archive },
+    .{ .name = "r_playerShadows", .default = "0", .flags = archive },
     .{ .name = "r_textureMode", .default = "GL_LINEAR_MIPMAP_NEAREST", .flags = archive },
     .{ .name = "r_swapInterval", .default = "0", .flags = archive | latch },
     .{ .name = "r_gamma", .default = "1", .flags = archive },

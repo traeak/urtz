@@ -64,7 +64,21 @@ typedef struct {
 	float			light[4];		/* light[3] != 0: as rhiDraw_t's */
 	float			soft;			/* as rhiDraw_t's */
 	unsigned char	map;
+	int				shadow;			/* as rhiDraw_t's */
 } gpuDraw_t;
+
+/* r_playerShadows: one player's, for UrtGpu_Shadows */
+#define GPU_SHADOWS_MAX	16
+typedef struct gpuShadow_s {
+	/* from the eye's space to the light's, in the game's units: across the light,
+	   0 in the middle, and away from it, 0 where the shadow's reach begins */
+	float	across[4], down[4], away[4];
+	float	extent;			/* half of how much is looked at across */
+	float	depth;			/* how far it reaches */
+	float	fade;			/* from how far on it gets weaker */
+	float	strength;		/* 0 to 1 */
+	int		x, y, w, h;		/* where it can be seen, in GL window coordinates */
+} gpuShadow_t;
 
 /* filled by src/render/rhi.zig from r_offsetFactor / r_offsetUnits */
 typedef struct {
@@ -91,6 +105,7 @@ void	UrtGpu_ReadPixels( int x, int y, int w, int h, int components, unsigned cha
 void	UrtGpu_Draw( const gpuDraw_t *d );
 void	UrtGpu_Smooth( int mode, int x, int y, int w, int h );
 void	UrtGpu_Bloom( int x, int y, int w, int h, float strength, float threshold );
+void	UrtGpu_Shadows( int count, const gpuShadow_t *shadows );
 void	UrtGpu_Occlude( int x, int y, int w, int h, float strength, float radius, int soft );
 void	UrtGpu_TestDepth( int count, const gpuDepthTest_t *points, int *visible );
 void	UrtGpu_ImageLevel( int texnum, int mipmapped, int level, int rgbOnly, int w, int h, const unsigned char *rgba );

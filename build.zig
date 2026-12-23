@@ -272,13 +272,14 @@ pub fn build(b: *std.Build) void {
     const slangc = b.option([]const u8, "slangc", "Slang compiler for `zig build shaders`") orelse "slangc";
     const shaders_step = b.step("shaders", "Regenerate GPU renderer shaders (needs slangc and libdxcompiler)");
     const update_shaders = b.addUpdateSourceFiles();
-    for ([_][]const u8{ "q3", "clear", "present", "smaa_edges", "smaa_weights", "smaa_blend", "fxaa", "bloom_down", "bloom_up", "occlusion_z", "occlusion_half", "occlusion_make", "occlusion_blur", "occlusion_add" }) |name| {
+    for ([_][]const u8{ "q3", "clear", "present", "smaa_edges", "smaa_weights", "smaa_blend", "fxaa", "bloom_down", "bloom_up", "occlusion_z", "occlusion_half", "occlusion_make", "occlusion_blur", "occlusion_add", "shadow_near", "shadow_first", "shadow_mask", "shadow_add" }) |name| {
         const smaa = std.mem.startsWith(u8, name, "smaa");
         const bloom = std.mem.startsWith(u8, name, "bloom");
         const occlusion = std.mem.startsWith(u8, name, "occlusion");
+        const shadow = std.mem.startsWith(u8, name, "shadow");
         for ([_][3][]const u8{ .{ "vsMain", "vertex", "vert" }, .{ "fsMain", "fragment", "frag" }, .{ "fsSoft", "fragment", "soft" } }) |st| {
             if (std.mem.eql(u8, st[2], "soft") and !std.mem.eql(u8, name, "q3")) continue;
-            if ((smaa or bloom or occlusion or std.mem.eql(u8, name, "fxaa")) and std.mem.eql(u8, st[2], "vert")) continue; // present's
+            if ((smaa or bloom or occlusion or shadow or std.mem.eql(u8, name, "fxaa")) and std.mem.eql(u8, st[2], "vert")) continue; // present's
             const src = b.path(b.fmt("src/render/shaders/{s}.slang", .{name}));
             const out = if (std.mem.eql(u8, st[2], "soft")) "q3_soft.frag" else b.fmt("{s}.{s}", .{ name, st[2] });
             // { target, extra args, file extension }.  SPIR-V 1.0 = Vulkan
@@ -793,6 +794,20 @@ pub fn build(b: *std.Build) void {
     const r_backend_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_backend_test_mod }));
     test_step.dependOn(&r_backend_test_run.step);
     b.step("render-backend-test", "Test the back end and the seam to the hardware").dependOn(&r_backend_test_run.step);
+
+    // The shadows of players (src/render/player_shadows.zig), which the C never had
+    const r_player_shadows_test_mod = zmod(b, .{
+        .root_source_file = b.path("src/render/player_shadows_test.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "renderer_c", .module = renderer_c.createModule() }},
+    });
+    r_player_shadows_test_mod.addCSourceFiles(.{ .files = &.{ "code/qcommon/q_shared.c", "code/qcommon/q_math.c", "test/r_player_shadows_stubs.c" }, .flags = &(c_flags ++ [_][]const u8{"-DNDEBUG"}) });
+    r_player_shadows_test_mod.linkSystemLibrary("m", .{});
+    const r_player_shadows_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_player_shadows_test_mod }));
+    test_step.dependOn(&r_player_shadows_test_run.step);
+    b.step("render-player-shadows-test", "Test the shadows of players").dependOn(&r_player_shadows_test_run.step);
 
     // The sky, flares and shadows (src/render/sky.zig, flares.zig,
     // shadows.zig) vs. tr_sky.c, tr_flares.c and tr_shadows.c, which stay in the

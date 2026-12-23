@@ -1003,6 +1003,7 @@ extern cvar_t	*r_gunScale;			// how large the player's weapon is, from GUN_SCALE
 extern cvar_t	*r_softSmoke;			// smoke and the like fades towards the map; by how much
 // what does: pictures that face the camera, but not those in front of the player's eyes
 #define	R_IS_SOFT(e)	( (e)->reType == RT_SPRITE && !( (e)->renderfx & ( RF_FIRST_PERSON | RF_DEPTHHACK ) ) && (e)->radius > SOFT_RADIUS )
+extern cvar_t	*r_playerShadows;		// how dark players' shadows on the map are
 #define	SOFT_RADIUS	32.0f		// smaller pictures aren't faded
 #define	SOFT_DISTANCE	0.5f		// for r_softSmoke 1, of the picture's radius
 
@@ -1347,6 +1348,7 @@ SHADOWS
 
 void RB_ShadowTessEnd( void );
 void RB_ShadowFinish( void );
+void RB_PlayerShadows( void );		// src/render/player_shadows.zig
 void RB_ProjectionShadowDeform( void );
 
 /*

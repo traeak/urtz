@@ -8,6 +8,7 @@ comptime {
     _ = @import("render/sky.zig"); // the sky, clouds and the sun (was tr_sky.c)
     _ = @import("render/flares.zig"); // the glare of lights (was tr_flares.c)
     _ = @import("render/shadows.zig"); // shadows of entities (was tr_shadows.c)
+    _ = @import("render/player_shadows.zig"); // the shadows of players on the map (r_playerShadows)
     _ = @import("render/backend.zig"); // draws a frame's commands (was tr_backend.c)
     _ = @import("render/commands.zig"); // what the back end is to draw (was tr_cmds.c)
     _ = @import("render/scene.zig"); // what the game wants in a picture (was tr_scene.c)

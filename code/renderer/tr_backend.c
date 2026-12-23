@@ -254,7 +254,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	int				entityNum, oldEntityNum;
 	int				dlighted, oldDlighted;
 	qboolean		depthRange, oldDepthRange;
-	qboolean		occlude, dark, soft;
+	qboolean		occlude, dark, soft, shadows;
 	float			scale;
 	int				i;
 	drawSurf_t		*drawSurf;
@@ -271,7 +271,8 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	occlude = !( backEnd.refdef.rdflags & ( RDF_NOWORLDMODEL | RDF_HYPERSPACE ) );
 	dark = occlude && r_ssao->value > 0;
 	soft = occlude && RB_HasSoft();
-	occlude = dark || soft;
+	shadows = occlude && r_playerShadows->value > 0 && !backEnd.viewParms.isPortal;
+	occlude = dark || soft || shadows;
 
 	// draw everything
 	oldEntityNum = -1;
@@ -306,6 +307,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 			}
 			if ( occlude && shader->sort > SS_SEE_THROUGH ) {
 				occlude = qfalse;
+				if ( shadows ) {
+					RB_PlayerShadows();
+				}
 				RB_OccludeView( dark, soft );
 			}
 			RB_BeginSurface( shader, fogNum );
@@ -373,8 +377,11 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	if (oldShader != NULL) {
 		RB_EndSurface();
 	}
-	if ( occlude && dark ) {
-		RB_OccludeView( qtrue, qfalse );
+	if ( occlude && ( dark || shadows ) ) {
+		if ( shadows ) {
+			RB_PlayerShadows();
+		}
+		RB_OccludeView( dark, qfalse );
 	}
 
 	// go back to the world modelview matrix

@@ -76,6 +76,7 @@ frame rate and vertical sync. "Quality" has what this engine adds:
 | Bloom | `r_bloom` | a glow around what is bright |
 | Ambient Occlusion | `r_ssao` | softer light in corners |
 | Soft Smoke | `r_softSmoke` | no hard line where smoke meets the ground and walls |
+| Player Shadows | `r_playerShadows` | players cast shadows on the map |
 | Dynamic Lights | `r_dlightMode` | muzzle flashes and explosions, for each pixel |
 | Gun Size | `r_gunScale` | a smaller gun than the game's "Smaller Gun" |
 
@@ -240,6 +241,7 @@ The old `Makefile` no longer builds anything: the code it expects is now in Zig.
 * `r_ssaoRadius` - how close surfaces have to be for `r_ssao`, in the game's units (48 by default)
 * `r_ext_texture_filter_anisotropic` - sharper floors and walls seen at an angle: 0 (off, the default), 1 (as much as `r_ext_max_anisotropy`), or 2, 4, 8 or 16, which sets that too; takes effect with `vid_restart`
 * `r_softSmoke` - smoke, explosions and other pictures that face the camera fade where they meet the map, instead of being cut off along a line: 0 (off, the default) or 1; values between fade over a shorter distance. Can be changed at any time. The small puffs and sparks where bullets hit don't fade. Smoke in front of a player hides as much of them as before. The page "Quality" has it as "Soft Smoke"
+* `r_playerShadows` - players cast shadows on the map around them: 0 (off, the default), 0.5 (light), 1 (dark) or anything between. Can be changed at any time. The light comes from the side the map's sun is on, and a shadow is weaker where the map is dark already. It ends at the first floor or wall that the map draws behind the player, so that nobody shows through one; but a shadow that falls around a corner can be seen before its player, as in life. The 16 nearest players within 2048 units have one. The player's own shadow shows too. On a Radeon RX 6700 XT at 3440x1440 with `r_ext_multisample 8`, SMAA and bloom it takes about 1 ms a frame, with one player or several. The game's round shadow under the feet is another setting, `cg_shadows`. The page "Quality" has it as "Player Shadows"
 * `r_gunScale` - how large the weapon in the player's hands is drawn: 1 (as the game has it, the default) down to 0.3, on top of the game's own "Smaller Gun" (`cg_gunSize`). It shrinks towards the middle of the lower edge, with the hands, the muzzle flash and the shells. Can be changed at any time. The page "Quality" has it as "Gun Size"
 * The System menu's page "Quality" is the engine's (`src/qcommon/system_menu.zig`), and has these and `r_dlightMode`. "Color Depth", "Texture Quality" and "Compress Textures", which only OpenGL used, are gone from "Graphics". A menu other than that of Urban Terror 4.3 stays as it is
 * `r_alphaToCoverage` - with `r_ext_multisample`, smooth edges also for what is cut out of its texture by the alpha: leaves, fences, grates. 1 (the default) or 0; takes effect with `vid_restart`
