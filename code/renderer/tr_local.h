@@ -994,6 +994,7 @@ extern cvar_t	*r_dlightBacks;			// dlight non-facing surfaces for continuity
 extern cvar_t	*r_dlightMode;			// 0: dynamic lights for each vertex, 1: for each pixel
 extern cvar_t	*r_dlightBrightness;	// of r_dlightMode 1; 1 is about as bright as 0's
 extern cvar_t	*r_edgeAA;				// smooths the edges in the finished view: 1 FXAA, 2 SMAA
+extern cvar_t	*r_sharpen;				// sharpens the finished view, 0 to 1
 extern cvar_t	*r_bloom;				// how much what is bright glows
 extern cvar_t	*r_bloomThreshold;		// how bright that is, 0 to 1
 extern cvar_t	*r_ssao;				// how much darker it is where surfaces meet

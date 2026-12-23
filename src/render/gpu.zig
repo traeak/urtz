@@ -64,6 +64,7 @@ const shader_smaa_edges = ShaderCode.of("smaa_edges.frag", "fsMain");
 const shader_smaa_weights = ShaderCode.of("smaa_weights.frag", "fsMain");
 const shader_smaa_blend = ShaderCode.of("smaa_blend.frag", "fsMain");
 const shader_fxaa = ShaderCode.of("fxaa.frag", "fsMain");
+const shader_sharpen = ShaderCode.of("sharpen.frag", "fsMain");
 const shader_bloom_down = ShaderCode.of("bloom_down.frag", "fsMain");
 const shader_bloom_up = ShaderCode.of("bloom_up.frag", "fsMain");
 const shader_shadow_near = ShaderCode.of("shadow_near.frag", "fsMain");
@@ -184,6 +185,15 @@ const Fxaa = struct {
     state: Made = .none,
 };
 var fxaa: Fxaa = .{};
+/// For r_sharpen, likewise
+var sharpener: Fxaa = .{};
+/// sharpen.slang's
+const SharpenUniforms = extern struct {
+    step: [4]f32,
+    view: [4]f32,
+    amount: f32,
+    unused: [7]f32 = @splat(0),
+};
 const Smaa = struct {
     /// of the scene's size: what differs from the pixel beside it, and how
     /// much of that belongs into it
@@ -497,6 +507,8 @@ pub fn shutdown() void {
     releaseDepths();
     if (fxaa.pipe) |p| c.SDL_ReleaseGPUGraphicsPipeline(dev, p);
     fxaa = .{};
+    if (sharpener.pipe) |p| c.SDL_ReleaseGPUGraphicsPipeline(dev, p);
+    sharpener = .{};
     if (smoothed) |t| c.SDL_ReleaseGPUTexture(dev, t);
     smoothed = null;
     if (present_pipe) |p| c.SDL_ReleaseGPUGraphicsPipeline(dev, p);
@@ -1371,6 +1383,12 @@ fn createFxaa() bool {
     return true;
 }
 
+fn createSharpener() bool {
+    if (!createSmoothed()) return false;
+    sharpener.pipe = createSmoothPipeline(shader_sharpen, 1, samples) orelse return false;
+    return true;
+}
+
 fn createSmaa() bool {
     if (!createSmoothed()) return false;
     smaa.edges = createSmoothTarget() orelse return false;
@@ -1469,22 +1487,55 @@ export fn UrtGpu_Smooth(mode: c_int, x: c_int, y: c_int, w: c_int, h: c_int) voi
             .{ .texture = smaa.search, .sampler = present_sampler },
         });
     }
-    // the whole scene, with which `smoothed` takes its place; what is drawn
-    // next goes on in the samples, if there are any, so they get it too
+    if (quick) {
+        replaceScene(cb, fxaa.pipe, &.{.{ .texture = scene, .sampler = present_sampler }});
+    } else replaceScene(cb, smaa.blend_pipe, &.{
+        .{ .texture = scene, .sampler = present_sampler },
+        .{ .texture = smaa.weights, .sampler = present_sampler },
+    });
+    _ = c.SDL_SubmitGPUCommandBuffer(cb);
+}
+
+/// Draws the whole scene anew, from itself: `smoothed` takes its place.  What is
+/// drawn next goes on in the samples, if there are any, so they get it too
+fn replaceScene(cb: *c.SDL_GPUCommandBuffer, pipe: ?*c.SDL_GPUGraphicsPipeline, from: []const c.SDL_GPUTextureSamplerBinding) void {
+    var target = std.mem.zeroes(c.SDL_GPUColorTargetInfo);
     target.load_op = c.SDL_GPU_LOADOP_DONT_CARE;
+    target.store_op = c.SDL_GPU_STOREOP_STORE;
     target.texture = smoothed;
     if (samples != c.SDL_GPU_SAMPLECOUNT_1) {
         target.texture = scene_ms;
         target.resolve_texture = smoothed;
         target.store_op = c.SDL_GPU_STOREOP_RESOLVE_AND_STORE;
     }
-    if (quick) {
-        smoothPass(cb, fxaa.pipe, &target, null, &.{.{ .texture = scene, .sampler = present_sampler }});
-    } else smoothPass(cb, smaa.blend_pipe, &target, null, &.{
-        .{ .texture = scene, .sampler = present_sampler },
-        .{ .texture = smaa.weights, .sampler = present_sampler },
-    });
+    smoothPass(cb, pipe, &target, null, from);
     std.mem.swap(?*c.SDL_GPUTexture, &scene, &smoothed);
+}
+
+/// r_sharpen: sharpens this part of what has been drawn (GL window coordinates)
+/// by `amount`, 0 to 1, before the 2D pictures
+export fn UrtGpu_Sharpen(x: c_int, y: c_int, w: c_int, h: c_int, amount: f32) void {
+    const dev = device orelse return;
+    const r = dims.rect(.{ .x = x, .y = y, .w = w, .h = h });
+    const part = clampRect(r.x, r.y, r.w, r.h);
+    if (part.w <= 0 or part.h <= 0) return;
+    if (sharpener.state == .none) {
+        const made = createSharpener();
+        if (!made) eng.print("GPU renderer: r_sharpen doesn't work here: {s}\n", .{sdlError()});
+        sharpener.state = if (made) .ready else .failed;
+    }
+    if (sharpener.state == .failed) return;
+    flush();
+    if (scene_fresh) return; // nothing there yet
+
+    const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
+    c.SDL_PushGPUFragmentUniformData(cb, 0, &SharpenUniforms{
+        // the window's pixels: with r_supersample the scene's get averaged
+        .step = texelOf(dims.scene) ++ texelOf(dims.win),
+        .view = .{ cast(f32, part.x), cast(f32, part.y), cast(f32, part.x + part.w), cast(f32, part.y + part.h) },
+        .amount = std.math.clamp(amount, 0, 1),
+    }, @sizeOf(SharpenUniforms));
+    replaceScene(cb, sharpener.pipe, &.{.{ .texture = scene, .sampler = present_sampler }});
     _ = c.SDL_SubmitGPUCommandBuffer(cb);
 }
 

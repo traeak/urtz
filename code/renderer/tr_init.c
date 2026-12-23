@@ -63,6 +63,7 @@ cvar_t	*r_dlightBacks;
 cvar_t	*r_dlightMode;		// only src/render/shade.zig has the lights for each pixel
 cvar_t	*r_dlightBrightness;
 cvar_t	*r_edgeAA;
+cvar_t	*r_sharpen;
 cvar_t	*r_bloom;
 cvar_t	*r_bloomThreshold;
 cvar_t	*r_ssao;
@@ -829,6 +830,7 @@ void R_Register( void )
 	r_dlightMode = ri.Cvar_Get( "r_dlightMode", "1", CVAR_ARCHIVE );
 	r_dlightBrightness = ri.Cvar_Get( "r_dlightBrightness", "2", CVAR_ARCHIVE );
 	r_edgeAA = ri.Cvar_Get( "r_edgeAA", "0", CVAR_ARCHIVE );
+	r_sharpen = ri.Cvar_Get( "r_sharpen", "0", CVAR_ARCHIVE );
 	r_bloom = ri.Cvar_Get( "r_bloom", "0", CVAR_ARCHIVE );
 	r_bloomThreshold = ri.Cvar_Get( "r_bloomThreshold", "0.6", CVAR_ARCHIVE );
 	r_ssao = ri.Cvar_Get( "r_ssao", "0", CVAR_ARCHIVE );

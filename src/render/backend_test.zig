@@ -50,7 +50,7 @@ fn Side(comptime prefix: []const u8) type {
 const C = Side("ref_");
 const Z = Side("");
 
-const Cvar = enum(c_int) { shadows, fastsky, speeds, clear, show_images, smp, offset_factor, offset_units, edge_aa, bloom, bloom_threshold, ssao, ssao_radius, gun_scale, soft_smoke, player_shadows };
+const Cvar = enum(c_int) { shadows, fastsky, speeds, clear, show_images, smp, offset_factor, offset_units, edge_aa, bloom, bloom_threshold, ssao, ssao_radius, gun_scale, soft_smoke, player_shadows, sharpen };
 
 fn set(which: Cvar, value: f32) void {
     u_cvar(@backingInt(which), value);
@@ -202,6 +202,7 @@ const Game = struct {
         set(.ssao_radius, ([_]f32{ 32, 50 })[pick(r, 2)]);
         set(.soft_smoke, ([_]f32{ 0, 1, 0.5, -1, std.math.nan(f32) })[pick(r, 5)]);
         set(.player_shadows, ([_]f32{ 0, 1, 0.5, -1, std.math.nan(f32) })[pick(r, 5)]);
+        set(.sharpen, ([_]f32{ 0, 1, 0.5, -1, std.math.nan(f32) })[pick(r, 5)]);
         set(.gun_scale, ([_]f32{ 1, 1, 0.75, 0.5, 0, 2, std.math.nan(f32) })[pick(r, 7)]);
         if (chance(r, 12)) set(.show_images, 2);
         set(.offset_factor, num(r, 2));
@@ -399,7 +400,7 @@ test "random frames" {
         "rotate",       "clear 7",    "clear 1 ",      "invalid blend",            "invalid env",  "power of 2",   "cinematic upload",
         "sub image",    "screenshot", "video",         "sleep, active",            "smpFrame 1",   "entity 2D or", "entity world or",
         "hyper 1",      "test 64",    "delete images", " 2000 verts",              "debug=",       "env 4",        "color 0 ",
-        "\nsmooth ",    "\nbloom ",   "\nocclude ",    " soft 1\n",                "\nshadows 1 ",
+        "\nsmooth ",    "\nbloom ",   "\nocclude ",    " soft 1\n",                "\nshadows 1 ", "\nsharpen ",
     };
     var seen: [what.len]usize = @splat(0);
     for (0..times) |seed| {
@@ -505,6 +506,39 @@ test "a view is smoothed once, before the 2D pictures above it" {
         try testing.expect(std.mem.findLast(u8, logged()[0..at], "\nend 1 ") != null); // what was before the view
         if (t.pics) try testing.expect(at < std.mem.find(u8, logged(), "\nend 3 ").?);
         try testing.expect(at < std.mem.find(u8, logged(), "\nend of frame").?);
+    };
+}
+
+test "a view is smoothed, then sharpened, then glows, before what is above it" {
+    inline for (.{ C, Z }) |S| for ([_]struct { on: f32, edge: f32 = 1, bloom: f32 = 0.5, flags: c_int = 0, says: []const u8 }{
+        .{ .on = 0.5, .says = "\nsmooth 1 3 4 500 400\nsharpen 3 4 500 400 0.5\nbloom 3 4 500 400 0.5 0.25\n" },
+        .{ .on = 1, .edge = 0, .bloom = 0, .says = "\nsharpen 3 4 500 400 1\n" },
+        .{ .on = 0, .says = "\nsmooth 1 3 4 500 400\nbloom 3 4 500 400 0.5 0.25\n" },
+        .{ .on = -1, .says = "\nsmooth 1 3 4 500 400\nbloom 3 4 500 400 0.5 0.25\n" },
+        .{ .on = std.math.nan(f32), .says = "\nsmooth 1 3 4 500 400\nbloom 3 4 500 400 0.5 0.25\n" },
+        .{ .on = 1, .flags = c.RDF_NOWORLDMODEL, .says = "" }, // a model in a menu
+    }) |t| {
+        var prng = std.Random.DefaultPrng.init(1);
+        const r = prng.random();
+        var l = ready(S);
+        set(.sharpen, t.on);
+        set(.edge_aa, t.edge);
+        set(.bloom, t.bloom);
+        set(.bloom_threshold, 0.25);
+        l.view(r);
+        const cmd: *align(1) c.drawSurfsCommand_t = @ptrCast(l.p - @sizeOf(c.drawSurfsCommand_t));
+        cmd.numDrawSurfs = 0;
+        cmd.refdef.rdflags = t.flags;
+        cmd.viewParms.viewportX = 3;
+        cmd.viewParms.viewportY = 4;
+        cmd.viewParms.viewportWidth = 500;
+        cmd.viewParms.viewportHeight = 400;
+        l.add(c.swapBuffersCommand_t, .{ .commandId = c.RC_SWAP_BUFFERS });
+        finish(S, l);
+        const at = std.mem.find(u8, logged(), t.says) orelse return error.Missing;
+        try testing.expect(at < std.mem.find(u8, logged(), "\nend of frame").?);
+        const sharp = 0 < t.on and t.flags == 0;
+        try testing.expectEqual(@as(usize, @intFromBool(sharp)), std.mem.count(u8, logged(), "\nsharpen "));
     };
 }
 

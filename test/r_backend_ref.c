@@ -51,9 +51,9 @@ shaderCommands_t	tess;
 volatile qboolean	renderThreadActive;
 int					u_ref;
 
-static cvar_t cvars[16];
+static cvar_t cvars[17];
 cvar_t *r_shadows = &cvars[0], *r_fastsky = &cvars[1], *r_speeds = &cvars[2], *r_clear = &cvars[3], *r_showImages = &cvars[4],
-	*r_smp = &cvars[5], *r_offsetFactor = &cvars[6], *r_offsetUnits = &cvars[7], *r_edgeAA = &cvars[8], *r_bloom = &cvars[9], *r_bloomThreshold = &cvars[10], *r_ssao = &cvars[11], *r_ssaoRadius = &cvars[12], *r_gunScale = &cvars[13], *r_softSmoke = &cvars[14], *r_playerShadows = &cvars[15];
+	*r_smp = &cvars[5], *r_offsetFactor = &cvars[6], *r_offsetUnits = &cvars[7], *r_edgeAA = &cvars[8], *r_bloom = &cvars[9], *r_bloomThreshold = &cvars[10], *r_ssao = &cvars[11], *r_ssaoRadius = &cvars[12], *r_gunScale = &cvars[13], *r_softSmoke = &cvars[14], *r_playerShadows = &cvars[15], *r_sharpen = &cvars[16];
 void u_cvar( int i, float value ) { cvars[i].value = value; cvars[i].integer = (int)value; }
 
 static backEndData_t buffers[SMP_FRAMES];
@@ -292,6 +292,7 @@ void UrtGpu_Draw( const gpuDraw_t *d ) {
 	}
 }
 void UrtGpu_Smooth( int mode, int x, int y, int w, int h ) { logf_( "smooth %d %d %d %d %d\n", mode, x, y, w, h ); }
+void UrtGpu_Sharpen( int x, int y, int w, int h, float amount ) { logf_( "sharpen %d %d %d %d %g\n", x, y, w, h, amount ); }
 void UrtGpu_Bloom( int x, int y, int w, int h, float strength, float threshold ) { logf_( "bloom %d %d %d %d %g %g\n", x, y, w, h, strength, threshold ); }
 void UrtGpu_Shadows( int count, const gpuShadow_t *list ) { logf_( "shadows %d %x\n", count, hash( list, count * sizeof( *list ) ) ); }
 void RB_PlayerShadows( void ) {

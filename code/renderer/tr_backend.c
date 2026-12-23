@@ -64,8 +64,8 @@ static void SetViewportAndScissor( void ) {
 =================
 RB_FinishView
 
-r_edgeAA and r_bloom: smooths the edges of the last view of the world and lets
-it glow, before what is drawn above it
+r_edgeAA, r_sharpen and r_bloom: smooths the edges of the last view of the
+world, sharpens it and lets it glow, before what is drawn above it
 =================
 */
 static qboolean	unfinished;
@@ -78,6 +78,9 @@ static void RB_FinishView( void ) {
 	unfinished = qfalse;
 	if ( r_edgeAA->integer ) {
 		rhi.Smooth( r_edgeAA->integer, unfinishedView[0], unfinishedView[1], unfinishedView[2], unfinishedView[3] );
+	}
+	if ( r_sharpen->value > 0 ) {
+		rhi.Sharpen( unfinishedView[0], unfinishedView[1], unfinishedView[2], unfinishedView[3], r_sharpen->value );
 	}
 	if ( r_bloom->value > 0 ) {
 		rhi.Bloom( unfinishedView[0], unfinishedView[1], unfinishedView[2], unfinishedView[3], r_bloom->value, r_bloomThreshold->value );

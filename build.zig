@@ -272,14 +272,14 @@ pub fn build(b: *std.Build) void {
     const slangc = b.option([]const u8, "slangc", "Slang compiler for `zig build shaders`") orelse "slangc";
     const shaders_step = b.step("shaders", "Regenerate GPU renderer shaders (needs slangc and libdxcompiler)");
     const update_shaders = b.addUpdateSourceFiles();
-    for ([_][]const u8{ "q3", "clear", "present", "smaa_edges", "smaa_weights", "smaa_blend", "fxaa", "bloom_down", "bloom_up", "occlusion_z", "occlusion_half", "occlusion_make", "occlusion_blur", "occlusion_add", "shadow_near", "shadow_first", "shadow_mask", "shadow_add" }) |name| {
+    for ([_][]const u8{ "q3", "clear", "present", "smaa_edges", "smaa_weights", "smaa_blend", "fxaa", "sharpen", "bloom_down", "bloom_up", "occlusion_z", "occlusion_half", "occlusion_make", "occlusion_blur", "occlusion_add", "shadow_near", "shadow_first", "shadow_mask", "shadow_add" }) |name| {
         const smaa = std.mem.startsWith(u8, name, "smaa");
         const bloom = std.mem.startsWith(u8, name, "bloom");
         const occlusion = std.mem.startsWith(u8, name, "occlusion");
         const shadow = std.mem.startsWith(u8, name, "shadow");
         for ([_][3][]const u8{ .{ "vsMain", "vertex", "vert" }, .{ "fsMain", "fragment", "frag" }, .{ "fsSoft", "fragment", "soft" } }) |st| {
             if (std.mem.eql(u8, st[2], "soft") and !std.mem.eql(u8, name, "q3")) continue;
-            if ((smaa or bloom or occlusion or shadow or std.mem.eql(u8, name, "fxaa")) and std.mem.eql(u8, st[2], "vert")) continue; // present's
+            if ((smaa or bloom or occlusion or shadow or std.mem.eql(u8, name, "fxaa") or std.mem.eql(u8, name, "sharpen")) and std.mem.eql(u8, st[2], "vert")) continue; // present's
             const src = b.path(b.fmt("src/render/shaders/{s}.slang", .{name}));
             const out = if (std.mem.eql(u8, st[2], "soft")) "q3_soft.frag" else b.fmt("{s}.{s}", .{ name, st[2] });
             // { target, extra args, file extension }.  SPIR-V 1.0 = Vulkan

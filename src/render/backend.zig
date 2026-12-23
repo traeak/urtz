@@ -33,16 +33,18 @@ fn endBatch() void {
 
 // ---- a view ----------------------------------------------------------------
 
-/// The last view of the world, until its edges are smoothed and it glows
+/// The last view of the world, until it is smoothed, sharpened and glows
 var unfinished: ?[4]c_int = null;
 
-/// r_edgeAA and r_bloom: once the world is drawn, and before what is above it, as text and
-/// icons would get blurred
+/// r_edgeAA, r_sharpen and r_bloom: once the world is drawn, and before what is
+/// above it, as text and icons would change too
 fn finishView() void {
     const v = unfinished orelse return;
     unfinished = null;
     const mode = c.r_edgeAA.*.integer;
     if (mode != 0) c.rhi.Smooth.?(mode, v[0], v[1], v[2], v[3]);
+    const amount = c.r_sharpen.*.value;
+    if (0 < amount) c.rhi.Sharpen.?(v[0], v[1], v[2], v[3], amount);
     const strength = c.r_bloom.*.value;
     if (0 < strength) c.rhi.Bloom.?(v[0], v[1], v[2], v[3], strength, c.r_bloomThreshold.*.value);
 }

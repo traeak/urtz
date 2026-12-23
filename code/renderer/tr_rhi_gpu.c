@@ -193,6 +193,11 @@ static void GPUR_Smooth( int mode, int x, int y, int w, int h ) {
 	UrtGpu_Smooth( mode, x, y, w, h );
 }
 
+static void GPUR_Sharpen( int x, int y, int w, int h, float amount ) {
+	COUNT(SHARPEN);
+	UrtGpu_Sharpen( x, y, w, h, amount );
+}
+
 static void GPUR_Bloom( int x, int y, int w, int h, float strength, float threshold ) {
 	COUNT(BLOOM);
 	UrtGpu_Bloom( x, y, w, h, strength, threshold );
@@ -283,6 +288,7 @@ void RHI_InitGPU( void ) {
 	rhi.Draw = GPUR_Draw;
 	rhi.TestDepth = GPUR_TestDepth;
 	rhi.Smooth = GPUR_Smooth;
+	rhi.Sharpen = GPUR_Sharpen;
 	rhi.Bloom = GPUR_Bloom;
 	rhi.Shadows = GPUR_Shadows;
 	rhi.Occlude = GPUR_Occlude;
@@ -309,7 +315,7 @@ renderer shutdown, to prove which paths a test actually exercised.
 void RHI_PrintStats( void ) {
 	static const char *calls[RHI_CALL_COUNT] = {
 		"SetViewport", "SetProjection", "SetModelView", "SetDepthRange",
-		"SetClipPlane", "Clear", "ReadPixels", "Draw", "TestDepth", "Smooth", "Bloom", "Shadows", "Occlude",
+		"SetClipPlane", "Clear", "ReadPixels", "Draw", "TestDepth", "Smooth", "Sharpen", "Bloom", "Shadows", "Occlude",
 		"ImageLevel", "ImageSubLevel", "ImageFilter", "ImageWrap", "ImageSetFilter",
 		"DeleteAllImages"
 	};

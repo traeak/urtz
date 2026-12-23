@@ -104,6 +104,7 @@ void	UrtGpu_Clear( int bits, const float *color );
 void	UrtGpu_ReadPixels( int x, int y, int w, int h, int components, unsigned char *out );
 void	UrtGpu_Draw( const gpuDraw_t *d );
 void	UrtGpu_Smooth( int mode, int x, int y, int w, int h );
+void	UrtGpu_Sharpen( int x, int y, int w, int h, float amount );
 void	UrtGpu_Bloom( int x, int y, int w, int h, float strength, float threshold );
 void	UrtGpu_Shadows( int count, const gpuShadow_t *shadows );
 void	UrtGpu_Occlude( int x, int y, int w, int h, float strength, float radius, int soft );

@@ -131,6 +131,8 @@ typedef struct {
 	/* smooths the edges in this part of what has been drawn (r_edgeAA, its mode); what is
 	   drawn later isn't changed */
 	void	(*Smooth)( int mode, int x, int y, int w, int h );
+	/* the same, sharper: by amount, 0 to 1 (r_sharpen) */
+	void	(*Sharpen)( int x, int y, int w, int h, float amount );
 	/* the same for a glow around what is brighter than threshold (r_bloom) */
 	void	(*Bloom)( int x, int y, int w, int h, float strength, float threshold );
 
@@ -162,7 +164,7 @@ void	RHI_PrintStats( void );
 typedef enum {
 	RHI_CALL_SETVIEWPORT, RHI_CALL_SETPROJECTION, RHI_CALL_SETMODELVIEW,
 	RHI_CALL_SETDEPTHRANGE, RHI_CALL_SETCLIPPLANE, RHI_CALL_CLEAR,
-	RHI_CALL_READPIXELS, RHI_CALL_DRAW, RHI_CALL_TESTDEPTH, RHI_CALL_SMOOTH, RHI_CALL_BLOOM, RHI_CALL_SHADOWS, RHI_CALL_OCCLUDE,
+	RHI_CALL_READPIXELS, RHI_CALL_DRAW, RHI_CALL_TESTDEPTH, RHI_CALL_SMOOTH, RHI_CALL_SHARPEN, RHI_CALL_BLOOM, RHI_CALL_SHADOWS, RHI_CALL_OCCLUDE,
 	RHI_CALL_IMAGELEVEL, RHI_CALL_IMAGESUBLEVEL,
 	RHI_CALL_IMAGEFILTER, RHI_CALL_IMAGEWRAP,
 	RHI_CALL_IMAGESETFILTER, RHI_CALL_DELETEALLIMAGES,

@@ -19,6 +19,7 @@ const settings = [_]Setting{
     .{ .label = "Anti-aliasing:", .cvar = "r_ext_multisample", .list = "\"Off\" 0 \"2x\" 2 \"4x\" 4 \"8x\" 8" },
     .{ .label = "Supersampling:", .cvar = "r_supersample", .list = "\"Off\" 1 \"1.5x\" 1.5 \"2x\" 2" },
     .{ .label = "Edge Smoothing:", .cvar = "r_edgeAA", .list = "\"Off\" 0 \"FXAA\" 1 \"SMAA\" 2" },
+    .{ .label = "Sharpening:", .cvar = "r_sharpen", .list = "\"Off\" 0 \"Low\" 0.35 \"Mid\" 0.65 \"High\" 1" },
     .{ .label = "Anisotropic Filter:", .cvar = "r_ext_texture_filter_anisotropic", .list = "\"Off\" 0 \"On\" 1 \"2x\" 2 \"4x\" 4 \"8x\" 8 \"16x\" 16" },
     .{ .label = "Bloom:", .cvar = "r_bloom", .list = "\"Off\" 0 \"Low\" 1 \"Mid\" 2 \"High\" 4" },
     .{ .label = "Ambient Occlusion:", .cvar = "r_ssao", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 1.5" },
