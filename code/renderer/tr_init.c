@@ -121,6 +121,7 @@ cvar_t	*r_portalOnly;
 
 cvar_t	*r_subdivisions;
 cvar_t	*r_lodCurveError;
+cvar_t	*r_curveDetail;
 
 cvar_t	*r_fullscreen;
 cvar_t	*r_minimize;
@@ -800,6 +801,7 @@ void R_Register( void )
 	// archived variables that can change at any time
 	//
 	r_lodCurveError = ri.Cvar_Get( "r_lodCurveError", "800", CVAR_ARCHIVE);
+	r_curveDetail = ri.Cvar_Get( "r_curveDetail", "1", CVAR_ARCHIVE | CVAR_LATCH );
 	r_lodbias = ri.Cvar_Get( "r_lodbias", "0", CVAR_ARCHIVE );
 	r_flares = ri.Cvar_Get ("r_flares", "0", CVAR_ARCHIVE );
 	r_znear = ri.Cvar_Get( "r_znear", "4", CVAR_CHEAT );

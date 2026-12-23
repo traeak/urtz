@@ -276,6 +276,7 @@ fn lodErrorForVolume(local: Vec3, radius: f32) f32 {
     const curve_error = c.r_lodCurveError.*.value;
     // never let it go negative
     if (curve_error < 0) return 0;
+    const detail = c.R_CurveDetail();
 
     const o = &c.backEnd.@"or";
     var world: Vec3 = undefined;
@@ -286,7 +287,7 @@ fn lodErrorForVolume(local: Vec3, radius: f32) f32 {
     if (d < 0) d = -d;
     d -= radius;
     if (d < 1) d = 1;
-    return curve_error / d;
+    return curve_error * detail / d;
 }
 
 /// The rows or columns that are used: the ends, and those that matter

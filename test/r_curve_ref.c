@@ -22,6 +22,9 @@ refimport_t ri;
 
 static cvar_t cv_subdivisions;
 cvar_t *r_subdivisions = &cv_subdivisions;
+static cvar_t cv_detail;
+cvar_t *r_curveDetail = &cv_detail;
+void c_detail( float detail ) { cv_detail.value = detail; }
 
 void QDECL Com_Error( int level, const char *fmt, ... ) {
 	(void)level; (void)fmt;

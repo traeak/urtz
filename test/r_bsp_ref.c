@@ -104,6 +104,8 @@ cvar_t *r_lightmap = &cv_lightmap;
 cvar_t *r_fullbright = &cv_fullbright;
 cvar_t *r_singleShader = &cv_singleShader;
 cvar_t *r_subdivisions = &cv_subdivisions;
+static cvar_t cv_detail;
+cvar_t *r_curveDetail = &cv_detail; /* 0, as 1: curve_test.zig has the others */
 
 static jmp_buf r_jmp;
 static char r_err[1024];

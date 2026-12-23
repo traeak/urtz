@@ -29,7 +29,7 @@ comptime {
     _ = surface;
 }
 
-const Cvar = enum(c_int) { rail_width, rail_core_width, rail_segment, lod_error, flares };
+const Cvar = enum(c_int) { rail_width, rail_core_width, rail_segment, lod_error, flares, curve_detail };
 
 fn set(which: Cvar, value: f32) void {
     u_cvar(@backingInt(which), value, if (@abs(value) < 1e6) cast(c_int, value) else 0);
@@ -173,6 +173,7 @@ fn setup(r: std.Random) void {
     set(.rail_core_width, ([_]f32{ 6, 0, 1, -5 })[pick(r, 4)]);
     set(.rail_segment, ([_]f32{ 32, 32, 5, 0, -8, 1.5, std.math.nan(f32) })[pick(r, 7)]);
     set(.lod_error, ([_]f32{ 800, 800, 250, 0, -1, 5000, 1e30, std.math.nan(f32) })[pick(r, 8)]);
+    set(.curve_detail, ([_]f32{ 1, 2, 4, 0, 50 })[r.uintLessThan(usize, 5)]);
     set(.flares, cast(f32, pick(r, 2)));
 
     for (&tess.xyz, &tess.normal, &tess.texCoords) |*v, *n, *st| {

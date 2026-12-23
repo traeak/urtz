@@ -12,6 +12,7 @@ const GridMesh = curve.GridMesh;
 const DrawVert = curve.DrawVert;
 
 extern fn c_setup(subdivisions: f32) void;
+extern fn c_detail(detail: f32) void;
 extern fn c_blocks_out() c_int;
 extern fn c_guards_broken() c_int;
 extern fn c_subdivide(ref: c_int, width: c_int, height: c_int, points: [*]const DrawVert) *GridMesh;
@@ -184,6 +185,7 @@ test "generated patches subdivide and take inserts as tr_curve.c" {
     const modes = std.enums.values(Mode);
     for (0..cases()) |n| {
         const mode = modes[n % modes.len];
+        c_detail(([_]f32{ 1, 1, 2, 4, 3.5, 0, -1, 100, std.math.nan(f32) })[r.uintLessThan(usize, 9)]);
         c_setup(switch (r.uintLessThan(u8, 6)) {
             0 => 1,
             1 => 0.5,

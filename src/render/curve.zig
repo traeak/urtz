@@ -319,7 +319,7 @@ pub export fn R_SubdividePatchToGrid(width_in: c_int, height_in: c_int, points: 
                 table[dir][ju + 1] = 1.0 / max_len;
                 continue; // can't subdivide any more
             }
-            if (max_len <= c.r_subdivisions.*.value) {
+            if (max_len <= c.r_subdivisions.*.value / c.R_CurveDetail()) {
                 table[dir][ju + 1] = 1.0 / max_len;
                 continue; // didn't need subdivision
             }

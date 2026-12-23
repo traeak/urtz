@@ -1065,6 +1065,13 @@ extern	cvar_t	*r_portalOnly;
 
 extern	cvar_t	*r_subdivisions;
 extern	cvar_t	*r_lodCurveError;
+// how much finer curves are than r_subdivisions and r_lodCurveError say, which
+// the game's menus set themselves: 1 to 8
+extern	cvar_t	*r_curveDetail;
+static ID_INLINE float R_CurveDetail( void ) {
+	const float d = r_curveDetail->value;
+	return !( d > 1 ) ? 1 : d < 8 ? d : 8;
+}
 extern	cvar_t	*r_smp;
 extern	cvar_t	*r_showSmp;
 extern	cvar_t	*r_skipBackEnd;

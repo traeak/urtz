@@ -1008,7 +1008,7 @@ static float	LodErrorForVolume( vec3_t local, float radius ) {
 		d = 1;
 	}
 
-	return r_lodCurveError->value / d;
+	return r_lodCurveError->value * R_CurveDetail() / d;
 }
 
 /*
