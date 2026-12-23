@@ -487,8 +487,7 @@ pub fn main(init: std.process.Init) !void {
         @memcpy(eng.userinfo[0][0..ui.len], ui);
         eng.ui_len[0] = ui.len;
         eng.preSeed("g_gametype", "7");
-        eng.preSeed("g_warmup", "0");
-        ok = ok and call(vm, &rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
+                ok = ok and call(vm, &rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
         ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
         ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         eng.setArgv(&.{ "team", "red" });
@@ -616,14 +615,14 @@ pub fn main(init: std.process.Init) !void {
                             }
                         }
                     } else {
-                    const idx = std.fmt.parseInt(usize, gd, 0) catch 1023;
-                    const base: usize = 34091368 + idx * 880;
-                    var w: usize = 0;
-                    while (w < 220) : (w += 1) {
-                        const v = eng.readGlobalInt(base + w * 4);
-                        const fv: f32 = @bitCast(v);
-                        std.debug.print("GE{d}+{d:>3} 0x{x:0>8} {d:.4}\n", .{ idx, w * 4, @as(u32, @bitCast(v)), fv });
-                    }
+                        const idx = std.fmt.parseInt(usize, gd, 0) catch 1023;
+                        const base: usize = 34091368 + idx * 880;
+                        var w: usize = 0;
+                        while (w < 220) : (w += 1) {
+                            const v = eng.readGlobalInt(base + w * 4);
+                            const fv: f32 = @bitCast(v);
+                            std.debug.print("GE{d}+{d:>3} 0x{x:0>8} {d:.4}\n", .{ idx, w * 4, @as(u32, @bitCast(v)), fv });
+                        }
                     }
                 }
             }

@@ -403,6 +403,33 @@ pub fn main(init: std.process.Init) !void {
             }
         }
         _ = callNative(&rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+
+    } else if (std.mem.eql(u8, scenario, "dmg")) {
+        // Mirror qvmrec's 'dmg': ctf boot (gt 7, warmup off), live red
+        // spawn, idle until f35, then the `kill` console command — the
+        // oracle for the suicide/death/corpse sequence.
+        const ui = "\\name\\DamageMan\\team\\red\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
+        @memcpy(eng.userinfo[0][0..ui.len], ui);
+        eng.ui_len[0] = ui.len;
+        eng.preSeed("g_gametype", "7");
+        _ = callNative(&rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
+        _ = callNative(&rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
+        _ = callNative(&rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        pinSpawn(oracle_text);
+        eng.setArgv(&.{ "team", "red" });
+        _ = callNative(&rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        var f: c_int = 0;
+        while (f < 60) : (f += 1) {
+            eng.tick(50);
+            eng.setUsercmd(0, qvm_engine.UserCmd{});
+            _ = callNative(&rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            _ = callNative(&rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            if (f == 35) {
+                eng.setArgv(&.{ "kill", "", "", "" });
+                _ = callNative(&rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            }
+        }
+        _ = callNative(&rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
     } else {
         _ = callNative(&rec, GAME_INIT, .{ 0, 12345, 0, 0, 0, 0, 0, 0, 0, 0 });
         _ = callNative(&rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
@@ -414,6 +441,7 @@ pub fn main(init: std.process.Init) !void {
             _ = callNative(&rec, GAME_RUN_FRAME, .{ @intCast(frame * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }
         _ = callNative(&rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+
     }
     file_writer.end() catch {};
     if (init.environ_map.get("QAGAME_DUMPENTS") != null) native.dumpEntClasses();
