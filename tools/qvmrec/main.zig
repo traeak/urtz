@@ -282,6 +282,12 @@ pub fn main(init: std.process.Init) !void {
     if (init.environ_map.get("QVMREC_SCANTGT")) |tg| eng.scan_target = std.fmt.parseInt(i32, tg, 0) catch eng.scan_target;
     if (init.environ_map.get("QVMREC_SCANTRAP")) |tg| eng.scan_trace_pc = std.fmt.parseInt(u32, tg, 0) catch eng.scan_trace_pc;
     if (init.environ_map.get("QVMREC_CSPC")) |cp| eng.cs_pc_watch = std.fmt.parseInt(i32, cp, 0) catch -1;
+    if (init.environ_map.get("QVMREC_WPC")) |cp| interp.watch_pc_dump = std.fmt.parseInt(i32, cp, 0) catch -1;
+    if (init.environ_map.get("QVMREC_WP")) |wp| {
+        var it = std.mem.splitScalar(u8, wp, ',');
+        interp.watch_addr = std.fmt.parseInt(i32, it.first(), 0) catch 0;
+        interp.watch_len = if (it.next()) |l| std.fmt.parseInt(i32, l, 0) catch 0 else 4;
+    }
     if (init.environ_map.get("QVMREC_CVARGLOB")) |cg| eng.cvar_glob_watch = cg;
     if (init.environ_map.get("QVMREC_LINKES")) |le| {
         eng.link_es = 1;

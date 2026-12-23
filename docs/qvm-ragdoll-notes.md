@@ -891,3 +891,42 @@ kill path itself — port should snapshot ground_normal at kill and use
 that for the derivation. Once v is bit-exact, the raw-head-republish
 + fraction<=0.05 probe law (above) should latch; together they likely
 zero mandolin dmg AND the parallel residuals on abbey/austria/firingrange.
+
+## DEATH-CAM EJECTION — MECHANISM FULLY SOLVED (session: WPD forensics)
+The ejection is NOT clip((0,0,-53),n). Watchpoint + frame dump (new
+QVMREC_WPC=<pc> -> interp.watch_pc_dump prints enclosing frame locals,
+ps-velocity window and globals at any store pc) proved:
+
+    backoff = DotProduct(v_death, n_ground) * 1.001   // overClip
+    eject   = v_death - n_ground * backoff
+
+stored to ps.velocity at pc 0x2ac50/0x2ac91/0x2acd2 (x/y/z), once,
+inside the first dead think (func59710 = PM_DEAD path, runs AFTER the
+frame's dead-gravity stores at pc 0x294aa).
+
+Corrections to earlier notes (transcription slips):
+- stored raw vector = (-10.575107, -4.593228, -2.594948) (not 10.8251);
+- overClip factor = 1.001 (not 1.0001);
+- the "D=53" empirical fit was coincidental: the true value is the
+  death velocity magnitude, mandolin -52.8.
+
+v_death is the player's ACTUAL ps.velocity at the kill, and in the dmg
+scenario the player never truly lands: it sinks into the floor at spawn
+and keeps a sink velocity that ramps (gravity+friction) to a per-map
+plateau: mandolin -52.8, abbey/austria -120.25, firingrange -160.25.
+KILLF=50 reproduces identical values => harness-deterministic.
+The QVM quantizes ps.velocity AFTER pmove (watch captured -10.5751 ->
+-10.75 at pc 0x1d248..), so the ejector always sees the raw vector.
+
+Native gap: the native port's live player is ground-pinned with v=0;
+the QVM's sink keeps -26.4-step gravity (pc 0x294aa stores two -26.4 =
+one 66ms-dt pmove split) and friction-capped ramps (fir: -26.4,-53,
+-66.6,-80.25,-100.25,-120.25,-140.25 terminal-ish). Once native tracks
+sink velocity per live frame (dz/dt model with the same friction the
+QVM applies while the body is not grounded), plug into the formula
+above and the mandolin value-diff AND the f<=0.05 probe law (which
+needs the bit-exact trajectory, gate already specced) should latch.
+
+Forensic additions this session (kept): interp.watch_pc_dump via
+QVMREC_WPC (frame locals + ps + globals on any store pc), QVMREC_WP
+(address watch on any data range).
