@@ -279,6 +279,7 @@ void R_InitCommandBuffers( void ) { logf_( "R_InitCommandBuffers\n" ); }
 void RHI_InitGPU( void ) { logf_( "RHI_InitGPU %d\n", i_gl->vidWidth ); }
 int UrtGpu_MaxTextureSize( void ) { return 16384; }
 void GLimp_Init( void ) { logf_( "GLimp_Init\n" ); i_gl->vidWidth = 37; i_gl->vidHeight = 21; }
+void UrtGpu_KeepAlpha( int keep ) { logf_( "UrtGpu_KeepAlpha %d\n", keep ); }
 void GLimp_Shutdown( void ) { logf_( "GLimp_Shutdown %d\n", tr.registered ); memset( i_gl, 0, sizeof *i_gl ); }
 
 /* in the client's table: only where they point is compared */

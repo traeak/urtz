@@ -555,8 +555,10 @@ const Gen = struct {
             switch (g.r.uintLessThan(u8, 26)) {
                 0 => try g.w("\tqer_editorimage textures/x.tga\n"),
                 1 => {
-                    try g.w("\tq3map_sun");
-                    for (0..if (g.chance(8)) g.r.uintLessThan(usize, 6) else 6) |_| try g.num();
+                    const more = g.r.boolean();
+                    try g.w(if (more) "\tq3map_sunExt" else "\tq3map_sun");
+                    const all: usize = if (more) 8 else 6;
+                    for (0..if (g.chance(8)) g.r.uintLessThan(usize, all) else all) |_| try g.num();
                     try g.w("\n");
                 },
                 2, 3 => {

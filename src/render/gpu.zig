@@ -169,7 +169,7 @@ const longest_target = 16384;
 /// Of pictures, and of what is read back
 const image_format = c.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 /// Of what is drawn into: ten bits a colour if the device can, as r_gamma
-/// makes the dark steps of eight big enough to see
+/// makes the dark steps of eight big enough to see, but UrtGpu_KeepAlpha
 var scene_format: c.SDL_GPUTextureFormat = image_format;
 const scene_usage = c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER;
 /// UrtGpu_TestDepth's target, made on first use
@@ -506,20 +506,8 @@ pub fn shutdown() void {
     var sit = samplers.valueIterator();
     while (sit.next()) |s| c.SDL_ReleaseGPUSampler(dev, s.*);
     samplers.clearAndFree(gpa);
-    var pit = pipelines.valueIterator();
-    while (pit.next()) |p| c.SDL_ReleaseGPUGraphicsPipeline(dev, p.*);
+    releasePasses();
     pipelines.clearAndFree(gpa);
-    releaseSmaa();
-    releaseBloom();
-    releaseOcclusion();
-    releaseShadows();
-    releaseDepths();
-    if (fxaa.pipe) |p| c.SDL_ReleaseGPUGraphicsPipeline(dev, p);
-    fxaa = .{};
-    if (sharpener.pipe) |p| c.SDL_ReleaseGPUGraphicsPipeline(dev, p);
-    sharpener = .{};
-    if (smoothed) |t| c.SDL_ReleaseGPUTexture(dev, t);
-    smoothed = null;
     if (present_pipe) |p| c.SDL_ReleaseGPUGraphicsPipeline(dev, p);
     present_pipe = null;
     if (shot_pipe) |p| c.SDL_ReleaseGPUGraphicsPipeline(dev, p);
@@ -576,6 +564,46 @@ fn releaseTargets() void {
         if (t.*) |x| c.SDL_ReleaseGPUTexture(device, x);
         t.* = null;
     }
+}
+
+/// Whether what is drawn next uses the alpha of what was drawn before it: ten
+/// bits a colour leave two for that, too few, so that it takes eight of each.
+/// What is in the scene is lost if that changes.
+export fn UrtGpu_KeepAlpha(keep: c_int) void {
+    const dev = device orelse return;
+    const format: c.SDL_GPUTextureFormat = if (keep != 0) image_format else sceneFormat(dev);
+    if (format == scene_format) return;
+    flush();
+    _ = c.SDL_WaitForGPUIdle(dev);
+    releasePasses();
+    releaseTargets();
+    const before = scene_format;
+    scene_format = format;
+    if (!createTargets()) {
+        eng.print("GPU renderer: no room for other targets: {s}\n", .{sdlError()});
+        releaseTargets();
+        scene_format = before;
+        if (!createTargets()) eng.print("GPU renderer: no targets: {s}\n", .{sdlError()});
+    }
+    scene_fresh = true;
+}
+
+/// All that is made on first use and draws into the scene, or is as large
+fn releasePasses() void {
+    var it = pipelines.valueIterator();
+    while (it.next()) |p| c.SDL_ReleaseGPUGraphicsPipeline(device, p.*);
+    pipelines.clearRetainingCapacity();
+    releaseSmaa();
+    releaseBloom();
+    releaseOcclusion();
+    releaseShadows();
+    releaseDepths();
+    for ([_]*Fxaa{ &fxaa, &sharpener }) |x| {
+        if (x.pipe) |p| c.SDL_ReleaseGPUGraphicsPipeline(device, p);
+        x.* = .{};
+    }
+    if (smoothed) |t| c.SDL_ReleaseGPUTexture(device, t);
+    smoothed = null;
 }
 
 /// Finish the frame: replay what was recorded, then present.

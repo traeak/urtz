@@ -380,6 +380,26 @@ fn shutdown(destroy_window: c.qboolean) callconv(.c) void {
 
 fn endRegistration() callconv(.c) void {
     c.R_SyncRenderThread();
+    c.UrtGpu_KeepAlpha(@intFromBool(needsAlpha()));
+}
+
+/// Whether a shader blends with the alpha of what was drawn before it
+fn needsAlpha() bool {
+    for (c.tr.shaders[0..@intCast(@max(c.tr.numShaders, 0))]) |shader| {
+        for (shader.*.stages) |stage| {
+            if (stage == null) continue;
+            const bits = stage.*.stateBits;
+            switch (bits & c.GLS_SRCBLEND_BITS) {
+                c.GLS_SRCBLEND_DST_ALPHA, c.GLS_SRCBLEND_ONE_MINUS_DST_ALPHA => return true,
+                else => {},
+            }
+            switch (bits & c.GLS_DSTBLEND_BITS) {
+                c.GLS_DSTBLEND_DST_ALPHA, c.GLS_DSTBLEND_ONE_MINUS_DST_ALPHA => return true,
+                else => {},
+            }
+        }
+    }
+    return false;
 }
 
 // ---- the client's calls ----------------------------------------------------

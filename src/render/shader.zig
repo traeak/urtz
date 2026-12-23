@@ -339,7 +339,7 @@ fn skyImage(box: [*:0]const u8, suffix: [*:0]const u8, wrap: c_int) ?*Image {
     return image orelse c.tr.defaultImage;
 }
 
-/// q3map_sun: the light's color and intensity, and its direction in degrees
+/// q3map_sun and q3map_sunExt: the light's color and intensity, and its direction in degrees
 fn setSun(color: [3]f32, intensity: f32, degrees1: f32, degrees2: f32) void {
     const tr = &c.tr;
     tr.sunLight = color;
@@ -1219,14 +1219,16 @@ fn parseShader(text: *?[*:0]u8) bool {
             // skip stuff that only the QuakeEdRadient needs
             skipRestOfLine(text);
             continue;
-        } else if (eql(t, "q3map_sun")) {
-            // sun parms
+        } else if (eql(t, "q3map_sun") or eql(t, "q3map_sunExt")) {
+            // sun parms; the second has two more, for q3map only
+            const more = eql(t, "q3map_sunExt");
             var color: [3]f32 = undefined;
             for (&color) |*x| x.* = number(token(text, false));
             const intensity = number(token(text, false));
             const a = number(token(text, false));
             const b = number(token(text, false));
             setSun(color, intensity, a, b);
+            if (more) skipRestOfLine(text);
         } else if (eql(t, "deformVertexes")) {
             parseDeform(text);
             continue;

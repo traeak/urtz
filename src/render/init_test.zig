@@ -175,6 +175,22 @@ fn play(side: Side, r: std.Random, out: *Result) !void {
     out.gl = side.gl.*;
     c.tr.world = null;
     c.tr.registered = r.uintLessThan(c.qboolean, 2);
+    // shaders with stages that rarely blend with the alpha that is there
+    var stages: [12]c.shaderStage_t = undefined;
+    var shaders: [4]c.shader_t = undefined;
+    for (&stages) |*stage| {
+        stage.* = std.mem.zeroes(c.shaderStage_t);
+        const rare = r.uintLessThan(u32, 20) == 0;
+        const src: u32 = if (rare) r.uintLessThan(u32, 10) else r.uintLessThan(u32, 7);
+        const dst: u32 = if (rare) r.uintLessThan(u32, 9) else r.uintLessThan(u32, 7);
+        stage.stateBits = src | dst << 4 | (r.int(u32) & 0xffffff00);
+    }
+    for (&shaders, 0..) |*shader, i| {
+        shader.* = std.mem.zeroes(c.shader_t);
+        for (0..r.uintLessThan(usize, 4)) |j| shader.stages[j * 2] = &stages[i * 3 + j];
+        c.tr.shaders[i] = shader;
+    }
+    c.tr.numShaders = r.intRangeLessThan(c_int, 0, 5);
     api.EndRegistration.?();
     api.Shutdown.?(r.uintLessThan(c.qboolean, 2));
     try out.say("registered {d} window {d}\n", .{ c.tr.registered, side.gl.vidWidth });

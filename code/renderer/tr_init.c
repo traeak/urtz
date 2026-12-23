@@ -1049,7 +1049,27 @@ SDL GPU has uploaded all images by now: there is nothing to touch
 =============
 */
 void RE_EndRegistration( void ) {
+	int		i, j, bits;
+	int		keep = 0;
+
 	R_SyncRenderThread();
+
+	// does a shader blend with the alpha of what was drawn before it?
+	for ( i = 0; i < tr.numShaders; i++ ) {
+		for ( j = 0; j < MAX_SHADER_STAGES; j++ ) {
+			if ( !tr.shaders[i]->stages[j] ) {
+				continue;
+			}
+			bits = tr.shaders[i]->stages[j]->stateBits;
+			if ( ( bits & GLS_SRCBLEND_BITS ) == GLS_SRCBLEND_DST_ALPHA
+				|| ( bits & GLS_SRCBLEND_BITS ) == GLS_SRCBLEND_ONE_MINUS_DST_ALPHA
+				|| ( bits & GLS_DSTBLEND_BITS ) == GLS_DSTBLEND_DST_ALPHA
+				|| ( bits & GLS_DSTBLEND_BITS ) == GLS_DSTBLEND_ONE_MINUS_DST_ALPHA ) {
+				keep = 1;
+			}
+		}
+	}
+	UrtGpu_KeepAlpha( keep );
 }
 
 

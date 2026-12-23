@@ -114,6 +114,9 @@ void	UrtGpu_ImageSubLevel( int texnum, int rgbOnly, int w, int h, const unsigned
 void	UrtGpu_ImageFilter( int texnum, int minFilter, int magFilter, int anisotropy );
 void	UrtGpu_ImageWrap( int texnum, int clamp );
 void	UrtGpu_DeleteAllImages( void );
+/* whether a shader blends with the alpha of what was drawn before it; clears the scene if that
+   changes */
+void	UrtGpu_KeepAlpha( int keep );
 const char *UrtGpu_DriverName( void );
 int		UrtGpu_MaxTextureSize( void );
 
