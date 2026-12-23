@@ -391,3 +391,24 @@ work — everything up to oracle logic trap #15761 now matches.
 - Known remaining gap #2: the cam move trace still needs exact-plane
   tangency (unchanged); a couple of part traces hit slightly differently
   at the ledge frames.
+
+## death structure fully ported (dmg: 190 -> 3/1/1/1 missing)
+
+This round's corrections, all from direct stream diffing:
+- corpse allocs pop the free list LOWEST-first then high-water (parts land
+  on 407..410 exactly as the oracle: value diffs on LINK numbers -> 0)
+- limb gravity IS the func224921 constant 4.0/frame; captured spawns are
+  5 steps stale (seed z -= 20); limbs FREEZE (v=0, stop emitting) on any
+  trace hit — matches oracle's 13/9 link counts
+- torso 410: diag + midpoint-down probes fire ONLY on the first death
+  frame (single-shot), then only the 4-up box24 start-solid + relink
+- sentries stop LOS-sweeping (mask 119/121 traces) while all targets dead
+- death-think trap layout: v>0 frames: PC PC PC probe PC move probe PC PC PC
+  (lead 3 incl. an extra water-ish read, mid 1, trail 3);
+  the still v==0 death frame: PC PC probe probe PC PC PC (no move trace!)
+- the camera glide (single-clip, no re-loop, no friction/gravity) lives in
+  THINK again; only the ragdoll parts live in runFrame (after movers).
+Remaining 3 (mandolin) / 1 (other maps): a late LOCATE(412)+LINK ent 411
++unlink pair — a transient event entity (blood/body-que?) the death path
+allocates once, linked with angle sincos and freed later; plus mandolin-
+only value drift at the ledge frames (the exact-plane tangency question).

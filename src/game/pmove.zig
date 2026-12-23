@@ -1867,20 +1867,18 @@ pub fn pmoveSingle(ctx: Context) void {
                 // slide (and the part-gravity velocity model) moved to
                 // qagame_native.deathCameraPhase in the run frame, per
                 // the oracle's RUN_FRAME trace layout.
-                setWaterLevel(st, ctx.pointcontents);
-                if (@as(PmType, @fromBackingInt(@intCast(st.pm_type))) == .dead) {
-                    st.waterlevel = 0;
-                    st.watertype = 0;
-                }
-                groundTrace(st, &pml, ctx.cmd.*, ctx.trace);
-                st.ground_normal = pml.ground_trace.plane_normal;
-                groundTrace(st, &pml, ctx.cmd.*, ctx.trace);
-                st.ground_normal = pml.ground_trace.plane_normal;
+                // Death-think trap layout (oracle): PC PC PC probe PC move
+                // probe PC — three content probes, a 0.25 ground probe,
+                // another content read, the single glide trace, the post-
+                // move ground probe and a final content read.
+                const v_moving = st.velocity[0] != 0 or st.velocity[1] != 0 or st.velocity[2] != 0;
                 {
-                    // Post-probe content triple (feet/waist/chest) the
-                    // oracle's death think re-reads every frame.
+                    // v>0 frames lead with three content reads, the still
+                    // death frame leads with two (oracle layouts P P P T P T T P
+                    // vs P P T T P P).
+                    const lead: usize = if (v_moving) 3 else 2;
                     var h: usize = 0;
-                    while (h < 3) : (h += 1) {
+                    while (h < lead) : (h += 1) {
                         var pt = st.origin;
                         pt[2] = st.origin[2] + @as(f32, @floatFromInt(@as(i32, @intCast(h)))) * 16 - 23;
                         _ = ctx.pointcontents(pt, st.client_num);
@@ -1888,6 +1886,44 @@ pub fn pmoveSingle(ctx: Context) void {
                 }
                 st.waterlevel = 0;
                 st.watertype = 0;
+                groundTrace(st, &pml, ctx.cmd.*, ctx.trace);
+                st.ground_normal = pml.ground_trace.plane_normal;
+                if (v_moving) {
+                    var pt = st.origin;
+                    pt[2] -= 7;
+                    _ = ctx.pointcontents(pt, st.client_num);
+                }
+                // Single-shot glide (never when v == 0: the death frame
+                // itself emits no move trace): trace the full step once;
+                // on a hit clip v to the plane ONCE and re-derive the
+                // step — no multi-plane re-loop (that re-amplified).
+                const speed2 = st.velocity[0] * st.velocity[0] + st.velocity[1] * st.velocity[1] + st.velocity[2] * st.velocity[2];
+                if (speed2 > 0) {
+                    const o = st.origin;
+                    var mv = TraceResult{};
+                    const end = [3]f32{ o[0] + st.velocity[0] * pml.frametime, o[1] + st.velocity[1] * pml.frametime, o[2] + st.velocity[2] * pml.frametime };
+                    ctx.trace(&mv, o, st.mins, st.maxs, end, st.client_num, st.tracemask);
+                    var final_end = end;
+                    if (mv.fraction < 1.0 and !mv.allsolid and !mv.start_solid) {
+                        st.velocity = clipVelocity(st.velocity, mv.plane_normal, OVERCLIP);
+                        final_end = .{ o[0] + st.velocity[0] * pml.frametime, o[1] + st.velocity[1] * pml.frametime, o[2] + st.velocity[2] * pml.frametime };
+                    } else if (mv.allsolid or mv.start_solid) {
+                        st.velocity = zero3;
+                        final_end = o;
+                    }
+                    st.origin = final_end;
+                }
+                groundTrace(st, &pml, ctx.cmd.*, ctx.trace);
+                st.ground_normal = pml.ground_trace.plane_normal;
+                {
+                    // Every death think trails with three content reads.
+                    const offs = [3]f32{ -23, -7, 9 };
+                    for (offs) |dz| {
+                        var pt = st.origin;
+                        pt[2] += dz;
+                        _ = ctx.pointcontents(pt, st.client_num);
+                    }
+                }
                 return;
             }
         },

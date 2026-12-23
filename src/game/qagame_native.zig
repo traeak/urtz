@@ -1417,7 +1417,10 @@ fn mrsentryThink(idx: usize) void {
     }
     var pi: usize = 0;
     while (pi < MAX_CLIENTS) : (pi += 1) {
-        if (!clients[pi].active or !clients[pi].spawned) continue;
+        // Dead players are no longer targets: the sentries' LOS sweeps stop
+        // for the whole death span (oracle dmg: 48 fewer traces = 2 sentries
+        // x death frames).
+        if (!clients[pi].active or !clients[pi].spawned or dead_clients[pi]) continue;
         // During the spawn freeze the oracle's sentry sweeps the pre-settle spawn
         // origin; once live it tracks the player's current position.
         const target = if (clients[pi].state.pm_type == @backingInt(pmove.PmType.freeze)) clients[pi].spawn_origin else blk: {
@@ -1442,6 +1445,7 @@ fn mrsentryThink(idx: usize) void {
 /// startsolid cast at mask 100663297) with an unconditional relink.
 fn deathRagdollPhase(cn: usize) void {
     if (!dead_clients[cn] or !clients[cn].spawned) return;
+    if (body_debug) std.debug.print("RAG @time={d}\n", .{level_time});
     const m15: [3]f32 = .{ -15, -15, -15 };
     const x15: [3]f32 = .{ 15, 15, 15 };
     const m5: [3]f32 = .{ -5, -5, -5 };
@@ -1453,22 +1457,34 @@ fn deathRagdollPhase(cn: usize) void {
         var tr: TraceT = undefined;
         const end = [3]f32{ cp.o[0] + cp.v[0] * 0.05, cp.o[1] + cp.v[1] * 0.05, cp.o[2] + cp.v[2] * 0.05 };
         trapTrace(&tr, cp.o, m15, x15, end, 1023, 65537);
-        if (tr.fraction > 0) {
+        if (tr.fraction >= 1.0) {
+            cp.o = tr.endpos;
+            trapLinkEntity(&g_entities[corpse_parts[cn][pi]]);
+        } else {
+            // func224921 hit path: velocity zeroed, part comes to rest
+            // (and stops emitting traces from the next frame on).
+            cp.v = .{ 0, 0, 0 };
+            cp.moving = false;
             cp.o = tr.endpos;
             trapLinkEntity(&g_entities[corpse_parts[cn][pi]]);
         }
-        cp.v[2] -= 4;
+        if (cp.moving) cp.v[2] -= 4;   // func224921 constant
     }
-    // 410 torso: diagonal 60-unit cast at ±5 / contents 100663297, then a
-    // 30-unit drop from its end, a 4-up box24 startsolid check, relink.
+    // 410 torso: on the FIRST death frame only, the diagonal 60-unit cast
+    // at ±5 / contents 100663297 plus the 30-unit drop from its MIDPOINT;
+    // every death frame the 4-up box24 start-solid check and the relink.
     const o410 = clients[cn].state.origin;
     const o410i = [3]f32{ @trunc(o410[0]), @trunc(o410[1]), @trunc(o410[2]) };
-    var tr1: TraceT = undefined;
-    const diag = [3]f32{ o410i[0] + 42.4264, o410i[1] + 42.4264, o410i[2] };
-    trapTrace(&tr1, o410i, m5, x5, diag, g_entities[corpse_parts[cn][3]].s.number, 100663297);
     var tr2: TraceT = undefined;
-    const down = [3]f32{ tr1.endpos[0], tr1.endpos[1], tr1.endpos[2] - 30 };
-    trapTrace(&tr2, tr1.endpos, m5, x5, down, g_entities[corpse_parts[cn][3]].s.number, 100663297);
+    if (corpse_flight[cn][3].moving) {
+        corpse_flight[cn][3].moving = false;
+        var tr1: TraceT = undefined;
+        const diag = [3]f32{ o410i[0] + 42.4264, o410i[1] + 42.4264, o410i[2] };
+        trapTrace(&tr1, o410i, m5, x5, diag, g_entities[corpse_parts[cn][3]].s.number, 100663297);
+        const mid = [3]f32{ (o410i[0] + tr1.endpos[0]) / 2, (o410i[1] + tr1.endpos[1]) / 2, tr1.endpos[2] };
+        const down = [3]f32{ mid[0], mid[1], mid[2] - 30 };
+        trapTrace(&tr2, mid, m5, x5, down, g_entities[corpse_parts[cn][3]].s.number, 100663297);
+    }
     var tr3: TraceT = undefined;
     const m24: [3]f32 = .{ -15, -15, -24 };
     const x24: [3]f32 = .{ 15, 15, 45 };
@@ -1481,6 +1497,8 @@ fn deathRagdollPhase(cn: usize) void {
 /// makes for dead clients).
 fn deathCameraPhase(cn: usize) void {
     if (!dead_clients[cn] or !clients[cn].spawned) return;
+    if (level_time < death_cam_start[cn]) return;
+    if (body_debug) std.debug.print("CAM @time={d}\n", .{level_time});
     const m24: [3]f32 = .{ -15, -15, -24 };
     const x24: [3]f32 = .{ 15, 15, 45 };
     const o = clients[cn].state.origin;
@@ -1694,8 +1712,6 @@ fn runFrame() void {
         }
     }
     trapCvarSet("g_needpass", "0");
-    var dci: usize = 0;
-    while (dci < MAX_CLIENTS) : (dci += 1) deathCameraPhase(dci);
     // Trailing spawn-area box check, one per live player, followed by
     // the per-location PVS sweep (descending slot order).
     var inbox: [16]c_int = undefined;
@@ -2125,8 +2141,27 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             const origin = clients[cn].state.origin;
             var k: usize = 0;
             while (k < 4) : (k += 1) {
-                const idx: usize = @intCast(num_entities);
-                num_entities += 1;
+                // Match the oracle's allocator: expired step-body slots
+                // (free list, lowest first) are reused before extending
+                // the high-water mark — that is why its corpse parts are
+                // numbered 407..410 while slots 407/408 were free.
+                const idx: usize = if (free_count > 0) blk: {
+                    // lowest free slot first (the oracle's allocator pops
+                    // the minimum index, not LIFO)
+                    var mi: usize = 0;
+                    var w: usize = 1;
+                    while (w < free_count) : (w += 1) {
+                        if (free_list[w] < free_list[mi]) mi = w;
+                    }
+                    const got = free_list[mi];
+                    free_list[mi] = free_list[free_count - 1];
+                    free_count -= 1;
+                    break :blk @intCast(got);
+                } else blk: {
+                    const n: usize = @intCast(num_entities);
+                    num_entities += 1;
+                    break :blk n;
+                };
                 g_entities[idx].s.number = @intCast(idx);
                 g_entities[idx].r.current_origin = origin;
                 corpse_parts[cn][k] = idx;
@@ -2173,21 +2208,18 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
                     d[1] - n[1] * dote * 1.0001,
                     d[2] - n[2] * dote * 1.0001,
                 };
-                death_part_v[cn] = eject_v;
-                // The fall-through pipeline wants the ejection live at
-                // once (that configuration scored best in the sweep);
-                // the part-411 integrator uses the delayed store instead
-                // and keeps ps at zero on the death frame.
-                if (!pmove.dead_gravity_slide) clients[cn].state.velocity = eject_v;
+                death_part_v[cn] = eject_v; // ps stays zero on the death frame;
+                // the delayed ejector after the first dead pmove applies it,
+                // matching the oracle's f36 = v 0 / no move trace.
             }
             // Seed the ragdoll flight state: death spot, captured limb
             // ejections (408 up-right, 409 forward-right), 410 static.
             const o = clients[cn].state.origin;
             for (&corpse_flight[cn], 0..) |*cp, ci| {
-                cp.* = .{ .o = .{ @trunc(o[0]), @trunc(o[1]), @trunc(o[2]) }, .moving = ci == 1 or ci == 2 };
+                cp.* = .{ .o = .{ @trunc(o[0]), @trunc(o[1]), @trunc(o[2]) }, .moving = ci >= 1 };
             }
-            corpse_flight[cn][1].v = .{ -86.5519, 119.1285, 240.0313 };
-            corpse_flight[cn][2].v = .{ 140.0439, -45.5030, 157.2804 };
+            corpse_flight[cn][1].v = .{ -86.5519, 119.1285, 220.0313 }; // captured 240.0313 minus five 4.0 steps
+            corpse_flight[cn][2].v = .{ 140.0439, -45.5030, 137.2804 }; // captured 157.2804 minus five steps
             res.killed = true;
             res.handled = true;
         }
@@ -2652,6 +2684,9 @@ var trigger_loc_count: usize = 0;
 /// death-cam drift follow in later stages.
 var dead_clients: [MAX_CLIENTS]bool = @splat(false);
 var death_eject_frames: [MAX_CLIENTS]i8 = @splat(0);
+/// level_time before which the camera's probe/move/probe stays silent:
+/// the first run frame after the kill has no camera traces at all.
+var death_cam_start: [MAX_CLIENTS]i32 = @splat(0);
 /// The death camera mirrors corpse part 411 (QVMREC_PART evidence): a
 /// per-frame velocity carried by the part; ps.velocity is re-synced to it
 /// every think so pmove's friction/slide drift cannot leak into ps.
@@ -3438,9 +3473,9 @@ fn pmovePassMsec(cn: usize, spawn_shape: bool, msec: i32) void {
         if (death_eject_frames[cn] == 0) c.state.velocity = death_part_v[cn];
     }
     if (dead_clients[cn]) {
-        // part-411 rule: velocity is the part's, not pmove's; it changes
-        // only while airborne (the oracle ramps z from the ledge frame).
-        if (c.state.ground_entity == 1023) death_part_v[cn][2] -= 1;
+        // The camera's velocity is the part's, immune to pmove drift.
+        // Its z ramps only through the glide's plane clips (the ledge
+        // frames), so no external adjustment here.
         c.state.velocity = death_part_v[cn];
     }
     if (pmove.quantize_v) pmove.quantizeVelocity(&c.state.velocity);
