@@ -461,3 +461,32 @@ mandolin z-term and the two documented QVM engine artifacts.
   pure inertial slide model (no friction, gravity only at surface loss,
   quarter-quantized stores) over an order of magnitude more frames than
   the dmg scenario tested.
+
+## round/wave machine recon (round A kickoff)
+
+Entry points pinned:
+- cs[1007] = warmup/game-state line, value "5" (= g_warmup seconds)
+  written at INIT by func3877 (= G_InitGame: registers cvars, calls the
+  level-init chain incl. func2592/func2677/func252933) and REFRESHED
+  every frame by func2950 (a generic dirty-configstring loop walking a
+  (num,string) list — not the countdown itself).
+- stimulus tests (all via resp scenario, mandolin gt7/gt8):
+  * g_warmup 0 pre-init: boot logic-identical to warmup-ON (the old
+    "no match state machine" boot divergence was URTMAP/stale-oracle
+    noise!).  cs still "5" — pre-init seed overwritten by init latch.
+  * console `g_warmup 0` after init: no transition.
+  * console `timelimit 0.05`: no end-match machinery (timer inert while
+    warmup state stuck).
+  * vote / kill in gt8: `vote` answers "No vote in progress."; gt8
+    ignores `kill`; vote options from strings: kick, g_gear, g_instagib,
+    g_maxrounds, g_swaproles, g_nextmap — NO start/roundvote.
+  * console g_maxrounds 5: no visible state change (spec command does
+    not exist: "Unknown command: spec").
+- conclusion: solo warmup never auto-exits in 4.3's ctf as configured
+  by vmMain defaults; the countdown tick lives behind a condition (very
+  likely requires RoundSetup/level.roundActivate driven by the
+  matchMode/round-cycle cvars g_matchMode/g_maxrounds/g_instagib
+  combination or a live-server console command sequence).  Next step:
+  static walk of func3877 (G_InitGame) round-init tail + find the timer
+  consumer of whatever cs[1007] reflects; the resp scenario now has
+  QVMREC_RESPECT/QVMREC_NOWARM/QVMREC_TL knobs for further stimulus.

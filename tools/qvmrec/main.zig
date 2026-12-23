@@ -277,6 +277,7 @@ pub fn main(init: std.process.Init) !void {
     }
     if (init.environ_map.get("QVMREC_SCANTGT")) |tg| eng.scan_target = std.fmt.parseInt(i32, tg, 0) catch eng.scan_target;
     if (init.environ_map.get("QVMREC_SCANTRAP")) |tg| eng.scan_trace_pc = std.fmt.parseInt(u32, tg, 0) catch eng.scan_trace_pc;
+    if (init.environ_map.get("QVMREC_CSPC")) |cp| eng.cs_pc_watch = std.fmt.parseInt(i32, cp, 0) catch -1;
     if (init.environ_map.get("QVMREC_LINKES")) |le| {
         eng.link_es = 1;
         var it = std.mem.tokenizeScalar(u8, le, ',');
@@ -517,7 +518,8 @@ pub fn main(init: std.process.Init) !void {
         @memcpy(eng.userinfo[0][0..ui.len], ui);
         eng.ui_len[0] = ui.len;
         eng.preSeed("g_gametype", "7");
-                const seed: i32 = if (init.environ_map.get("QVMREC_SEED")) |v| std.fmt.parseInt(i32, v, 0) catch 999 else 999;
+        if (init.environ_map.get("QVMREC_NOWARM") != null) eng.preSeed("g_warmup", "0");
+        const seed: i32 = if (init.environ_map.get("QVMREC_SEED")) |v| std.fmt.parseInt(i32, v, 0) catch 999 else 999;
         ok = ok and call(vm, &rec, GAME_INIT, .{ 0, seed, 0, 0, 0, 0, 0, 0, 0, 0 });
         ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
         ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
@@ -570,7 +572,17 @@ pub fn main(init: std.process.Init) !void {
         ok = ok and call(vm, &rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
         ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
         ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
-        eng.setArgv(&.{ "team", "red" });
+                if (init.environ_map.get("QVMREC_NOWARM") != null) {
+            eng.setArgv(&.{ "g_warmup", "0", "", "" });
+            ok = ok and call(vm, &rec, GAME_CONSOLE_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        }
+        if (init.environ_map.get("QVMREC_TL")) |tl| {
+            var tlbuf: [8:0]u8 = undefined;
+            const tls = std.fmt.bufPrint(&tlbuf, "{s}", .{tl}) catch "1";
+            eng.setArgv(&.{ "timelimit", tls, "", "" });
+            ok = ok and call(vm, &rec, GAME_CONSOLE_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        }
+eng.setArgv(&.{ "team", "red" });
         ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         var f: c_int = 0;
         while (ok and f < 420) : (f += 1) {
@@ -583,6 +595,18 @@ pub fn main(init: std.process.Init) !void {
             ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             if (f == 35) {
                 eng.setArgv(&.{ "kill", "", "", "" });
+                ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            }
+            if (f == 5) {
+                eng.setArgv(&.{ "vote", "", "", "" });
+                ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            }
+            if (f == 6) {
+                eng.setArgv(&.{ "g_maxrounds", "5", "", "" });
+                ok = ok and call(vm, &rec, GAME_CONSOLE_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+                eng.setArgv(&.{ "spec" });
+                ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+                eng.setArgv(&.{ "team", "red" });
                 ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             }
             if (init.environ_map.get("QVMREC_PROBE") != null and f > 33) {
