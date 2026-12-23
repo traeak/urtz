@@ -64,12 +64,16 @@ static void SetViewportAndScissor( void ) {
 =================
 RB_FinishView
 
-r_edgeAA, r_sharpen and r_bloom: smooths the edges of the last view of the
-world, sharpens it and lets it glow, before what is drawn above it
+r_edgeAA, r_sharpen, r_bloom and r_sunShafts: smooths the edges of the last view
+of the world, sharpens it, lets it glow and adds the sun's light, before what is
+drawn above it
 =================
 */
 static qboolean	unfinished;
 static int		unfinishedView[4];
+static qboolean	unfinishedHasSun;
+static float	unfinishedSun[3];		// right, up, ahead
+static float	unfinishedSlope[2];
 
 static void RB_FinishView( void ) {
 	if ( !unfinished ) {
@@ -85,6 +89,36 @@ static void RB_FinishView( void ) {
 	if ( r_bloom->value > 0 ) {
 		rhi.Bloom( unfinishedView[0], unfinishedView[1], unfinishedView[2], unfinishedView[3], r_bloom->value, r_bloomThreshold->value );
 	}
+	if ( r_sunShafts->value > 0 && unfinishedHasSun ) {
+		rhi.Shafts( unfinishedView[0], unfinishedView[1], unfinishedView[2], unfinishedView[3], unfinishedSun, unfinishedSlope, r_sunShafts->value );
+	}
+}
+
+/*
+=================
+RB_FindSun
+
+For r_sunShafts: where the sun is in the view that was just drawn, if the
+sky's picture has one, some sky was drawn, and it isn't behind the viewer
+=================
+*/
+static void RB_FindSun( void ) {
+	const orientationr_t	*o = &backEnd.viewParms.or;
+	float					ahead;
+
+	if ( !unfinished || !backEnd.skyRenderedThisView || ( tr.sunSeen[0] == 0 && tr.sunSeen[1] == 0 && tr.sunSeen[2] == 0 ) ) {
+		return;
+	}
+	ahead = DotProduct( tr.sunSeen, o->axis[0] );
+	if ( !( ahead > 0.05f ) ) {
+		return;
+	}
+	unfinishedHasSun = qtrue;
+	unfinishedSun[0] = -DotProduct( tr.sunSeen, o->axis[1] );
+	unfinishedSun[1] = DotProduct( tr.sunSeen, o->axis[2] );
+	unfinishedSun[2] = ahead;
+	unfinishedSlope[0] = 1 / backEnd.viewParms.projectionMatrix[0];
+	unfinishedSlope[1] = 1 / backEnd.viewParms.projectionMatrix[5];
 }
 
 /*
@@ -103,8 +137,11 @@ void RB_BeginDrawingView (void) {
 	// 2D images again
 	backEnd.projection2D = qfalse;
 
-	if ( !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ) {
+	if ( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) {
+		RB_FinishView();	// this one clears the depth of its part
+	} else {
 		unfinished = qtrue;
+		unfinishedHasSun = qfalse;
 		unfinishedView[0] = backEnd.viewParms.viewportX;
 		unfinishedView[1] = backEnd.viewParms.viewportY;
 		unfinishedView[2] = backEnd.viewParms.viewportWidth;
@@ -391,6 +428,10 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	rhi.SetModelView( backEnd.viewParms.world.modelMatrix );
 	if ( depthRange ) {
 		RB_SetClose( qfalse, scale );
+	}
+
+	if ( !( backEnd.refdef.rdflags & ( RDF_NOWORLDMODEL | RDF_HYPERSPACE ) ) ) {
+		RB_FindSun();
 	}
 
 #if 0

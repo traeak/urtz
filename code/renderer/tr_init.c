@@ -66,6 +66,7 @@ cvar_t	*r_edgeAA;
 cvar_t	*r_sharpen;
 cvar_t	*r_bloom;
 cvar_t	*r_bloomThreshold;
+cvar_t	*r_sunShafts;
 cvar_t	*r_ssao;
 cvar_t	*r_ssaoRadius;
 cvar_t	*r_gunScale;
@@ -814,6 +815,7 @@ void R_Register( void )
 	r_sharpen = ri.Cvar_Get( "r_sharpen", "0", CVAR_ARCHIVE );
 	r_bloom = ri.Cvar_Get( "r_bloom", "0", CVAR_ARCHIVE );
 	r_bloomThreshold = ri.Cvar_Get( "r_bloomThreshold", "0.6", CVAR_ARCHIVE );
+	r_sunShafts = ri.Cvar_Get( "r_sunShafts", "0", CVAR_ARCHIVE );
 	r_ssao = ri.Cvar_Get( "r_ssao", "0", CVAR_ARCHIVE );
 	r_ssaoRadius = ri.Cvar_Get( "r_ssaoRadius", "48", CVAR_ARCHIVE );
 	r_gunScale = ri.Cvar_Get( "r_gunScale", "1", CVAR_ARCHIVE );
@@ -1070,6 +1072,7 @@ void RE_EndRegistration( void ) {
 		}
 	}
 	UrtGpu_KeepAlpha( keep );
+	R_FindSun();
 }
 
 

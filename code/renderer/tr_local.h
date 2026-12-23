@@ -914,6 +914,7 @@ typedef struct {
 
 	vec3_t					sunLight;			// from the sky shader for this level
 	vec3_t					sunDirection;
+	vec3_t					sunSeen;			// where it is in the sky's picture (R_FindSun); all 0 without one
 
 	frontEndCounters_t		pc;
 	int						frontEndMsec;		// not in pc due to clearing issue
@@ -997,6 +998,8 @@ extern cvar_t	*r_edgeAA;				// smooths the edges in the finished view: 1 FXAA, 2
 extern cvar_t	*r_sharpen;				// sharpens the finished view, 0 to 1
 extern cvar_t	*r_bloom;				// how much what is bright glows
 extern cvar_t	*r_bloomThreshold;		// how bright that is, 0 to 1
+extern cvar_t	*r_sunShafts;			// how much light comes past what hides the sun
+void	R_FindSun( void );				// src/render/sun.zig
 extern cvar_t	*r_ssao;				// how much darker it is where surfaces meet
 extern cvar_t	*r_ssaoRadius;			// how far apart they can be, in the game's units
 extern cvar_t	*r_gunScale;			// how large the player's weapon is, from GUN_SCALE_MIN to 1

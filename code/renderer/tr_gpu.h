@@ -106,6 +106,7 @@ void	UrtGpu_Draw( const gpuDraw_t *d );
 void	UrtGpu_Smooth( int mode, int x, int y, int w, int h );
 void	UrtGpu_Sharpen( int x, int y, int w, int h, float amount );
 void	UrtGpu_Bloom( int x, int y, int w, int h, float strength, float threshold );
+void	UrtGpu_Shafts( int x, int y, int w, int h, const float sun[3], const float slope[2], float strength );
 void	UrtGpu_Shadows( int count, const gpuShadow_t *shadows );
 void	UrtGpu_Occlude( int x, int y, int w, int h, float strength, float radius, int soft );
 void	UrtGpu_TestDepth( int count, const gpuDepthTest_t *points, int *visible );

@@ -521,6 +521,29 @@ export fn R_FindImageFile(name_in: ?[*:0]const u8, mipmap: c.qboolean, allow_pic
     return image;
 }
 
+/// For sun.zig: how bright each of `size` by `size` parts of an image is, 0 to
+/// 1; false if it isn't there or is smaller
+export fn R_ImageBrightness(name: [*:0]const u8, size: c_int, out: [*]f32) bool {
+    const pic = loadImage(name) orelse return false;
+    defer c.ri.Free.?(pic.pixels);
+    const n = cast(usize, size);
+    const w = cast(usize, pic.width);
+    const h = cast(usize, pic.height);
+    if (w < n or h < n) return false;
+    const pixels: [*]const Pixel = @ptrCast(pic.pixels);
+    for (0..n) |y| for (0..n) |x| {
+        const rows = [2]usize{ y * h / n, (y + 1) * h / n };
+        const columns = [2]usize{ x * w / n, (x + 1) * w / n };
+        var sum: f32 = 0;
+        for (rows[0]..rows[1]) |row| for (pixels[row * w ..][columns[0]..columns[1]]) |p| {
+            const rgb = [3]f32{ cast(f32, p[0]), cast(f32, p[1]), cast(f32, p[2]) };
+            sum += @max(rgb[0], rgb[1], rgb[2]) / 2 + (rgb[0] + rgb[1] + rgb[2]) / 6;
+        };
+        out[y * n + x] = sum / cast(f32, (rows[1] - rows[0]) * (columns[1] - columns[0]) * 255);
+    };
+    return true;
+}
+
 // ---- writing JPEGs, of pictures bottom up, as they are read back -----------
 
 export fn SaveJPG(filename: [*:0]const u8, quality: c_int, width: c_int, height: c_int, rgba: [*]const u8) void {

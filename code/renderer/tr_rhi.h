@@ -135,6 +135,9 @@ typedef struct {
 	void	(*Sharpen)( int x, int y, int w, int h, float amount );
 	/* the same for a glow around what is brighter than threshold (r_bloom) */
 	void	(*Bloom)( int x, int y, int w, int h, float strength, float threshold );
+	/* the same for light past what hides the sun (r_sunShafts).  sun: where it is, right, up and
+	   ahead; slope: how far right and up the view goes, one ahead */
+	void	(*Shafts)( int x, int y, int w, int h, const float sun[3], const float slope[2], float strength );
 
 	/* r_playerShadows: the shadows that the next Occlude puts on the map; after what is drawn for
 	   them */
@@ -164,7 +167,7 @@ void	RHI_PrintStats( void );
 typedef enum {
 	RHI_CALL_SETVIEWPORT, RHI_CALL_SETPROJECTION, RHI_CALL_SETMODELVIEW,
 	RHI_CALL_SETDEPTHRANGE, RHI_CALL_SETCLIPPLANE, RHI_CALL_CLEAR,
-	RHI_CALL_READPIXELS, RHI_CALL_DRAW, RHI_CALL_TESTDEPTH, RHI_CALL_SMOOTH, RHI_CALL_SHARPEN, RHI_CALL_BLOOM, RHI_CALL_SHADOWS, RHI_CALL_OCCLUDE,
+	RHI_CALL_READPIXELS, RHI_CALL_DRAW, RHI_CALL_TESTDEPTH, RHI_CALL_SMOOTH, RHI_CALL_SHARPEN, RHI_CALL_BLOOM, RHI_CALL_SHAFTS, RHI_CALL_SHADOWS, RHI_CALL_OCCLUDE,
 	RHI_CALL_IMAGELEVEL, RHI_CALL_IMAGESUBLEVEL,
 	RHI_CALL_IMAGEFILTER, RHI_CALL_IMAGEWRAP,
 	RHI_CALL_IMAGESETFILTER, RHI_CALL_DELETEALLIMAGES,

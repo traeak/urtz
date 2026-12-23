@@ -9,11 +9,17 @@ const cast = @import("cast").cast;
 const c = @import("renderer_c");
 comptime {
     _ = @import("sky.zig");
+    _ = @import("sun.zig");
     _ = @import("flares.zig");
     _ = @import("shadows.zig");
 }
 
 const testing = std.testing;
+
+/// image.zig's, for sun.zig
+export fn R_ImageBrightness(_: [*:0]const u8, _: c_int, _: [*]f32) bool {
+    return false;
+}
 const tr = &c.tr;
 const tess = &c.tess;
 const backEnd = &c.backEnd;

@@ -34,19 +34,41 @@ fn endBatch() void {
 // ---- a view ----------------------------------------------------------------
 
 /// The last view of the world, until it is smoothed, sharpened and glows
-var unfinished: ?[4]c_int = null;
+var unfinished: ?struct {
+    at: [4]c_int,
+    /// where the sun is, one unit away: right, up and ahead; null without one
+    sun: ?[3]f32 = null,
+    /// how far right and up the view goes, one unit ahead
+    slope: [2]f32 = undefined,
+} = null;
 
-/// r_edgeAA, r_sharpen and r_bloom: once the world is drawn, and before what is
+/// r_edgeAA, r_sharpen, r_bloom and r_sunShafts: once the world is drawn, and before what is
 /// above it, as text and icons would change too
 fn finishView() void {
-    const v = unfinished orelse return;
+    const last = unfinished orelse return;
     unfinished = null;
+    const v = last.at;
     const mode = c.r_edgeAA.*.integer;
     if (mode != 0) c.rhi.Smooth.?(mode, v[0], v[1], v[2], v[3]);
     const amount = c.r_sharpen.*.value;
     if (0 < amount) c.rhi.Sharpen.?(v[0], v[1], v[2], v[3], amount);
     const strength = c.r_bloom.*.value;
     if (0 < strength) c.rhi.Bloom.?(v[0], v[1], v[2], v[3], strength, c.r_bloomThreshold.*.value);
+    const light = c.r_sunShafts.*.value;
+    if (0 < light) if (last.sun) |*sun| c.rhi.Shafts.?(v[0], v[1], v[2], v[3], sun, &last.slope, light);
+}
+
+/// For r_sunShafts: where the sun is in the view that was just drawn, if the
+/// sky's picture has one (sun.zig), some sky was drawn, and it isn't behind the viewer
+fn findSun() void {
+    const view = if (unfinished) |*v| v else return;
+    const to = tr.sunSeen;
+    if (backEnd.skyRenderedThisView == 0 or (to[0] == 0 and to[1] == 0 and to[2] == 0)) return;
+    const axis = &backEnd.viewParms.@"or".axis;
+    const sun = [3]f32{ -dot(to, axis[1]), dot(to, axis[2]), dot(to, axis[0]) };
+    if (!(0.05 < sun[2])) return;
+    view.sun = sun;
+    view.slope = .{ 1 / backEnd.viewParms.projectionMatrix[0], 1 / backEnd.viewParms.projectionMatrix[5] };
 }
 
 /// Clears the view's part of the window and sets its camera
@@ -54,7 +76,7 @@ fn beginView() void {
     const view = &backEnd.viewParms;
     const no_world = backEnd.refdef.rdflags & c.RDF_NOWORLDMODEL != 0;
     backEnd.projection2D = c.qfalse;
-    if (!no_world) unfinished = .{ view.viewportX, view.viewportY, view.viewportWidth, view.viewportHeight };
+    if (no_world) finishView() else unfinished = .{ .at = .{ view.viewportX, view.viewportY, view.viewportWidth, view.viewportHeight } };
     c.rhi.SetProjection.?(&view.projectionMatrix);
     c.rhi.SetViewport.?(view.viewportX, view.viewportY, view.viewportWidth, view.viewportHeight);
 
@@ -201,6 +223,7 @@ fn drawSurfaces(surfs: []const c.drawSurf_t) void {
 
     c.rhi.SetModelView.?(&backEnd.viewParms.world.modelMatrix);
     if (close) setClose(false, scale);
+    if (in_world) findSun();
     c.RB_ShadowFinish();
     c.RB_RenderFlares();
 }

@@ -50,7 +50,7 @@ fn Side(comptime prefix: []const u8) type {
 const C = Side("ref_");
 const Z = Side("");
 
-const Cvar = enum(c_int) { shadows, fastsky, speeds, clear, show_images, smp, offset_factor, offset_units, edge_aa, bloom, bloom_threshold, ssao, ssao_radius, gun_scale, soft_smoke, player_shadows, sharpen };
+const Cvar = enum(c_int) { shadows, fastsky, speeds, clear, show_images, smp, offset_factor, offset_units, edge_aa, bloom, bloom_threshold, ssao, ssao_radius, gun_scale, soft_smoke, player_shadows, sharpen, sun_shafts };
 
 fn set(which: Cvar, value: f32) void {
     u_cvar(@backingInt(which), value);
@@ -203,6 +203,7 @@ const Game = struct {
         set(.soft_smoke, ([_]f32{ 0, 1, 0.5, -1, std.math.nan(f32) })[pick(r, 5)]);
         set(.player_shadows, ([_]f32{ 0, 1, 0.5, -1, std.math.nan(f32) })[pick(r, 5)]);
         set(.sharpen, ([_]f32{ 0, 1, 0.5, -1, std.math.nan(f32) })[pick(r, 5)]);
+        set(.sun_shafts, ([_]f32{ 0, 1, 0.5, -1, std.math.nan(f32) })[pick(r, 5)]);
         set(.gun_scale, ([_]f32{ 1, 1, 0.75, 0.5, 0, 2, std.math.nan(f32) })[pick(r, 7)]);
         if (chance(r, 12)) set(.show_images, 2);
         set(.offset_factor, num(r, 2));
@@ -212,6 +213,7 @@ const Game = struct {
         c.glConfig.vidHeight = cast(c_int, 1 + pick(r, 2000));
         tr.registered = @intFromBool(!chance(r, 30));
         tr.identityLight = ([_]f32{ 1, 0.5 })[pick(r, 2)];
+        tr.sunSeen = if (chance(r, 3)) .{ 0, 0, 0 } else vec(r, 1);
         tr.frameCount = cast(c_int, pick(r, 1000));
         tr.numImages = image_count;
         for (&images, 0..) |*image, i| {
@@ -400,7 +402,7 @@ test "random frames" {
         "rotate",       "clear 7",    "clear 1 ",      "invalid blend",            "invalid env",  "power of 2",   "cinematic upload",
         "sub image",    "screenshot", "video",         "sleep, active",            "smpFrame 1",   "entity 2D or", "entity world or",
         "hyper 1",      "test 64",    "delete images", " 2000 verts",              "debug=",       "env 4",        "color 0 ",
-        "\nsmooth ",    "\nbloom ",   "\nocclude ",    " soft 1\n",                "\nshadows 1 ", "\nsharpen ",
+        "\nsmooth ",    "\nbloom ",   "\nocclude ",    " soft 1\n",                "\nshadows 1 ", "\nsharpen ",   "\nshafts ",
     };
     var seen: [what.len]usize = @splat(0);
     for (0..times) |seed| {
@@ -539,6 +541,54 @@ test "a view is smoothed, then sharpened, then glows, before what is above it" {
         try testing.expect(at < std.mem.find(u8, logged(), "\nend of frame").?);
         const sharp = 0 < t.on and t.flags == 0;
         try testing.expectEqual(@as(usize, @intFromBool(sharp)), std.mem.count(u8, logged(), "\nsharpen "));
+    };
+}
+
+/// A surface of the shader that makes test/r_backend_ref.c say there is a sky
+fn skySurface(cmd: *align(1) c.drawSurfsCommand_t) void {
+    draw_surfs[0] = .{ .sort = cast(c_uint, c.ENTITYNUM_WORLD) << 8 | 3 << 4, .surface = &surfaces[2] };
+    cmd.drawSurfs = &draw_surfs;
+    cmd.numDrawSurfs = 1;
+}
+
+test "light past what hides the sun: only with a sun, ahead, and sky that was drawn" {
+    inline for (.{ C, Z }) |S| for ([_]struct { on: f32 = 1, to: [3]f32 = .{ 0.6, -0.64, 0.48 }, sky: bool = true, flags: c_int = 0, then: bool = false, says: ?[]const u8 = null }{
+        .{ .says = "\nshafts 3 4 500 400 sun 0.64 0.48 0.6 slope 2 0.5 strength 1\n" },
+        .{ .on = 0.5, .then = true, .says = "\nshafts 3 4 500 400 sun 0.64 0.48 0.6 slope 2 0.5 strength 0.5\n" }, // a model in the HUD follows
+        .{ .on = 0 },
+        .{ .on = std.math.nan(f32) },
+        .{ .to = .{ 0, 0, 0 } }, // the sky has none
+        .{ .to = .{ -0.6, -0.64, 0.48 } }, // behind
+        .{ .sky = false },
+        .{ .flags = c.RDF_NOWORLDMODEL },
+        .{ .flags = c.RDF_HYPERSPACE },
+    }) |t| {
+        var prng = std.Random.DefaultPrng.init(1);
+        const r = prng.random();
+        var l = ready(S);
+        set(.sun_shafts, t.on);
+        tr.sunSeen = t.to;
+        for (0..if (t.then) @as(usize, 2) else 1) |i| {
+            l.view(r);
+            const cmd: *align(1) c.drawSurfsCommand_t = @ptrCast(l.p - @sizeOf(c.drawSurfsCommand_t));
+            const view = &cmd.viewParms;
+            cmd.refdef.rdflags = if (i == 1) c.RDF_NOWORLDMODEL else t.flags;
+            view.viewportX = 3;
+            view.viewportY = 4;
+            view.viewportWidth = 500;
+            view.viewportHeight = 400;
+            view.@"or".axis = if (i == 1) .{ .{ 0, 0, 1 }, .{ 0, 1, 0 }, .{ 1, 0, 0 } } else .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } };
+            view.projectionMatrix[0] = 0.5;
+            view.projectionMatrix[5] = 2;
+            cmd.numDrawSurfs = 0;
+            if (i == 0 and t.sky) skySurface(cmd);
+        }
+        l.add(c.swapBuffersCommand_t, .{ .commandId = c.RC_SWAP_BUFFERS });
+        finish(S, l);
+        if (t.says) |says| {
+            const at = std.mem.find(u8, logged(), says) orelse return error.Missing;
+            try testing.expect(at < std.mem.find(u8, logged(), "\nend of frame").?);
+        } else try testing.expect(std.mem.find(u8, logged(), "\nshafts ") == null);
     };
 }
 

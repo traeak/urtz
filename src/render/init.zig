@@ -85,6 +85,7 @@ pub const cvars = [_]Cvar{
     .{ .name = "r_sharpen", .default = "0", .flags = archive },
     .{ .name = "r_bloom", .default = "0", .flags = archive },
     .{ .name = "r_bloomThreshold", .default = "0.6", .flags = archive },
+    .{ .name = "r_sunShafts", .default = "0", .flags = archive },
     .{ .name = "r_ssao", .default = "0", .flags = archive },
     .{ .name = "r_ssaoRadius", .default = "48", .flags = archive },
     .{ .name = "r_gunScale", .default = "1", .flags = archive },
@@ -381,6 +382,7 @@ fn shutdown(destroy_window: c.qboolean) callconv(.c) void {
 fn endRegistration() callconv(.c) void {
     c.R_SyncRenderThread();
     c.UrtGpu_KeepAlpha(@intFromBool(needsAlpha()));
+    c.R_FindSun();
 }
 
 /// Whether a shader blends with the alpha of what was drawn before it

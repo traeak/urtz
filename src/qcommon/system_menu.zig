@@ -13,6 +13,8 @@ const List = std.ArrayListUnmanaged(u8);
 
 const gone = [_][]const u8{ "\"Color Depth:\"", "\"Texture Quality:\"", "\"Compress Textures:\"" };
 const row_height = 20;
+/// of the page "Quality", which has more rows
+const setting_height = 18;
 
 const Setting = struct { label: []const u8, cvar: []const u8, list: []const u8 };
 const settings = [_]Setting{
@@ -22,6 +24,7 @@ const settings = [_]Setting{
     .{ .label = "Sharpening:", .cvar = "r_sharpen", .list = "\"Off\" 0 \"Low\" 0.35 \"Mid\" 0.65 \"High\" 1" },
     .{ .label = "Anisotropic Filter:", .cvar = "r_ext_texture_filter_anisotropic", .list = "\"Off\" 0 \"On\" 1 \"2x\" 2 \"4x\" 4 \"8x\" 8 \"16x\" 16" },
     .{ .label = "Bloom:", .cvar = "r_bloom", .list = "\"Off\" 0 \"Low\" 1 \"Mid\" 2 \"High\" 4" },
+    .{ .label = "Sun Shafts:", .cvar = "r_sunShafts", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 2" },
     .{ .label = "Ambient Occlusion:", .cvar = "r_ssao", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 1.5" },
     .{ .label = "Soft Smoke:", .cvar = "r_softSmoke", .list = "\"Off\" 0 \"On\" 1" },
     .{ .label = "Player Shadows:", .cvar = "r_playerShadows", .list = "\"Off\" 0 \"Light\" 0.5 \"Dark\" 1" },
@@ -199,7 +202,7 @@ fn addPage(a: Allocator, out: *List, menu: *const Menu) !void {
             \\    text "{s}"
             \\    cvar "{s}"
             \\    cvarFloatList {{ {s} }}
-            \\    rect {d} {d} {d} 20
+            \\    rect {d} {d} {d} 18
             \\    textalign ITEM_ALIGN_RIGHT
             \\    textalignx {d}
             \\    textaligny {d}
@@ -209,7 +212,7 @@ fn addPage(a: Allocator, out: *List, menu: *const Menu) !void {
             \\    action {{ play "sound/misc/kcaction.wav" }}
             \\}}
             \\
-        , .{ s.label, s.cvar, s.list, menu.row[0], menu.row[1] + cast(u32, i) * row_height, menu.row[2], menu.text_align[0], menu.text_align[1] });
+        , .{ s.label, s.cvar, s.list, menu.row[0], menu.row[1] + cast(u32, i) * setting_height, menu.row[2], menu.text_align[0], menu.text_align[1] });
     }
 }
 

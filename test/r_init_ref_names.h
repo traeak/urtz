@@ -42,6 +42,7 @@
 #define r_sharpen ref_r_sharpen
 #define r_bloom ref_r_bloom
 #define r_bloomThreshold ref_r_bloomThreshold
+#define r_sunShafts ref_r_sunShafts
 #define r_ssao ref_r_ssao
 #define r_ssaoRadius ref_r_ssaoRadius
 #define r_gunScale ref_r_gunScale
