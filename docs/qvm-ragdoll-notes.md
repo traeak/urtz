@@ -602,3 +602,29 @@ wtrk + slot probes; f<460; QVMREC_2P connects BlueBot there).
   server trace; we have none in oracle → instead scan func147052 for
   the branch that sets the state field consumed by cs1009/1010/1011
   refresh loop, func53418).
+
+## round-machine recon round 7 — the machine's shape, from the binary's own debug block
+
+- URT 4.3.4 mod SOURCE exists as 4.3.4 source (repo donna30urt/
+  Urbanterror-4.3.4-Server-Mod) but g_*.c mod logic is GPL-stripped;
+  engine headers confirm base q3 CS_* (CS_WARMUP=5), so URT43's cs
+  1007–1011 are URT-extended slots defined in the stripped g_shared.h.
+- func88468 (big string builder) formats a state dump with lines:
+      RoundTime: %02d:%02d:%02d
+      GameTime:  %02d:%02d:%02d
+      Half: %s / WarmupPhase: %s / MatchReady: R:%s B:%s / MatchMode: %s
+      + CTF stats line (CAP/RET/KFC/STC/PRF)
+  ⇒ the machine = WarmupPhase flag + per-team MatchReady + Half +
+  MatchMode; round timers from g_RoundTime (cvar, default 3 minutes).
+- func2950 refreshes cs1007 from a clamped latch word 0x20806AC-like
+  field; `>= 4` gate = the warmup-seconds display (g_warmup min 4).
+- Harness: QVMREC_STATUS=1 fires candidate status commands (none hit
+  yet); g_RoundTime appears in the cvar set (3, flags=5).
+
+NEXT (highest prior): find the command/handler that reaches func88468
+(silent table dispatch — hunt data words == instr idx near command
+tables, or find the !chat parser string list), run it mid-warmup to
+READ WarmupPhase/MatchReady live; then binary-search the condition that
+flips them.  The engine-side `status` never calls the GAME module, so
+it is likely a CHAT command (`!something`) parsed by ClientCommand —
+grep data for b'!' strings near 'match'/'start'.

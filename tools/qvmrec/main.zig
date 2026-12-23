@@ -473,6 +473,7 @@ pub fn main(init: std.process.Init) !void {
         eng.ui_len[0] = ui.len;
         const gt = if (init.environ_map.get("QVMREC_GAMETYPE")) |v| v else "7";
         eng.preSeed("g_gametype", gt);
+        if (init.environ_map.get("QVMREC_WSEC")) |wv| eng.preSeed("g_warmup", wv);
         std.debug.print("qvmrec: pre-seeded g_gametype={s} (CTF)\n", .{gt});
         ok = ok and call(vm, &rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
         ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
@@ -513,6 +514,13 @@ pub fn main(init: std.process.Init) !void {
             eng.setUsercmd(0, cmd);
             ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            if (init.environ_map.get("QVMREC_GSDUMP") != null and f == 3) {
+                var ai: usize = 0;
+                while (ai < 16) : (ai += 1) {
+                    const a: usize = 0x2081590 + ai * 4;
+                    std.debug.print("w2081 {x}={d}\n", .{ a, eng.readGlobalInt(a) });
+                }
+            }
             if (init.environ_map.get("QVMREC_GSDUMP") != null and f == 41) {
                 var sl: usize = 1;
                 while (sl <= 4) : (sl += 1) {
@@ -537,7 +545,7 @@ pub fn main(init: std.process.Init) !void {
                     const v = eng.readGlobalInt(a);
                     if (v >= 4998 and v <= 5002) std.debug.print("timehit {x}={d}\n", .{ a, v });
                 }
-                const regs = [_][2]i32{ .{ 0x19b40, 0x1a000 } };
+                const regs = [_][2]i32{.{ 0x19b40, 0x1a000 }};
                 for (regs) |rg| {
                     var gj: usize = 0;
                     const words: usize = @intCast(@divTrunc(rg[1] - rg[0], 4));
@@ -624,8 +632,15 @@ pub fn main(init: std.process.Init) !void {
             }
             if (init.environ_map.get("QVMREC_WDIFF") != null) {
                 // trace frame 40's stores then frame 42's, tagging phase
-                if (f == 40) { harness.interp.store_trace_on = true; std.debug.print("PHASE A\n", .{}); }
-                if (f == 41) { harness.interp.store_trace_on = false; std.debug.print("PHASE B start\n", .{}); harness.interp.store_trace_on = true; }
+                if (f == 40) {
+                    harness.interp.store_trace_on = true;
+                    std.debug.print("PHASE A\n", .{});
+                }
+                if (f == 41) {
+                    harness.interp.store_trace_on = false;
+                    std.debug.print("PHASE B start\n", .{});
+                    harness.interp.store_trace_on = true;
+                }
                 if (f == 42) harness.interp.store_trace_on = false;
             }
             if (init.environ_map.get("QVMREC_PROBE") != null and f > 8) {
@@ -691,6 +706,15 @@ pub fn main(init: std.process.Init) !void {
             if (f == 5) {
                 eng.setArgv(&.{ "vote", "", "", "" });
                 ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            }
+            if (f == 6 and init.environ_map.get("QVMREC_STATUS") != null) {
+                const cands = [_][]const u8{ "status", "!status", "g_status", "debugstatus", "matchstatus", "roundstatus", "stat" };
+                for (cands) |cn| {
+                    eng.setArgv(&.{ cn, "", "", "" });
+                    ok = ok and call(vm, &rec, GAME_CONSOLE_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+                    eng.setArgv(&.{ cn, "", "", "" });
+                    ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+                }
             }
             if (f == 6) {
                 if (init.environ_map.get("QVMREC_ADDBOT") != null) {
