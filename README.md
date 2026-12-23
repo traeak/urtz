@@ -75,6 +75,7 @@ frame rate and vertical sync. "Quality" has what this engine adds:
 | Anisotropic Filter | `r_ext_texture_filter_anisotropic` | sharper floors and walls at an angle |
 | Bloom | `r_bloom` | a glow around what is bright |
 | Ambient Occlusion | `r_ssao` | softer light in corners |
+| Soft Smoke | `r_softSmoke` | no hard line where smoke meets the ground and walls |
 | Dynamic Lights | `r_dlightMode` | muzzle flashes and explosions, for each pixel |
 | Gun Size | `r_gunScale` | a smaller gun than the game's "Smaller Gun" |
 
@@ -238,6 +239,7 @@ The old `Makefile` no longer builds anything: the code it expects is now in Zig.
 * `r_ssao` - ambient occlusion: less light in corners, under things and wherever surfaces are close to each other: 0 (off, the default), 0.5 (low), 1 (mid), 1.5 (high) or anything between. Can be changed at any time. The sky, the weapon in the player's hands, smoke, glass and other see-through surfaces don't change. On a Radeon RX 6700 XT at 3440x1440 with `r_ext_multisample 4` it takes about 0.9 ms a frame, about 1.4 ms with 8 samples, SMAA and bloom, and about 1.5 ms with 4 and `r_supersample 1.5`. The page "Quality" has it as "Ambient Occlusion"
 * `r_ssaoRadius` - how close surfaces have to be for `r_ssao`, in the game's units (48 by default)
 * `r_ext_texture_filter_anisotropic` - sharper floors and walls seen at an angle: 0 (off, the default), 1 (as much as `r_ext_max_anisotropy`), or 2, 4, 8 or 16, which sets that too; takes effect with `vid_restart`
+* `r_softSmoke` - smoke, explosions and other pictures that face the camera fade where they meet the map, instead of being cut off along a line: 0 (off, the default) or 1; values between fade over a shorter distance. Can be changed at any time. The small puffs and sparks where bullets hit don't fade. Smoke in front of a player hides as much of them as before. The page "Quality" has it as "Soft Smoke"
 * `r_gunScale` - how large the weapon in the player's hands is drawn: 1 (as the game has it, the default) down to 0.3, on top of the game's own "Smaller Gun" (`cg_gunSize`). It shrinks towards the middle of the lower edge, with the hands, the muzzle flash and the shells. Can be changed at any time. The page "Quality" has it as "Gun Size"
 * The System menu's page "Quality" is the engine's (`src/qcommon/system_menu.zig`), and has these and `r_dlightMode`. "Color Depth", "Texture Quality" and "Compress Textures", which only OpenGL used, are gone from "Graphics". A menu other than that of Urban Terror 4.3 stays as it is
 * `r_alphaToCoverage` - with `r_ext_multisample`, smooth edges also for what is cut out of its texture by the alpha: leaves, fences, grates. 1 (the default) or 0; takes effect with `vid_restart`

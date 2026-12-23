@@ -1000,6 +1000,11 @@ extern cvar_t	*r_ssao;				// how much darker it is where surfaces meet
 extern cvar_t	*r_ssaoRadius;			// how far apart they can be, in the game's units
 extern cvar_t	*r_gunScale;			// how large the player's weapon is, from GUN_SCALE_MIN to 1
 #define	GUN_SCALE_MIN	0.3f
+extern cvar_t	*r_softSmoke;			// smoke and the like fades towards the map; by how much
+// what does: pictures that face the camera, but not those in front of the player's eyes
+#define	R_IS_SOFT(e)	( (e)->reType == RT_SPRITE && !( (e)->renderfx & ( RF_FIRST_PERSON | RF_DEPTHHACK ) ) && (e)->radius > SOFT_RADIUS )
+#define	SOFT_RADIUS	32.0f		// smaller pictures aren't faded
+#define	SOFT_DISTANCE	0.5f		// for r_softSmoke 1, of the picture's radius
 
 extern	cvar_t	*r_norefresh;			// bypasses the ref rendering
 extern	cvar_t	*r_drawentities;		// disable/enable entity rendering

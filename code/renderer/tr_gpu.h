@@ -62,6 +62,8 @@ typedef struct {
 	int				stStride[2];
 
 	float			light[4];		/* light[3] != 0: as rhiDraw_t's */
+	float			soft;			/* as rhiDraw_t's */
+	unsigned char	map;
 } gpuDraw_t;
 
 /* filled by src/render/rhi.zig from r_offsetFactor / r_offsetUnits */
@@ -89,7 +91,7 @@ void	UrtGpu_ReadPixels( int x, int y, int w, int h, int components, unsigned cha
 void	UrtGpu_Draw( const gpuDraw_t *d );
 void	UrtGpu_Smooth( int mode, int x, int y, int w, int h );
 void	UrtGpu_Bloom( int x, int y, int w, int h, float strength, float threshold );
-void	UrtGpu_Occlude( int x, int y, int w, int h, float strength, float radius );
+void	UrtGpu_Occlude( int x, int y, int w, int h, float strength, float radius, int soft );
 void	UrtGpu_TestDepth( int count, const gpuDepthTest_t *points, int *visible );
 void	UrtGpu_ImageLevel( int texnum, int mipmapped, int level, int rgbOnly, int w, int h, const unsigned char *rgba );
 void	UrtGpu_ImageSubLevel( int texnum, int rgbOnly, int w, int h, const unsigned char *rgba );

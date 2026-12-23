@@ -8,6 +8,7 @@ const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
 const calc = @import("shade_calc.zig");
+const soft = @import("soft.zig");
 
 /// The batch, the C's too
 pub export var tess: c.shaderCommands_t = std.mem.zeroes(c.shaderCommands_t);
@@ -32,6 +33,12 @@ fn initDraw(polygon_offset: c.qboolean) void {
     base.xyz = &tess.xyz[0];
     base.xyzStride = @sizeOf([4]f32);
     base.color = @splat(1);
+
+    const ent = c.backEnd.currentEntity;
+    if (c.backEnd.projection2D != 0) return;
+    base.soft = soft.distance(&ent.*.e);
+    base.map = @intFromBool(ent == &c.tr.worldEntity or
+        (ent.*.e.reType == c.RT_MODEL and c.R_GetModelByHandle(ent.*.e.hModel).*.type == c.MOD_BRUSH));
 }
 
 fn setTexture(d: *c.rhiDraw_t, unit: usize, image: [*c]c.image_t, st: *const [2]f32, stride: c_int) void {

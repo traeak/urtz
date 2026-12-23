@@ -15,6 +15,7 @@ struct FSUniforms { // q3.slang's
     int4 mode;
     float4 light;
     float4 lightColor;
+    float4 soft;    // x below 0: something that smoke doesn't fade towards
 };
 [[vk::binding(0, 3)]] ConstantBuffer<FSUniforms> fs : register(b0, space3);
 
@@ -25,5 +26,5 @@ float4 fsMain(VSOut i) : SV_Target {
     if (fs.mode.y == 1 && a <= 0.0) discard;
     if (fs.mode.y == 2 && 0.5 <= a) discard;
     if (fs.mode.y == 3 && a < 0.5) discard;
-    return float4(i.pos.z, 0, 0, 1);
+    return float4(fs.soft.x < 0 ? 1.0 : i.pos.z, 0, 0, 1);
 }

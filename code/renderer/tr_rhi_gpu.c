@@ -171,6 +171,8 @@ static void GPUR_Draw( const rhiDraw_t *d ) {
 	g.color[2] = d->color[2];
 	g.color[3] = d->color[3];
 	Com_Memcpy( g.light, d->light, sizeof( g.light ) );
+	g.soft = d->soft;
+	g.map = d->map != 0;
 
 	g.tex[0] = GPUR_Texnum( d->image[0] );
 	g.st[0] = d->st[0];
@@ -195,9 +197,9 @@ static void GPUR_Bloom( int x, int y, int w, int h, float strength, float thresh
 	UrtGpu_Bloom( x, y, w, h, strength, threshold );
 }
 
-static void GPUR_Occlude( int x, int y, int w, int h, float strength, float radius ) {
+static void GPUR_Occlude( int x, int y, int w, int h, float strength, float radius, qboolean soft ) {
 	COUNT(OCCLUDE);
-	UrtGpu_Occlude( x, y, w, h, strength, radius );
+	UrtGpu_Occlude( x, y, w, h, strength, radius, soft );
 }
 
 static void GPUR_TestDepth( int count, const rhiDepthTest_t *points, qboolean *visible ) {

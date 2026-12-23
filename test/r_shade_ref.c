@@ -43,10 +43,13 @@ glconfig_t		glConfig;
 refimport_t		ri;
 rhiApi_t		rhi;
 
-static cvar_t cvars[9];
+static cvar_t cvars[10];
 cvar_t *r_lightmap = &cvars[0], *r_vertexLight = &cvars[1], *r_uiFullScreen = &cvars[2], *r_dlightBacks = &cvars[3],
-	*r_showtris = &cvars[4], *r_shownormals = &cvars[5], *r_debugSort = &cvars[6], *r_dlightMode = &cvars[7], *r_dlightBrightness = &cvars[8];
+	*r_showtris = &cvars[4], *r_shownormals = &cvars[5], *r_debugSort = &cvars[6], *r_dlightMode = &cvars[7], *r_dlightBrightness = &cvars[8], *r_softSmoke = &cvars[9];
 void s_cvar( int i, int value ) { cvars[i].integer = value; }
+void s_soft( float value ) { r_softSmoke->value = value; }
+static model_t models[2];
+model_t *R_GetModelByHandle( qhandle_t h ) { models[1].type = MOD_BRUSH; return &models[h & 1]; }
 void s_brightness( float value ) { r_dlightBrightness->value = value; }
 
 /* ---- the log --------------------------------------------------------------- */
@@ -137,7 +140,7 @@ static void stub_Draw( const rhiDraw_t *d ) {
 			logf_( " st %d %016llx", d->stStride[i], HASHF( d->st[i], d->stStride[i], 2, d->numVertexes ) );
 		}
 	}
-	logf_( " env %x light %g %g %g %g\n", d->texEnv1, d->light[0], d->light[1], d->light[2], d->light[3] );
+	logf_( " env %x light %g %g %g %g soft %a map %d\n", d->texEnv1, d->light[0], d->light[1], d->light[2], d->light[3], d->soft, d->map );
 }
 static void stub_SetDepthRange( float a, float b ) { logf_( "range %g %g\n", a, b ); }
 static e_status stub_Run( int handle ) { logf_( "run %d\n", handle ); return FMV_PLAY; }

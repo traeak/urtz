@@ -157,6 +157,8 @@ fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
     g.colors = d.*.colors;
     g.color = d.*.color;
     g.light = d.*.light;
+    g.soft = d.*.soft;
+    g.map = @intFromBool(d.*.map != 0);
 
     g.tex[0] = texture(d.*.image[0]);
     g.st[0] = d.*.st[0];
@@ -196,9 +198,9 @@ fn bloom(x: c_int, y: c_int, w: c_int, h: c_int, strength: f32, threshold: f32) 
     c.UrtGpu_Bloom(x, y, w, h, strength, threshold);
 }
 
-fn occlude(x: c_int, y: c_int, w: c_int, h: c_int, strength: f32, radius: f32) callconv(.c) void {
+fn occlude(x: c_int, y: c_int, w: c_int, h: c_int, strength: f32, radius: f32, soft: c.qboolean) callconv(.c) void {
     count(c.RHI_CALL_OCCLUDE);
-    c.UrtGpu_Occlude(x, y, w, h, strength, radius);
+    c.UrtGpu_Occlude(x, y, w, h, strength, radius, cast(c_int, soft));
 }
 
 // ---- images ----------------------------------------------------------------

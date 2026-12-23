@@ -17,6 +17,7 @@ const V = c.SHADER_MAX_VERTEXES;
 extern fn s_init() void;
 extern fn s_cvar(i: c_int, value: c_int) void;
 extern fn s_brightness(value: f32) void;
+extern fn s_soft(value: f32) void;
 extern fn s_run(ref: c_int, shader: *c.shader_t, fog: c_int, iterator: c_int, verts: c_int, indexes: c_int, dlights: c_int) void;
 extern fn s_bench(ref: c_int, shader: *c.shader_t, fog: c_int, iterator: c_int, verts: c_int, indexes: c_int, dlights: c_int, times: c_int) void;
 extern fn s_log(len: *usize) [*]const u8;
@@ -201,6 +202,10 @@ fn setup(r: std.Random) void {
     entity.ambientLight = .{ r.float(f32) * 255, r.float(f32) * 255, r.float(f32) * 255 };
     entity.directedLight = .{ r.float(f32) * 300, r.float(f32) * 300, r.float(f32) * 300 };
     entity.ambientLightInt = r.int(c_int);
+    entity.e.reType = cast(c_uint, pick(r, 4));
+    entity.e.radius = num(r, 200);
+    entity.e.hModel = cast(c_int, pick(r, 4));
+    s_soft(([_]f32{ 0, 1, 0.5, -1, std.math.nan(f32) })[pick(r, 5)]);
     c.tr.worldEntity = entity;
     b.currentEntity = if (chance(r, 2) != 0) &c.tr.worldEntity else &entity;
 }

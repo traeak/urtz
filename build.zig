@@ -276,10 +276,11 @@ pub fn build(b: *std.Build) void {
         const smaa = std.mem.startsWith(u8, name, "smaa");
         const bloom = std.mem.startsWith(u8, name, "bloom");
         const occlusion = std.mem.startsWith(u8, name, "occlusion");
-        for ([_][3][]const u8{ .{ "vsMain", "vertex", "vert" }, .{ "fsMain", "fragment", "frag" } }) |st| {
+        for ([_][3][]const u8{ .{ "vsMain", "vertex", "vert" }, .{ "fsMain", "fragment", "frag" }, .{ "fsSoft", "fragment", "soft" } }) |st| {
+            if (std.mem.eql(u8, st[2], "soft") and !std.mem.eql(u8, name, "q3")) continue;
             if ((smaa or bloom or occlusion or std.mem.eql(u8, name, "fxaa")) and std.mem.eql(u8, st[2], "vert")) continue; // present's
             const src = b.path(b.fmt("src/render/shaders/{s}.slang", .{name}));
-            const out = b.fmt("{s}.{s}", .{ name, st[2] });
+            const out = if (std.mem.eql(u8, st[2], "soft")) "q3_soft.frag" else b.fmt("{s}.{s}", .{ name, st[2] });
             // { target, extra args, file extension }.  SPIR-V 1.0 = Vulkan
             // 1.0, the oldest SDL GPU accepts (Slang warns 50011 that it
             // prefers newer); DXIL shader model 6.0 is what SDL's D3D12

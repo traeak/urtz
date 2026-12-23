@@ -64,11 +64,15 @@ struct FSUniforms {
                 // w: a dynamic light's light (1; 2: on both sides)
     float4 light;       // where it is, 1 / how far it reaches
     float4 lightColor;  // and 1 / how many times it is drawn over itself
+    float4 soft;        // fsSoft: from how far in front of the map it fades,
+                        // the projection's two numbers for z, what fades
+                        // (1 the alpha, 2 all, 3 all towards white)
+    float2 texel;       // 1 / the scene's size
+    float2 unused;
 };
 [[vk::binding(0, 3)]] ConstantBuffer<FSUniforms> fs : register(b0, space3);
 
-[shader("fragment")]
-float4 fsMain(VSOut i) : SV_Target {
+float4 shade(VSOut i) {
     if (i.clip < 0.0)
         discard;
 
@@ -120,5 +124,32 @@ float4 fsMain(VSOut i) : SV_Target {
     if ((at == 1 && c.a <= 0.0) || (at == 2 && c.a >= 0.5) || (at == 3 && c.a < 0.5))
         discard;
 
+    return c;
+}
+
+[shader("fragment")]
+float4 fsMain(VSOut i) : SV_Target { return shade(i); }
+
+// r_softSmoke: the depth of the map, 0 to 1 as in the depth buffer
+[[vk::binding(2, 2)]] Sampler2D depths : register(t2, space2) : register(s2, space2);
+
+float distanceOf(float z) { return fs.soft.z / (2.0 * z - 1.0 + fs.soft.y); }
+
+// Smoke and the like, which fades where it comes close to the map
+[shader("fragment")]
+float4 fsSoft(VSOut i) : SV_Target {
+    float4 c = shade(i);
+    float z = depths.SampleLevel(i.pos.xy * fs.texel, 0).r;
+    // (the depths have one sample a pixel: at an edge of the map what is drawn
+    // can be a little behind what they say, or far behind and in the open)
+    float near = saturate(abs(distanceOf(z) - distanceOf(i.pos.z)) / fs.soft.x);
+    if (1.0 <= z) near = 1.0;   // the sky, or not the map: a player
+    near = near * near * (3.0 - 2.0 * near);
+    if (fs.soft.w == 1.0)
+        c.a *= near;
+    else if (fs.soft.w == 2.0)
+        c *= near;
+    else
+        c = lerp(float4(1.0), c, near);
     return c;
 }

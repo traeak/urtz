@@ -170,12 +170,34 @@ void RB_BeginDrawingView (void) {
 ==================
 RB_OccludeView
 
-r_ssao: less light where the opaque surfaces of the view meet
+r_ssao: less light where the opaque surfaces of the view meet.  soft: for
+r_softSmoke, how far they are is needed for what is drawn next
 ==================
 */
-static void RB_OccludeView( void ) {
+static void RB_OccludeView( qboolean dark, qboolean soft ) {
 	rhi.Occlude( backEnd.viewParms.viewportX, backEnd.viewParms.viewportY,
-		backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight, r_ssao->value, r_ssaoRadius->value );
+		backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight, dark ? r_ssao->value : 0, r_ssaoRadius->value, soft );
+}
+
+/*
+==================
+RB_HasSoft
+
+Whether the view may have something that r_softSmoke makes fade
+==================
+*/
+static qboolean RB_HasSoft( void ) {
+	int		i;
+
+	if ( !( r_softSmoke->value > 0 ) ) {
+		return qfalse;
+	}
+	for ( i = 0 ; i < backEnd.refdef.num_entities ; i++ ) {
+		if ( R_IS_SOFT( &backEnd.refdef.entities[i].e ) ) {
+			return qtrue;
+		}
+	}
+	return qfalse;
 }
 
 /*
@@ -232,7 +254,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	int				entityNum, oldEntityNum;
 	int				dlighted, oldDlighted;
 	qboolean		depthRange, oldDepthRange;
-	qboolean		occlude;
+	qboolean		occlude, dark, soft;
 	float			scale;
 	int				i;
 	drawSurf_t		*drawSurf;
@@ -246,7 +268,10 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	RB_BeginDrawingView ();
 
 	// darkened between the opaque surfaces and smoke, glass and the like
-	occlude = r_ssao->value > 0 && !( backEnd.refdef.rdflags & ( RDF_NOWORLDMODEL | RDF_HYPERSPACE ) );
+	occlude = !( backEnd.refdef.rdflags & ( RDF_NOWORLDMODEL | RDF_HYPERSPACE ) );
+	dark = occlude && r_ssao->value > 0;
+	soft = occlude && RB_HasSoft();
+	occlude = dark || soft;
 
 	// draw everything
 	oldEntityNum = -1;
@@ -281,7 +306,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 			}
 			if ( occlude && shader->sort > SS_SEE_THROUGH ) {
 				occlude = qfalse;
-				RB_OccludeView();
+				RB_OccludeView( dark, soft );
 			}
 			RB_BeginSurface( shader, fogNum );
 			oldShader = shader;
@@ -348,8 +373,8 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	if (oldShader != NULL) {
 		RB_EndSurface();
 	}
-	if ( occlude ) {
-		RB_OccludeView();
+	if ( occlude && dark ) {
+		RB_OccludeView( qtrue, qfalse );
 	}
 
 	// go back to the world modelview matrix

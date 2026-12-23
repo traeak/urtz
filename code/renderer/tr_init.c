@@ -68,6 +68,7 @@ cvar_t	*r_bloomThreshold;
 cvar_t	*r_ssao;
 cvar_t	*r_ssaoRadius;
 cvar_t	*r_gunScale;
+cvar_t	*r_softSmoke;
 
 cvar_t	*r_lodbias;
 cvar_t	*r_lodscale;
@@ -832,6 +833,7 @@ void R_Register( void )
 	r_ssao = ri.Cvar_Get( "r_ssao", "0", CVAR_ARCHIVE );
 	r_ssaoRadius = ri.Cvar_Get( "r_ssaoRadius", "48", CVAR_ARCHIVE );
 	r_gunScale = ri.Cvar_Get( "r_gunScale", "1", CVAR_ARCHIVE );
+	r_softSmoke = ri.Cvar_Get( "r_softSmoke", "0", CVAR_ARCHIVE );
 	r_textureMode = ri.Cvar_Get( "r_textureMode", "GL_LINEAR_MIPMAP_NEAREST", CVAR_ARCHIVE );
 #if USE_SDL_VIDEO
 	r_swapInterval = ri.Cvar_Get( "r_swapInterval", "0",

@@ -62,6 +62,16 @@ static void R_InitDraw( qboolean polygonOffset ) {
 	s_base.xyz = tess.xyz[0];
 	s_base.xyzStride = sizeof( tess.xyz[0] );
 	s_base.color[0] = s_base.color[1] = s_base.color[2] = s_base.color[3] = 1.0f;
+
+	if ( backEnd.projection2D ) {
+		return;
+	}
+	if ( r_softSmoke->value > 0 && R_IS_SOFT( &backEnd.currentEntity->e ) ) {
+		float radius = backEnd.currentEntity->e.radius;
+		s_base.soft = MIN( radius * SOFT_DISTANCE, 2 * ( radius - SOFT_RADIUS ) ) * r_softSmoke->value;
+	}
+	s_base.map = backEnd.currentEntity == &tr.worldEntity ||
+		( backEnd.currentEntity->e.reType == RT_MODEL && R_GetModelByHandle( backEnd.currentEntity->e.hModel )->type == MOD_BRUSH );
 }
 
 

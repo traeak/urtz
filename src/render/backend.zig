@@ -6,6 +6,7 @@
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
+const soft = @import("soft.zig");
 
 pub export var backEndData: [c.SMP_FRAMES][*c]c.backEndData_t = @splat(null);
 pub export var backEnd: c.backEndState_t = std.mem.zeroes(c.backEndState_t);
@@ -89,10 +90,20 @@ fn gunScale() f32 {
     return @min(scale, 1);
 }
 
-/// r_ssao: less light where the opaque surfaces of the view meet
-fn occludeView() void {
+/// r_ssao: less light where the opaque surfaces of the view meet.  `soft`: for
+/// r_softSmoke, how far they are is needed for what is drawn next
+fn occludeView(dark: bool, soften: bool) void {
     const view = &backEnd.viewParms;
-    c.rhi.Occlude.?(view.viewportX, view.viewportY, view.viewportWidth, view.viewportHeight, c.r_ssao.*.value, c.r_ssaoRadius.*.value);
+    c.rhi.Occlude.?(view.viewportX, view.viewportY, view.viewportWidth, view.viewportHeight, if (dark) c.r_ssao.*.value else 0, c.r_ssaoRadius.*.value, @intFromBool(soften));
+}
+
+/// Whether the view may have something that r_softSmoke makes fade
+fn hasSoft() bool {
+    if (!(0 < c.r_softSmoke.*.value)) return false;
+    const refdef = &backEnd.refdef;
+    if (refdef.num_entities <= 0) return false;
+    for (refdef.entities[0..at(refdef.num_entities)]) |*ent| if (soft.isSoft(&ent.e)) return true;
+    return false;
 }
 
 fn addSurface(surf: *const c.drawSurf_t) void {
@@ -106,7 +117,10 @@ fn drawSurfaces(surfs: []const c.drawSurf_t) void {
     const time = refdef.floatTime; // entities have times of their own
     beginView();
     // darkened between the opaque surfaces and smoke, glass and the like
-    var occlude = 0 < c.r_ssao.*.value and refdef.rdflags & (c.RDF_NOWORLDMODEL | c.RDF_HYPERSPACE) == 0;
+    const in_world = refdef.rdflags & (c.RDF_NOWORLDMODEL | c.RDF_HYPERSPACE) == 0;
+    const dark = in_world and 0 < c.r_ssao.*.value;
+    const soften = in_world and hasSoft();
+    var occlude = dark or soften;
     backEnd.currentEntity = &tr.worldEntity;
     backEnd.pc.c_surfaces +%= cast(c_int, surfs.len);
 
@@ -136,7 +150,7 @@ fn drawSurfaces(surfs: []const c.drawSurf_t) void {
             if (old_shader != null) c.RB_EndSurface();
             if (occlude and c.SS_SEE_THROUGH < shader.*.sort) {
                 occlude = false;
-                occludeView();
+                occludeView(dark, soften);
             }
             c.RB_BeginSurface(shader, fog);
             old_shader = shader;
@@ -176,7 +190,7 @@ fn drawSurfaces(surfs: []const c.drawSurf_t) void {
     }
     refdef.floatTime = time;
     if (old_shader != null) c.RB_EndSurface();
-    if (occlude) occludeView();
+    if (occlude and dark) occludeView(true, false);
 
     c.rhi.SetModelView.?(&backEnd.viewParms.world.modelMatrix);
     if (close) setClose(false, scale);

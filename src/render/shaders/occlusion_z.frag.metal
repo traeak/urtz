@@ -21,6 +21,7 @@ struct FSUniforms_0
     int4 mode_0;
     float4 light_0;
     float4 lightColor_0;
+    float4 soft_0;
 };
 
 struct KernelContext_0
@@ -79,7 +80,16 @@ struct KernelContext_0
     {
         discard_fragment();
     }
-    pixelOutput_0 _S3 = { float4(pos_0.z, 0.0f, 0.0f, 1.0f) };
-    return _S3;
+    float _S3;
+    if(((&kernelContext_0)->fs_0->soft_0.x) < 0.0f)
+    {
+        _S3 = 1.0f;
+    }
+    else
+    {
+        _S3 = pos_0.z;
+    }
+    pixelOutput_0 _S4 = { float4(_S3, 0.0f, 0.0f, 1.0f) };
+    return _S4;
 }
 

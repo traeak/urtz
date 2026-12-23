@@ -85,6 +85,11 @@ typedef struct {
 	   reaches; 'color' is its colour, with 1 / how many times this is drawn,
 	   and 'colors' the normals (x * 127.5 + 127.5) */
 	float			light[4];
+
+	/* != 0: smoke and the like, which fades where it is less than this far, in
+	   the game's units, from the map behind it (after Occlude with 'soft') */
+	float			soft;
+	qboolean		map;			/* the map and its doors: what that is measured to */
 } rhiDraw_t;
 
 typedef struct {
@@ -124,8 +129,9 @@ typedef struct {
 	void	(*Bloom)( int x, int y, int w, int h, float strength, float threshold );
 
 	/* less light where the opaque surfaces of this view meet (r_ssao), once they and nothing
-	   else are drawn; radius: how far apart they can be */
-	void	(*Occlude)( int x, int y, int w, int h, float strength, float radius );
+	   else are drawn; radius: how far apart they can be.  soft: what is drawn later in this
+	   view can fade towards the map (r_softSmoke); with strength 0, only that */
+	void	(*Occlude)( int x, int y, int w, int h, float strength, float radius, qboolean soft );
 
 	/* ---- images ---- */
 	void	(*ImageLevel)( struct image_s *image, int level, int internalFormat,
