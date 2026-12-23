@@ -39,15 +39,23 @@ const Grid = extern struct {
     verts: [grid_side * grid_side]c.drawVert_t,
 };
 
+const Model = extern struct {
+    head: c.srfTriangles_t,
+    verts: [8]c.drawVert_t,
+    /// and after them ones that no vertex has
+    indexes: [32]c_int,
+};
+
 var world: c.world_t = undefined;
 var nodes: [max_nodes]c.mnode_t = undefined;
 var planes: [max_nodes]c.cplane_t = undefined;
 var surfs: [max_surfs]c.msurface_t = undefined;
 var faces: [max_surfs]Face = undefined;
 var grids: [max_surfs]Grid = undefined;
-var other: [2]c.surfaceType_t = .{ c.SF_TRIANGLES, c.SF_FLARE };
+var models: [max_surfs]Model = undefined;
+var flare: c.surfaceType_t = c.SF_FLARE;
 var list: [max_list][*c]c.msurface_t = undefined;
-var shaders: [5]c.shader_t = undefined;
+var shaders: [8]c.shader_t = undefined;
 
 fn pick(r: std.Random, n: usize) usize {
     return r.uintLessThan(usize, n);
@@ -168,6 +176,32 @@ fn makeGrid(r: std.Random, g: *Grid) void {
         if (chance(r, 3000)) v.normal[pick(r, 3)] = wild(r);
         if (chance(r, 3000)) v.xyz[pick(r, 3)] = wild(r);
     }
+    h.meshBounds = boundsOf(verts[0..cast(usize, h.width * h.height)]);
+}
+
+fn boundsOf(verts: []const c.drawVert_t) [2]Vec3 {
+    var b: [2]Vec3 = undefined;
+    c.ClearBounds(&b[0], &b[1]);
+    for (verts) |*v| c.AddPointToBounds(&v.xyz, &b[0], &b[1]);
+    return b;
+}
+
+fn makeModel(r: std.Random, m: *Model) void {
+    m.* = std.mem.zeroes(Model);
+    const axes = across(if (chance(r, 3)) direction(r) else facing);
+    const at = on(centre, axes, num(r, 100), num(r, 100));
+    const size = ([_]f32{ 4, 30, 200 })[pick(r, 3)];
+    const n = 3 + pick(r, 6);
+    for (m.verts[0..n]) |*v| {
+        v.xyz = on(at, axes, num(r, size), num(r, size));
+        for (&v.xyz, facing) |*o, f| o.* += f * num(r, size / 4);
+        v.normal = direction(r);
+        if (chance(r, 3000)) v.xyz[pick(r, 3)] = wild(r);
+    }
+    for (m.verts[n..]) |*v| v.xyz = @splat(7e6);
+    @memset(&m.indexes, 7);
+    for (m.indexes[0..30]) |*i| i.* = cast(c_int, pick(r, n));
+    m.head = .{ .surfaceType = c.SF_TRIANGLES, .bounds = boundsOf(m.verts[0..n]), .numIndexes = cast(c_int, pick(r, 31)), .indexes = &m.indexes, .numVerts = cast(c_int, n), .verts = &m.verts };
 }
 
 fn setup(r: std.Random) void {
@@ -182,11 +216,19 @@ fn setup(r: std.Random) void {
     shaders[2].surfaceFlags = c.SURF_NOMARKS;
     shaders[3].contentFlags = c.CONTENTS_FOG;
     shaders[4].surfaceFlags = c.SURF_SLICK;
+    for (&shaders) |*s| s.sort = c.SS_OPAQUE;
+    shaders[5].sort = c.SS_SEE_THROUGH;
+    shaders[6].numDeforms = 1;
+    shaders[7].sort = c.SS_BLEND0;
     const used = 1 + pick(r, max_surfs);
-    for (surfs[0..used], faces[0..used], grids[0..used]) |*s, *f, *g| {
-        s.* = .{ .viewCount = cast(c_int, pick(r, 9)), .shader = &shaders[if (chance(r, 4)) pick(r, 5) else 0], .fogIndex = 0, .data = undefined };
-        switch (pick(r, 8)) {
-            0 => s.data = &other[pick(r, 2)],
+    for (surfs[0..used], faces[0..used], grids[0..used], models[0..used]) |*s, *f, *g, *m| {
+        s.* = .{ .viewCount = cast(c_int, pick(r, 9)), .shader = &shaders[if (chance(r, 4)) pick(r, 8) else 0], .fogIndex = 0, .data = undefined };
+        switch (pick(r, 9)) {
+            0 => s.data = &flare,
+            8 => {
+                makeModel(r, m);
+                s.data = &m.head.surfaceType;
+            },
             1, 2 => {
                 makeGrid(r, g);
                 s.data = &g.head.surfaceType;
@@ -455,7 +497,68 @@ test "no more surfaces than there is room for" {
         l.* = s;
     }
     nodes[0].nummarksurfaces = 80;
-    try testing.expectEqual(64, try both(&m));
+    // (64 before)
+    try testing.expectEqual(80, try both(&m));
+
+    const S = struct {
+        var many: [1100]c.msurface_t = undefined;
+        var in_leaf: [1100][*c]c.msurface_t = undefined;
+        var points: [6000]Vec3 = undefined;
+        var fragments: [1200]c.markFragment_t = undefined;
+    };
+    for (&S.many, &S.in_leaf) |*s, *l| {
+        s.* = surfs[0];
+        l.* = s;
+    }
+    nodes[0].firstmarksurface = &S.in_leaf;
+    nodes[0].nummarksurfaces = S.in_leaf.len;
+    for ([_]*const @TypeOf(ref_R_MarkFragments){ &ref_R_MarkFragments, &marks.R_MarkFragments }) |f| {
+        for (&S.many) |*s| s.viewCount = 0;
+        tr.viewCount = 7;
+        try testing.expectEqual(1024, f(4, &m.points, &m.projection, S.points.len, @ptrCast(&S.points), S.fragments.len, &S.fragments));
+    }
+}
+
+test "a mark on a model of the map" {
+    var m = plain();
+    const s = &models[0];
+    s.* = std.mem.zeroes(Model);
+    for (s.verts[0..3], [_]Vec3{ .{ -100, -100, 0 }, .{ 0, 100, 0 }, .{ 100, -100, 0 } }) |*v, p| v.xyz = p;
+    s.indexes[0..6].* = .{ 0, 1, 2, 0, 2, 1 }; // the other is its back
+    s.head = .{ .surfaceType = c.SF_TRIANGLES, .bounds = boundsOf(s.verts[0..3]), .numIndexes = 6, .indexes = &s.indexes, .numVerts = 3, .verts = &s.verts };
+    surfs[0].data = &s.head.surfaceType;
+    try testing.expectEqual(1, try both(&m));
+    try testing.expectEqual(4, outs[0].fragments[0].numPoints);
+    // not on a leaf or grate, nor on what moves
+    for ([_]usize{ 5, 6, 7 }) |i| {
+        surfs[0].shader = &shaders[i];
+        try testing.expectEqual(0, try both(&m));
+    }
+    surfs[0].shader = &shaders[0];
+    for (m.points[0..4]) |*p| p[0] += 300;
+    try testing.expectEqual(0, try both(&m));
+}
+
+test "what is left out by its bounds would have had no mark" {
+    var prng = std.Random.DefaultPrng.init(9);
+    const r = prng.random();
+    var fewer: usize = 0;
+    var hits: usize = 0;
+    for (0..3000) |_| {
+        setup(r);
+        for (&surfs) |*s| s.viewCount = 0; // none is seen already
+        const m = randomMark(r);
+        const n = try both(&m);
+        hits += @intFromBool(0 < n);
+        const with = outs[0];
+        for (&grids) |*g| g.head.meshBounds = .{ @splat(-1e38), @splat(1e38) };
+        for (&models) |*s| s.head.bounds = .{ @splat(-1e38), @splat(1e38) };
+        try testing.expectEqual(n, try both(&m));
+        for (with.seen, outs[0].seen) |a, b| fewer += @intFromBool(a != b);
+        try testing.expectEqualSlices(u8, std.mem.asBytes(&with.fragments), std.mem.asBytes(&outs[0].fragments));
+        try testing.expectEqualSlices(u8, std.mem.asBytes(&with.points), std.mem.asBytes(&outs[0].points));
+    }
+    try testing.expect(500 < hits);
 }
 
 test "cutting any polygon, convex or not" {

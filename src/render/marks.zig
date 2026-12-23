@@ -1,6 +1,6 @@
 //! Marks on the map (bullet holes, blood, shadows): a polygon of the game,
-//! projected onto the walls and curves near it and cut to their shape.
-//! Replaces code/renderer/tr_marks.c, which stays in the tree as the
+//! projected onto the walls, curves and models of the map near it and cut to
+//! their shape.  Replaces code/renderer/tr_marks.c, which stays in the tree as the
 //! reference of marks_test.zig (test/r_marks_ref.c).
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
@@ -9,7 +9,8 @@ const Vec3 = [3]f32;
 
 /// Of the game's polygon, and of what is left of a triangle
 const max_verts = 64;
-const max_surfaces = 64;
+/// Near the mark.  64 in the original: with more, a mark could be missing
+const max_surfaces = 1024;
 
 fn dot(a: Vec3, b: Vec3) f32 {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -126,7 +127,15 @@ fn takesMarks(surf: *const c.msurface_t, mins: *Vec3, maxs: *Vec3, dir: Vec3) bo
     const shader = surf.shader;
     if (shader.*.surfaceFlags & (c.SURF_NOIMPACT | c.SURF_NOMARKS) != 0 or shader.*.contentFlags & c.CONTENTS_FOG != 0) return false;
     switch (surf.data.*) {
-        c.SF_GRID => return true,
+        c.SF_GRID => {
+            const g: *c.srfGridMesh_t = @ptrCast(@alignCast(surf.data));
+            return near(&g.meshBounds, mins, maxs);
+        },
+        c.SF_TRIANGLES => {
+            // not on leaves and the like, nor on what moves
+            const s: *c.srfTriangles_t = @ptrCast(@alignCast(surf.data));
+            return shader.*.sort <= c.SS_OPAQUE and shader.*.numDeforms == 0 and near(&s.bounds, mins, maxs);
+        },
         c.SF_FACE => {
             // its plane goes through the box, and faces the mark
             const f: *c.srfSurfaceFace_t = @ptrCast(@alignCast(surf.data));
@@ -135,6 +144,14 @@ fn takesMarks(surf: *const c.msurface_t, mins: *Vec3, maxs: *Vec3, dir: Vec3) bo
         },
         else => return false,
     }
+}
+
+/// A mark goes 32 deep, which its box may not; and what chop() may be off
+const margin = 33;
+
+fn near(bounds: *const [2]Vec3, mins: *const Vec3, maxs: *const Vec3) bool {
+    for (bounds[0], bounds[1], mins, maxs) |low, high, min, max| if (max + margin < low or high < min - margin) return false;
+    return true;
 }
 
 // ---- marks -----------------------------------------------------------------
@@ -177,6 +194,16 @@ const Marks = struct {
             if (!m.curved(.{ &v[0], &v[width], &v[1] }, dir, -0.1)) return false;
             if (!m.curved(.{ &v[1], &v[width], &v[width + 1] }, dir, -0.05)) return false;
         };
+        return true;
+    }
+
+    fn model(m: *Marks, s: *c.srfTriangles_t, dir: Vec3) bool {
+        if (s.numIndexes < 3) return true;
+        const verts: [*]c.drawVert_t = @ptrCast(s.verts);
+        const indexes: [*]const [3]c_int = @ptrCast(s.indexes);
+        for (indexes[0..cast(usize, @divTrunc(s.numIndexes, 3))]) |t| {
+            if (!m.curved(.{ &verts[cast(usize, t[0])], &verts[cast(usize, t[1])], &verts[cast(usize, t[2])] }, dir, -0.1)) return false;
+        }
         return true;
     }
 
@@ -254,6 +281,7 @@ pub export fn R_MarkFragments(num_points: c_int, points: [*c]const Vec3, project
         const room = switch (surface.*) {
             c.SF_GRID => marks.grid(@ptrCast(@alignCast(surface)), dir),
             c.SF_FACE => marks.face(@ptrCast(@alignCast(surface))),
+            c.SF_TRIANGLES => marks.model(@ptrCast(@alignCast(surface)), dir),
             else => true,
         };
         if (!room) break;

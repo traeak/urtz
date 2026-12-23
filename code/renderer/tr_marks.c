@@ -28,6 +28,22 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #define MARKER_OFFSET			0	// 1
 
+#define MAX_MARK_SURFACES		1024	// was 64: with more near a mark, it could be missing
+
+// a mark goes 32 deep, which its box may not; and what the chopping may be off
+#define MARK_MARGIN				33
+
+static qboolean R_NearBounds( vec3_t bounds[2], vec3_t mins, vec3_t maxs ) {
+	int		i;
+
+	for ( i = 0 ; i < 3 ; i++ ) {
+		if ( maxs[i] + MARK_MARGIN < bounds[0][i] || bounds[1][i] < mins[i] - MARK_MARGIN ) {
+			return qfalse;
+		}
+	}
+	return qtrue;
+}
+
 /*
 =============
 R_ChopPolyBehindPlane
@@ -181,7 +197,15 @@ void R_BoxSurfaces_r(mnode_t *node, vec3_t mins, vec3_t maxs, surfaceType_t **li
 				surf->viewCount = tr.viewCount;
 			}
 		}
-		else if (*(surfaceType_t *) (surf->data) != SF_GRID) surf->viewCount = tr.viewCount;
+		else if (*(surf->data) == SF_GRID) {
+			if (!R_NearBounds(((srfGridMesh_t *) surf->data)->meshBounds, mins, maxs)) surf->viewCount = tr.viewCount;
+		}
+		else if (*(surf->data) == SF_TRIANGLES) {
+			// not on leaves and the like, nor on what moves
+			if (surf->shader->sort > SS_OPAQUE || surf->shader->numDeforms
+				|| !R_NearBounds(((srfTriangles_t *) surf->data)->bounds, mins, maxs)) surf->viewCount = tr.viewCount;
+		}
+		else surf->viewCount = tr.viewCount;
 		// check the viewCount because the surface may have
 		// already been added if it spans multiple leafs
 		if (surf->viewCount != tr.viewCount) {
@@ -262,7 +286,7 @@ int R_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projectio
 				   int maxPoints, vec3_t pointBuffer, int maxFragments, markFragment_t *fragmentBuffer ) {
 	int				numsurfaces, numPlanes;
 	int				i, j, k, m, n;
-	surfaceType_t	*surfaces[64];
+	surfaceType_t	*surfaces[MAX_MARK_SURFACES];
 	vec3_t			mins, maxs;
 	int				returnedFragments;
 	int				returnedPoints;
@@ -323,9 +347,7 @@ int R_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projectio
 	numPlanes = numPoints + 2;
 
 	numsurfaces = 0;
-	R_BoxSurfaces_r(tr.world->nodes, mins, maxs, surfaces, 64, &numsurfaces, projectionDir);
-	//assert(numsurfaces <= 64);
-	//assert(numsurfaces != 64);
+	R_BoxSurfaces_r(tr.world->nodes, mins, maxs, surfaces, MAX_MARK_SURFACES, &numsurfaces, projectionDir);
 
 	returnedPoints = 0;
 	returnedFragments = 0;
@@ -447,11 +469,34 @@ int R_MarkFragments( int numPoints, const vec3_t *points, const vec3_t projectio
 			}
 			continue;
 		}
+		else if (*surfaces[i] == SF_TRIANGLES) {
+			srfTriangles_t	*tri = (srfTriangles_t *) surfaces[i];
+
+			for ( k = 0 ; k + 2 < tri->numIndexes ; k += 3 ) {
+				for ( j = 0 ; j < 3 ; j++ ) {
+					dv = tri->verts + tri->indexes[k+j];
+					VectorMA( dv->xyz, MARKER_OFFSET, dv->normal, clipPoints[0][j] );
+				}
+				VectorSubtract(clipPoints[0][0], clipPoints[0][1], v1);
+				VectorSubtract(clipPoints[0][2], clipPoints[0][1], v2);
+				CrossProduct(v1, v2, normal);
+				VectorNormalizeFast(normal);
+				if (!(DotProduct(normal, projectionDir) < -0.1)) {
+					continue;
+				}
+				R_AddMarkFragments( 3 , clipPoints,
+								   numPlanes, normals, dists,
+								   maxPoints, pointBuffer,
+								   maxFragments, fragmentBuffer,
+								   &returnedPoints, &returnedFragments, mins, maxs);
+				if ( returnedFragments == maxFragments ) {
+					return returnedFragments;	// not enough space for more fragments
+				}
+			}
+			continue;
+		}
 		else {
 			// ignore all other world surfaces
-			// might be cool to also project polygons on a triangle soup
-			// however this will probably create huge amounts of extra polys
-			// even more than the projection onto curves
 			continue;
 		}
 	}
