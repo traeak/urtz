@@ -930,3 +930,23 @@ needs the bit-exact trajectory, gate already specced) should latch.
 Forensic additions this session (kept): interp.watch_pc_dump via
 QVMREC_WPC (frame locals + ps + globals on any store pc), QVMREC_WP
 (address watch on any data range).
+
+## sink velocity — how v_death freezes at the per-map plateau
+usercmd.serverTime fed by qvmrec is CONSTANT 0, so the QVM only gets a
+"new" command on the first frames; its Pmove loop then runs multi-
+SUBSTEP integration (gravity stores at pc 0x294aa land as -26.4 units
+= g*0.033, i.e. a 33 ms substep, matching q3's Pmove() fixed-substep
+loop). Mandolin settles its spawn-sink in two such substeps:
+v = -26.4, -52.8 and NOTHING touches ps.velocity afterwards (no further
+294aa stores) — the vector the ejector clips on CT36 is that frozen
+spawn-settle velocity. Firingrange ramps (26.4, 26.6, 13.6, 13.6, 20,
+20, 20 → ~-160.25) = more substeps of a longer initial msec + friction
+interleaving; identical with KILLF=50 (deterministic).
+
+Native port plan: (a) first live pmove uses the same substep ladder
+(33ms steps while msec remains, friction per grounded state) so the
+native sink lands on -52.8/-120.25/-160.25 per map; (b) freeze
+ps.velocity for every non-new-cmd frame (skip PM_Gravity/friction
+writes, keep the per-frame trace shape native already emits); (c) the
+kill path then clips the REAL death vector — already implemented
+model from this session's WPD findings (backoff*1.001).
