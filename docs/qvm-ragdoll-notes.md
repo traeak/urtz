@@ -628,3 +628,48 @@ READ WarmupPhase/MatchReady live; then binary-search the condition that
 flips them.  The engine-side `status` never calls the GAME module, so
 it is likely a CHAT command (`!something`) parsed by ClientCommand —
 grep data for b'!' strings near 'match'/'start'.
+
+## RESPAWN SOLVED (mechanism level) — resp-scenario blocker removed
+
+Oracle ground truth (mandolin dmg, LONG window): after `kill` the player
+stays PM_DEAD until levelTime crosses **30000**, then respawns exactly on
+the frame where now>deadline (f601 @ t=30.05s, pm 3→0, spawnprotection
+field 4164 counts 800ms, cs unchanged, NO extra prints).
+
+Scheduler = func9287 (runs per frame from the ClientThink pump
+func219367).  Disassembly decodes verbatim to:
+
+    for each gentity e (client slots):
+        cl = e+520;              if (!cl) continue;
+        if (e+532 == 0) continue;
+        if (cl+468 != 2) continue;              // "dead-and-waiting" state == 2
+        if (cl+3740 == 0) continue;             // respawn-request flag
+        if (cl+3096 == 1 || cl+3096 == 2) continue;   // (vote/menu?) blockers
+        if (cl+3096 != 0) continue;
+        if (func33715(levelstate 0x2082f24) != 0) continue;  // state-allowed predicate
+        if (levelTime <= cl+4136) continue;     // ★ deadline gate ★
+        if (cl.ps.pm_type (cl+4) >= 3) { cl+4324 = 0; }
+        func168760(cl)  →  ClientSpawn func175123 (16 field stores, arms
+                           cl+4136 = cl+4140 = levelTime at spawn)
+
+Field cl+4136 is NOT a spawn-delay countdown: func207156 (clientThink
+tail) computes it as a **level-start timing window** —
+`levelTime + (levelTime - g_21610C8 - 1000)` style scratch that reaches
+**30000** at level start and freezes — i.e. a **~30 s startup/latency-test
+phase during which respawns are blocked game-wide**.  It is independent
+of death time (KILLF=8 or 35 both give deadline 30000) and independent
+of the warmup state machine (state word never written, respawn still
+fires).
+
+⇒ For the native port: respawn = ClientSpawn re-entry once
+`t > 30000`, given the small flag set above (dead-state 468=2 armed by
+the death path, request 3740 armed on death, 3096==0).  For oracles:
+any scenario window must extend past 30.0 s to see respawns.
+
+Harness additions this round: QVMREC_LONG=900f, QVMREC_KILLF=<f>,
+QVMREC_CVAR1=name=val console-set knob, QVMREC_GCLIENT full gclient0
+dump at f34/37, QVMREC_CALLTRACE=<instr> call-site tracer (interp
+last_enter_caller_pc), interp watch covers the exact resp windows via
+WDIFF+WA/WB frames; Engine.writeGlobalInt (QVMREC_FORCE_STATE knob).
+State word 0x2082F24: values 0..12 (boot=7); `state` console command =
+read-only printer (func2592); win-condition evaluator = func9427.

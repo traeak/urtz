@@ -63,6 +63,8 @@ pub var trace_call_instr: u32 = 0xFFFF_FFFF;
 pub var enter_instr: u32 = 0xFFFF_FFFF;
 pub var dbg_calls: u32 = 0;
 pub var enter_fn: ?*const fn () void = null;
+/// Instruction index of the OP_CALL that most recently fired enter_fn.
+pub var last_enter_caller_pc: u32 = 0;
 
 /// Hardware-style watchpoint for the data segment: every OP_STORE4 whose
 /// target lands in [watch_addr, watch_addr + watch_len) prints pc and
@@ -317,6 +319,7 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                             std.debug.print("CALL {d} from pc={x}\n", .{ r0, pc });
                         }
                         if (enter_instr == u(r0)) {
+                            last_enter_caller_pc = pc;
                             if (enter_fn) |ef| ef();
                         }
                         pc = cast(u32, ips[cast(usize, r0)]);

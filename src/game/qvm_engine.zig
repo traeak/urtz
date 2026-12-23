@@ -433,6 +433,12 @@ pub const Engine = struct {
         return im[(addr & mask) / 4];
     }
 
+    pub fn writeGlobalInt(self: *Engine, addr: usize, v: i32) void {
+        const mask: usize = @intCast(self.vm.dataMask);
+        const im: [*]align(1) i32 = @ptrCast(self.vm.dataBase.?);
+        im[(addr & mask) / 4] = v;
+    }
+
     /// Seed a cvar before the game module registers it, the way a value in
     /// the engine's config file behaves: `G_CVAR_REGISTER` will keep this
     /// value instead of applying the module's default.  Needed to reach

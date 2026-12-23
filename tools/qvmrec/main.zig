@@ -193,6 +193,10 @@ fn enterScan() void {
     if (g_eng) |e| e.scanAngles();
 }
 
+fn callTraceEnter() void {
+    std.debug.print("CALLER pc={x}\n", .{interp.last_enter_caller_pc});
+}
+
 fn partScan() void {
     // At function entry the args are on the VM stack; r0 pushed = the
     // gentity heap pointer.  Reading it needs stack access, so instead
@@ -480,6 +484,11 @@ pub fn main(init: std.process.Init) !void {
         ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         eng.setArgv(&.{ "team", "red" });
         ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        if (init.environ_map.get("QVMREC_FORCE_STATE")) |fs| {
+            const v = std.fmt.parseInt(i32, fs, 0) catch 9;
+            eng.writeGlobalInt(0x2082f24, v);
+            std.debug.print("forced state={d} now={d}\n", .{ v, eng.readGlobalInt(0x2082f24) });
+        }
         if (init.environ_map.get("QVMREC_GSDUMP") != null) {
             // gameState head: ps lives at 0x18CA0; q3 gameState_t header is
             // 0x18C bytes: [infoTargets,spawnParm,levelTime,round,roundTime,
@@ -514,7 +523,7 @@ pub fn main(init: std.process.Init) !void {
             eng.setUsercmd(0, cmd);
             ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
-            if (init.environ_map.get("QVMREC_GSDUMP") != null and f == 3) {
+            if (init.environ_map.get("QVMREC_GSDUMP") != null and f == 20) {
                 var ai: usize = 0;
                 while (ai < 16) : (ai += 1) {
                     const a: usize = 0x2081590 + ai * 4;
@@ -537,15 +546,9 @@ pub fn main(init: std.process.Init) !void {
             if (init.environ_map.get("QVMREC_GSDUMP") != null and @rem(f, 5) == 0) {
                 std.debug.print("trk f={d} 1c0={x} 1bc={x} 1c4={d} 1c8={d} 1cc={d} 1a4={d}\n", .{ f, eng.readGlobalInt(0x20831c0), eng.readGlobalInt(0x20831bc), eng.readGlobalInt(0x215f1c4), eng.readGlobalInt(0x215f1c8), eng.readGlobalInt(0x215f1cc), eng.readGlobalInt(0x215f1a4) });
             }
-            if (init.environ_map.get("QVMREC_GSDUMP") != null and f == 60) {
+            if (init.environ_map.get("QVMREC_GSDUMP") != null and f == 20) {
                 if (eng.readGlobalInt(0x200000) == 0x7f) {}
-                var si: usize = 0x1000;
-                while (si < 0x21a0000 / 4 - 1) : (si += 1) {
-                    const a: usize = si * 4;
-                    const v = eng.readGlobalInt(a);
-                    if (v >= 4998 and v <= 5002) std.debug.print("timehit {x}={d}\n", .{ a, v });
-                }
-                const regs = [_][2]i32{.{ 0x19b40, 0x1a000 }};
+                const regs = [_][2]i32{.{ 0x2082f20, 0x2082f30 }};
                 for (regs) |rg| {
                     var gj: usize = 0;
                     const words: usize = @intCast(@divTrunc(rg[1] - rg[0], 4));
@@ -592,6 +595,11 @@ pub fn main(init: std.process.Init) !void {
         ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         eng.setArgv(&.{ "team", "red" });
         ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        if (init.environ_map.get("QVMREC_FORCE_STATE")) |fs| {
+            const v = std.fmt.parseInt(i32, fs, 0) catch 9;
+            eng.writeGlobalInt(0x2082f24, v);
+            std.debug.print("forced state={d} now={d}\n", .{ v, eng.readGlobalInt(0x2082f24) });
+        }
         if (init.environ_map.get("QVMREC_2P") != null) {
             const ui2 = "\\name\\BlueBot\\team\\blue\\model\\gungnir";
             @memcpy(eng.userinfo[1][0..ui2.len], ui2);
@@ -600,12 +608,19 @@ pub fn main(init: std.process.Init) !void {
             ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }
         var f: c_int = 0;
-        const fmax: c_int = if (init.environ_map.get("QVMREC_LONG") != null) 400 else 60;
+        const fmax: c_int = if (init.environ_map.get("QVMREC_LONG") != null) 900 else 60;
         while (ok and f < fmax) : (f += 1) {
             if (init.environ_map.get("QVMREC_RSDUMP") != null and @rem(f, 10) == 0 and f > 33) {
                 const cl0 = eng.readGlobalInt(34091368 + 520);
                 const b: usize = if (cl0 > 0) @intCast(cl0) else 0;
-                std.debug.print("trk f={d} now={d} cl={x} cl692={d} cl668={d} ps692={d} pm={d}\n", .{ f, eng.clock_ms, cl0, eng.readGlobalInt(b + 692), eng.readGlobalInt(b + 668), eng.readGlobalInt(101536 + 692), eng.readGlobalInt(101536 + 4) });
+                std.debug.print("trk f={d} now={d} 4136={d} 4140={d} 4164={d} 4308={d} pm={d}\n", .{ f, eng.clock_ms, eng.readGlobalInt(b + 4136), eng.readGlobalInt(b + 4140), eng.readGlobalInt(b + 4164), eng.readGlobalInt(b + 4308), eng.readGlobalInt(101536 + 4) });
+            }
+            if (init.environ_map.get("QVMREC_GCLIENT") != null and (f == 34 or f == 37)) {
+                var oi: usize = 0;
+                while (oi < 1200) : (oi += 1) {
+                    const v = eng.readGlobalInt(0x18CA0 + oi * 4);
+                    std.debug.print("gc{d} {d}={d}\n", .{ f, oi * 4, v });
+                }
             }
             if (init.environ_map.get("QVMREC_RSDUMP") != null and f == 37) {
                 const cl = eng.readGlobalInt(34091368 + 520);
@@ -626,22 +641,35 @@ pub fn main(init: std.process.Init) !void {
             eng.setUsercmd(0, dmg_cmd);
             ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
-            if (f == 35) {
+            if (f == 2) {
+                if (init.environ_map.get("QVMREC_CVAR1")) |cv1| {
+                    const sp = std.mem.indexOfScalar(u8, cv1, '=') orelse 0;
+                    if (sp > 0) {
+                        var nbuf: [32:0]u8 = undefined;
+                        var vbuf: [32:0]u8 = undefined;
+                        const nm = std.fmt.bufPrint(&nbuf, "{s}", .{cv1[0..sp]}) catch return;
+                        const vl = std.fmt.bufPrint(&vbuf, "{s}", .{cv1[sp+1..]}) catch return;
+                        var nb: [32:0]u8 = undefined; @memcpy(nb[0..nm.len], nm); nb[nm.len] = 0;
+                        var vb: [32:0]u8 = undefined; @memcpy(vb[0..vl.len], vl); vb[vl.len] = 0;
+                        eng.setArgv(&.{ &nb, &vb, "", "" });
+                        ok = ok and call(vm, &rec, GAME_CONSOLE_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+                    }
+                }
+            }
+            if (f == 4 and init.environ_map.get("QVMREC_CALLTRACE") != null) {
+                harness.interp.enter_instr = std.fmt.parseInt(u32, init.environ_map.get("QVMREC_CALLTRACE").?, 0) catch 175123;
+                harness.interp.enter_fn = &callTraceEnter;
+            }
+            const killf: c_int = if (init.environ_map.get("QVMREC_KILLF")) |kf| (std.fmt.parseInt(c_int, kf, 0) catch 35) else 35;
+            if (f == killf) {
                 eng.setArgv(&.{ "kill", "", "", "" });
                 ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             }
             if (init.environ_map.get("QVMREC_WDIFF") != null) {
-                // trace frame 40's stores then frame 42's, tagging phase
-                if (f == 40) {
-                    harness.interp.store_trace_on = true;
-                    std.debug.print("PHASE A\n", .{});
-                }
-                if (f == 41) {
-                    harness.interp.store_trace_on = false;
-                    std.debug.print("PHASE B start\n", .{});
-                    harness.interp.store_trace_on = true;
-                }
-                if (f == 42) harness.interp.store_trace_on = false;
+                const wa: c_int = if (init.environ_map.get("QVMREC_WA")) |x| std.fmt.parseInt(c_int, x, 0) catch 598 else 598;
+                const wb: c_int = if (init.environ_map.get("QVMREC_WB")) |x| std.fmt.parseInt(c_int, x, 0) catch 602 else 602;
+                if (f == wa) { harness.interp.store_trace_on = true; }
+                if (f == wb) harness.interp.store_trace_on = false;
             }
             if (init.environ_map.get("QVMREC_PROBE") != null and f > 8) {
                 const client = eng.readGlobalInt(34091368 + 520);
@@ -707,6 +735,14 @@ pub fn main(init: std.process.Init) !void {
                 eng.setArgv(&.{ "vote", "", "", "" });
                 ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             }
+            if (f == 6) { if (init.environ_map.get("QVMREC_STATE")) |svv| {
+                var sbuf: [8:0]u8 = undefined;
+                const sv = std.fmt.bufPrint(&sbuf, "{s}", .{svv}) catch "9";
+                eng.setArgv(&.{ "state", sv, "", "" });
+                ok = ok and call(vm, &rec, GAME_CONSOLE_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+                eng.setArgv(&.{ "state", sv, "", "" });
+                ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            } }
             if (f == 6 and init.environ_map.get("QVMREC_STATUS") != null) {
                 const cands = [_][]const u8{ "status", "!status", "g_status", "debugstatus", "matchstatus", "roundstatus", "stat" };
                 for (cands) |cn| {
