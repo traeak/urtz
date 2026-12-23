@@ -300,6 +300,7 @@ pub const Engine = struct {
         const client = self.readGlobalInt(34091368 + 520);
         if (client <= 0) return;
         const cbase: usize = @intCast(client);
+        self.rec.line("    CLBASE {x} (ps origin {x}+20, velocity {x}+32)", .{ cbase, cbase, cbase });
         var off: usize = 0;
         while (off < 4400) : (off += 4) {
             const w: u32 = @bitCast(self.readGlobalInt(cbase + off));

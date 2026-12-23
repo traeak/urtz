@@ -64,6 +64,13 @@ pub var enter_instr: u32 = 0xFFFF_FFFF;
 pub var dbg_calls: u32 = 0;
 pub var enter_fn: ?*const fn () void = null;
 
+/// Hardware-style watchpoint for the data segment: every OP_STORE4 whose
+/// target lands in [watch_addr, watch_addr + watch_len) prints pc and
+/// old/new words to stderr.  Used to replay ps.velocity / ps.origin
+/// writes opcode by opcode (mandolin f39 clip/accelerate chain).
+pub var watch_addr: i32 = 0;
+pub var watch_len: i32 = 0;
+
 fn dumpSyscallArgs(image: [*]u8, mask: u32, pc: u32, args: *const [16]isize) void {
     std.debug.print("  [syscall pc={x} args", .{pc});
     for (0..8) |j| {
@@ -225,6 +232,9 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                 // UrT's QVMs make unaligned 2/4-byte accesses; the data segment
                 // has 4 spare bytes past dataMask for one straddling the end.
                 .store4 => {
+                    if (watch_len > 0 and r1 >= watch_addr and r1 < watch_addr +% watch_len) {
+                        std.debug.print("W pc={x} addr={x} {x} -> {x}\n", .{ pc, r1, ld32(image, mask, r1), r0 });
+                    }
                     st32(image, mask, r1, r0);
                     sp -%= 2;
                 },
@@ -244,6 +254,13 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                     pc += 1;
                 },
                 .block_copy => {
+                    if (watch_len > 0) {
+                        const s0 = r0 & vm.dataMask;
+                        const e0 = (r0 +% (code[pc] -% 1)) & vm.dataMask;
+                        if (e0 >= watch_addr and s0 < watch_addr +% watch_len) {
+                            std.debug.print("WB pc={x} addr={x}..{x}\n", .{ pc, s0, e0 });
+                        }
+                    }
                     const m: i32 = vm.dataMask;
                     const srci: i32 = r0 & m;
                     const desti: i32 = r1 & m;

@@ -342,3 +342,27 @@ Consequences:
   trailing accelerate see a slightly different wishdir-z.  Next step is
   an op-level replay of the clip/accelerate chain in func161842 with
   QVMREC_ARGPC on each intermediate store — one focused sitting.
+
+### VELOCITY IS QUARTER-QUANTIZED (found with ps watchpoints)
+
+`QVMREC_WATCH=101556,24` (store4 + block-copy watchpoints on
+ps.origin/ps.velocity, added to the interpreter) replayed every write
+to client 0's ps during mandolin ctf.  Decisive finding: **the ps
+velocity stored at the end of every frame is an exact multiple of 0.25**
+— f39's chain ends with stores of 128.8840/236.1340/9.9144 to a
+scratch copy, and the writeback into ps holds 128.75/236.0/9.75 (floor
+to quarter).  The MOVE itself uses the unquantized value (the commit
+trace endpoint = origin + v_unquantized*ft), so the port's order is:
+slide/move, then `velocity[i] = floor(v[i]/0.25)*0.25` on the way into
+ps.  The port previously matched only because flat-ground and air
+arithmetic produced quarter values on its own; the slope slide's
+128.884/236.134/9.9144 made the missing quantize visible.  With
+`pmove.quantize_v` (default ON) mandolin f39/f40 origin x,y and ps.y
+velocity match exactly; the ONLY remaining diff is z: the oracle runs a
+"preserve momentum through the landing" block before moving —
+clip-to-plane, then normalize, rescale to |v| = 269.2, a vz adjust
+(10.1012 -> 9.9144), and a second normalize/rescale — inside
+func118891's 0x200c2..0x2072c region, which also calls
+trap_PointContents, the xorshift RNG (func36717) and several cvar
+gates (0x2182b48, 0x2182c58).  That block is the next decode target;
+it is URT's undocumented landing/slide subsystem.

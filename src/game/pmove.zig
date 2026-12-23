@@ -547,6 +547,20 @@ pub var step_probe_dbg: bool = false;
 /// acceleration in walkMove (see mandolin/ctf f39 notes in
 /// docs/mandolin-ctf-step-body.md).
 pub var swap_clip_accel: bool = false;
+
+/// Quantize ps.velocity components to 1/4 units at the end of a pmove
+/// frame.  The oracle's stored ps velocity is quarter-exact on EVERY
+/// frame of every ctf scenario (128.884 -> 128.75, 9.9144 -> 9.75 on
+/// mandolin f39, caught with the ps watchpoint QVMREC_WATCH=101556,24),
+/// while f39's move itself uses the unquantized value: origin += v*ft
+/// first, quantize on the way into ps.  The port's arithmetic produced
+/// quarter values anyway on flat/air frames — which is why this stayed
+/// invisible until a slope slide put fractions in x,y,z.
+pub var quantize_v: bool = true;
+
+pub fn quantizeVelocity(v: *Vec3) void {
+    for (0..3) |i| v[i] = @floor(v[i] / 0.25) * 0.25;
+}
 pub const URT_TRIGGER_MASK: i32 = 65537; // 0x10001
 
 /// The head probe sits this far above the origin (`playerState+164`, read
