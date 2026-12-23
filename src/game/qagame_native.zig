@@ -2063,6 +2063,9 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
                 corpse_parts[cn][k] = idx;
                 if (k < 3) {
                     trapLinkEntity(&g_entities[idx]);
+                    // Between the first and second part links the oracle
+                    // point-contents probes with pass entity -1.
+                    if (k == 0) _ = trapPointContents(origin, -1);
                     // The oracle's first G_LOCATE_GAME_DATA lands after the
                     // second part's link, not after the third.
                     if (k == 1) locateGameData();
@@ -3143,10 +3146,6 @@ pub export fn vmMain(
             // The dead player's slot-0 entityState relink lands at the end
             // of the first think after the kill (oracle: unlink in the
             // command frame, link here).
-            if (pending_body_relink[cn]) {
-                pending_body_relink[cn] = false;
-                trapLinkEntity(&g_entities[0]);
-            }
             return 0;
         },
         @backingInt(GameCommand.run_frame) => {
@@ -3233,6 +3232,19 @@ fn runLiveThink(cn: usize) void {
     var inbox: [16]c_int = undefined;
     const mins = [3]f32{ -128, -128, -128 };
     const maxs = [3]f32{ 128, 128, 128 };
+    // The death-cam think skips the entity sweeps entirely and ends with
+    // bot_enable + Milliseconds (oracle dmg stream); live frames keep the
+    // EIB pair around the cvar read.
+    if (dead_clients[cn]) {
+        // Slot-0 relink lands before the cvar read on death frames (the
+        // consume-once flag is kept for the first death think only).
+        // (pmoveCycle's per-frame body relink already provides the
+        // slot-0 link the oracle shows on the first death frame.)
+        // The death-cam think skips the entity sweeps and the realtime
+        // read; its single Milliseconds is the runFrame header clock.
+        _ = trapCvarIntegerValue("bot_enable");
+        return;
+    }
     _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
     _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
     _ = trapCvarIntegerValue("bot_enable");

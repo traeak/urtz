@@ -353,3 +353,22 @@ clean f=1.0 — i.e. our slope plane's last digits differ from theirs and
 v is not exactly tangent.  Default stays OFF (55) until the exact plane
 match (likely a cm face-selection nuance).  Waterlevel forcing and the
 delayed eject are part-mode-only; the shipped fallthrough is unchanged.
+
+## oracle death-frame STRUCTURE (finally fully mapped)
+
+- Death THINK = usercmd, water PCs, two 0.25 ground probes, PCs, SNAP,
+  body relink(es@slot0), bot_enable read.  NO move trace in think.
+- Death RUN_FRAME = latch prints → movers (199/200/322) → PART SIM:
+  trace(408 old→new) LINK408, trace(409) LINK409, box±5 mask=410
+  diagonal+down probes, box24 upcast(start=1), LINK410, [410 relinks
+  EVERY death frame; 408/409 relink only when their trace moves them],
+  then the CAM's own probe+move+probe tail.
+- Kill-frame forensics fixed this round: PC between part links 1/2,
+  death-think cvar ordering (bot_enable without the EIB pair and no ms;
+  the single MS is the runFrame header), pmoveCycle relink doubles as
+  the slot-0 link — pending_body_relink machinery removed.
+Native still runs the cam's pmove (move included) inside THINK; moving
+the move-phase into a runFrame death-block + porting the part sim
+(captured ejections 408=(-86.5519,119.1285,240.0313)
+409=(140.0439,-45.5030,157.2804), 410 static + probes) is the remaining
+work — everything up to oracle logic trap #15761 now matches.
