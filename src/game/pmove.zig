@@ -461,6 +461,9 @@ pub fn airMove(
     // wish direction.  The bytecode reads the horizontal view vector out of
     // the globals at 0x2166c14/0x2166c18 with z forced to 0, so a player
     // looking 21 degrees off +x probes 21 degrees even while strafing.
+    if (step_probe_dbg) std.debug.print("FWDIN ({x},{x},{x})\n", .{
+        @as(u32, @bitCast(forward_in[0])), @as(u32, @bitCast(forward_in[1])), @as(u32, @bitCast(forward_in[2])),
+    });
     var view_dir: Vec3 = .{ forward_in[0], forward_in[1], 0 };
     _ = normalize(&view_dir);
 
@@ -516,6 +519,9 @@ pub const STEPSIZE: f32 = 18.0;
 /// Content masks the URT step-slide passes to `trap_Trace`.  Read straight
 /// out of the bytecode immediates at `0x27829` and `0x27a07`.
 pub const URT_SOLID_MASK: i32 = 33619969; // 0x2010001
+
+/// Debug: print raw bits of the step-slide gravity-branch probe vectors.
+pub var step_probe_dbg: bool = false;
 pub const URT_TRIGGER_MASK: i32 = 65537; // 0x10001
 
 /// The head probe sits this far above the origin (`playerState+164`, read
@@ -570,6 +576,11 @@ pub fn stepSlideMoveURT(
             start[1] + dir[1] * 10.0,
             start[2] + dir[2] * 10.0,
         };
+        if (step_probe_dbg) std.debug.print("STEPPROBE dir=({x},{x},{x}) start=({x},{x},{x}) end=({x},{x},{x})\n", .{
+            @as(u32, @bitCast(dir[0])), @as(u32, @bitCast(dir[1])), @as(u32, @bitCast(dir[2])),
+            @as(u32, @bitCast(start[0])), @as(u32, @bitCast(start[1])), @as(u32, @bitCast(start[2])),
+            @as(u32, @bitCast(end[0])), @as(u32, @bitCast(end[1])), @as(u32, @bitCast(end[2])),
+        });
         tf(&tr, start, state.mins, state.maxs, end, state.client_num, URT_SOLID_MASK);
         return;
     }
@@ -1178,6 +1189,9 @@ pub const PmType = enum(i32) {
 /// forward/right/up basis.
 pub fn angleVectors(angles: Vec3, forward: *Vec3, right: *Vec3, up: *Vec3) void {
     const deg_to_rad = std.math.pi / 180.0;
+    if (step_probe_dbg) std.debug.print("ANGVEC in=({x},{x},{x})\n", .{
+        @as(u32, @bitCast(angles[0])), @as(u32, @bitCast(angles[1])), @as(u32, @bitCast(angles[2])),
+    });
     const pitch = angles[0] * deg_to_rad;
     const yaw = angles[1] * deg_to_rad;
     const roll = angles[2] * deg_to_rad;

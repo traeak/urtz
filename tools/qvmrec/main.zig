@@ -189,6 +189,10 @@ fn callVmMain(vm: *Vm, rec: *Recorder, callnum: c_int, a: [10]c_int) c_int {
 
 var g_eng: ?*qvm_engine.Engine = null;
 
+fn enterScan() void {
+    if (g_eng) |e| e.scanAngles();
+}
+
 fn teamscanEnter() void {
     if (g_eng) |e| e.teamScanEntry();
 }
@@ -243,6 +247,12 @@ pub fn main(init: std.process.Init) !void {
     }
     if (init.environ_map.get("QVMREC_DUMP") != null) eng.dump_pmove = true;
     if (init.environ_map.get("LINK_PC_DEBUG") != null) eng.link_pc = true;
+    if (init.environ_map.get("QVMREC_ENTER")) |v| {
+        harness.interp.enter_instr = std.fmt.parseInt(u32, v, 0) catch 0xFFFF_FFFF;
+        harness.interp.enter_fn = &enterScan;
+    }
+    if (init.environ_map.get("QVMREC_SCANTGT")) |tg| eng.scan_target = std.fmt.parseInt(i32, tg, 0) catch eng.scan_target;
+    if (init.environ_map.get("QVMREC_SCANTRAP")) |tg| eng.scan_trace_pc = std.fmt.parseInt(u32, tg, 0) catch eng.scan_trace_pc;
     if (init.environ_map.get("QVMREC_DBGCALLS")) |v| {
         harness.interp.dbg_calls = std.fmt.parseInt(u32, v, 10) catch 20;
     }

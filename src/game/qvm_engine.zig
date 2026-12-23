@@ -165,6 +165,8 @@ pub const Engine = struct {
     dump_vsqrt: bool = false,
     link_pc: bool = false,
     team_scan: bool = false,
+    scan_target: i32 = 0x4207f79d,
+    scan_trace_pc: u32 = 0xFFFF_FFFF,
     dump_trace_n: usize = 0,
     /// Inclusive trace window for `dumpPmoveStruct` (see `hTrace`).
     dump_from: usize = 1,
@@ -292,6 +294,27 @@ pub const Engine = struct {
     /// Read a raw int from the VM data segment (debug: session accumulators).
     /// Replay func2344's filter (`gentity+532 != 0 && +612 != 0 &&
     /// +552 & 1024`) over the entity array and print every survivor.
+    /// Scan client 0's gclient_t for a magic float word (QVMREC_ENTER scan).
+    pub fn scanAngles(self: *Engine) void {
+        const target: u32 = @intCast(self.scan_target);
+        const client = self.readGlobalInt(34091368 + 520);
+        if (client <= 0) return;
+        const cbase: usize = @intCast(client);
+        var off: usize = 0;
+        while (off < 4400) : (off += 4) {
+            const w: u32 = @bitCast(self.readGlobalInt(cbase + off));
+            if (w == target) {
+                self.rec.line("    SCAN cl+{d} = {x}", .{ off, w });
+            }
+        }
+        // also the gentity itself
+        var oe: usize = 0;
+        while (oe < 880) : (oe += 4) {
+            const w2: u32 = @bitCast(self.readGlobalInt(34091368 + oe));
+            if (w2 == target) self.rec.line("    SCAN ent+{d} = {x}", .{ oe, w2 });
+        }
+    }
+
     /// Snapshot at func2344 ENTRY (before its scan sets visit bits):
     /// every entity with a team string, its contents bit and bytes.
     pub fn teamScanEntry(self: *Engine) void {
@@ -587,6 +610,11 @@ pub const Engine = struct {
     }
 
     fn hTrace(self: *Engine, args: [*]const isize) isize {
+        if (self.scan_trace_pc != 0xFFFF_FFFF) {
+            if (read_pc_hook) |pc| {
+                if (pc() == self.scan_trace_pc) self.scanAngles();
+            }
+        }
         const call = trapNum("G_TRACE");
         if (self.dump_pmove) {
             self.dump_trace_n += 1;

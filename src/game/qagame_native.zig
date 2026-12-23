@@ -1109,6 +1109,7 @@ pub fn probeState(cn: usize) *pmove.State {
 }
 pub fn setStepDebug(on: bool) void {
     pmove.step_debug = on;
+    pmove.step_probe_dbg = on;
 }
 
 pub fn setWaterDebug(on: bool) void {

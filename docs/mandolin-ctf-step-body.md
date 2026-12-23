@@ -240,3 +240,33 @@ filter replay + chain dump), `enter_instr/enter_fn` + entry snapshot
 compared the jump-table BYTE ADDRESS instead of the function index and
 had stopped matching entirely (the `; > funcN` labels are function
 indices; `ips[N]` is their byte address).
+
+## firingrange #7995 — one-ulp trace-direction artifact
+
+The last firingrange/ctf value diff is G_TRACE #7995: identical start
+(449.1966,707.2542,44.6250), but end.y differs by ONE ulp of f32
+(oracle 712.844970703125 = 0x44323614, native 712.8449393510818 =
+0x44323613).  Root-causing via the QVMREC_ARGPC / STEP_DEBUG probes:
+
+- The probe is the step-slide gravity-branch trace (func161842,
+  site 0x27a1c; the block is reached by tail-jump, so an enter-hook on
+  its function label never fires — the scan hook instead rides the
+  trace syscall pc, QVMREC_SCANTRAP).
+- Matching probes by trace start, oracle and native agree on the probe
+  geometry; the yaw differs by ~1e-4 deg, the trace end by 1 ulp.
+- Native dir = AngleVectors(cmd yaw) = (0x3f54411d, 0x3f0f1f65), unit
+  length.  The oracle's dir = (0x3f544133, 0x3f0f1f9a) with NORM
+  1.0000028 — provably not any AngleVectors output (cos/sin pairs are
+  unit) and reproducible by no angle float within +-8 ulp of the native
+  angle under either sinf or double-sin-then-truncate (checked against
+  glibc sinf directly).  It is a systematic +2.8e-6 RELATIVE scaling of
+  the whole vector — i.e. the QVM's reach is |d| = 10.000028, not 10.
+- So the QVM's step-slide direction carries a small extra component
+  (velocity bleed or sway, upstream of the trace), not a trig rounding
+  difference.  No engine-visible field (scanned the whole gclient_t and
+  gentity for the yaw float: QVMREC_SCANTGT) holds the intermediate;
+  it only exists on the operand stack.
+
+Left as the single known value-diff on firingrange/ctf: cosmetic,
+1 ulp on one trace of 9303 compared calls, and the direction source has
+no deterministically reproducible native model yet.
