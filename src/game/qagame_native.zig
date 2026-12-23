@@ -2101,8 +2101,12 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
                     d[1] - n[1] * dote * 1.0001,
                     d[2] - n[2] * dote * 1.0001,
                 };
-                clients[cn].state.velocity = eject_v;
                 death_part_v[cn] = eject_v;
+                // The fall-through pipeline wants the ejection live at
+                // once (that configuration scored best in the sweep);
+                // the part-411 integrator uses the delayed store instead
+                // and keeps ps at zero on the death frame.
+                if (!pmove.dead_gravity_slide) clients[cn].state.velocity = eject_v;
             }
             res.killed = true;
             res.handled = true;
@@ -3308,7 +3312,6 @@ fn pmovePassMsec(cn: usize, spawn_shape: bool, msec: i32) void {
     params.waterjump_time = modifiersFor(classifyWeapon(c.state.weapon)).waterjump_time;
     const engine_mode = syscall_fn != null;
     if (dead_clients[cn]) std.debug.print("PRE-PMOVE v=({d:.3},{d:.3},{d:.3}) o.z={d:.3}\n", .{ c.state.velocity[0], c.state.velocity[1], c.state.velocity[2], c.state.origin[2] });
-    if (dead_clients[cn]) c.state.velocity = death_part_v[cn]; // clean part input every frame
     pmove.pmoveSingle(.{
         .state = &c.state,
         .cmd = &c.cmd,
@@ -3341,7 +3344,6 @@ fn pmovePassMsec(cn: usize, spawn_shape: bool, msec: i32) void {
         c.state.velocity = death_part_v[cn];
     }
     if (pmove.quantize_v) pmove.quantizeVelocity(&c.state.velocity);
-
 
     if (pmove.debug_dump) std.debug.print("PRESNAP v=({d:.6},{d:.6},{d:.6}) o=({d:.6},{d:.6},{d:.6})\n", .{ c.state.velocity[0], c.state.velocity[1], c.state.velocity[2], c.state.origin[0], c.state.origin[1], c.state.origin[2] });
     trapSnapVector(&c.state.velocity);

@@ -341,3 +341,15 @@ last 55-vs-green delta is a *timing* bug, not a physics one: pml.msec is
 byte read from a zeroed UserCmd{} interacting with an anti-lag/clamp
 branch, or the resync ordering vs pmove's internal msec loop).  Find
 where 74 comes from -> mandolin dmg should drop sharply.
+
+## part-411 integrator implemented (gated dead_gravity_slide)
+
+pmove .dead now has the full integrator: groundTrace (65537 mask, full
+box) → airborne ? v += clip((0,0,-25), n) → slideMove → re-probe.  With
+the flag ON the trajectory matches the oracle to 0.011/frame and v stays
+exact; the diff count is HIGHER (197) only because the native slide's
+first move trace hits (f=0, needs a clip retry) while the oracle's is a
+clean f=1.0 — i.e. our slope plane's last digits differ from theirs and
+v is not exactly tangent.  Default stays OFF (55) until the exact plane
+match (likely a cm face-selection nuance).  Waterlevel forcing and the
+delayed eject are part-mode-only; the shipped fallthrough is unchanged.
