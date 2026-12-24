@@ -1173,3 +1173,33 @@ shifts those fractions ⇒ value-diffs become missing/extra traps = regression.
 Port it in a dedicated pass: reuse friction() with a stopspeed=0 param +
 gravity step + the existing slide loop, then re-verify probe counts on all
 four dmg maps before trusting it.
+
+## CORRECTION: func41848 death-cam is NOT the dmg residual — re-localized (this session)
+
+The premise that func41848's velocity law blocked the dmg scenarios was WRONG.
+Proof: with the current chain+cam_airborne code the camera produces 0 missing /
+0 extra traces on every map — the trap LAYOUT matches exactly. A pure
+friction(6)+gravity(800)+clip rewrite (attempted, reverted) does not fix any
+map's value-diffs and breaks mandolin (raw gravity digs the camera into the
+spawn slope → start_solid → v=0; the chain's slope-parallel 12 avoids it).
+The firingrange camera glides at a CONSTANT 20/s for 4 frames (Δ=1.0/frame),
+which rules out any friction term on the corpse at all.
+
+What the remaining dmg residuals ACTUALLY are (inspected value by value):
+1. func224921 limb integrator sub-step / rest pointcontents — the "1 order"
+   halt on ALL four dmg maps (oracle emits …G_TRACE G_LINKENTITY
+   G_POINT_CONTENTS… when a limb comes to rest mid-frame; native does one
+   trace per part per think and omits/retimes that rest read). Also the
+   "1 missing" on abbey + austria. Highest-value next target.
+2. Weapon / hitscan shot direction (fir #8595 mask122, aus #10336 mask212,
+   box 5): same start, different end direction — aim/spread divergence at the
+   pre-death fire. Separate subsystem (dmg scenario fires then dies).
+3. Austria team-count print (aus #1984): oracle "3 teams with 96 entities" vs
+   native "2 teams" — discrete logic, not physics.
+4. Grazing-probe trace-fraction rounding (mand #17229/#17505): identical
+   start/end/plane/hit-point, only fraction 0.0570 vs 0.0483 — sub-0.01
+   hull-trace plane-intersection math, not velocity.
+
+Net: func41848 is DONE. The dmg order/missing residuals now point at the
+func224921 limb sub-step loop (clip-and-re-trace within one think, emitting a
+rest pointcontents), NOT the death camera.
