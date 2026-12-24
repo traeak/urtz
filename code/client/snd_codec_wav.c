@@ -147,6 +147,13 @@ static qboolean S_ReadRIFFHeader(fileHandle_t file, int length, snd_info_t *info
 		return qfalse;
 	}
 
+	// (the C read what came after it as the parameters)
+	if( fmtlen < 16 )
+	{
+	  Com_Printf( S_COLOR_RED "ERROR: The \"fmt\" chunk is too short\n");
+	  return qfalse;
+	}
+
 	// Save the parameters
 	wav_format = FGetLittleShort(file);
 	info->channels = FGetLittleShort(file);
@@ -167,13 +174,20 @@ static qboolean S_ReadRIFFHeader(fileHandle_t file, int length, snd_info_t *info
 	  return qfalse;
 	}
 
+	// (it was divided by, and the sound then written past its memory)
+	if( info->rate <= 0 )
+	{
+	  Com_Printf( S_COLOR_RED "ERROR: %i samples a second is not supported\n", info->rate);
+	  return qfalse;
+	}
+
 	info->width = bits / 8;
 	info->dataofs = 0;
 
 	// Skip the rest of the format chunk if required
 	if(fmtlen > 16)
 	{
-		fmtlen -= 16;
+		fmtlen = fmtlen - 16 + ( fmtlen & 1 );	// (its pad byte wasn't skipped)
 		FS_Seek( file, fmtlen, FS_SEEK_CUR );
 	}
 

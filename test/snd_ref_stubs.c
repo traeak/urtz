@@ -200,13 +200,15 @@ int FS_FOpenFileRead( const char *name, fileHandle_t *file, qboolean unique ) {
 
 static unsigned lcg( unsigned *s ) { *s = *s * 1664525u + 1013904223u; return *s >> 8; }
 
+int snd_odd_rate = -99;	/* for the test of rates no file should have */
+
 void *S_CodecLoad( const char *name, snd_info_t *info ) {
 	static const int rates[] = { 11025, 22050, 44100, 8000, 48000, 32000 };
 	unsigned h = name_hash( name ), s = h;
 	byte *data;
 	int i, n, kind;
 	if ( strstr( name, "missing" ) ) return NULL;
-	info->rate = rates[h % 6];
+	info->rate = snd_odd_rate != -99 ? snd_odd_rate : rates[h % 6];
 	info->width = ( h >> 3 ) & 1 ? 2 : 1;
 	info->channels = ( h >> 4 ) & 1 ? 2 : 1;
 	info->samples = strstr( name, "empty" ) ? 0 : strstr( name, "one" ) ? 1 : strstr( name, "two" ) ? 2 : 3 + (int)( ( h >> 5 ) % 6000 );

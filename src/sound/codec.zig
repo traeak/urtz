@@ -17,6 +17,11 @@
 //!   whatever was on the stack).
 //! - A WAV with no channels, or a negative count, is refused (the C
 //!   divided by zero, or gave a negative sample count).
+//! - A WAV with no samples a second, or fewer, is refused (the mixer divided
+//!   by it, and wrote the sound past its memory), and so is one whose
+//!   "fmt " chunk is too short for what is read from it.
+//! - The pad byte of an odd "fmt " chunk is skipped (the C looked for the
+//!   next chunk a byte early, and didn't find it).
 //! - A WAV data chunk longer than what is left of the file is cut to what
 //!   is there (the C asked the zone for the length it claimed: up to 2 GB,
 //!   a fatal error).
@@ -255,6 +260,10 @@ fn readRIFFHeader(file: c_int, length: c_int, info: *SndInfo) bool {
         Com_Printf("^1ERROR: Couldn't find \"fmt\" chunk\n");
         return false;
     }
+    if (fmtlen < 16) {
+        Com_Printf("^1ERROR: The \"fmt\" chunk is too short\n");
+        return false;
+    }
     _ = getLittleShort(file); // the format
     info.channels = getLittleShort(file);
     info.rate = getLittleLong(file);
@@ -269,12 +278,16 @@ fn readRIFFHeader(file: c_int, length: c_int, info: *SndInfo) bool {
         Com_Printf("^1ERROR: %i channels is not supported\n", info.channels);
         return false;
     }
+    if (info.rate <= 0) {
+        Com_Printf("^1ERROR: %i samples a second is not supported\n", info.rate);
+        return false;
+    }
     info.width = @divTrunc(bits, 8);
     info.dataofs = 0;
 
-    // skip the rest of the format chunk
+    // skip the rest of the format chunk, and its pad byte
     if (16 < fmtlen) {
-        fmtlen -= 16;
+        fmtlen = fmtlen - 16 + (fmtlen & 1);
         _ = FS_Seek(file, fmtlen, FS_SEEK_CUR);
     }
 

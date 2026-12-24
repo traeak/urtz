@@ -51,6 +51,9 @@
 //!   stereo (the C wrote 16-bit stereo whatever the device was).
 //! - A float that doesn't fit an int (a wild cvar, say) saturates; the C
 //!   converted it with undefined behaviour.
+//! - A sound with a rate of 0 or less, or so long at the device rate that
+//!   its size in bytes doesn't fit an int, is refused (the C divided by the
+//!   rate, or allocated too little and wrote past it).
 //! - A music stream or raw samples with a rate of 0 are ignored (the C
 //!   divided by zero, or looped forever).
 const std = @import("std");
@@ -667,6 +670,14 @@ fn loadSound(sfx: *Sfx) bool {
     Com_DPrintf("\n");
 
     if (info.samples <= 0) { // nothing to resample (the C read before the data)
+        Z_Free(data);
+        return false;
+    }
+    // more than all sounds together may take, as with a rate of a few samples
+    // a second: the size in bytes was past an int's range, and what was
+    // allocated too small (and with a rate of 0 the C divided by it)
+    if (info.rate <= 0 or MAX_SOUNDBYTES / 4 < d(f(info.samples)) * d(f(dma.speed)) / d(f(info.rate))) {
+        Com_Printf("^3WARNING: %s: a sound of %i samples at %i a second is too long\n", name0(sfx), info.samples, info.rate);
         Z_Free(data);
         return false;
     }

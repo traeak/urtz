@@ -338,3 +338,33 @@ test "headphones: your own sounds stay as they are, and water keeps the bass" {
     defer std.testing.allocator.free(water);
     try std.testing.expect(power(water[middle..][0..8192], 0, 44100, 500, 8000) + 12 < power(air[middle..][0..8192], 0, 44100, 500, 8000));
 }
+
+extern var snd_odd_rate: c_int;
+
+test "a sound at a rate that can't be is refused, not written past its memory" {
+    const sound = try noise(100);
+    defer std.testing.allocator.free(sound);
+    var stage = try Stage.init(44100, false, sound);
+    defer stage.deinit();
+    defer snd_odd_rate = -99;
+    var refused: usize = 0;
+    var name: [32]u8 = undefined;
+    const rates = [_]c_int{ 0, -1, -44100, 1, 3, 11025, std.math.maxInt(c_int) };
+    for (rates, 0..) |rate, i| for (0..6) |k| {
+        snd_odd_rate = rate;
+        const handle = stage.si.RegisterSound.?(try std.fmt.bufPrintSentinel(&name, "sound/odd/r{d}_{d}.wav", .{ i, k }, 0), 0);
+        const sfx = &mixer.s_knownSfx[cast(usize, mixer.s_numSfx - 1)];
+        _ = handle;
+        if (sfx.defaultSound != 0) {
+            try std.testing.expectEqual(null, sfx.soundData);
+            refused += @intFromBool(0 < rate);
+        } else {
+            try std.testing.expect(0 < rate and sfx.soundData != null);
+            std.c.free(sfx.soundData);
+        }
+        sfx.* = std.mem.zeroes(mixer.Sfx);
+        mixer.s_numSfx = 1;
+    };
+    // some of the long ones at a sample a second were too long
+    try std.testing.expect(0 < refused and refused < 4 * 6);
+}
