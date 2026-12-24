@@ -243,10 +243,16 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                 // has 4 spare bytes past dataMask for one straddling the end.
                 .store4 => {
                     if (store_trace_on) {
-                        std.debug.print("WS {x} {x}\n", .{ pc, r1 });
+                        std.debug.print("WS {x} {x} {x}\n", .{ pc, r1, r0 });
                     }
                     if (watch_pc_dump == pc) {
-                        std.debug.print("WPD ps={x} addr={x} val={d:.5} locals:", .{ ps, r1, @as(f32, @bitCast(r0)) });
+                        std.debug.print("WPD ps={x} addr={x} val={d:.5}", .{ ps, r1, @as(f32, @bitCast(r0)) });
+                        var xi: i32 = 0;
+                        while (xi < 4) : (xi += 1) {
+                            const xw = ld32(image, mask, 0x5234 +% xi * 4);
+                            std.debug.print(" x{d}={x}", .{ xi, xw });
+                        }
+                        std.debug.print(" locals:", .{});
                         var oi: i32 = 60;
                         while (oi <= 168) : (oi += 4) {
                             const a = ps +% @as(i32, @intCast(oi));

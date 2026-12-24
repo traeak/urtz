@@ -585,6 +585,10 @@ pub fn main(init: std.process.Init) !void {
         }
         _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
     } else if (std.mem.eql(u8, scenario, "dmg")) {
+        if (init.environ_map.get("QVMREC_CALLTRACE")) |x0| {
+            harness.interp.enter_instr = std.fmt.parseInt(u32, x0, 0) catch 0;
+            harness.interp.enter_fn = &callTraceEnter;
+        }
         // Damage recon: spawn a live ctf player, then issue the `kill`
         // console command (suicide => G_Damage with MOD_SUICIDE).  The
         // trap stream records the whole damage/death/respawn subsystem:
@@ -667,7 +671,8 @@ pub fn main(init: std.process.Init) !void {
                     }
                 }
             }
-            if (f == 4 and init.environ_map.get("QVMREC_CALLTRACE") != null) {
+            const ct_f: c_int = if (init.environ_map.get("QVMREC_CTF")) |x| std.fmt.parseInt(c_int, x, 0) catch 4 else 4;
+            if (f == ct_f and init.environ_map.get("QVMREC_CALLTRACE") != null) {
                 harness.interp.enter_instr = std.fmt.parseInt(u32, init.environ_map.get("QVMREC_CALLTRACE").?, 0) catch 175123;
                 harness.interp.enter_fn = &callTraceEnter;
             }
