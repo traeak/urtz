@@ -950,3 +950,12 @@ ps.velocity for every non-new-cmd frame (skip PM_Gravity/friction
 writes, keep the per-frame trace shape native already emits); (c) the
 kill path then clips the REAL death vector — already implemented
 model from this session's WPD findings (backoff*1.001).
+
+## limb ejection velocities are per-map (RNG) — NOT universal!
+fir oracle limb v0 ≈ (10,-147,166) & (-137,+53,145) vs mand captured
+(-86.55,119.13,220.03)/(140,-45.5,137.28). The `kill` Gib direction
+comes from q3's seeded random() (idRand) — porting the QVM rand()
+sequence is REQUIRED to replay limb arcs on non-mandolin maps. This is
+the root of abbey/austria dmg `missing` items once halts pass the
+first limb landing. (dmg-chain branch carries the new physics; main
+line stays at cb5d0fc until limb-RNG lands.)
