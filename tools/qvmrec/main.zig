@@ -195,6 +195,11 @@ fn enterScan() void {
 
 fn callTraceEnter() void {
     std.debug.print("CALLER pc={x}\n", .{interp.last_enter_caller_pc});
+    // When the gib yaw draw (func36717 from pc 9522b) is about to run,
+    // dump the RNG state so native can be checked against the pre-gib state.
+    if (interp.last_enter_caller_pc == 0x9522b) {
+        if (g_eng) |e| std.debug.print("PRE-GIB 0x5234={x}\n", .{ @as(u32, @bitCast(e.readGlobalInt(0x5234))) });
+    }
 }
 
 fn partScan() void {
@@ -630,7 +635,7 @@ pub fn main(init: std.process.Init) !void {
         var f: c_int = 0;
         const fmax: c_int = if (init.environ_map.get("QVMREC_LONG") != null) 700 else 60;
         while (ok and f < fmax) : (f += 1) {
-            if (init.environ_map.get("QVMREC_RNGCKPT") != null and f <= 1) std.debug.print("RNGCKPT f={d} 0x5234={x}\n", .{ f, @as(u32, @bitCast(eng.readGlobalInt(0x5234))) });
+            if (init.environ_map.get("QVMREC_RNGCKPT") != null and (f <= 1 or f >= 34 and f <= 36)) std.debug.print("RNGCKPT f={d} 0x5234={x}\n", .{ f, @as(u32, @bitCast(eng.readGlobalInt(0x5234))) });
             if (f == 1 and init.environ_map.get("QVMREC_FRICT") != null) {
                 for ([_]usize{ 0x2166c60, 0x2166c64, 0x2166c68, 0x2166ca0, 0x2166ca4 }) |a| {
                     const bits = @as(u32, @bitCast(eng.readGlobalInt(a)));

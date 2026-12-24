@@ -586,6 +586,7 @@ fn spawnEntities() void {
     // module scope so G_ClientBegin's spawn body can pop a freed slot too
     // (in CTF the freed bombsite slot 154 is reused for the body with no
     // G_LOCATE_GAME_DATA).
+    var portal_count: usize = 0; // misc_portal_camera + misc_portal_surface
     while (trapGetEntityToken(&buf, buf.len)) {
         // each entity opens with '{'
         if (!std.mem.eql(u8, std.mem.sliceTo(&buf, 0), "{")) continue;
@@ -742,6 +743,13 @@ fn spawnEntities() void {
             _ = rngDraw();
             breakable_draws += 1;
         }
+        // func276586 randomizes a misc_portal entity's state once per portal
+        // entity (camera or surface) — fir has 10+10 = 20, the other maps 0.
+        if (std.mem.eql(u8, classname, "misc_portal_camera") or
+            std.mem.eql(u8, classname, "misc_portal_surface"))
+        {
+            portal_count += 1;
+        }
         ent.r.current_origin = origin;
         ent.r.mins = .{ -1, -1, -1 };
         ent.r.maxs = .{ 1, 1, 1 };
@@ -889,24 +897,30 @@ fn spawnEntities() void {
             spawn_point_count += 1;
         }
     }
-    // G_SpawnGame init-time RNG consumers.  The xorshift stream state at
-    // the kill is a pure function of the *total* number of draws taken
-    // during init + spawn (order is irrelevant because the gib-limb vectors
-    // are the draws that follow this prefix).  Verified per-map census
-    // (docs/qvm-ragdoll-notes.md + tools/fixtures/rng-draw-signature.md):
-    //   G_InitGame (func3877): +1 always
-    //   func207156:            +1 always
-    //   func269027 / 269668:   +1 each, only when CTF flags are present
-    //   func_breakable (func243645): inline above, health>11 && type<=4 && type!=2
-    // The portal/respawn-table consumers (func276586) and the deathmatch
-    // spawn-classify consumer (func168114) are not yet ported; see notes.
+    // G_SpawnGame / spawn-flow RNG consumers.  The xorshift state at the
+    // kill is a pure function of the *total* draws taken before the gib
+    // (order is irrelevant — the gib-limb vectors are the draws that follow).
+    // Full per-map verified model (docs + tools/fixtures/rng-draw-signature.md):
+    //   func3877 G_InitGame:  +1 always
+    //   func207156:           +1 always
+    //   func269027:           +1 when CTF flags present (else runs, no draw)
+    //   func269668:           +1 ALWAYS — draws at its own site when flags are
+    //                         present, else falls through func268820 ->
+    //                         func168114 (the no-flag / DM fallback pick)
+    //   func168114 (src A):   +1 when the map ships info_player_deathmatch
+    //                         (the random deathmatch spawn-point pick; func6717
+    //                         gate).  mand=0 uses info_player_start.
+    //   func276586:           +1 per misc_portal_camera/surface (func276586
+    //                         randomizes each portal entity's state)
+    //   func_breakable:       inline above, health>11 && type<=4 && type!=2
     _ = rngDraw(); // func3877 G_InitGame
     _ = rngDraw(); // func207156
-    if (ctf_red_present or ctf_blue_present) {
-        _ = rngDraw(); // func269027 (CTF objective init)
-        _ = rngDraw(); // func269668 (CTF objective init)
-    }
-    if (rng_debug) std.debug.print("NATIVE-RNG spawn-consumers state={x} draws={d} breakable={d}\n", .{ rng_state, rng_draws, breakable_draws });
+    if (ctf_red_present or ctf_blue_present) _ = rngDraw(); // func269027
+    _ = rngDraw(); // func269668 (flags: own draw; no-flags: func168114 fallback)
+    if (dm_spawn_count > 0) _ = rngDraw(); // func168114 random deathmatch spawn pick
+    var pi: usize = 0;
+    while (pi < portal_count) : (pi += 1) _ = rngDraw(); // func276586 per portal entity
+    if (rng_debug) std.debug.print("NATIVE-RNG spawn-consumers state={x} draws={d} breakable={d} portals={d}\n", .{ rng_state, rng_draws, breakable_draws, portal_count });
     dumpEntClasses();
 }
 
