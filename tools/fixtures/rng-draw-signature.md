@@ -148,3 +148,23 @@ Native checkpoint target (state after GAME_INIT spawn, QVMREC_RNGCKPT f=0):
   mandolin e12594da  abbey/austria 11d5b8f4  firingrange e5e2a668
 Native currently reaches (breakable-only): mand 1b74fdf7, fir 2b5e22e6,
 abbey/austria 87a9.  Remaining gap = the 5 TODO consumers above.
+
+## Remaining two consumers — entry-count == draw-count (this session)
+Instrumented func168114 and func276586 with entry call-counts:
+  func168114 (79a2a): ENTERED 1/2/1/0  (mand=0, abb=1, fir=2, aus=1) — draws once
+    per entry. Caller chain func6717→func168114, gated on a func276433 hash
+    lookup; arg is an entity index (not a pointer). Processes
+    info_player_deathmatch spawns but only 1/2/1 qualify (predicate not a
+    plain count — a bounds/box check via func167638 over a registered-entity
+    list).  Sole blocker for abbey/austria (each needs just this +1).
+  func276586 (c88bc): ENTERED 1/0/20/0 (mand, abb, fir, aus) — draws once per
+    entry. Iterates a global entity-pointer table (local28). fir=20 EXACTLY
+    = misc_portal_camera(10)+misc_portal_surface(10). abb/aus have no portals
+    → 0 ✓. mand has 0 portals but 1 entry — one non-portal entity routes here
+    (unidentified; table entry not exposed as a plain local at the draw site).
+
+Native clean-subset already reproduces the QVM spawn-phase RNG state
+bit-exactly at frame-0 on mandolin/abbey/austria (see commits). Full pre-kill
+match needs the two consumers above; each is a bounded-but-deep RE of an
+internal spawn/portal table (entity-registration order dependent), not a
+BSP-derivable count for the mand/abb edge entries.
