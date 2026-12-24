@@ -286,10 +286,10 @@ var paintbuffer: [PAINTBUFFER_SIZE]SamplePair = undefined;
 var snd_vol: c_int = 0;
 
 // The C's function statics; they outlive a snd_restart, as there.
-var gst_buffers: c_int = 0;
-var gst_oldsamplepos: c_int = 0;
-var mix_lastTime: c_int = 0;
-var mix_lastsoundtime: c_int = -1;
+pub var gst_buffers: c_int = 0;
+pub var gst_oldsamplepos: c_int = 0;
+pub var mix_lastTime: c_int = 0;
+pub var mix_lastsoundtime: c_int = -1;
 var loopFrame: c_int = 0;
 var musicVolume: f32 = 0.5;
 
@@ -1257,6 +1257,52 @@ fn listen(so: *const vec3, ch: *const Channel) ears.Heard {
         .bass = vol,
         .delay = calcSampleOffset(far, if (inwater != 0) 19 else 17),
     };
+}
+
+/// The power of a sound's loudest 50 ms, 1 being as loud as can be: silenced
+/// shots are recorded much quieter than others, and steps quieter still
+fn loudestPart(sfx: *const Sfx) f32 {
+    const data = sfx.soundData orelse return 0;
+    const length = cast(usize, @max(sfx.soundLength, 0));
+    const part = cast(usize, @max(@divTrunc(dma.speed, 20), 1));
+    var most: f32 = 0;
+    var from: usize = 0;
+    while (from < length) : (from += part) {
+        const n = @min(part, length - from);
+        var sum: f32 = 0;
+        for (data[from..][0..n], data[length + from ..][0..n]) |treble, bass| {
+            const s = (f(treble) + f(bass)) / 32768.0;
+            sum += s * s;
+        }
+        most = @max(most, sum / cast(f32, part));
+    }
+    return most;
+}
+
+/// The levels between which a sound is hardly heard and loud, in dB
+const faint = -38.0;
+const full = -10.0;
+
+/// How loud the listener hears the last sound an entity started on one of its
+/// channels, 0 to 1 (before s_volume), and from where; 0 if it isn't played,
+/// can hardly be heard or is the listener's own.  For the hints on the screen.
+export fn S_HowLoud(entity: c_int, entchannel: c_int, from: *vec3) f32 {
+    if (s_soundStarted == 0 or s_soundMuted != 0 or entity == listener_number) return 0;
+    var last: ?*const Channel = null;
+    for (&s_channels) |*ch| {
+        if (ch.thesfx == null or ch.entnum != entity or ch.entchannel != entchannel) continue;
+        if (last == null or last.?.allocTime <= ch.allocTime) last = ch;
+    }
+    const ch = last orelse return 0;
+    const origin = if (ch.fixed_origin != 0) ch.origin else loopSounds[cast(usize, ch.entnum)].origin;
+    from.* = sub3(origin, listener_origin);
+    var unit = from.*;
+    const dist = VectorNormalize(&unit);
+    var attenuation: c_int = if (inwater != 0) 2 else 6;
+    if (ch.thesfx.?.weaponsound != 0) attenuation *= 2;
+    const vol = f(volClamp(calcVol(ch, if (dist < 80) 0 else toInt(dist), attenuation))) / 127.0;
+    const level = 10 * log10f(vol * vol * loudestPart(ch.thesfx.?) + 1e-9);
+    return std.math.clamp((level - faint) / (full - faint), 0, 1);
 }
 
 /// The looping sounds, each in a channel of its own.

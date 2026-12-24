@@ -211,11 +211,52 @@ fn addGunSize(a: Allocator, text: []const u8) !?[]u8 {
     return try out.toOwnedSlice(a);
 }
 
+const last_general = "cvar \"cl_autodownload\"";
+const hint_row =
+    \\itemDef {{
+    \\    name damagehint
+    \\    group general
+    \\    type ITEM_TYPE_MULTI
+    \\    action {{ play "sound/misc/kcaction.wav" }}
+    \\    text "{s}"
+    \\    cvar "{s}"
+    \\    cvarfloatlist {{ {s} }}
+    \\    rect {d} {d} 250 20
+    \\    textalign 0
+    \\    textalignx 10
+    \\    textaligny 15
+    \\    textscale .25
+    \\    forecolor 1 1 1 1
+    \\    visible 1
+    \\}}
+    \\
+;
+
+/// "Damage Direction:" and "Sound Direction:" below the last of the general settings (as it is if
+/// that isn't there)
+fn addHints(a: Allocator, text: []u8) ![]u8 {
+    errdefer a.free(text);
+    const item = Item.next(text, 0, last_general) orelse return text;
+    var out: List = .empty;
+    defer out.deinit(a);
+    try out.appendSlice(a, text[0..item.to]);
+    try out.append(a, '\n');
+    for ([_][3][]const u8{ .{ "Damage Direction:", "cl_damageHint", "\"Off\" 0 \"On\" 1" }, .{ "Sound Direction:", "cl_soundHint", "\"Off\" 0 \"Enemies\" 1 \"Everyone\" 2" } }, 1..) |row, i|
+        try out.print(a, hint_row, .{ row[0], row[1], row[2], item.x, item.y + cast(u32, i) * row_height });
+    try out.appendSlice(a, text[item.to..]);
+    const changed = try out.toOwnedSlice(a);
+    a.free(text);
+    return changed;
+}
+
 /// The menu changed (of allocator a); null if it isn't as in Urban Terror 4.3,
 /// or without memory
 pub fn change(a: Allocator, text: []const u8) ?[]u8 {
     if (std.mem.count(u8, text, old_slider) == 1) return std.mem.replaceOwned(u8, a, text, old_slider, new_slider) catch null;
-    if (std.mem.count(u8, text, small_gun) == 1) return addGunSize(a, text) catch null;
+    if (std.mem.count(u8, text, small_gun) == 1) {
+        const with_size = (addGunSize(a, text) catch null) orelse return null;
+        return addHints(a, with_size) catch null;
+    }
     const menu = for (&menus) |*m| {
         if (std.mem.find(u8, text, m.name) != null) break m;
     } else return null;
@@ -342,6 +383,16 @@ test "the gun's page has the size" {
     defer testing.allocator.free(new);
     try testing.expectEqualStrings(want, new);
     try testing.expect(change(testing.allocator, small_gun) == null);
+}
+
+test "the general settings have the hints, last" {
+    const gun = "itemDef {\n group gun\n " ++ small_gun ++ "\n rect 172 40 250 20\n}\n";
+    const text = "{ itemDef {\n group general\n " ++ last_general ++ "\n rect 172 140 250 20\n}\n" ++ gun ++ "}\n";
+    const got = change(testing.allocator, text).?;
+    defer testing.allocator.free(got);
+    try testing.expect(std.mem.find(u8, got, "cvar \"cl_damageHint\"\n    cvarfloatlist { \"Off\" 0 \"On\" 1 }\n    rect 172 160 250 20") != null);
+    try testing.expect(std.mem.find(u8, got, "cvar \"cl_soundHint\"\n    cvarfloatlist { \"Off\" 0 \"Enemies\" 1 \"Everyone\" 2 }\n    rect 172 180 250 20") != null);
+    try testing.expect(std.mem.find(u8, got, "r_gunScale") != null);
 }
 
 test "another menu stays as it is" {

@@ -120,6 +120,11 @@ const Stage = struct {
         snd_stage(speed, ring);
         Cvar_Set("s_headphones", if (on) "1" else "0");
         var stage: Stage = .{ .speed = speed, .data = sound };
+        // (the clock is kept from one start to the next, as in the C)
+        mixer.gst_buffers = 0;
+        mixer.gst_oldsamplepos = 0;
+        mixer.mix_lastsoundtime = 0;
+        mixer.mix_lastTime = 0;
         try std.testing.expect(mixer.S_Base_Init(&stage.si) != 0);
         mixer.s_soundMuted = 0;
         mixer.loopSounds = std.mem.zeroes(@TypeOf(mixer.loopSounds));
@@ -209,6 +214,37 @@ fn later(heard: []const [2]i16) i64 {
 }
 
 const middle = 4096; // where the noise is under way
+
+extern fn S_HowLoud(entity: c_int, entchannel: c_int, from: *vec3) f32;
+
+test "how loud a sound is, for the hints on the screen" {
+    const sound = try noise(200000);
+    defer std.testing.allocator.free(sound);
+    var stage = try Stage.init(44100, false, sound);
+    defer stage.deinit();
+    try stage.mix(&.{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } }, false);
+    var from: vec3 = undefined;
+    try std.testing.expectEqual(0, S_HowLoud(3, 5, &from)); // none yet
+    var before: f32 = 2;
+    for ([_]f32{ 100, 500, 900, 1700 }, 3..) |far, entity| {
+        const e = cast(c_int, entity);
+        stage.si.StartSound.?(&.{ 0, far, 0 }, e, 5, 0);
+        const loud = S_HowLoud(e, 5, &from);
+        try std.testing.expect(loud < before);
+        try std.testing.expectEqual(far, from[1]);
+        before = loud;
+        try std.testing.expectEqual(0, S_HowLoud(e, 2, &from)); // another channel
+    }
+    try std.testing.expectEqual(0, before); // past where it can be heard
+    // recorded quieter, as silenced shots are
+    stage.si.StartSound.?(&.{ 0, 300, 0 }, 8, 5, 0);
+    const loud = S_HowLoud(8, 5, &from);
+    for (sound) |*s| s.* = @divTrunc(s.*, 6);
+    const silenced = S_HowLoud(8, 5, &from);
+    try std.testing.expect(0 < silenced and silenced + 0.4 < loud);
+    stage.si.StartSound.?(&.{ 0, 100, 0 }, 0, 5, 0); // the listener's own
+    try std.testing.expectEqual(0, S_HowLoud(0, 5, &from));
+}
 
 test "headphones: a sound from the left is louder and earlier at the left ear, at any rate" {
     const sound = try noise(20000);

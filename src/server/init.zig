@@ -632,6 +632,9 @@ export fn SV_Init() void {
         const found = c.Cvar_Get(cvar[1], cvar[2], cvar[3]);
         if (cvar[0]) |pointer| pointer.* = found;
     }
+    // whether players may use cl_soundHint (src/client/hints.zig); not in the
+    // tests against the C, which doesn't have it
+    if (!@import("builtin").is_test) _ = c.Cvar_Get("sv_soundHints", "1", archive | server_info);
 
     // listed, and set, before there are any bots
     c.SV_BotInitCvars();

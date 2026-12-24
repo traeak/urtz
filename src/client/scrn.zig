@@ -21,6 +21,9 @@
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("client_c");
+const hints = @import("hints.zig");
+/// (not in the tests against the C, which has no hints)
+const with_hints = !@import("builtin").is_test;
 
 extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
 extern fn Com_DPrintf(fmt: [*:0]const u8, ...) void;
@@ -319,6 +322,7 @@ export fn SCR_Init() void {
     cl_drawClock = c.Cvar_Get("cl_drawClock", "0", c.CVAR_ARCHIVE);
     cl_demoBlink = c.Cvar_Get("cl_demoBlink", "1", c.CVAR_ARCHIVE);
     cl_drawSpree = c.Cvar_Get("cl_drawSpree", "1", c.CVAR_ARCHIVE);
+    if (with_hints) hints.init();
     scr_initialized = c.qtrue;
 }
 
@@ -363,6 +367,7 @@ export fn SCR_DrawScreenField(stereoFrame: c.stereoFrame_t) void {
                 SCR_DrawDemoRecording();
                 SCR_DrawClock();
                 SCR_DrawSpree();
+                if (with_hints) hints.draw();
             },
             else => Com_Error(c.ERR_FATAL, "SCR_DrawScreenField: bad cls.state"),
         }

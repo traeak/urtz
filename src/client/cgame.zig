@@ -387,14 +387,22 @@ export fn CL_CgameSystemCalls(args: Args) callconv(.c) isize {
         c.CG_CM_TRANSFORMEDCAPSULETRACE => c.CM_TransformedBoxTrace(typed(c.trace_t, a, 1), vec(a, 2), vec(a, 3), vec(a, 4), vec(a, 5), int(a, 6), int(a, 7), vec(a, 8), vec(a, 9), 1),
         // (points[0] is read even for no points)
         c.CG_CM_MARKFRAGMENTS => return re.MarkFragments.?(int(a, 1), array(c.vec3_t, a, 2, if (a[1] < 1) 1 else a[1]), vec(a, 3), int(a, 4), ptr(f32, c.VM_ArgArray(a[0], a[5], a[4], @sizeOf(c.vec3_t))), int(a, 6), array(c.markFragment_t, a, 7, a[6])),
-        c.CG_S_STARTSOUND => c.S_StartSound(vec(a, 1), int(a, 2), int(a, 3), int(a, 4)),
+        c.CG_S_STARTSOUND => {
+            c.S_StartSound(vec(a, 1), int(a, 2), int(a, 3), int(a, 4));
+            if (!@import("builtin").is_test) @import("hints.zig").started(int(a, 2), int(a, 3));
+        },
         c.CG_S_STARTLOCALSOUND => c.S_StartLocalSound(int(a, 1), int(a, 2)),
         c.CG_S_CLEARLOOPINGSOUNDS => c.S_ClearLoopingSounds(uint(a, 1)),
         c.CG_S_ADDLOOPINGSOUND => c.S_AddLoopingSound(int(a, 1), vec(a, 2), vec(a, 3), int(a, 4)),
         c.CG_S_ADDREALLOOPINGSOUND => c.S_AddRealLoopingSound(int(a, 1), vec(a, 2), vec(a, 3), int(a, 4)),
         c.CG_S_STOPLOOPINGSOUND => c.S_StopLoopingSound(int(a, 1)),
         c.CG_S_UPDATEENTITYPOSITION => c.S_UpdateEntityPosition(int(a, 1), vec(a, 2)),
-        c.CG_S_RESPATIALIZE => c.S_Respatialize(int(a, 1), vec(a, 2), ptr(c.vec3_t, block(a, 3, @sizeOf([3]c.vec3_t))), int(a, 4)),
+        c.CG_S_RESPATIALIZE => {
+            const origin = vec(a, 2);
+            const axis = ptr(c.vec3_t, block(a, 3, @sizeOf([3]c.vec3_t)));
+            c.S_Respatialize(int(a, 1), origin, axis, int(a, 4));
+            if (!@import("builtin").is_test) @import("hints.zig").view(@ptrCast(axis));
+        },
         c.CG_S_REGISTERSOUND => return c.S_RegisterSound(str(a, 1), uint(a, 2)),
         c.CG_S_STARTBACKGROUNDTRACK => c.S_StartBackgroundTrack(str(a, 1), str(a, 2)),
         c.CG_R_LOADWORLDMAP => re.LoadWorld.?(str(a, 1)),

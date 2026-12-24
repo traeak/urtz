@@ -2268,6 +2268,16 @@ pub fn build(b: *std.Build) void {
     const keys_test_run = b.addRunArtifact(b.addTest(.{ .root_module = keys_test_mod }));
     test_step.dependOn(&keys_test_run.step);
 
+    // The hints over the game's view (their arithmetic)
+    const hints_test_mod = zmod(b, .{
+        .root_source_file = b.path("src/client/hints.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "client_c", .module = client_c.createModule() }},
+    });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = hints_test_mod })).step);
+
     // Drawing to the screen and the frame (src/client/scrn.zig) vs.
     // cl_scrn.c, which stays in the tree as the reference (test/scrn_ref.c
     // renames it).  SCRN_FUZZ=n, SCRN_OPS=n, SCRN_FIRST=k and
