@@ -2511,8 +2511,19 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             for (&corpse_flight[cn], 0..) |*cp, ci| {
                 cp.* = .{ .o = .{ @trunc(o[0]), @trunc(o[1]), @trunc(o[2]) }, .moving = ci >= 1 };
             }
-            corpse_flight[cn][1].v = .{ -86.5519, 119.1285, 220.0313 }; // captured 240.0313 minus five 4.0 steps
-            corpse_flight[cn][2].v = .{ 140.0439, -45.5030, 137.2804 }; // captured 157.2804 minus five steps
+            // Seed the ragdoll flight state: death spot, gib-limb ejections
+            // (func205330 -> func217992).  The limb velocity is the RNG law
+            // gibLimbVector over the player's death view (URT keeps the
+            // spawn view PITCH in a delta-angle model — ps.viewangles[0] =
+            // short 2000 = 10.9863 deg at death — which native computes
+            // absolutely as 0, so supply the true value here).  The flight
+            // integrator stores the raw vector minus one half-step of
+            // gravity (z - 20), matching the oracle's first limb trace.
+            const gva = pmove.Vec3{ 10.986328125, clients[cn].viewangles[1], clients[cn].viewangles[2] };
+            corpse_flight[cn][1].v = gibLimbVector(gva);
+            corpse_flight[cn][1].v[2] -= 20;
+            corpse_flight[cn][2].v = gibLimbVector(gva);
+            corpse_flight[cn][2].v[2] -= 20;
             res.killed = true;
             res.handled = true;
         }
