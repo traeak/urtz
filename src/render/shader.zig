@@ -30,6 +30,7 @@ const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
 const isPlant = @import("sway.zig").isPlant;
+const shineOf = @import("shine_list.zig").of;
 
 const MAX_QPATH = 64;
 const MAX_TOKEN_CHARS = 1024;
@@ -155,6 +156,8 @@ pub const Shader = extern struct {
     next: ?*Shader,
     /// a plant that r_plantSway moves
     isPlant: c_int,
+    /// r_shine: how strongly it reflects, how blurred
+    shine: [2]f32,
 };
 
 // shaderSort_t
@@ -1665,6 +1668,8 @@ fn finishShader() *Shader {
     const cut_out = stages[0].active != 0 and stages[0].stateBits & GLS_ATEST_BITS != 0 and
         stages[0].stateBits & (GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS) == 0;
     if (cut_out and shader.numDeforms == 0 and isPlant(name())) shader.isPlant = 1;
+    // (what can be seen through isn't in the picture of depths)
+    if (shader.sort <= SS.@"opaque") shader.shine = shineOf(name());
 
     return generatePermanentShader();
 }

@@ -140,7 +140,7 @@ static void stub_Draw( const rhiDraw_t *d ) {
 			logf_( " st %d %016llx", d->stStride[i], HASHF( d->st[i], d->stStride[i], 2, d->numVertexes ) );
 		}
 	}
-	logf_( " env %x light %g %g %g %g soft %a map %d\n", d->texEnv1, d->light[0], d->light[1], d->light[2], d->light[3], d->soft, d->map );
+	logf_( " env %x light %g %g %g %g soft %a map %d shine %g %g\n", d->texEnv1, d->light[0], d->light[1], d->light[2], d->light[3], d->soft, d->map, d->shine[0], d->shine[1] );
 }
 static void stub_SetDepthRange( float a, float b ) { logf_( "range %g %g\n", a, b ); }
 static e_status stub_Run( int handle ) { logf_( "run %d\n", handle ); return FMV_PLAY; }

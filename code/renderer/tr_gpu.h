@@ -64,6 +64,7 @@ typedef struct {
 	float			light[4];		/* light[3] != 0: as rhiDraw_t's */
 	float			soft;			/* as rhiDraw_t's */
 	unsigned char	map;
+	float			shine[2];		/* as rhiDraw_t's */
 	int				shadow;			/* as rhiDraw_t's */
 } gpuDraw_t;
 
@@ -115,7 +116,7 @@ void	UrtGpu_Sharpen( int x, int y, int w, int h, float amount );
 void	UrtGpu_Bloom( int x, int y, int w, int h, float strength, float threshold );
 void	UrtGpu_Shafts( int x, int y, int w, int h, const float sun[3], const float slope[2], const gpuCamera_t *camera, float strength );	/* sun can be NULL */
 void	UrtGpu_Shadows( int count, const gpuShadow_t *shadows );
-void	UrtGpu_Occlude( int x, int y, int w, int h, float strength, float radius, int soft );
+void	UrtGpu_Occlude( int x, int y, int w, int h, float strength, float radius, int soft, float shine );
 void	UrtGpu_TestDepth( int count, const gpuDepthTest_t *points, int *visible );
 void	UrtGpu_ImageLevel( int texnum, int mipmapped, int level, int rgbOnly, int w, int h, const unsigned char *rgba );
 void	UrtGpu_ImageSubLevel( int texnum, int rgbOnly, int w, int h, const unsigned char *rgba );

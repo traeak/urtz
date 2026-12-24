@@ -172,6 +172,8 @@ static void GPUR_Draw( const rhiDraw_t *d ) {
 	g.color[3] = d->color[3];
 	Com_Memcpy( g.light, d->light, sizeof( g.light ) );
 	g.soft = d->soft;
+	g.shine[0] = d->shine[0];
+	g.shine[1] = d->shine[1];
 	g.map = d->map != 0;
 	g.shadow = d->shadow;
 
@@ -213,9 +215,9 @@ static void GPUR_Shadows( int count, const gpuShadow_t *shadows ) {
 	UrtGpu_Shadows( count, shadows );
 }
 
-static void GPUR_Occlude( int x, int y, int w, int h, float strength, float radius, qboolean soft ) {
+static void GPUR_Occlude( int x, int y, int w, int h, float strength, float radius, qboolean soft, float shine ) {
 	COUNT(OCCLUDE);
-	UrtGpu_Occlude( x, y, w, h, strength, radius, soft );
+	UrtGpu_Occlude( x, y, w, h, strength, radius, soft, shine );
 }
 
 static void GPUR_TestDepth( int count, const rhiDepthTest_t *points, qboolean *visible ) {

@@ -358,6 +358,53 @@ test "plants that don't move already are found" {
     try testing.expectEqual(names.len, found);
 }
 
+test "the textures that shine do, unless they can be seen through" {
+    var files: Files = .{};
+    defer files.deinit();
+    try files.add("scripts/a.shader",
+        \\textures/ut4_suburbs/Tile_1
+        \\{
+        \\{
+        \\map textures/a.tga
+        \\}
+        \\}
+        \\textures/ut4_suburbs/tile_4
+        \\{
+        \\{
+        \\map textures/a.tga
+        \\blendFunc blend
+        \\}
+        \\}
+        \\textures/a/floor
+        \\{
+        \\{
+        \\map textures/a.tga
+        \\}
+        \\}
+        \\
+    );
+    (Settings{}).apply();
+    files.apply();
+    const names = [_][:0]const u8{ "textures/ut4_suburbs/Tile_1", "textures/ut4_suburbs/tile_4", "textures/a/floor" };
+    var calls: [names.len + 1]Call = undefined;
+    calls[0] = .{ .op = .init };
+    for (calls[1..], names) |*call, n| call.* = .{ .op = .find, .a = n, .i = -1, .j = 1 };
+    var z = try runSide(false, &calls, &.{});
+    defer z.deinit();
+    var found: usize = 0;
+    var i: c_int = 0;
+    while (i < s_num_shaders()) : (i += 1) {
+        const s = s_shader(i, 0).?;
+        const n = std.mem.sliceTo(&s.name, 0);
+        for (names, 0..) |want, k| if (std.mem.eql(u8, want, n)) {
+            found += 1;
+            try testing.expectEqual(1, s.explicitlyDefined);
+            try testing.expectEqual(k == 0, 0 < s.shine[0]);
+        };
+    }
+    try testing.expectEqual(names.len, found);
+}
+
 // ---- a shader text generator ------------------------------------------------------
 
 const Gen = struct {

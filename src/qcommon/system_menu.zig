@@ -36,6 +36,7 @@ const settings = [_]Setting{
     .{ .label = "Soft Smoke:", .cvar = "r_softSmoke", .list = "\"Off\" 0 \"On\" 1" },
     .{ .label = "Plant Sway:", .cvar = "r_plantSway", .list = "\"Off\" 0 \"Light\" 1 \"Strong\" 2" },
     .{ .label = "Player Shadows:", .cvar = "r_playerShadows", .list = "\"Off\" 0 \"Light\" 0.5 \"Dark\" 1" },
+    .{ .label = "Reflections:", .cvar = "r_shine", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 1.5" },
     .{ .label = "Dynamic Lights:", .cvar = "r_dlightMode", .list = "\"Simple\" 0 \"Per-pixel\" 1" },
     .{ .label = "Contrast:", .cvar = "r_contrast", .list = "\"Low\" 0.75 \"Normal\" 1 \"High\" 1.25 \"Highest\" 1.5" },
     .{ .label = "Colors:", .cvar = "r_saturation", .list = "\"Pale\" 0.75 \"Normal\" 1 \"Rich\" 1.25 \"Vivid\" 1.5" },

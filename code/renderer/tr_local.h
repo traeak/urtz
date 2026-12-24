@@ -416,6 +416,7 @@ typedef struct shader_s {
 	struct	shader_s	*next;
 
 	int			isPlant;			// one that r_plantSway moves (src/render/sway.zig: the C doesn't have it)
+	float		shine[2];			// r_shine: how strongly it reflects, how blurred (src/render/shine_list.zig: the C doesn't have it)
 } shader_t;
 
 typedef struct shaderState_s {
@@ -1006,6 +1007,7 @@ extern cvar_t	*r_ssao;				// how much darker it is where surfaces meet
 extern cvar_t	*r_ssaoRadius;			// how far apart they can be, in the game's units
 extern cvar_t	*r_gunScale;			// how large the player's weapon is, from GUN_SCALE_MIN to 1
 #define	GUN_SCALE_MIN	0.3f
+extern cvar_t	*r_shine;				// how strongly shiny surfaces reflect
 extern cvar_t	*r_plantSway;			// src/render/sway.zig: plants move in the wind; by how much
 extern cvar_t	*r_softSmoke;			// smoke and the like fades towards the map; by how much
 // what does: pictures that face the camera, but not those in front of the player's eyes

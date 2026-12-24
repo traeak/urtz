@@ -71,6 +71,7 @@ cvar_t	*r_ssao;
 cvar_t	*r_ssaoRadius;
 cvar_t	*r_gunScale;
 cvar_t	*r_softSmoke;
+cvar_t	*r_shine;
 cvar_t	*r_plantSway;
 cvar_t	*r_playerShadows;
 
@@ -823,6 +824,7 @@ void R_Register( void )
 	r_ssaoRadius = ri.Cvar_Get( "r_ssaoRadius", "48", CVAR_ARCHIVE );
 	r_gunScale = ri.Cvar_Get( "r_gunScale", "1", CVAR_ARCHIVE );
 	r_softSmoke = ri.Cvar_Get( "r_softSmoke", "0", CVAR_ARCHIVE );
+	r_shine = ri.Cvar_Get( "r_shine", "0", CVAR_ARCHIVE );
 	r_plantSway = ri.Cvar_Get( "r_plantSway", "0", CVAR_ARCHIVE );
 	r_playerShadows = ri.Cvar_Get( "r_playerShadows", "0", CVAR_ARCHIVE );
 	r_textureMode = ri.Cvar_Get( "r_textureMode", "GL_LINEAR_MIPMAP_NEAREST", CVAR_ARCHIVE );

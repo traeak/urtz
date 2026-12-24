@@ -92,6 +92,7 @@ typedef struct {
 	   the game's units, from the map behind it (after Occlude with 'soft') */
 	float			soft;
 	qboolean		map;			/* the map and its doors: what that is measured to */
+	float			shine[2];		/* r_shine: how strongly it reflects, 0 to 1, and how blurred */
 
 	/* != 0: not to be seen, but in the light's picture of a player's shadow (Shadows): 1 + 2 * its
 	   number for the player, 2 + 2 * its number for the map near them */
@@ -145,8 +146,9 @@ typedef struct {
 	void	(*Shadows)( int count, const gpuShadow_t *shadows );
 	/* less light where the opaque surfaces of this view meet (r_ssao), once they and nothing
 	   else are drawn; radius: how far apart they can be.  soft: what is drawn later in this
-	   view can fade towards the map (r_softSmoke); with strength 0, only that */
-	void	(*Occlude)( int x, int y, int w, int h, float strength, float radius, qboolean soft );
+	   view can fade towards the map (r_softSmoke); with strength 0, only that.  shine: how
+	   strongly what is drawn with 'shine' reflects what is on the screen (r_shine) */
+	void	(*Occlude)( int x, int y, int w, int h, float strength, float radius, qboolean soft, float shine );
 
 	/* ---- images ---- */
 	void	(*ImageLevel)( struct image_s *image, int level, int internalFormat,

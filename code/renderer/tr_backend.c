@@ -221,12 +221,13 @@ void RB_BeginDrawingView (void) {
 RB_OccludeView
 
 r_ssao: less light where the opaque surfaces of the view meet.  soft: for
-r_softSmoke, how far they are is needed for what is drawn next
+r_softSmoke, how far they are is needed for what is drawn next.  shines: for
+r_shine, what shiny ones reflect
 ==================
 */
-static void RB_OccludeView( qboolean dark, qboolean soft ) {
+static void RB_OccludeView( qboolean dark, qboolean soft, qboolean shines ) {
 	rhi.Occlude( backEnd.viewParms.viewportX, backEnd.viewParms.viewportY,
-		backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight, dark ? r_ssao->value : 0, r_ssaoRadius->value, soft );
+		backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight, dark ? r_ssao->value : 0, r_ssaoRadius->value, soft, shines ? r_shine->value : 0 );
 }
 
 /*
@@ -304,7 +305,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	int				entityNum, oldEntityNum;
 	int				dlighted, oldDlighted;
 	qboolean		depthRange, oldDepthRange;
-	qboolean		occlude, dark, soft, shadows;
+	qboolean		occlude, dark, soft, shadows, shines;
 	float			scale;
 	int				i;
 	drawSurf_t		*drawSurf;
@@ -322,7 +323,8 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	dark = occlude && r_ssao->value > 0;
 	soft = occlude && RB_HasSoft();
 	shadows = occlude && r_playerShadows->value > 0 && !backEnd.viewParms.isPortal;
-	occlude = dark || soft || shadows;
+	shines = occlude && r_shine->value > 0 && !backEnd.viewParms.isPortal;
+	occlude = dark || soft || shadows || shines;
 
 	// draw everything
 	oldEntityNum = -1;
@@ -360,7 +362,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 				if ( shadows ) {
 					RB_PlayerShadows();
 				}
-				RB_OccludeView( dark, soft );
+				RB_OccludeView( dark, soft, shines );
 			}
 			RB_BeginSurface( shader, fogNum );
 			oldShader = shader;
@@ -427,11 +429,11 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	if (oldShader != NULL) {
 		RB_EndSurface();
 	}
-	if ( occlude && ( dark || shadows ) ) {
+	if ( occlude && ( dark || shadows || shines ) ) {
 		if ( shadows ) {
 			RB_PlayerShadows();
 		}
-		RB_OccludeView( dark, qfalse );
+		RB_OccludeView( dark, qfalse, shines );
 	}
 
 	// go back to the world modelview matrix

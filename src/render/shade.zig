@@ -37,6 +37,7 @@ fn initDraw(polygon_offset: c.qboolean) void {
     const ent = c.backEnd.currentEntity;
     if (c.backEnd.projection2D != 0) return;
     base.soft = soft.distance(&ent.*.e);
+    base.shine = tess.shader.*.shine;
     base.map = @intFromBool(ent == &c.tr.worldEntity or
         (ent.*.e.reType == c.RT_MODEL and c.R_GetModelByHandle(ent.*.e.hModel).*.type == c.MOD_BRUSH));
 }

@@ -263,6 +263,7 @@ fn newShader(r: std.Random, num_stages: usize, num_deforms: usize) void {
     shader.portalRange = if (chance(r, 20) != 0) 0 else 1 + r.float(f32) * 2000;
     shader.multitextureEnv = if (r.boolean()) c.GL_MODULATE else c.GL_ADD;
     shader.cullType = cast(c_uint, pick(r, 3));
+    if (chance(r, 3) != 0) shader.shine = .{ r.float(f32), r.float(f32) };
     shader.polygonOffset = cast(c_uint, chance(r, 2));
     shader.fogPass = cast(c_uint, pick(r, 3));
     shader.numUnfoggedPasses = cast(c_int, num_stages);

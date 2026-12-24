@@ -51,9 +51,9 @@ shaderCommands_t	tess;
 volatile qboolean	renderThreadActive;
 int					u_ref;
 
-static cvar_t cvars[18];
+static cvar_t cvars[19];
 cvar_t *r_shadows = &cvars[0], *r_fastsky = &cvars[1], *r_speeds = &cvars[2], *r_clear = &cvars[3], *r_showImages = &cvars[4],
-	*r_smp = &cvars[5], *r_offsetFactor = &cvars[6], *r_offsetUnits = &cvars[7], *r_edgeAA = &cvars[8], *r_bloom = &cvars[9], *r_bloomThreshold = &cvars[10], *r_ssao = &cvars[11], *r_ssaoRadius = &cvars[12], *r_gunScale = &cvars[13], *r_softSmoke = &cvars[14], *r_playerShadows = &cvars[15], *r_sharpen = &cvars[16], *r_sunShafts = &cvars[17];
+	*r_smp = &cvars[5], *r_offsetFactor = &cvars[6], *r_offsetUnits = &cvars[7], *r_edgeAA = &cvars[8], *r_bloom = &cvars[9], *r_bloomThreshold = &cvars[10], *r_ssao = &cvars[11], *r_ssaoRadius = &cvars[12], *r_gunScale = &cvars[13], *r_softSmoke = &cvars[14], *r_playerShadows = &cvars[15], *r_sharpen = &cvars[16], *r_sunShafts = &cvars[17], *r_shine = &cvars[18];
 void u_cvar( int i, float value ) { cvars[i].value = value; cvars[i].integer = (int)value; }
 
 static backEndData_t buffers[SMP_FRAMES];
@@ -289,7 +289,7 @@ void UrtGpu_Draw( const gpuDraw_t *d ) {
 		d->depthEqual, d->lineMode, d->lineList, d->stencil, d->cull, d->polygonOffset, d->texEnv, d->alphaTest );
 	logf_( " %d verts %d %x colors %x color %x %d indexes %x\n", d->numVertexes, d->xyzStride, hash( d->xyz, d->numVertexes > 0 ? d->numVertexes * d->xyzStride : 0 ),
 		d->colors ? hash( d->colors, d->numVertexes * 4 ) : 1, hash( d->color, 16 ), d->numIndexes, hash( d->indexes, d->numIndexes > 0 ? d->numIndexes * 4 : 0 ) );
-	logf_( " light %x soft %g map %d shadow %d\n", hash( d->light, 16 ), d->soft, d->map, d->shadow );
+	logf_( " light %x soft %g map %d shadow %d shine %g %g\n", hash( d->light, 16 ), d->soft, d->map, d->shadow, d->shine[0], d->shine[1] );
 	for ( i = 0; i < 2; i++ ) {
 		logf_( " texture %d stride %d %x\n", d->tex[i], d->stStride[i], d->st[i] && d->numVertexes > 0 ? hash( d->st[i], ( d->numVertexes - 1 ) * d->stStride[i] + 8 ) : 1 );
 	}
@@ -315,7 +315,7 @@ void RB_PlayerShadows( void ) {
 	logf_( "player shadows\n" );
 	rhi.Shadows( 1, &s );
 }
-void UrtGpu_Occlude( int x, int y, int w, int h, float strength, float radius, int soft ) { logf_( "occlude %d %d %d %d %g %g soft %d\n", x, y, w, h, strength, radius, soft ); }
+void UrtGpu_Occlude( int x, int y, int w, int h, float strength, float radius, int soft, float shine ) { logf_( "occlude %d %d %d %d %g %g soft %d\n reflect %g\n", x, y, w, h, strength, radius, soft, shine ); }
 void UrtGpu_TestDepth( int count, const gpuDepthTest_t *points, int *visible ) {
 	int i;
 	logf_( "test %d %x\n", count, hash( points, count * sizeof( *points ) ) );

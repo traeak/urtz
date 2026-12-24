@@ -77,6 +77,9 @@ const shader_shadow_near = ShaderCode.of("shadow_near.frag", "fsMain");
 const shader_shadow_first = ShaderCode.of("shadow_first.frag", "fsMain");
 const shader_shadow_mask = ShaderCode.of("shadow_mask.frag", "fsMain");
 const shader_shadow_add = ShaderCode.of("shadow_add.frag", "fsMain");
+const shader_shine_mask = ShaderCode.of("shine_mask.frag", "fsMain");
+const shader_shine_trace = ShaderCode.of("shine_trace.frag", "fsMain");
+const shader_shine_add = ShaderCode.of("shine_add.frag", "fsMain");
 const shader_occlusion_z = ShaderCode.of("occlusion_z.frag", "fsMain");
 const shader_occlusion_half = ShaderCode.of("occlusion_half.frag", "fsMain");
 const shader_occlusion_make = ShaderCode.of("occlusion_make.frag", "fsMain");
@@ -139,6 +142,8 @@ const Cmd = struct {
     vertex_offset: i32,
     /// the map or its doors
     map: bool,
+    /// how strongly it reflects, and how blurred (r_shine)
+    shine: [2]f32 = .{ 0, 0 },
     tex: [2]i32,
     fs: FsUniforms,
     clear_color: [4]f32,
@@ -319,8 +324,6 @@ const SoftMode = enum(u2) { none, alpha, all, to_white };
 
 /// Ambient occlusion's, made when it is first used
 const Occlusion = struct {
-    /// the opaque surfaces' depth
-    depths: ?*c.SDL_GPUTexture = null,
     /// the depths half as large
     half: ?*c.SDL_GPUTexture = null,
     /// what is left of the light, of that size; the second is for the blur
@@ -336,6 +339,25 @@ const Occlusion = struct {
     }
 };
 var occlusion: Occlusion = .{};
+/// the opaque surfaces' depth, for ambient occlusion and reflections
+var all_depths: ?*c.SDL_GPUTexture = null;
+
+/// For r_shine, made when it is first used
+const Shine = struct {
+    /// how shiny what is seen is: how strongly it reflects, how blurred
+    mask: ?*c.SDL_GPUTexture = null,
+    /// the scene half as large, and smaller and smaller
+    colors: ?*c.SDL_GPUTexture = null,
+    /// what is reflected, half as large as the window
+    seen: ?*c.SDL_GPUTexture = null,
+    smoothly: ?*c.SDL_GPUSampler = null,
+    draw: [3]?*c.SDL_GPUGraphicsPipeline = @splat(null),
+    shrink: ?*c.SDL_GPUGraphicsPipeline = null,
+    trace: ?*c.SDL_GPUGraphicsPipeline = null,
+    add: ?*c.SDL_GPUGraphicsPipeline = null,
+    state: Made = .none,
+};
+var shine: Shine = .{};
 const occlusion_light_format = c.SDL_GPU_TEXTUREFORMAT_R8_UNORM;
 
 /// occlusion.slang's
@@ -645,7 +667,10 @@ fn releasePasses() void {
     releaseBloom();
     releaseShafts();
     releaseOcclusion();
+    releaseShine();
     releaseShadows();
+    if (all_depths) |x| c.SDL_ReleaseGPUTexture(device, x);
+    all_depths = null;
     releaseDepths();
     for ([_]*Fxaa{ &fxaa, &sharpener }) |x| {
         if (x.pipe) |p| c.SDL_ReleaseGPUGraphicsPipeline(device, p);
@@ -725,7 +750,7 @@ fn createSampler(filter: c.SDL_GPUFilter) ?*c.SDL_GPUSampler {
 /// How what is drawn over a whole target goes with what is there: takes its
 /// place, is added, or is added the less the brighter that is, so that bright
 /// parts keep their detail; or takes its place behind what is in the depth buffer
-const Over = enum { replace, add, screen, multiply, least, behind };
+const Over = enum { replace, add, screen, multiply, least, behind, cover };
 
 fn createFullPipeline(frag: ?*c.SDL_GPUShader, format: c.SDL_GPUTextureFormat, count: c.SDL_GPUSampleCount, over: Over) ?*c.SDL_GPUGraphicsPipeline {
     var ct = std.mem.zeroes(c.SDL_GPUColorTargetDescription);
@@ -737,9 +762,13 @@ fn createFullPipeline(frag: ?*c.SDL_GPUShader, format: c.SDL_GPUTextureFormat, c
             .multiply => c.SDL_GPU_BLENDFACTOR_DST_COLOR,
             else => c.SDL_GPU_BLENDFACTOR_ONE,
         },
-        .dst_color_blendfactor = if (over == .multiply) c.SDL_GPU_BLENDFACTOR_ZERO else c.SDL_GPU_BLENDFACTOR_ONE,
+        .dst_color_blendfactor = switch (over) {
+            .multiply => c.SDL_GPU_BLENDFACTOR_ZERO,
+            .cover => c.SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+            else => c.SDL_GPU_BLENDFACTOR_ONE,
+        },
         .color_blend_op = if (over == .least) c.SDL_GPU_BLENDOP_MIN else c.SDL_GPU_BLENDOP_ADD,
-        .src_alpha_blendfactor = if (over == .multiply) c.SDL_GPU_BLENDFACTOR_ZERO else c.SDL_GPU_BLENDFACTOR_ONE,
+        .src_alpha_blendfactor = if (over == .multiply or over == .cover) c.SDL_GPU_BLENDFACTOR_ZERO else c.SDL_GPU_BLENDFACTOR_ONE,
         .dst_alpha_blendfactor = c.SDL_GPU_BLENDFACTOR_ONE,
         .alpha_blend_op = c.SDL_GPU_BLENDOP_ADD,
     };
@@ -1161,8 +1190,9 @@ fn replay(probe: ?*c.SDL_GPUTexture) void {
 }
 
 /// The depths to draw too, of the commands from `first` on: of all, for ambient
-/// occlusion, which is added next; and of the map, for what is soft
-const Wanted = struct { first: usize, all: bool, map: bool, shadows: bool };
+/// occlusion and reflections; and of the map, for what is soft.  And how shiny
+/// what is seen is.  `resolve`: the scene is read before something is added to it
+const Wanted = struct { first: usize, all: bool, map: bool, shadows: bool, shine: bool, resolve: bool };
 
 fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wanted) void {
     const dev = device orelse return;
@@ -1202,7 +1232,7 @@ fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
         color.resolve_texture = color.texture;
         color.texture = if (probe != null) probe_ms else scene_ms;
         color.store_op = if (probe != null) c.SDL_GPU_STOREOP_RESOLVE else c.SDL_GPU_STOREOP_RESOLVE_AND_STORE;
-        if (wanted != null and (wanted.?.all or wanted.?.shadows)) {
+        if (wanted != null and !wanted.?.resolve) {
             color.resolve_texture = null; // once it is added
             color.store_op = c.SDL_GPU_STOREOP_STORE;
         }
@@ -1267,8 +1297,9 @@ fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
     }
     c.SDL_EndGPURenderPass(pass);
     if (wanted) |w| {
-        if (w.all) drawDepths(cb, w.first, occlusion.depths, false);
+        if (w.all) drawDepths(cb, w.first, all_depths, false);
         if (w.map) drawDepths(cb, w.first, soft.depths, true);
+        if (w.shine) drawShine(cb, w.first);
         if (w.shadows) drawShadowPictures(cb);
     }
 }
@@ -1462,6 +1493,7 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
     cmd.num_indices = cast(u32, d.numIndexes);
     cmd.vertex_offset = cast(i32, base);
     cmd.map = d.map != 0;
+    cmd.shine = d.shine;
     cmd.tex = .{ d.tex[0], d.tex[1] };
     cmd.fs = .{ .mode = .{ d.texEnv, d.alphaTest, @intFromBool(key.alpha_coverage), 0 } };
     if (d.light[3] != 0) {
@@ -1973,7 +2005,7 @@ fn haveDepths() bool {
     if (depths_pass.state == .none) {
         const made = createDepths();
         if (!made) {
-            eng.print("GPU renderer: r_ssao, r_softSmoke and r_playerShadows don't work here: {s}\n", .{sdlError()});
+            eng.print("GPU renderer: r_ssao, r_softSmoke, r_playerShadows and r_shine don't work here: {s}\n", .{sdlError()});
             releaseDepths();
         }
         depths_pass.state = if (made) .ready else .failed;
@@ -1994,7 +2026,6 @@ fn haveSoft() bool {
 fn createOcclusion() bool {
     const usage = c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER;
     const half = Occlusion.size();
-    occlusion.depths = createTexture(depths_format, dims.win[0], dims.win[1], 1, usage) orelse return false;
     occlusion.half = createTexture(depths_format, half[0], half[1], 1, usage) orelse return false;
     for (&occlusion.light) |*t| t.* = createTexture(occlusion_light_format, half[0], half[1], 1, usage) orelse return false;
 
@@ -2016,7 +2047,7 @@ fn createOcclusion() bool {
 }
 
 fn releaseOcclusion() void {
-    for ([_]?*c.SDL_GPUTexture{ occlusion.depths, occlusion.half } ++ occlusion.light) |t| {
+    for ([_]?*c.SDL_GPUTexture{occlusion.half} ++ occlusion.light) |t| {
         if (t) |x| c.SDL_ReleaseGPUTexture(device, x);
     }
     for ([_]?*c.SDL_GPUGraphicsPipeline{ occlusion.halve, occlusion.make, occlusion.blur, occlusion.add }) |p| {
@@ -2049,13 +2080,22 @@ fn drawDepths(cb: *c.SDL_GPUCommandBuffer, first: usize, into: ?*c.SDL_GPUTextur
     ds.texture = depths_pass.buffer;
     ds.clear_depth = 1;
     ds.load_op = c.SDL_GPU_LOADOP_CLEAR;
-    ds.store_op = c.SDL_GPU_STOREOP_DONT_CARE;
+    ds.store_op = c.SDL_GPU_STOREOP_STORE;
     ds.stencil_load_op = c.SDL_GPU_LOADOP_DONT_CARE;
     ds.stencil_store_op = c.SDL_GPU_STOREOP_DONT_CARE;
     const pass = c.SDL_BeginGPURenderPass(cb, &color, 1, &ds) orelse return;
     defer c.SDL_EndGPURenderPass(pass);
+    drawAgain(cb, pass, first, if (only_map) .map else .all);
+}
+
+/// What of the commands is drawn again: all, with what isn't the map as far away
+/// as can be; or how shiny what shines is
+const Again = enum { all, map, shine };
+
+fn drawAgain(cb: *c.SDL_GPUCommandBuffer, pass: *c.SDL_GPURenderPass, first: usize, what: Again) void {
     c.SDL_BindGPUVertexBuffers(pass, 0, &.{ .buffer = vbuf, .offset = 0 }, 1);
     c.SDL_BindGPUIndexBuffer(pass, &.{ .buffer = ibuf, .offset = 0 }, c.SDL_GPU_INDEXELEMENTSIZE_32BIT);
+    const pipes = if (what == .shine) &shine.draw else &depths_pass.draw;
 
     const scale = [2]f32{
         cast(f32, dims.win[0]) / cast(f32, dims.scene[0]),
@@ -2068,9 +2108,10 @@ fn drawDepths(cb: *c.SDL_GPUCommandBuffer, first: usize, into: ?*c.SDL_GPUTextur
     for (cmds.items[first..]) |*cmd| {
         const key: Key = @bitCast(cmd.pipe_key);
         if (key.clear or key.line or key.line_list or !key.depth_test or !key.depth_write) continue;
+        if (what == .shine and !(0 < cmd.shine[0])) continue;
         if (cull != key.cull) {
             cull = key.cull;
-            c.SDL_BindGPUGraphicsPipeline(pass, depths_pass.draw[@min(key.cull, 2)]);
+            c.SDL_BindGPUGraphicsPipeline(pass, pipes[@min(key.cull, 2)]);
         }
         if (view != cmd.view) {
             view = cmd.view;
@@ -2084,7 +2125,8 @@ fn drawDepths(cb: *c.SDL_GPUCommandBuffer, first: usize, into: ?*c.SDL_GPUTextur
             c.SDL_PushGPUVertexUniformData(cb, 0, &v.vs, @sizeOf(VsUniforms));
         }
         var with = cmd.fs;
-        if (only_map and !cmd.map) with.soft[0] = -1;
+        if (what == .map and !cmd.map) with.soft[0] = -1;
+        if (what == .shine) with.soft = .{ cmd.shine[0], cmd.shine[1], 0, 0 };
         if (fs == null or !std.mem.eql(u8, std.mem.asBytes(&fs.?), std.mem.asBytes(&with))) {
             fs = with;
             c.SDL_PushGPUFragmentUniformData(cb, 0, &with, @sizeOf(FsUniforms));
@@ -2100,8 +2142,9 @@ fn drawDepths(cb: *c.SDL_GPUCommandBuffer, first: usize, into: ?*c.SDL_GPUTextur
 /// r_ssao: darkens where surfaces are close to others in this view (GL window
 /// coordinates), of which the opaque surfaces have been drawn, and with the
 /// projection it is drawn with.  What is drawn later isn't changed; with
-/// `soften`, it can fade close to the map.  With strength 0, only that.
-export fn UrtGpu_Occlude(x: c_int, y: c_int, w: c_int, h: c_int, strength: f32, radius: f32, soften: c_int) void {
+/// `soften`, it can fade close to the map.  With strength 0, only that.  `gloss`,
+/// r_shine: how strongly shiny surfaces reflect what is on the screen
+export fn UrtGpu_Occlude(x: c_int, y: c_int, w: c_int, h: c_int, strength: f32, radius: f32, soften: c_int, gloss: f32) void {
     const dev = device orelse return;
     defer {
         shadow_count = 0;
@@ -2112,17 +2155,147 @@ export fn UrtGpu_Occlude(x: c_int, y: c_int, w: c_int, h: c_int, strength: f32, 
     if (part.w <= 0 or part.h <= 0) return;
     const first = viewStart() orelse return;
     if (proj[0] == 0 or proj[5] == 0 or proj[14] == 0 or !haveDepths()) return;
-    const dark = 0 < strength and 0 < radius and haveOcclusion();
+    const dark = 0 < strength and 0 < radius and haveAllDepths() and haveOcclusion();
+    const shines = 0 < gloss and shinyFrom(first) and haveAllDepths() and haveShine();
     const shade = shadow_count != 0 and haveSoft() and haveShadows();
     const map = (soften != 0 or shade) and haveSoft();
-    if (!dark and !map) return;
+    if (!dark and !map and !shines) return;
 
     const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
     defer _ = c.SDL_SubmitGPUCommandBuffer(cb);
-    encode(cb, null, .{ .first = first, .all = dark, .map = map, .shadows = shade });
+    encode(cb, null, .{ .first = first, .all = dark or shines, .map = map, .shadows = shade, .shine = shines, .resolve = !dark and !shade });
     soft.ready = map;
     if (shade) shadeMap(cb, r, part);
     if (dark) darken(cb, r, part, strength, radius);
+    if (shines) reflectIn(cb, r, part, @min(gloss, 4));
+}
+
+// ---- what shiny surfaces reflect (r_shine) ------------------------------------
+
+/// Whether something from command `first` on is shiny
+fn shinyFrom(first: usize) bool {
+    for (cmds.items[first..]) |*cmd| if (!cmd.clear and 0 < cmd.shine[0]) return true;
+    return false;
+}
+
+fn haveAllDepths() bool {
+    if (all_depths == null) all_depths = createTexture(depths_format, dims.win[0], dims.win[1], 1, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    return all_depths != null;
+}
+
+fn createShine() bool {
+    const usage = c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    const half = Occlusion.size();
+    const mask_format = c.SDL_GPU_TEXTUREFORMAT_R8G8_UNORM;
+    const seen_format = c.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    const levels: u32 = @min(7, std.math.log2_int(u32, @max(half[0], half[1])) + 1);
+    shine.mask = createTexture(mask_format, dims.win[0], dims.win[1], 1, usage) orelse return false;
+    shine.colors = createTexture(scene_format, half[0], half[1], levels, usage) orelse return false;
+    shine.seen = createTexture(seen_format, half[0], half[1], 1, usage) orelse return false;
+    var info = std.mem.zeroes(c.SDL_GPUSamplerCreateInfo);
+    info.min_filter = c.SDL_GPU_FILTER_LINEAR;
+    info.mag_filter = c.SDL_GPU_FILTER_LINEAR;
+    info.mipmap_mode = c.SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+    info.address_mode_u = c.SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    info.address_mode_v = c.SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    info.address_mode_w = c.SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    info.max_lod = 1000;
+    shine.smoothly = c.SDL_CreateGPUSampler(device, &info) orelse return false;
+
+    const mask = createShader(shader_shine_mask, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1) orelse return false;
+    defer c.SDL_ReleaseGPUShader(device, mask);
+    const trace = createShader(shader_shine_trace, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1) orelse return false;
+    defer c.SDL_ReleaseGPUShader(device, trace);
+    const add = createShader(shader_shine_add, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1) orelse return false;
+    defer c.SDL_ReleaseGPUShader(device, add);
+    const small = createShader(shader_bloom_down, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1) orelse return false;
+    defer c.SDL_ReleaseGPUShader(device, small);
+    const one = c.SDL_GPU_SAMPLECOUNT_1;
+    for (&shine.draw, 0..) |*p, cull| p.* = createPipeline(.{ .cull = @intCast(cull), .depth_test = true }, .{ .frag = mask, .format = mask_format, .count = one }) orelse return false;
+    shine.shrink = createFullPipeline(small, scene_format, one, .replace) orelse return false;
+    shine.trace = createFullPipeline(trace, seen_format, one, .replace) orelse return false;
+    shine.add = createFullPipeline(add, scene_format, samples, .cover) orelse return false;
+    return true;
+}
+
+fn releaseShine() void {
+    for ([_]?*c.SDL_GPUTexture{ shine.mask, shine.colors, shine.seen }) |t| if (t) |x| c.SDL_ReleaseGPUTexture(device, x);
+    for (shine.draw ++ [_]?*c.SDL_GPUGraphicsPipeline{ shine.shrink, shine.trace, shine.add }) |p| if (p) |x| c.SDL_ReleaseGPUGraphicsPipeline(device, x);
+    if (shine.smoothly) |x| c.SDL_ReleaseGPUSampler(device, x);
+    shine = .{};
+}
+
+fn haveShine() bool {
+    if (shine.state == .none) {
+        const made = createShine();
+        if (!made) {
+            eng.print("GPU renderer: r_shine doesn't work here: {s}\n", .{sdlError()});
+            releaseShine();
+        }
+        shine.state = if (made) .ready else .failed;
+    }
+    return shine.state == .ready;
+}
+
+/// How shiny what is seen is, against the depth buffer that drawDepths left
+fn drawShine(cb: *c.SDL_GPUCommandBuffer, first: usize) void {
+    var color = std.mem.zeroes(c.SDL_GPUColorTargetInfo);
+    color.texture = shine.mask;
+    color.load_op = c.SDL_GPU_LOADOP_CLEAR;
+    color.store_op = c.SDL_GPU_STOREOP_STORE;
+    var ds = std.mem.zeroes(c.SDL_GPUDepthStencilTargetInfo);
+    ds.texture = depths_pass.buffer;
+    ds.load_op = c.SDL_GPU_LOADOP_LOAD;
+    ds.store_op = c.SDL_GPU_STOREOP_DONT_CARE;
+    ds.stencil_load_op = c.SDL_GPU_LOADOP_DONT_CARE;
+    ds.stencil_store_op = c.SDL_GPU_STOREOP_DONT_CARE;
+    const pass = c.SDL_BeginGPURenderPass(cb, &color, 1, &ds) orelse return;
+    defer c.SDL_EndGPURenderPass(pass);
+    drawAgain(cb, pass, first, .shine);
+}
+
+/// Puts what shiny surfaces reflect, of what has been drawn, on view `r` in
+/// `part` of the scene
+fn reflectIn(cb: *c.SDL_GPUCommandBuffer, r: anytype, part: c.SDL_Rect, strength: f32) void {
+    const scene_texel = texelOf(dims.scene);
+    const half_texel = texelOf(Occlusion.size());
+    var u: OcclusionUniforms = .{
+        .view = .{
+            cast(f32, r.x) * scene_texel[0],       cast(f32, r.y) * scene_texel[1],
+            cast(f32, r.x + r.w) * scene_texel[0], cast(f32, r.y + r.h) * scene_texel[1],
+        },
+        .lens = .{ 1 / proj[0], 1 / proj[5], proj[8], proj[9] },
+        .range = .{ proj[10], proj[14] },
+        .radius = 3000, // how far away what is reflected can be
+        .strength = strength,
+        .depth_texel = texelOf(dims.win),
+        .texel = half_texel,
+    };
+    var target = std.mem.zeroes(c.SDL_GPUColorTargetInfo);
+    target.load_op = c.SDL_GPU_LOADOP_DONT_CARE;
+    target.store_op = c.SDL_GPU_STOREOP_STORE;
+    target.texture = shine.colors;
+    c.SDL_PushGPUFragmentUniformData(cb, 0, &BloomUniforms{ .texel = half_texel, .from = scene_texel, .view = @splat(0), .threshold = -1, .strength = 0 }, @sizeOf(BloomUniforms));
+    smoothPass(cb, shine.shrink, &target, null, &.{.{ .texture = scene, .sampler = present_sampler }});
+    c.SDL_GenerateMipmapsForGPUTexture(cb, shine.colors);
+
+    const depths: c.SDL_GPUTextureSamplerBinding = .{ .texture = all_depths, .sampler = ramp_sampler };
+    const mask: c.SDL_GPUTextureSamplerBinding = .{ .texture = shine.mask, .sampler = ramp_sampler };
+    c.SDL_PushGPUFragmentUniformData(cb, 0, &u, @sizeOf(OcclusionUniforms));
+    target.texture = shine.seen;
+    smoothPass(cb, shine.trace, &target, null, &.{ depths, mask, .{ .texture = shine.colors, .sampler = shine.smoothly } });
+
+    u.texel = scene_texel;
+    u.along = half_texel;
+    c.SDL_PushGPUFragmentUniformData(cb, 0, &u, @sizeOf(OcclusionUniforms));
+    target.load_op = c.SDL_GPU_LOADOP_LOAD;
+    target.texture = scene;
+    if (samples != c.SDL_GPU_SAMPLECOUNT_1) {
+        target.texture = scene_ms;
+        target.resolve_texture = scene;
+        target.store_op = c.SDL_GPU_STOREOP_RESOLVE_AND_STORE;
+    }
+    smoothPass(cb, shine.add, &target, part, &.{ depths, mask, .{ .texture = shine.seen, .sampler = ramp_sampler } });
 }
 
 // ---- the shadows of players (r_playerShadows) ---------------------------------
@@ -2325,7 +2498,7 @@ fn darken(cb: *c.SDL_GPUCommandBuffer, r: anytype, part: c.SDL_Rect, strength: f
     };
     const full_texel = u.depth_texel;
     // (ramp_sampler takes the nearest pixel)
-    const depths: c.SDL_GPUTextureSamplerBinding = .{ .texture = occlusion.depths, .sampler = ramp_sampler };
+    const depths: c.SDL_GPUTextureSamplerBinding = .{ .texture = all_depths, .sampler = ramp_sampler };
     var target = std.mem.zeroes(c.SDL_GPUColorTargetInfo);
     target.load_op = c.SDL_GPU_LOADOP_DONT_CARE;
     target.store_op = c.SDL_GPU_STOREOP_STORE;

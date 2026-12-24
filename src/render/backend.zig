@@ -120,10 +120,11 @@ fn gunScale() f32 {
 }
 
 /// r_ssao: less light where the opaque surfaces of the view meet.  `soft`: for
-/// r_softSmoke, how far they are is needed for what is drawn next
-fn occludeView(dark: bool, soften: bool) void {
+/// r_softSmoke, how far they are is needed for what is drawn next.  `shines`:
+/// for r_shine, what shiny ones reflect
+fn occludeView(dark: bool, soften: bool, shines: bool) void {
     const view = &backEnd.viewParms;
-    c.rhi.Occlude.?(view.viewportX, view.viewportY, view.viewportWidth, view.viewportHeight, if (dark) c.r_ssao.*.value else 0, c.r_ssaoRadius.*.value, @intFromBool(soften));
+    c.rhi.Occlude.?(view.viewportX, view.viewportY, view.viewportWidth, view.viewportHeight, if (dark) c.r_ssao.*.value else 0, c.r_ssaoRadius.*.value, @intFromBool(soften), if (shines) c.r_shine.*.value else 0);
 }
 
 /// Whether the view may have something that r_softSmoke makes fade
@@ -150,7 +151,8 @@ fn drawSurfaces(surfs: []const c.drawSurf_t) void {
     const dark = in_world and 0 < c.r_ssao.*.value;
     const soften = in_world and hasSoft();
     const shadows = in_world and 0 < c.r_playerShadows.*.value and backEnd.viewParms.isPortal == 0;
-    var occlude = dark or soften or shadows;
+    const shines = in_world and 0 < c.r_shine.*.value and backEnd.viewParms.isPortal == 0;
+    var occlude = dark or soften or shadows or shines;
     backEnd.currentEntity = &tr.worldEntity;
     backEnd.pc.c_surfaces +%= cast(c_int, surfs.len);
 
@@ -181,7 +183,7 @@ fn drawSurfaces(surfs: []const c.drawSurf_t) void {
             if (occlude and c.SS_SEE_THROUGH < shader.*.sort) {
                 occlude = false;
                 if (shadows) c.RB_PlayerShadows();
-                occludeView(dark, soften);
+                occludeView(dark, soften, shines);
             }
             c.RB_BeginSurface(shader, fog);
             old_shader = shader;
@@ -221,9 +223,9 @@ fn drawSurfaces(surfs: []const c.drawSurf_t) void {
     }
     refdef.floatTime = time;
     if (old_shader != null) c.RB_EndSurface();
-    if (occlude and (dark or shadows)) {
+    if (occlude and (dark or shadows or shines)) {
         if (shadows) c.RB_PlayerShadows();
-        occludeView(dark, false);
+        occludeView(dark, false, shines);
     }
 
     c.rhi.SetModelView.?(&backEnd.viewParms.world.modelMatrix);

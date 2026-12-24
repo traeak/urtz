@@ -158,6 +158,7 @@ fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
     g.color = d.*.color;
     g.light = d.*.light;
     g.soft = d.*.soft;
+    g.shine = d.*.shine;
     g.map = @intFromBool(d.*.map != 0);
     g.shadow = d.*.shadow;
 
@@ -214,9 +215,9 @@ fn shadows(num: c_int, list: [*c]const c.gpuShadow_t) callconv(.c) void {
     c.UrtGpu_Shadows(num, list);
 }
 
-fn occlude(x: c_int, y: c_int, w: c_int, h: c_int, strength: f32, radius: f32, soft: c.qboolean) callconv(.c) void {
+fn occlude(x: c_int, y: c_int, w: c_int, h: c_int, strength: f32, radius: f32, soft: c.qboolean, shine: f32) callconv(.c) void {
     count(c.RHI_CALL_OCCLUDE);
-    c.UrtGpu_Occlude(x, y, w, h, strength, radius, cast(c_int, soft));
+    c.UrtGpu_Occlude(x, y, w, h, strength, radius, cast(c_int, soft), shine);
 }
 
 // ---- images ----------------------------------------------------------------
