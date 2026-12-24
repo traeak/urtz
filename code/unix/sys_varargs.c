@@ -26,6 +26,14 @@ void Sys_FrameSleep( void ) {
 #endif
 }
 
+// Between frames, for about so long.  (A dedicated server waits in NET_Sleep.)
+void Sys_Wait( int msec ) {
+#ifndef DEDICATED
+	extern void Plat_Wait( int msec );
+	Plat_Wait( msec );
+#endif
+}
+
 void Sys_Error( const char *error, ... ) {
 	va_list		argptr;
 	char		string[1024];

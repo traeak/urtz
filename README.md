@@ -116,7 +116,9 @@ monitor's. With X11 and an AMD graphics card:
         VK_DRIVER_FILES=/usr/share/vulkan/icd.d/radeon_icd.x86_64.json zig-out/bin/Quake3-UrT.x86_64
 
 * Limit the frame rate with `com_maxfps`. The engine counts whole milliseconds a
-  frame, so 91 to 100 all give 100 frames a second, and 90 gives 90.9.
+  frame, so 91 to 100 all give 100 frames a second, and 90 gives 90.9. Until the
+  next frame is due the game sleeps, a millisecond at a time. `com_yieldCPU 0` keeps
+  a processor core busy instead, as before.
 
 While the game runs, `xprop -name Quake3-UrT _VARIABLE_REFRESH` in a terminal says
 `_VARIABLE_REFRESH(CARDINAL) = 1` if it is in use.

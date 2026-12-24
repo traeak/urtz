@@ -59,7 +59,7 @@ enum { H_OPS, H_FRAMES, H_INITDEAD, H_DEAD, H_QUIT, H_RECURSIVE, H_STORM, H_DROP
 	H_BADEVENT, H_LOOPCL, H_LOOPSV, H_SPEEDS, H_SPEEDS3, H_TRACE, H_KEYREAD, H_KEYBAD, H_KEYWRITTEN, H_KEYFAIL, H_LONGGAME, H_CONFIG, H_CONFIGFAIL, H_WRITECONFIG, H_WCUSAGE,
 	H_ALTIVEC, H_HITCH, H_DEDTOCL, H_CLTODED, H_VIEWLOG, H_ZALLOC, H_ZFREE, H_ZBAD, H_ZFULL, H_ZTRASH, H_ZTWICE, H_ZNOID, H_ZNULL, H_ZTAGS, H_ZTAG0, H_STATIC, H_COPY, H_HUNK,
 	H_HUNKFULL, H_HUNKBAD, H_TEMP, H_TEMPFULL, H_TEMPORDER, H_TEMPMAGIC, H_SWAPPED, H_MARK, H_HCLEAR, H_MEMINFO, H_MEMBLOCKS, H_HUNKMIN, H_HUNKHUGE, H_WEAK, H_ONE, H_SOME, H_NONE,
-	H_FULLLINE, H_KEYNAME, H_FILES, H_CVARS, H_EMPTYLINE, H_ERRORCMD, H_FREEZE, H_FREEZENAN, H_MSECWILD, H_TOUCH, H_ZHEAP, H_HUNKEXACT, H_TEMPEXACT, H_END, NH };
+	H_FULLLINE, H_KEYNAME, H_FILES, H_CVARS, H_EMPTYLINE, H_ERRORCMD, H_FREEZE, H_FREEZENAN, H_MSECWILD, H_TOUCH, H_ZHEAP, H_HUNKEXACT, H_TEMPEXACT, H_END, H_WAIT, NH };
 int cq_stats[160];
 static const char *snames[NH] = { "operations", "frames to their end", "start ended by Sys_Error", "Sys_Error", "quit", "recursive error", "errors one after the other", "drop", "disconnect",
 	"need CD", "need CD with a client", "fatal error", "error past 4095", "redirected print", "redirect flushed", "log opened", "log not opened", "log flushed", "log written",
@@ -71,7 +71,7 @@ static const char *snames[NH] = { "operations", "frames to their end", "start en
 	"viewlog changed", "zone block", "zone free", "zone bad size", "zone full", "zone block written past", "zone freed twice", "zone freed without id", "zone freed null", "zone tags freed",
 	"zone tag 0", "static string freed", "string copied", "hunk block", "hunk full", "hunk bad size", "temp block", "temp full", "temp freed out of order", "temp bad magic",
 	"hunk sides changed", "hunk marked", "hunk cleared", "meminfo", "meminfo with blocks", "hunk below the least", "hunk past the most", "weak random bytes", "one match", "more matches",
-	"no match", "line full", "key completed", "file completed", "cvar completed", "empty line", "error command", "freeze", "freeze nan", "msec past an int", "memory touched", "zone heap damaged", "hunk filled to the end", "temp to the end", "alive at the end, nothing lost" };
+	"no match", "line full", "key completed", "file completed", "cvar completed", "empty line", "error command", "freeze", "freeze nan", "msec past an int", "memory touched", "zone heap damaged", "hunk filled to the end", "temp to the end", "alive at the end, nothing lost", "wait for the next frame" };
 #ifdef DEDICATED
 static const int ded_build = 1;
 #else
@@ -261,6 +261,15 @@ void CL_CDDialog(void) { HIT(H_NEEDCDCL); note("CL_CDDialog"); }
 void CL_StartHunkUsers(void) { note("CL_StartHunkUsers"); maybe(); }
 void CL_Frame(int msec) { notef("CL_Frame %d", msec); *A->time_frontend = rn(9); *A->time_backend = rn(9); maybe(); spot(2); }
 qboolean CL_IsDownloading(void) { return rn(8) == 0; }
+/* (the clock goes on in Sys_GetEvent) */
+void Sys_Wait(int msec) {
+	notef("wait %d", msec); HIT(H_WAIT);
+	if (msec != 1) bads("waits for longer than until the next look at the packets");
+	if (atoi(Cvar_VariableString("com_yieldCPU")) == 0) bads("waits with com_yieldCPU 0");
+	if (atoi(Cvar_VariableString("dedicated"))) bads("a dedicated server waits here");
+	if (atoi(Cvar_VariableString("timedemo"))) bads("a timedemo waits");
+	if (atoi(Cvar_VariableString("com_maxfps")) <= 0) bads("waits with no com_maxfps");
+}
 void CL_KeyEvent(int k, qboolean d, unsigned t) { HIT(H_KEY); notef("key %d %d %u", k, d, t); maybe(); }
 void CL_CharEvent(int k) { HIT(H_CHAR); notef("char %d", k); maybe(); }
 void CL_MouseEvent(int x, int y, int t) { HIT(H_MOUSE); notef("mouse %d %d %d", x, y, t); maybe(); }
@@ -454,9 +463,9 @@ static void op_line(void) {
 
 /* ---- the rest ------------------------------------------------------------------------- */
 static void op_cvars(void) {
-	static const char *n[] = { "com_maxfps", "com_speeds", "timescale", "fixedtime", "com_showtrace", "com_dropsim", "viewlog", "timedemo", "com_cameraMode", "sv_running", "cl_running", "com_buildScript", "dedicated", "com_altivec", "logfile", "developer" };
+	static const char *n[] = { "com_maxfps", "com_speeds", "timescale", "fixedtime", "com_showtrace", "com_dropsim", "viewlog", "timedemo", "com_cameraMode", "sv_running", "cl_running", "com_buildScript", "dedicated", "com_altivec", "logfile", "developer", "com_yieldCPU" };
 	static const char *v[] = { "0", "0", "1", "1", "2", "3", "0.5", "-5", "125", "1000", "1e12", "-1e12", "nan", "700", "2147483648" };
-	int i = rn(16), j = rn(15);
+	int i = rn(17), j = rn(15);
 	if (i == 11 && rn(40)) return;	/* every error fatal */
 	if (i == 0 && j == 4) j = 8;
 	if (i == 1 && rn(3) == 0) j = 5;

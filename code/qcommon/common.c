@@ -65,6 +65,7 @@ cvar_t	*com_fixedtime;
 cvar_t	*com_dropsim;		// 0.0 to 1.0, simulated packet drops
 cvar_t	*com_journal;
 cvar_t	*com_maxfps;
+static cvar_t	*com_yieldCPU;
 cvar_t	*com_altivec;
 cvar_t	*com_timedemo;
 cvar_t	*com_sv_running;
@@ -2503,6 +2504,7 @@ void Com_Init( char *commandLine ) {
 	//
 	com_altivec = Cvar_Get ("com_altivec", "1", CVAR_ARCHIVE);
 	com_maxfps = Cvar_Get ("com_maxfps", "85", CVAR_ARCHIVE);
+	com_yieldCPU = Cvar_Get ("com_yieldCPU", "1", CVAR_ARCHIVE);
 	com_blood = Cvar_Get ("com_blood", "1", CVAR_ARCHIVE);
 
 	com_developer = Cvar_Get ("developer", "0", CVAR_TEMP );
@@ -2791,6 +2793,10 @@ void Com_Frame( void ) {
 			lastTime = com_frameTime;		// possible on first frame
 		}
 		msec = com_frameTime - lastTime;
+		if ( com_yieldCPU->integer && minMsec - msec > 1 ) {
+			extern void Sys_Wait( int msec );
+			Sys_Wait( 1 );		// but spin through the last one
+		}
 	} while ( msec < minMsec );
 	Cbuf_Execute ();
 

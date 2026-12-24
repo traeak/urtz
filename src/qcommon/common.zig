@@ -95,6 +95,7 @@ pub export var com_logfileName: Cvar = null;
 var fixedtime: Cvar = null;
 var dropsim: Cvar = null; // 0 to 1, packets dropped
 var maxfps: Cvar = null;
+var yield_cpu: Cvar = null; // sleep until the next frame, rather than spin
 var timedemo: Cvar = null;
 var com_logfile: Cvar = null; // 1: buffered, 2: flushed after each print
 var showtrace: Cvar = null;
@@ -832,6 +833,7 @@ export fn Com_InitBody(command_line: [*:0]u8) void {
 
     com_altivec = c.Cvar_Get("com_altivec", "1", c.CVAR_ARCHIVE);
     maxfps = c.Cvar_Get("com_maxfps", "85", c.CVAR_ARCHIVE);
+    yield_cpu = c.Cvar_Get("com_yieldCPU", "1", c.CVAR_ARCHIVE);
     com_blood = c.Cvar_Get("com_blood", "1", c.CVAR_ARCHIVE);
 
     com_developer = c.Cvar_Get("developer", "0", c.CVAR_TEMP);
@@ -937,6 +939,8 @@ fn speedsTime() c_int {
     return if (com_speeds.*.integer != 0) milliseconds() else 0;
 }
 
+extern fn Sys_Wait(msec: c_int) void; // sys_varargs.c
+
 var last_time: c_int = 0;
 
 /// Com_Frame, with a place for errors to come back to
@@ -961,6 +965,9 @@ export fn Com_FrameBody() void {
         if (com_frameTime < last_time) last_time = com_frameTime; // possible on the first frame
         msec = com_frameTime -% last_time;
         if (least <= msec) break;
+        // Not through the last one, which may be nearly over.  One at a time,
+        // to see to packets and keys in between.
+        if (yield_cpu.*.integer != 0 and 1 < least - msec) Sys_Wait(1);
     }
     c.Cbuf_Execute();
 
