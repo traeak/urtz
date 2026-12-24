@@ -209,13 +209,19 @@ fn partScan() void {
     // 407..410 share the gentity layout documented in the ragdoll notes
     // (origin +24, vel +36, bbox +436/+448, mask +588, flag +824).
     if (g_eng) |e| {
-        var k: usize = 0;
-        while (k < 8) : (k += 1) {
-            const n: usize = 407 + k;
+        // The corpse-part entity slots are map-dependent (mandolin 407..410,
+        // other maps allocate them elsewhere).  Scan the whole gentity heap
+        // and print only slots that carry a live flight velocity, so the
+        // per-frame limb velocity transition is observable on every map.
+        var n: usize = 1;
+        while (n < 1100) : (n += 1) {
             const p: usize = 34091368 + n * 880;
             const o = [_]f32{ @bitCast(e.readGlobalInt(p + 24)), @bitCast(e.readGlobalInt(p + 28)), @bitCast(e.readGlobalInt(p + 32)) };
             const v = [_]f32{ @bitCast(e.readGlobalInt(p + 36)), @bitCast(e.readGlobalInt(p + 40)), @bitCast(e.readGlobalInt(p + 44)) };
-            std.debug.print("PART {d}: o=({d:.4},{d:.4},{d:.4}) v=({d:.4},{d:.4},{d:.4}) f824={d} m588={d}\n", .{ n, o[0], o[1], o[2], v[0], v[1], v[2], e.readGlobalInt(p + 824), e.readGlobalInt(p + 588) });
+            const sp2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+            if (sp2 > 1.0) {
+                std.debug.print("PART {d}: o=({d:.4},{d:.4},{d:.4}) v=({d:.4},{d:.4},{d:.4}) f824={d} m588={d}\n", .{ n, o[0], o[1], o[2], v[0], v[1], v[2], e.readGlobalInt(p + 824), e.readGlobalInt(p + 588) });
+            }
         }
     }
 }
