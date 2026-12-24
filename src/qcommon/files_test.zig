@@ -18,8 +18,17 @@ comptime {
 }
 
 extern fn fq_run(seed: u32, nops: c_int, verbose: c_int, why: [*]u8, whylen: c_int) c_int;
+extern fn fq_hidden(why: [*]u8, whylen: c_int) c_int;
 extern fn fq_stat_name(i: c_int) ?[*:0]const u8;
 extern var fq_stats: [160]c_int;
+
+test "FS_ReadHidden: the copies of a file behind the one that is found" {
+    var why: [512]u8 = @splat(0);
+    if (fq_hidden(&why, why.len) != 0) {
+        std.debug.print("{s}\n", .{std.mem.sliceTo(&why, 0)});
+        return error.Differs;
+    }
+}
 
 fn envInt(name: [*:0]const u8, default: usize) usize {
     const s = std.c.getenv(name) orelse return default;

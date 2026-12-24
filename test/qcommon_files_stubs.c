@@ -7,6 +7,9 @@
 #include "../code/qcommon/q_shared.h"
 #include "../code/qcommon/qcommon.h"
 #include <dirent.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <fcntl.h>
 #include <fnmatch.h>
 #include <setjmp.h>
@@ -378,4 +381,63 @@ int fq_run(unsigned seed, int nops, int verbose_, char *why, int whylen) {
 	wipe(root, 0);
 	if (!s->done) { snprintf(why, whylen, "the scenario crashed (status %#x)", st); return 1; }
 	memcpy(fq_stats, s->stats, sizeof(fq_stats)); snprintf(why, whylen, "%s", s->why); return s->r;
+}
+
+/* ---- FS_ReadHidden, which the C doesn't have -------------------------------------------------- */
+static unsigned textsum(const char *s) { unsigned h = 1; while (*s) h = h * 31 + (unsigned char)*s++; return h; }	/* a CRC of its own, for the pk3's checksum */
+/* a pk3 with a default.cfg and the texts as scripts/a.shader; the one called "damaged" can't be read */
+static void texts_pk3(const char *path, const char *const *texts) {
+	FILE *f; int i, n, off[8]; unsigned cd;
+	folders(path); if (!(f = fopen(path, "wb"))) return;
+	for (n = 0; texts[n]; n++) {
+		const char *nm = n ? "scripts/a.shader" : "default.cfg"; int l = strlen(texts[n]), m = strcmp(texts[n], "damaged") ? 0 : 99;
+		off[n] = ftell(f); le(f, 0x04034b50, 4); le(f, 20, 2); le(f, 0, 2); le(f, m, 2); le(f, 0, 4); le(f, textsum(texts[n]), 4); le(f, l, 4); le(f, l, 4); le(f, strlen(nm), 2); le(f, 0, 2); fputs(nm, f); fputs(texts[n], f);
+	}
+	cd = ftell(f);
+	for (i = 0; i < n; i++) {
+		const char *nm = i ? "scripts/a.shader" : "default.cfg"; int l = strlen(texts[i]), m = strcmp(texts[i], "damaged") ? 0 : 99;
+		le(f, 0x02014b50, 4); le(f, 20, 2); le(f, 20, 2); le(f, 0, 2); le(f, m, 2); le(f, 0, 4); le(f, textsum(texts[i]), 4); le(f, l, 4); le(f, l, 4); le(f, strlen(nm), 2);
+		le(f, 0, 2); le(f, 0, 2); le(f, 0, 2); le(f, 0, 2); le(f, 0, 4); le(f, off[i], 4); fputs(nm, f);
+	}
+	i = ftell(f); le(f, 0x06054b50, 4); le(f, 0, 4); le(f, n, 2); le(f, n, 2); le(f, i - cd, 4); le(f, cd, 4); le(f, 0, 2); fclose(f);
+}
+static void text_file(const char *path, const char *text) { FILE *f; folders(path); if ((f = fopen(path, "wb"))) { fputs(text, f); fclose(f); } }
+/* the file that is found, and those behind it */
+static void all_of(const char *n, char *out) {
+	void *b = 0; int i, r = FS_ReadFile(n, &b); *out = 0;
+	if (b) { if (r != (int)strlen(b)) strcat(out, "(length) "); strcat(out, b); FS_FreeFile(b); }
+	for (i = 0; i < 20; i++) { b = &b; r = FS_ReadHidden(n, i, &b); if (!b) { if (r != -1) strcat(out, " (not -1)"); break; } if (r != (int)strlen(b)) strcat(out, " (length)"); strcat(out, " | "); strcat(out, b); FS_FreeFile(b); }
+	b = &b; if (FS_ReadHidden(n, i + 1, &b) != -1 || b || FS_ReadHidden(n, -1, &b) != -1) strcat(out, " (more)");
+}
+static void hidden(char *why, int len) {
+	static const char *const p0[] = { "0", "base 0", 0 }, *const p1[] = { "1", "base 1, first", "base 1, last", 0 }, *const h0[] = { "2", "home", 0 }, *const h1[] = { "3", "damaged", 0 };
+	char p[600], got[2000], sums[200], names_[400], *s, *n; int fds, i; static const char want[] = "home | home folder | base 1, last | base 1, first | base 0 | base folder";
+	snprintf(base, sizeof(base), "%s/b", root); snprintf(home[1], 256, "%s/1", root); com_journal = &journal; side = 1;
+	snprintf(p, sizeof(p), "%s/q3ut4/pak0.pk3", base); texts_pk3(p, p0); snprintf(p, sizeof(p), "%s/q3ut4/pak1.pk3", base); texts_pk3(p, p1);
+	snprintf(p, sizeof(p), "%s/q3ut4/a.pk3", home[1]); texts_pk3(p, h0); snprintf(p, sizeof(p), "%s/q3ut4/z.pk3", home[1]); texts_pk3(p, h1);
+	snprintf(p, sizeof(p), "%s/q3ut4/scripts/a.shader", base); text_file(p, "base folder"); snprintf(p, sizeof(p), "%s/q3ut4/scripts/a.shader", home[1]); text_file(p, "home folder");
+	if (setjmp(jb)) { snprintf(why, len, "an error"); return; }
+	fds = openfds(); FS_InitFilesystem(); i = openfds();
+	all_of("scripts/a.shader", got); if (strcmp(got, want)) { snprintf(why, len, "got %s", got); return; }
+	all_of("scripts/A.shader", got); if (strncmp(got, "home | base 1, last | base 1, first | base 0", 44)) { snprintf(why, len, "in capitals: got %s", got); return; }
+	all_of("scripts/none.shader", got); if (*got) { snprintf(why, len, "of none: got %s", got); return; }
+	all_of("../1/q3ut4/scripts/a.shader", got); if (*got) { snprintf(why, len, "outside: got %s", got); return; }
+	if (FS_LoadStack() || openfds() != i) { snprintf(why, len, "left open"); return; }
+#ifdef __GLIBC__
+	{ size_t before = mallinfo2().uordblks; for (i = 0; i < 100; i++) all_of("scripts/a.shader", got); if (before + 20000 < mallinfo2().uordblks) { snprintf(why, len, "%d bytes lost", (int)(mallinfo2().uordblks - before)); return; } }
+#endif
+	/* a pure server that has only pak0 and pak1 */
+	Q_strncpyz(sums, FS_LoadedPakChecksums(), sizeof(sums)); Q_strncpyz(names_, FS_LoadedPakNames(), sizeof(names_)); got[0] = 0;
+	for (s = sums, n = names_; *s && *n; ) { char *se = s + strcspn(s, " "), *ne = n + strcspn(n, " "); if (!strncmp(n, "pak", 3)) { strncat(got, s, se - s); strcat(got, " "); } s = *se ? se + 1 : se; n = *ne ? ne + 1 : ne; }
+	FS_PureServerSetLoadedPaks(got, ""); all_of("scripts/a.shader", got);
+	if (strcmp(got, "base 1, last | base 1, first | base 0")) { snprintf(why, len, "on a pure server: got %s", got); return; }
+	FS_Shutdown(0); if (openfds() != fds) snprintf(why, len, "files left open");
+}
+int fq_hidden(char *why, int len) {
+	int st = 0, fd[2]; pid_t pid; const char *tmp = getenv("TMPDIR"); snprintf(root, sizeof(root), "%s/fq-XXXXXX", tmp && strlen(tmp) < 120 ? tmp : "/tmp");
+	if (pipe(fd) || !mkdtemp(root)) { snprintf(why, len, "no temporary folder"); return 1; }
+	rootlen = strlen(root); why[0] = 0; fflush(0);
+	if ((pid = fork()) == 0) { hidden(why, len); if (write(fd[1], why, len) != len) _exit(1); _exit(0); }
+	if (pid < 0 || waitpid(pid, &st, 0) != pid || st || read(fd[0], why, len) != len) snprintf(why, len, "it crashed (status %#x)", st);
+	close(fd[0]); close(fd[1]); wipe(root, 0); return why[0] != 0;
 }

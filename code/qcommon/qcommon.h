@@ -632,6 +632,10 @@ int		FS_ReadFile( const char *qpath, void **buffer );
 // the buffer should be considered read-only, because it may be cached
 // for other uses.
 
+int		FS_ReadHidden( const char *qpath, int which, void **buffer );
+// the same for the copies of a file that FS_ReadFile passes over, as another
+// is found first: which is 0 for the next one, and so on; -1 past the last
+
 void	FS_ForceFlush( fileHandle_t f );
 // forces flush on files we're writing to.
 

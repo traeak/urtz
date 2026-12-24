@@ -455,6 +455,7 @@ fn initRef() void {
         .CIN_PlayCinematic = c.CIN_PlayCinematic,
         .CIN_RunCinematic = c.CIN_RunCinematic,
         .CL_WriteAVIVideoFrame = c.CL_WriteAVIVideoFrame,
+        .FS_ReadHidden = c.FS_ReadHidden,
     };
     const ret = c.GetRefAPI(c.REF_API_VERSION, &ri);
     Com_Printf("-------------------------------\n");

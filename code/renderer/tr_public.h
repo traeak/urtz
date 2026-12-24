@@ -167,6 +167,10 @@ typedef struct {
 	e_status (*CIN_RunCinematic) (int handle);
 
 	void	(*CL_WriteAVIVideoFrame)( const byte *buffer, int size );
+
+	// a file that is in more than one place: the copies FS_ReadFile passes
+	// over, from 0 on, or -1
+	int		(*FS_ReadHidden)( const char *name, int which, void **buf );
 } refimport_t;
 
 

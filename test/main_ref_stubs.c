@@ -188,6 +188,7 @@ void CM_DrawDebugSurface(void (*d)(int, int, float *)) { }
 
 /* ---- files ------------------------------------------------------------------- */
 int FS_ReadFile(const char *n, void **b) { return -1; }
+int FS_ReadHidden(const char *n, int which, void **b) { return -1; }
 void FS_FreeFile(void *b) { }
 void FS_WriteFile(const char *n, const void *b, int size) { }
 char **FS_ListFiles(const char *d, const char *e, int *n) { return NULL; }
@@ -305,6 +306,7 @@ refexport_t *GetRefAPI(int version, refimport_t *ri) {
 	tr("scaled %d", ri->Milliseconds());
 	ri->Malloc(op_width);
 	i.Milliseconds = NULL; i.Malloc = NULL; /* each side's own */
+	i.FS_ReadHidden = NULL; /* the C has none */
 	th(&i, sizeof(i));
 	memset(&r, 0, sizeof(r));
 	r.Shutdown = re_shutdown; r.BeginRegistration = re_begin; r.RegisterShader = re_shader;

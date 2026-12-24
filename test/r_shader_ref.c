@@ -252,6 +252,30 @@ static int stub_FS_ReadFile( const char *name, void **buf ) {
 	return -1;
 }
 
+/* The files that others hide, for the Zig side; the last must be NULL */
+static const char *const *hidden_names, *const *hidden_texts;
+
+static int stub_FS_ReadHidden( const char *name, int which, void **buf ) {
+	int i;
+	*buf = NULL;
+	for ( i = 0; hidden_names[i]; i++ ) {
+		char want[MAX_QPATH];
+		snprintf( want, sizeof want, "scripts/%s", hidden_names[i] );
+		if ( !strcmp( want, name ) && which-- == 0 ) {
+			*buf = strdup( hidden_texts[i] );
+			files_out++;
+			return strlen( hidden_texts[i] );
+		}
+	}
+	return -1;
+}
+
+void s_hidden( const char *const *names, const char *const *texts ) {
+	hidden_names = names;
+	hidden_texts = texts;
+	ri.FS_ReadHidden = names ? stub_FS_ReadHidden : NULL;
+}
+
 static void stub_FS_FreeFile( void *buf ) {
 	free( buf );
 	files_out--;

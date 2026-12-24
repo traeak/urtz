@@ -422,7 +422,14 @@ var hash_table: [FILE_HASH_SIZE]?*Shader = @splat(null);
 /// The text of all shader files, and for each hash of a shader name the
 /// (null-terminated) list of where names with that hash start in it.
 var shader_text: ?[*:0]u8 = null;
-var text_hash: [MAX_SHADERTEXT_HASH]?[*]?[*:0]u8 = @splat(null);
+var text_hash: Names = @splat(null);
+
+/// The same for the shader files that others of the same name hide: a map's
+/// pk3 with a scripts/mc-util.shader of its own hides the game's, and with it
+/// what only that one defines.
+pub var hidden_hash: Names = @splat(null);
+
+const Names = [MAX_SHADERTEXT_HASH]?[*]?[*:0]u8;
 
 var settings: Settings = .{};
 
@@ -1693,6 +1700,20 @@ fn findShaderInShaderText(shader_name: [*:0]const u8) ?[*:0]u8 {
     return null;
 }
 
+/// The same in the files that others hide: the last, which is the one that
+/// would be found first if those weren't there.
+fn findHiddenShader(shader_name: [*:0]const u8) ?[*:0]u8 {
+    const list = hidden_hash[hashValue(shader_name, MAX_SHADERTEXT_HASH)] orelse return null;
+    var last: ?[*:0]u8 = null;
+    var i: usize = 0;
+    while (list[i]) |start| : (i += 1) {
+        var p: ?[*:0]u8 = start;
+        const t = token(&p, true);
+        if (eql(t, shader_name)) last = p;
+    }
+    return last;
+}
+
 /// Always returns a valid shader, but it might be the default shader if the
 /// real one can't be found.
 export fn R_FindShaderByName(shader_name: ?[*:0]const u8) *Shader {
@@ -1836,23 +1857,17 @@ export fn R_FindShader(shader_name: [*:0]const u8, lightmap_index: c_int, mip_ra
     beginShader(&stripped, lightmap);
 
     // attempt to define shader from an explicit parameter file
-    if (findShaderInShaderText(&stripped)) |definition| {
-        // enable this when building a pak file to get a global list
-        // of all explicit shaders
-        if (settings.printShaders) print(PRINT_ALL, "*SHADER* {s}\n", .{std.mem.span(shader_name)});
-
-        var text: ?[*:0]u8 = definition;
-        if (!parseShader(&text)) {
-            // had errors, so use default shader
-            shader.defaultShader = 1;
-        }
-        return finishShader();
-    }
+    if (findShaderInShaderText(&stripped)) |definition| return define(shader_name, definition);
 
     // if not defined in the in-memory shader descriptions,
     // look for a single supported image file
     const mip = mip_raw_image != 0;
     const image: *Image = c.R_FindImageFile(shader_name, @intFromBool(mip), @intFromBool(mip), if (mip) c.GL_REPEAT else c.GL_CLAMP) orelse {
+        // rather than none: that of a file which another one hides
+        if (findHiddenShader(&stripped)) |definition| {
+            print(PRINT_DEVELOPER, "Shader {s} is only in a hidden shader file\n", .{std.mem.span(shader_name)});
+            return define(shader_name, definition);
+        }
         print(PRINT_DEVELOPER, "Couldn't find image file for shader {s}\n", .{std.mem.span(shader_name)});
         shader.defaultShader = 1;
         return finishShader();
@@ -1860,6 +1875,20 @@ export fn R_FindShader(shader_name: [*:0]const u8, lightmap_index: c_int, mip_ra
 
     // create the default shading commands
     defaultStages(image);
+    return finishShader();
+}
+
+/// Makes the scratch shader what its definition says
+fn define(shader_name: [*:0]const u8, definition: [*:0]u8) *Shader {
+    // enable this when building a pak file to get a global list
+    // of all explicit shaders
+    if (settings.printShaders) print(PRINT_ALL, "*SHADER* {s}\n", .{std.mem.span(shader_name)});
+
+    var text: ?[*:0]u8 = definition;
+    if (!parseShader(&text)) {
+        // had errors, so use default shader
+        shader.defaultShader = 1;
+    }
     return finishShader();
 }
 
@@ -2004,6 +2033,9 @@ export fn R_ShaderList_f() void {
 
 var buffers: [MAX_SHADER_FILES]?[*:0]u8 = @splat(null);
 
+/// Of each file's text, to know it again
+var text_sums: [MAX_SHADER_FILES]u64 = undefined;
+
 /// Finds and loads all .shader files, combining them into a single large
 /// text block that can be scanned for shader names, and indexes the names.
 fn scanAndLoadShaderFiles() void {
@@ -2033,13 +2065,63 @@ fn scanAndLoadShaderFiles() void {
         }
     }
 
-    // build single large buffer
-    const size = sum + 2 * cast(i64, n);
-    if (std.math.maxInt(c_int) < size or size < 1) {
+    for (text_sums[0..n], buffers[0..n]) |*to, b| to.* = sumOf(b.?);
+    if (!fits(sum, n)) {
         freeBuffers(n);
         c.ri.FS_FreeFileList.?(files);
         fail("R_InitShaders: too much shader text", .{});
     }
+    const all = join(sum, n);
+    shader_text = all;
+    index(all, &text_hash);
+
+    loadHiddenShaderFiles(files[0..n]);
+    c.ri.FS_FreeFileList.?(files);
+}
+
+/// What the files hide: all other copies that say something else
+fn loadHiddenShaderFiles(files: []const [*c]u8) void {
+    const read = c.ri.FS_ReadHidden orelse return;
+    var sum: i64 = 0;
+    var n: usize = 0;
+    // the first that are read are the last in the text
+    var i = files.len;
+    while (0 < i) {
+        i -= 1;
+        var filename: [MAX_QPATH]u8 = @splat(0);
+        c.Com_sprintf(&filename, filename.len, "scripts/%s", files[i]);
+        var which: c_int = 0;
+        while (n < MAX_SHADER_FILES) : (which += 1) {
+            var buffer: ?[*:0]u8 = null;
+            const len = read(&filename, which, @ptrCast(&buffer));
+            const b = buffer orelse break;
+            if (sumOf(b) == text_sums[i]) {
+                c.ri.FS_FreeFile.?(b);
+                continue;
+            }
+            buffers[n] = b;
+            sum += len;
+            n += 1;
+        }
+    }
+    if (n == 0) return;
+    if (!fits(sum, n)) return freeBuffers(n);
+    index(join(sum, n), &hidden_hash);
+}
+
+fn sumOf(text: [*:0]const u8) u64 {
+    return std.hash.Wyhash.hash(0, std.mem.span(text));
+}
+
+fn fits(sum: i64, n: usize) bool {
+    const size = sum + 2 * cast(i64, n);
+    return 0 < size and size <= std.math.maxInt(c_int);
+}
+
+/// The n texts in buffers, of `sum` bytes, compressed into a single one, the
+/// last first; frees them.
+fn join(sum: i64, n: usize) [*:0]u8 {
+    const size = sum + 2 * cast(i64, n);
     const text = alloc(u8, cast(usize, size));
     var at: usize = 0;
 
@@ -2058,12 +2140,11 @@ fn scanAndLoadShaderFiles() void {
         at += 1;
         text[at] = 0;
     }
-    const all: [*:0]u8 = @ptrCast(text);
-    shader_text = all;
+    return @ptrCast(text);
+}
 
-    // free up memory
-    c.ri.FS_FreeFileList.?(files);
-
+/// Lists where the shader names start in a text.
+fn index(all: [*:0]u8, to: *Names) void {
     // count the shader names in each hash, then list where they start
     var sizes: [MAX_SHADERTEXT_HASH]usize = @splat(0);
     var names: usize = 0;
@@ -2077,7 +2158,7 @@ fn scanAndLoadShaderFiles() void {
     }
 
     var mem = alloc(?[*:0]u8, names + MAX_SHADERTEXT_HASH);
-    for (&text_hash, sizes) |*list, count| {
+    for (to, sizes) |*list, count| {
         list.* = mem;
         mem += count + 1;
     }
@@ -2089,7 +2170,7 @@ fn scanAndLoadShaderFiles() void {
         const t = token(&p, true);
         if (t.len == 0) break;
         const hash = hashValue(t, MAX_SHADERTEXT_HASH);
-        text_hash[hash].?[sizes[hash]] = start;
+        to[hash].?[sizes[hash]] = start;
         sizes[hash] += 1;
         SkipBracedSection(&p);
     }
@@ -2150,6 +2231,7 @@ export fn R_InitShaders() void {
     hash_table = @splat(null);
     shader_text = null;
     text_hash = @splat(null);
+    hidden_hash = @splat(null);
 
     createInternalShaders();
     scanAndLoadShaderFiles();

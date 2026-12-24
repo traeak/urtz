@@ -33,6 +33,7 @@ extern fn s_commands(n: c_int, sorts: [*]const c_uint) void;
 extern fn s_reset() void;
 extern fn s_log() [*:0]const u8;
 extern fn s_files_out() c_int;
+extern fn s_hidden(names: ?[*]const ?[*:0]const u8, texts: ?[*]const ?[*:0]const u8) void;
 extern fn s_lists_out() c_int;
 extern fn s_call(ref: c_int, op: c_int, a: ?[*:0]const u8, b: ?[*:0]const u8, c: ?[*:0]const u8, i: c_int, j: c_int) c_int;
 extern fn s_dump() [*:0]const u8;
@@ -1041,6 +1042,75 @@ test "R_InitShaders again forgets the old text" {
     _ = s_call(0, @backingInt(Op.init), null, null, null, 0, 0);
     const i = s_call(0, @backingInt(Op.find), "textures/a", null, null, -1, 1);
     try testing.expect(s_shader(i, 0).?.explicitlyDefined == 0);
+}
+
+test "a shader that is only in a hidden file" {
+    const stage = "{\n{\nmap textures/$.tga\n}\n}\n";
+    const text = struct {
+        fn of(comptime names: []const [:0]const u8, comptime images: []const [:0]const u8) [:0]const u8 {
+            return comptime all: {
+                var all: [:0]const u8 = "";
+                for (names, images) |n, i| {
+                    const at = std.mem.findScalar(u8, stage, '$').?;
+                    all = all ++ n ++ "\n" ++ stage[0..at] ++ i ++ stage[at + 1 ..];
+                }
+                break :all all;
+            };
+        }
+    }.of;
+    var files: Files = .{};
+    defer files.deinit();
+    const a = text(&.{ "textures/both", "textures/map" }, &.{ "shown", "shown" });
+    try files.add("a.shader", a);
+    try files.add("b.shader", text(&.{"textures/other"}, &.{"shown"}));
+    const names = [_]?[*:0]const u8{ "a.shader", "a.shader", "a.shader", "b.shader", null };
+    const texts = [_]?[*:0]const u8{
+        // the same again; the next found, and one behind it
+        a,
+        text(&.{ "textures/both", "textures/missing1", "textures/picture" }, &.{ "near", "near", "near" }),
+        text(&.{ "textures/missing1", "textures/missing2" }, &.{ "far", "far" }),
+        // one that ends in the middle, which is no other's trouble
+        "textures/missing3\n{\n{\nmap textures/b.tga\n}\n}\ntextures/missing4\n{\n{\nmap textures/b.tga\n",
+        null,
+    };
+    Settings.apply(.{});
+    files.apply();
+    s_commands(0, &[_]c_uint{});
+    s_hidden(&names, &texts);
+    defer s_hidden(null, null);
+    s_reset();
+    _ = s_call(0, @backingInt(Op.init), null, null, null, 0, 0);
+    try testing.expectEqual(0, s_files_out());
+
+    const cases = [_]struct { [:0]const u8, ?[]const u8 }{
+        .{ "textures/both", "textures/shown.tga" },
+        .{ "textures/map", "textures/shown.tga" },
+        .{ "textures/other", "textures/shown.tga" },
+        .{ "textures/picture", "textures/picture" }, // there is an image: as without the hidden files
+        .{ "textures/missing1", "textures/near.tga" },
+        .{ "textures/missing2", "textures/far.tga" },
+        .{ "textures/missing3", "textures/b.tga" },
+        .{ "textures/missing5", null },
+    };
+    for (cases) |case| {
+        const s = s_shader(s_call(0, @backingInt(Op.find), case[0], null, null, -1, 1), 0).?;
+        errdefer std.debug.print("{s}\n", .{case[0]});
+        const image = case[1] orelse {
+            try testing.expect(s.defaultShader != 0);
+            continue;
+        };
+        try testing.expect(s.defaultShader == 0);
+        const it = s.stages[0].?.bundle[0].image[0].?;
+        try testing.expectEqualStrings(image, std.mem.sliceTo(&it.imgName, 0));
+    }
+
+    // and none of it is left when the renderer starts without such files
+    s_hidden(null, null);
+    s_reset();
+    _ = s_call(0, @backingInt(Op.init), null, null, null, 0, 0);
+    for (sh.hidden_hash) |list| try testing.expect(list == null);
+    const s = s_shader(s_call(0, @backingInt(Op.find), "textures/missing1", null, null, -1, 1), 0).?;
+    try testing.expect(s.defaultShader != 0);
 }
 
 // ---- the game's shaders -------------------------------------------------------------

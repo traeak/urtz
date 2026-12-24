@@ -832,20 +832,73 @@ export fn FS_ReadFile(qpath_in: ?[*:0]const u8, buffer: ?*align(1) ?*anyopaque) 
         return size;
     };
 
-    loading = f;
-    const buf: [*]u8 = @ptrCast(c.Hunk_AllocateTempMemory(size + 1));
-    loading = 0;
+    const buf = load(f, size);
     b.* = buf;
-    load_stack += 1;
-    _ = FS_Read(buf, size, f);
-    buf[cast(usize, size)] = 0;
-    FS_FCloseFile(f);
 
     if (config and journaling(1)) {
         Com_DPrintf("Writing %s to journal file.\n", qpath);
         toJournal(size, buf);
     }
     return size;
+}
+
+/// The whole of an open file, with a 0 behind it, and closes it
+fn load(f: c.fileHandle_t, size: c_int) [*]u8 {
+    loading = f;
+    const buf: [*]u8 = @ptrCast(c.Hunk_AllocateTempMemory(size + 1));
+    loading = 0;
+    load_stack += 1;
+    _ = FS_Read(buf, size, f);
+    buf[cast(usize, size)] = 0;
+    FS_FCloseFile(f);
+    return buf;
+}
+
+/// As FS_ReadFile, but the copies of a file that it passes over, since another
+/// one is found first: 0 is the next one after that.  -1 past the last.
+export fn FS_ReadHidden(name: [*:0]const u8, which: c_int, buffer: *align(1) ?*anyopaque) c_int {
+    ready();
+    buffer.* = null;
+    if (name[0] == 0 or leaves(name) or which < 0) return -1;
+    const f = freeHandle();
+    const size = openHidden(name, which, f) orelse return -1;
+    buffer.* = load(f, size);
+    return size;
+}
+
+fn openHidden(name: [*:0]const u8, which: c_int, f: c.fileHandle_t) ?c_int {
+    const h = &handles[cast(usize, f)];
+    var before = which + 1; // copies still to pass over
+    var at = searchpaths;
+    while (at) |s| : (at = s.next) {
+        if (s.pack) |pack| {
+            if (!pack.pure()) continue;
+            var found = pack.find(name);
+            while (found.next()) |entry| {
+                const z = openInPack(pack, entry) orelse continue;
+                if (before != 0) {
+                    before -= 1;
+                    PK3_CloseFile(z);
+                    continue;
+                }
+                h.zip = z;
+                c.Q_strncpyz(&h.name, name, h.name.len);
+                return cast(c_int, PK3_FileSize(pack.handle, entry.index));
+            }
+        } else if (s.dir) |dir| {
+            if (num_server_paks != 0) continue; // a pure server's game has only pk3s
+            const file = openToRead(FS_BuildOSPath(&dir.path, &dir.game, name)) orelse continue;
+            if (before != 0) {
+                before -= 1;
+                _ = fclose(file);
+                continue;
+            }
+            h.file = file;
+            c.Q_strncpyz(&h.name, name, h.name.len);
+            return FS_filelength(f);
+        }
+    }
+    return null;
 }
 
 fn toJournal(size: c_int, data: ?[*]const u8) void {

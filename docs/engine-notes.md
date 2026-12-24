@@ -606,6 +606,14 @@ the fast stage iterators) and keep it in `tr.shaders` and
     components it lacks (they were uninitialized);
   * stages without an image are skipped where `tr_shader.c` followed them
     (the flare shader, and the 3Dfx multitexture check).
+* Shader files that another one of the same name hides are read too
+  (`FS_ReadHidden`), and used for a name that has neither a definition nor
+  a picture. A map's pk3 with a `scripts/mc-util.shader` of its own hid the
+  game's, so `ut4_docks` had the picture for missing textures (blue, white
+  and red bands) on its water and walls, and `ut4_abbey` as its sky. What
+  is found the usual way stays as it was: with 159 pk3s of maps installed,
+  187 of 191 maps get the same shaders, and four get those they lacked. On
+  a pure server only its own pk3s count.
 * When shaders are sorted again after a new one, the draw surfaces already
   queued are given the new sort keys. That code put each surface's entity
   number in the low bits (the shift was missing), over its fog and
