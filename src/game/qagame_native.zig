@@ -3615,7 +3615,8 @@ fn pmoveCycleShape(cn: usize, spawn_shape: bool) void {
     {
         clients[cn].idle_frames += 1;
         if (clients[cn].idle_frames >= 13 and level_time >= 1750 and
-            !clients[cn].idle_body_done) {
+            !clients[cn].idle_body_done)
+        {
             clients[cn].idle_body_done = true;
             slip_body_due = true; // the oracle flushes it from runFrame's
             // own post-latch body-event block, not from the think

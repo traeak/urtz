@@ -1892,7 +1892,7 @@ pub fn pmoveSingle(ctx: Context) void {
                     st.dead_thinks +%= 1;
                     const gliding = slope and st.dead_thinks >= 2;
                     const lead: usize = 1 + @as(usize, @intFromBool(slope)) + @as(usize, @intFromBool(gliding));
-                    
+
                     var h: usize = 0;
                     while (h < lead) : (h += 1) {
                         var pt = st.origin;
