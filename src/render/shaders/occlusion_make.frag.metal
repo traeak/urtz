@@ -134,13 +134,14 @@ struct pixelOutput_0
         pixelOutput_0 _S21 = { float4(int4(int(1)) ) };
         return _S21;
     }
+    float _S22 = 8.0f * (&kernelContext_4)->u_0->radius_0 / pixels_0;
     float most_0 = 0.20000000298023224f * _S20;
     float radius_1 = (&kernelContext_4)->u_0->radius_0 * min(1.0f, most_0 / pixels_0);
-    float _S22 = min(pixels_0, most_0);
+    float _S23 = min(pixels_0, most_0);
     int2 cell_0 = int2(_S11) & (int2(int(3)) );
-    float _S23 = (turn_0[cell_0.y * int(4) + cell_0.x] + 0.5f) / 16.0f;
-    float _S24 = radius_1 * radius_1;
-    float _S25 = 0.25f + 0.0020000000949949026f * _S15;
+    float _S24 = (turn_0[cell_0.y * int(4) + cell_0.x] + 0.5f) / 16.0f;
+    float _S25 = radius_1 * radius_1;
+    float _S26 = 0.25f + 0.0020000000949949026f * _S15;
     int i_0 = int(0);
     float sum_0 = 0.0f;
     for(;;)
@@ -152,38 +153,38 @@ struct pixelOutput_0
         {
             break;
         }
-        float _S26 = float(i_0);
-        float a_0 = _S26 * 2.3999631404876709f + _S23 * 6.2831854820251465f;
-        float2 at_0 = uv_3 + float2(cos(a_0), sin(a_0)) * float2(max(_S22 * (_S26 + _S23) / 16.0f, 1.0f))  * u_1->depthTexel_0;
-        bool _S27;
+        float _S27 = float(i_0);
+        float a_0 = _S27 * 2.3999631404876709f + _S24 * 6.2831854820251465f;
+        float2 at_0 = uv_3 + float2(cos(a_0), sin(a_0)) * float2(max(_S23 * (_S27 + _S24) / 16.0f, 1.0f))  * u_1->depthTexel_0;
+        bool _S28;
         if(any(at_0 < ((&kernelContext_4)->u_0->view_0.xy)))
         {
-            _S27 = true;
+            _S28 = true;
         }
         else
         {
-            _S27 = any(((&kernelContext_4)->u_0->view_0.zw) < at_0);
+            _S28 = any(((&kernelContext_4)->u_0->view_0.zw) < at_0);
         }
-        if(_S27)
+        if(_S28)
         {
             i_0 = i_0 + int(1);
             continue;
         }
         float2 at_1 = (floor(at_0 / u_1->depthTexel_0) + float2(0.5f) ) * u_1->depthTexel_0;
-        float _S28 = depthAt_0(at_1, &kernelContext_4);
-        if(!counts_0(_S28))
+        float _S29 = depthAt_0(at_1, &kernelContext_4);
+        if(!counts_0(_S29))
         {
             i_0 = i_0 + int(1);
             continue;
         }
-        float3 _S29 = place_0(at_1, _S28, &kernelContext_4);
-        float3 v_0 = _S29 - _S14;
+        float3 _S30 = place_0(at_1, _S29, &kernelContext_4);
+        float3 v_0 = _S30 - _S14;
         float d2_0 = dot(v_0, v_0);
-        float near_0 = saturate(1.0f - d2_0 / _S24);
-        sum_0 = sum_0 + near_0 * near_0 * max(dot(v_0, normal_1) - _S25, 0.0f) / (d2_0 + 1.0f) * radius_1;
+        float near_0 = saturate(1.0f - d2_0 / _S25);
+        sum_0 = sum_0 + near_0 * near_0 * max(dot(v_0, normal_1) - _S26, 0.0f) / (d2_0 + 1.0f + _S22 * _S22) * radius_1;
         i_0 = i_0 + int(1);
     }
-    pixelOutput_0 _S30 = { float4((1.0f - saturate((&kernelContext_4)->u_0->strength_0 * sum_0 / 16.0f * 1.5f) * saturate((2500.0f - _S15) / 1500.0f)))  };
-    return _S30;
+    pixelOutput_0 _S31 = { float4((1.0f - saturate((&kernelContext_4)->u_0->strength_0 * sum_0 / 16.0f * 1.5f) * saturate((2500.0f - _S15) / 1500.0f)))  };
+    return _S31;
 }
 

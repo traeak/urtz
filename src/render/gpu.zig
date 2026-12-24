@@ -2281,7 +2281,9 @@ fn darken(cb: *c.SDL_GPUCommandBuffer, r: anytype, part: c.SDL_Rect, strength: f
     c.SDL_PushGPUFragmentUniformData(cb, 0, &u, @sizeOf(OcclusionUniforms));
     target.texture = occlusion.light[0];
     smoothPass(cb, occlusion.make, &target, null, &.{half});
-    for (0..2) |i| {
+    // (twice: the pattern of four by four pixels would still show in the far corners)
+    for (0..4) |n| {
+        const i = n % 2;
         u.along = if (i == 0) .{ 1, 0 } else .{ 0, 1 };
         c.SDL_PushGPUFragmentUniformData(cb, 0, &u, @sizeOf(OcclusionUniforms));
         target.texture = occlusion.light[1 - i];

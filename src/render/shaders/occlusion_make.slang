@@ -30,6 +30,10 @@ float4 fsMain(float4 pos : SV_Position) : SV_Target {
     float2 size = (u.view.zw - u.view.xy) / u.depthTexel;
     float pixels = u.radius / (p.z * u.lens.y) * 0.5 * size.y;
     if (pixels < 1) return 1;
+    // Closer than some pixels, how near something is isn't known: far away a
+    // pixel of the floor is so long that the dark along a wall would jump with
+    // every turn of the head.  So there it is spread, as over 8 pixels.
+    float unsure = 8 * u.radius / pixels;
     float most = 0.2 * size.y;
     float radius = u.radius * min(1, most / pixels);
     pixels = min(pixels, most);
@@ -52,7 +56,7 @@ float4 fsMain(float4 pos : SV_Position) : SV_Target {
         float3 v = place(at, there) - p;
         float d2 = dot(v, v);
         float near = saturate(1 - d2 / r2);
-        sum += near * near * max(dot(v, normal) - bias, 0) / (d2 + 1) * radius;
+        sum += near * near * max(dot(v, normal) - bias, 0) / (d2 + 1 + unsure * unsure) * radius;
     }
     float dark = saturate(u.strength * sum / SAMPLES * 1.5) * saturate((FAR - p.z) / (FAR - FADE));
     return 1 - dark;
