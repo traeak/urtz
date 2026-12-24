@@ -631,6 +631,13 @@ pub fn main(init: std.process.Init) !void {
         const fmax: c_int = if (init.environ_map.get("QVMREC_LONG") != null) 700 else 60;
         while (ok and f < fmax) : (f += 1) {
             if (init.environ_map.get("QVMREC_RNGCKPT") != null and f <= 1) std.debug.print("RNGCKPT f={d} 0x5234={x}\n", .{ f, @as(u32, @bitCast(eng.readGlobalInt(0x5234))) });
+            if (f == 1 and init.environ_map.get("QVMREC_FRICT") != null) {
+                for ([_]usize{ 0x2166c60, 0x2166c64, 0x2166c68, 0x2166ca0, 0x2166ca4 }) |a| {
+                    const bits = @as(u32, @bitCast(eng.readGlobalInt(a)));
+                    const fv: f32 = @bitCast(bits);
+                    std.debug.print("FRICT {x} = {d} (0x{x})\n", .{ a, fv, bits });
+                }
+            }
             if (init.environ_map.get("QVMREC_RSDUMP") != null and @rem(f, 10) == 0 and f > 33) {
                 const cl0 = eng.readGlobalInt(34091368 + 520);
                 const b: usize = if (cl0 > 0) @intCast(cl0) else 0;

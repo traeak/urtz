@@ -1050,3 +1050,24 @@ read its friction (which friction/stopspeed cvars it reads via func40397?),
 the gravity term, and the SlideMove re-clip ordering — replacing the `v += 2·t`
 + bedded-reset block in pmove.zig (~line 1960). Until then mand/dmg is 2
 value-diff + 1 order, and the sloped-map ledge tails (fir/abbey/austria) stay.
+
+## func41848 — reverse-engineered port spec (death-cam move routine)
+Read from disasm (638 ops @ line 41864) + a ps.velocity watchpoint
+(QVMREC_WP 0x18cc0,12) + globals dump (QVMREC_FRICT).  Per dead think it:
+  1. loads ground_normal from globals 0x2166c60/64/68 (= -0.2053,-0.0892,0.9746
+     on the mandolin slope — NOT friction consts; the cam clips to this plane).
+  2. runs a q3 PM_Friction-style two-branch control (`OP_GEF` picks factor):
+     factor 0x3F800005≈1.0 (below stopterm) vs 0x3F7FBE88≈0.99888 (above),
+     applied as `v[i] *= factor` then scaled by a global → this is what caps
+     |v| to terminal ≈29.7 and gives the decaying-delta ladder.
+  3. adds the gravity/downslope step, SlideMove-clips to ground_normal, writes
+     velocity at pc 0x1e97f (post-move) and 0x1e9fd (post-clip re-slide).
+Callees: func41486, func41768, func39988, func40397, func40275, func57714
+(slide/clip/friction helpers).
+
+PORT: replace the `v += 2·t` + `fraction<=0.05 → reset to 12` block in
+pmove.zig's `.dead` arm with the real friction+gravity+slide from func41848.
+Must match the exact friction factor branch, the gravity magnitude, and the
+re-clip ordering, or the ledge-run fraction still wobbles across the 0.05 gate.
+Estimated a focused multi-hour function port (638 ops + helpers); analysis
+is complete, implementation is the remaining work.
