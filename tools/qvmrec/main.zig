@@ -283,6 +283,7 @@ pub fn main(init: std.process.Init) !void {
     if (init.environ_map.get("QVMREC_SCANTRAP")) |tg| eng.scan_trace_pc = std.fmt.parseInt(u32, tg, 0) catch eng.scan_trace_pc;
     if (init.environ_map.get("QVMREC_CSPC")) |cp| eng.cs_pc_watch = std.fmt.parseInt(i32, cp, 0) catch -1;
     if (init.environ_map.get("QVMREC_WPC")) |cp| interp.watch_pc_dump = std.fmt.parseInt(i32, cp, 0) catch -1;
+    if (init.environ_map.get("QVMREC_GIBPROBE") != null) interp.watch_gib_probe = true;
     if (init.environ_map.get("QVMREC_WP")) |wp| {
         var it = std.mem.splitScalar(u8, wp, ',');
         interp.watch_addr = std.fmt.parseInt(i32, it.first(), 0) catch 0;
@@ -600,9 +601,13 @@ pub fn main(init: std.process.Init) !void {
         eng.preSeed("g_gametype", "7");
         if (init.environ_map.get("QVMREC_NOWARM") != null) eng.preSeed("g_warmup", "0");
         const seed: i32 = if (init.environ_map.get("QVMREC_SEED")) |v| std.fmt.parseInt(i32, v, 0) catch 999 else 999;
+        const brk = init.environ_map.get("QVMREC_BRKPROBE") != null;
+        if (brk) interp.break_probe = true;
         ok = ok and call(vm, &rec, GAME_INIT, .{ 0, seed, 0, 0, 0, 0, 0, 0, 0, 0 });
+        if (init.environ_map.get("QVMREC_RNGCKPT") != null) std.debug.print("RNGCKPT postinit 0x5234={x}\n", .{ @as(u32, @bitCast(eng.readGlobalInt(0x5234))) });
         ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
         ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        // keep probe on through frames
         eng.setArgv(&.{ "team", "red" });
         ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         if (init.environ_map.get("QVMREC_FORCE_STATE")) |fs| {
@@ -620,6 +625,7 @@ pub fn main(init: std.process.Init) !void {
         var f: c_int = 0;
         const fmax: c_int = if (init.environ_map.get("QVMREC_LONG") != null) 700 else 60;
         while (ok and f < fmax) : (f += 1) {
+            if (init.environ_map.get("QVMREC_RNGCKPT") != null and f <= 1) std.debug.print("RNGCKPT f={d} 0x5234={x}\n", .{ f, @as(u32, @bitCast(eng.readGlobalInt(0x5234))) });
             if (init.environ_map.get("QVMREC_RSDUMP") != null and @rem(f, 10) == 0 and f > 33) {
                 const cl0 = eng.readGlobalInt(34091368 + 520);
                 const b: usize = if (cl0 > 0) @intCast(cl0) else 0;

@@ -602,6 +602,8 @@ fn spawnEntities() void {
         var ut_gametype: []const u8 = "";
         var noise: []const u8 = "";
         var team_val: []const u8 = "";
+        var ent_health: i32 = 0;
+        var ent_type: i32 = 0;
         var origin = [3]f32{ 0, 0, 0 };
         var spawn_angle: f32 = 0;
         while (trapGetEntityToken(&buf, buf.len)) {
@@ -633,6 +635,10 @@ fn spawnEntities() void {
                 noise = copyTo(&noise_buf, val);
             } else if (std.mem.eql(u8, key, "team")) {
                 team_val = copyTo(&team_buf, val);
+            } else if (std.mem.eql(u8, key, "health")) {
+                ent_health = std.fmt.parseInt(i32, std.mem.trim(u8, val, " \t\r\n"), 10) catch 0;
+            } else if (std.mem.eql(u8, key, "type")) {
+                ent_type = std.fmt.parseInt(i32, std.mem.trim(u8, val, " \t\r\n"), 10) catch 0;
             }
         }
         if (is_world) {
@@ -723,6 +729,19 @@ fn spawnEntities() void {
         ent.s.number = @intCast(idx);
         @memset(&ent_class[idx], 0);
         @memcpy(ent_class[idx][0..@min(classname.len, 63)], classname[0..@min(classname.len, 63)]);
+        // func_breakable debris-count randomizer (func243645): a breakable
+        // with a low debris `type` (<=4, excluding the type==2 special case
+        // that hard-sets its count to 1) and enough `health` (>11) consults
+        // the RNG once to pick its shard count `count = random()%6 + 5`.
+        // Each such breakable advances the shared xorshift stream exactly
+        // once, in spawn order; the death-cam gib limb ejection later reads
+        // the same stream, so tracking these draws is required to reproduce
+        // the limb vectors.  Ground truth: mandolin 20/29, firingrange 2/2,
+        // abbey/austria 0 (verified against the QVM RNG-state checkpoints).
+        if (breakableDrawsRandom(classname, ent_health, ent_type)) {
+            _ = rngDraw();
+            breakable_draws += 1;
+        }
         ent.r.current_origin = origin;
         ent.r.mins = .{ -1, -1, -1 };
         ent.r.maxs = .{ 1, 1, 1 };
@@ -1261,9 +1280,32 @@ fn gametypeGameid() [*:0]const u8 {
 // classic xorshift(<<5,<<21,>>27) returning the low 15 bits.
 pub const RNG_RESEED: u32 = 0x87a9;
 var rng_state: u32 = RNG_RESEED;
+pub var rng_draws: usize = 0;
+pub var breakable_draws: usize = 0;
+pub var rng_debug: bool = false;
+
+pub fn setRngDebug(v: bool) void {
+    rng_debug = v;
+}
+
+pub fn rngState() u32 {
+    return rng_state;
+}
+
+/// func243645 draw predicate for func_breakable: it consults the RNG once
+/// to pick a shard/debris count when the breakable's debris `type` is low
+/// (`<= 4`) but not the `type == 2` hard-coded special case, and its
+/// `health` exceeds 11.  Validated against the QVM: mandolin 20 of 29
+/// breakables, firingrange 2 of 2, abbey and austria 0.
+pub fn breakableDrawsRandom(classname: []const u8, health: i32, btype: i32) bool {
+    return std.mem.eql(u8, classname, "func_breakable") and
+        btype <= 4 and btype != 2 and health > 11;
+}
 
 pub fn rngReset() void {
     rng_state = RNG_RESEED;
+    rng_draws = 0;
+    breakable_draws = 0;
 }
 
 /// One draw == func36717(): advances state, returns rand() & 32767.
@@ -1273,6 +1315,7 @@ pub fn rngDraw() u32 {
     x ^= x << @intCast(21);
     x ^= x >> @intCast(27);
     rng_state = x;
+    rng_draws += 1;
     return x & 32767;
 }
 
@@ -1294,6 +1337,43 @@ pub fn gibLimbVector(view_angles: pmove.Vec3) pmove.Vec3 {
     const r2: f32 = @floatFromInt(rngDraw());
     v[2] += (r2 / 32768.0 - 0.5) * 100.0 + 220.0;
     return v;
+}
+
+test "func_breakable RNG draw predicate matches per-map QVM counts" {
+    // (health, type) of every func_breakable, transcribed from each map's
+    // BSP entity lump; the expected counts are the number of RNG draws the
+    // QVM's func243645 makes for that map (verified via the RNG-state
+    // checkpoints and the draw-site entity dump).
+    const Break = struct { h: i32, t: i32 };
+    const mand = [_]Break{
+        .{ .h = 5, .t = 4 }, .{ .h = 5, .t = 4 }, .{ .h = 5, .t = 4 },
+        .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 },
+        .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 },
+        .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 },
+        .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 },
+        .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 },
+        .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 1 }, .{ .h = 200, .t = 2 },
+        .{ .h = 100, .t = 1 }, .{ .h = 100, .t = 1 }, .{ .h = 20, .t = 4 },
+        .{ .h = 20, .t = 5 }, .{ .h = 100, .t = 5 }, .{ .h = 100, .t = 5 },
+        .{ .h = 100, .t = 5 }, .{ .h = 100, .t = 7 },
+    };
+    const fir = [_]Break{.{ .h = 100, .t = 0 }, .{ .h = 100, .t = 0 }};
+    var mn: usize = 0;
+    for (mand) |b| {
+        if (breakableDrawsRandom("func_breakable", b.h, b.t)) mn += 1;
+    }
+    var fn_: usize = 0;
+    for (fir) |b| {
+        if (breakableDrawsRandom("func_breakable", b.h, b.t)) fn_ += 1;
+    }
+    try testing.expectEqual(@as(usize, 20), mn); // mandolin: 20 of 29
+    try testing.expectEqual(@as(usize, 2), fn_); // firingrange: 2 of 2
+    // abbey/austria carry no qualifying breakables.
+    try testing.expect(!breakableDrawsRandom("func_wall", 100, 4));
+    try testing.expect(!breakableDrawsRandom("func_breakable", 5, 4)); // health<=11
+    try testing.expect(!breakableDrawsRandom("func_breakable", 200, 2)); // type==2
+    try testing.expect(!breakableDrawsRandom("func_breakable", 100, 5)); // type>4
+    try testing.expect(breakableDrawsRandom("func_breakable", 20, 1));
 }
 
 test "gib limb law reproduces the mandolin captures from seed 0x87a9" {
@@ -3256,7 +3336,9 @@ pub export fn vmMain(
             const map_name = std.mem.span(map_c);
             if (loadMap(map_name)) {
                 world_loaded = true;
+                rngReset();
                 spawnEntities();
+                if (rng_debug) std.debug.print("NATIVE-RNG post-spawn state={x} draws={d} breakable={d}\n", .{ rng_state, rng_draws, breakable_draws });
             }
             // G_InitGame tail (oracle GAME_INIT indices 771..783): the
             // entity-count line, a second g_survivor set, the closing

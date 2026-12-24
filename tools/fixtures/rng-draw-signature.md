@@ -119,3 +119,32 @@ UT4 gear→weapon-item loadout spawner (func243645 ammo-class randomizer over th
 runtime-created gentity block) to reach 25/26 draws.
 NOTE: k here counts advances before the first per-limb yaw; the raw calltrace census
 undercounts by 1 (a draw inside func205330 precedes the limb loop).
+
+## RNG consumers — port status (pre-kill draws)
+The xorshift RNG state is a pure function of the *total draw count* before
+the gib, so reproducing byte-exact limb vectors needs the exact count, not
+the consumer order.  Per-map pre-kill draw census (from QVMREC_CALLTRACE):
+
+| consumer (func)       | mand | abbey | firing | austria | predicate |
+|-----------------------|-----:|------:|-------:|--------:|-----------|
+| func_breakable 243645 |   20 |     0 |      2 |       0 | PORTED — health>11 && type<=4 && type!=2 (verified) |
+| G_InitGame      3877  |    1 |     1 |      1 |       1 | +1 always (initGame) — TODO |
+| func207156      96dc0 |    1 |     1 |      1 |       1 | +1 always (kill path) — TODO |
+| func269027      c32f1 |    1 |     1 |      0 |       1 | hypothesised: bombsite/CTF present — TODO |
+| func269668      c3da7 |    1 |     1 |      0 |       1 | hypothesised: bombsite/CTF present — TODO |
+| func168114      79a2a |    0 |     1 |      2 |       1 | unknown (no gentity local; array pass) — TODO |
+| func276586      c88bc |    1 |     0 |     20 |       0 | hypothesised: misc_portal_* (fir 10+10=20); mand=1 exception unexplained — TODO |
+| **total pre-kill**    | **25**| **5**| **26** |   **5** |           |
+
+func276586/func168114 hold their cursor in non-local arrays (no gentity in
+locals 0..168), so they iterate a subsystem list, not BSP entities — need
+their QVM functions read to get the exact predicate.  NOTE: on dmg-chain the
+dmg scenario already diverges with ~3075 extra traps *before* the limb
+comparison, so the RNG/limb path is not yet sweep-measurable on that branch;
+it must be validated via the RNG-state checkpoints (QVMREC_RNGCKPT) until the
+extra-trap divergence is resolved.
+
+Native checkpoint target (state after GAME_INIT spawn, QVMREC_RNGCKPT f=0):
+  mandolin e12594da  abbey/austria 11d5b8f4  firingrange e5e2a668
+Native currently reaches (breakable-only): mand 1b74fdf7, fir 2b5e22e6,
+abbey/austria 87a9.  Remaining gap = the 5 TODO consumers above.

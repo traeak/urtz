@@ -308,6 +308,7 @@ pub fn main(init: std.process.Init) !void {
     if (init.environ_map.get("YAW_DEBUG") != null) native.yaw_debug = true;
     if (init.environ_map.get("MRS_DEBUG") != null) native.mrs_debug = true;
     if (init.environ_map.get("BODY_DEBUG") != null) native.setBodyDebug(true);
+    if (init.environ_map.get("RNG_DEBUG") != null) native.setRngDebug(true);
     if (init.environ_map.get("WATER_DEBUG") != null) native.setWaterDebug(true);
     if (init.environ_map.get("STEP_DEBUG") != null) native.setStepDebug(true);
     if (std.mem.eql(u8, scenario, "live")) {
