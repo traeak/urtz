@@ -385,6 +385,8 @@ static void reset_commands( void ) {
 	c += sizeof( screenshotCommand_t );
 	*(int *)c = RC_VIDEOFRAME;
 	c += sizeof( videoFrameCommand_t );
+	*(int *)c = RC_ARC;
+	c += sizeof( arcCommand_t );
 	ds = (drawSurfsCommand_t *)c;
 	memset( ds, 0, sizeof *ds );
 	ds->commandId = RC_DRAW_SURFS;

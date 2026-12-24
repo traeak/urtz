@@ -99,6 +99,10 @@ typedef struct {
 	qboolean (*inPVS)( const vec3_t p1, const vec3_t p2 );
 
 	void (*TakeVideoFrame)( int h, int w, byte* captureBuffer, byte *encodeBuffer, qboolean motionJpeg );
+
+	// a smooth arc: its circle's middle and the side it is on, half its angle,
+	// and its radii in pixels (src/render/arc.zig: the C doesn't have it)
+	void	(*DrawArc)( const float *center, const float *toward, float half, float inner, float outer, qhandle_t hShader );
 } refexport_t;
 
 //

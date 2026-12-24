@@ -157,6 +157,18 @@ pub export fn RE_StretchPic(x: f32, y: f32, w: f32, h: f32, s1: f32, t1: f32, s2
     cmd.t2 = t2;
 }
 
+/// An arc with smooth edges (arc.zig), in the color last set
+pub export fn RE_DrawArc(center: [*c]const f32, toward: [*c]const f32, half: f32, inner: f32, outer: f32, shader: c.qhandle_t) void {
+    if (c.tr.registered == 0) return;
+    const cmd = add(c.arcCommand_t, c.RC_ARC) orelse return;
+    cmd.shader = c.R_GetShaderByHandle(shader);
+    cmd.center = center[0..2].*;
+    cmd.toward = toward[0..2].*;
+    cmd.half = half;
+    cmd.inner = inner;
+    cmd.outer = outer;
+}
+
 pub export fn RE_TakeVideoFrame(width: c_int, height: c_int, capture: [*c]u8, encode: [*c]u8, motion_jpeg: c.qboolean) void {
     if (c.tr.registered == 0) return;
     const cmd = add(c.videoFrameCommand_t, c.RC_VIDEOFRAME) orelse return;

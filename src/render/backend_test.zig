@@ -473,6 +473,41 @@ test "a 2D picture has nothing of the view before it" {
     }
 }
 
+test "arcs share a batch with pictures, each with its own points" {
+    const arcs = @import("arc.zig");
+    var prng = std.Random.DefaultPrng.init(1);
+    var l = ready(Z);
+    l.pic(prng.random(), 3);
+    const pair = [_]arcs.Arc{
+        .{ .center = .{ 400, 300 }, .toward = .{ 1, 0 }, .half = 0.4, .inner = 60, .outer = 70 },
+        .{ .center = .{ 200, 100 }, .toward = .{ 0, 1 }, .half = 0.1, .inner = 90, .outer = 95 },
+    };
+    for (pair) |arc| l.add(c.arcCommand_t, .{
+        .commandId = c.RC_ARC,
+        .shader = &u_shaders[3],
+        .center = arc.center,
+        .toward = arc.toward,
+        .half = arc.half,
+        .inner = arc.inner,
+        .outer = arc.outer,
+    });
+    finish(Z, l);
+    const tess = &c.tess;
+    var first: usize = 4;
+    var index: usize = 6;
+    for (pair) |arc| {
+        for (0..arcs.columns(arc)) |column| for (0..arcs.rings) |ring|
+            try testing.expectEqual(arcs.point(arc, column, ring).at, tess.xyz[first + column * arcs.rings + ring][0..2].*);
+        for (0..arcs.columns(arc) - 1) |column| for (0..arcs.rings - 1) |ring| for (arcs.corners(column, ring)) |corner| {
+            try testing.expectEqual(first + corner, tess.indexes[index]);
+            index += 1;
+        };
+        first += arcs.columns(arc) * arcs.rings;
+    }
+    try testing.expectEqual(cast(c_int, first), tess.numVertexes);
+    try testing.expectEqual(cast(c_int, index), tess.numIndexes);
+}
+
 test "a view is smoothed once, before the 2D pictures above it" {
     inline for (.{ C, Z }) |S| for ([_]struct { flags: c_int, pics: bool, on: f32, times: usize }{
         .{ .flags = 0, .pics = true, .on = 1, .times = 1 },

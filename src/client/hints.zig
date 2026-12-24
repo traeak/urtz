@@ -106,17 +106,6 @@ const Arc = struct { half_width: f32, inner: f32, outer: f32 };
 const damage_arc: Arc = .{ .half_width = 0.42, .inner = 0.165, .outer = 0.185 };
 const sound_rings = [2]f32{ 0.207, 0.237 };
 
-/// Thinner to its ends
-fn inArc(arc: Arc, x: f32, y: f32, middle: [2]f32, height: f32) bool {
-    const along = x * middle[0] + y * middle[1];
-    if (along <= 0) return false;
-    const across = @abs(x * middle[1] - y * middle[0]) / along;
-    if (arc.half_width <= across) return false;
-    const end = across / arc.half_width;
-    const r = @sqrt(x * x + y * y) / height;
-    return arc.inner <= r and r < arc.inner + (arc.outer - arc.inner) * (1 - end * end * 0.8);
-}
-
 /// The sounds heard from each side of the map, of each kind
 const Sounds = struct {
     const Kind = enum { step, shot };
@@ -140,7 +129,7 @@ const Sounds = struct {
         const turn = std.math.atan2(from[1], from[0]) * (cast(f32, sides) / std.math.tau);
         const side = cast(usize, @mod(@round(turn), sides));
         const height: i2 = if (@abs(from[2]) < 80 or @abs(from[2]) < flat * 0.3) 0 else if (from[2] < 0) -1 else 1;
-        const slot = &s.heard[@intFromEnum(kind)][side];
+        const slot = &s.heard[@backingInt(kind)][side];
         // (the louder of two at once)
         if (slot.*) |old| if (s.time -% old.time < 50 and loud < old.loud) return;
         slot.* = .{ .loud = loud, .height = height, .time = s.time };
@@ -243,43 +232,10 @@ fn drawSounds(client: c_int) void {
     };
 }
 
-/// The pixels an arc can be in, from the middle of the screen: left, top,
-/// right, bottom
-fn around(arc: Arc, middle: [2]f32, height: f32) [4]i32 {
-    const r = arc.outer * height;
-    const half = r * arc.half_width + (arc.outer - arc.inner) * height + 1;
-    return .{
-        cast(i32, @floor(middle[0] * r - half)), cast(i32, @floor(middle[1] * r - half)),
-        cast(i32, @ceil(middle[0] * r + half)),  cast(i32, @ceil(middle[1] * r + half)),
-    };
-}
-
-/// How many pixels high the rows are that arcs are drawn in: a frame's list of
-/// things to draw has room for some 5400, the game's and the menus' too
-fn rowHeight(height: f32) i32 {
-    return @max(1, cast(i32, @round(height / 600)));
-}
-
-/// A row at a time, so that nothing is drawn twice
 fn drawArc(arc: Arc, middle: [2]f32) void {
     const height = cast(f32, c.cls.glconfig.vidHeight);
-    const mid_x = cast(f32, c.cls.glconfig.vidWidth) * 0.5;
-    const left, const top, const right, const bottom = around(arc, middle, height);
-    var row = top;
-    const high = rowHeight(height);
-    while (row < bottom) : (row += high) {
-        const y = cast(f32, row) + 0.5 * cast(f32, high);
-        var from: ?i32 = null;
-        var col = left;
-        while (col <= right) : (col += 1) {
-            if (inArc(arc, cast(f32, col) + 0.5, y, middle, height)) {
-                if (from == null) from = col;
-            } else if (from) |f| {
-                c.re.DrawStretchPic.?(@floor(mid_x) + cast(f32, f), @floor(height * 0.5) + cast(f32, row), cast(f32, col - f), cast(f32, high), 0, 0, 0, 0, c.cls.whiteShader);
-                from = null;
-            }
-        }
-    }
+    const center = [2]f32{ cast(f32, c.cls.glconfig.vidWidth) * 0.5, height * 0.5 };
+    c.re.DrawArc.?(&center, &middle, std.math.atan(arc.half_width), arc.inner * height, arc.outer * height, c.cls.whiteShader);
 }
 
 // ---- tests -------------------------------------------------------------------
@@ -353,66 +309,6 @@ test "which changes are hits" {
     // another player's view
     h.see(6, .{ .event = 3, .yaw = 50, .pitch = 1, .count = 30 }, 3100);
     try testing.expectEqual(0, count(&h));
-}
-
-test "the arc" {
-    const up = [2]f32{ 0, -1 };
-    const inA = struct {
-        fn f(x: f32, y: f32, m: [2]f32, h: f32) bool {
-            return inArc(damage_arc, x, y, m, h);
-        }
-    }.f;
-    try testing.expect(inA(0, -0.17 * 1000, up, 1000));
-    try testing.expect(!inA(0, 0.17 * 1000, up, 1000));
-    try testing.expect(!inA(0, -0.1 * 1000, up, 1000));
-    try testing.expect(!inA(100, -0.14 * 1000, up, 1000));
-}
-
-test "nothing of an arc is outside of the pixels looked at" {
-    for ([_]Arc{ damage_arc, .{ .half_width = 0.19, .inner = 0.237, .outer = 0.246 }, .{ .half_width = 0.03, .inner = 0.198, .outer = 0.205 } }) |arc| for (0..32) |i| {
-        const angle = cast(f32, i) * (std.math.tau / 32.0) + 0.02;
-        const middle = [2]f32{ @cos(angle), @sin(angle) };
-        const left, const top, const right, const bottom = around(arc, middle, 480);
-        var found: usize = 0;
-        var y: i32 = -125;
-        while (y < 125) : (y += 1) {
-            var x: i32 = -125;
-            while (x < 125) : (x += 1) {
-                if (!inArc(arc, cast(f32, x) + 0.5, cast(f32, y) + 0.5, middle, 480)) continue;
-                found += 1;
-                try testing.expect(left <= x and x < right and top <= y and y < bottom);
-            }
-        }
-        try testing.expect(0 < found);
-    };
-}
-
-test "with every hint there can be, a frame has room for the rest" {
-    for ([_]f32{ 480, 720, 1080, 1440, 2160 }) |height| {
-        var pieces: usize = 0;
-        for (0..8 + 2 * 16 * 2) |i| {
-            const arc: Arc = if (i < 8) damage_arc else if (i < 40)
-                .{ .half_width = 0.19, .inner = sound_rings[i % 2], .outer = sound_rings[i % 2] + 0.009 }
-            else
-                .{ .half_width = 0.03, .inner = 0.248, .outer = 0.255 };
-            const angle = cast(f32, i) * 2.4;
-            const middle = [2]f32{ @cos(angle), @sin(angle) };
-            const left, const top, const right, const bottom = around(arc, middle, height);
-            const high = rowHeight(height);
-            var y = top;
-            while (y < bottom) : (y += high) {
-                var inside = false;
-                var x = left;
-                while (x <= right) : (x += 1) {
-                    const in = inArc(arc, cast(f32, x) + 0.5, cast(f32, y) + 0.5 * cast(f32, high), middle, height);
-                    pieces += @intFromBool(in and !inside);
-                    inside = in;
-                }
-            }
-        }
-        std.debug.print("hints: at most {d} pieces at {d}\n", .{ pieces, height });
-        try testing.expect(pieces < 3000);
-    }
 }
 
 test "the sounds' sides" {

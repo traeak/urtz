@@ -6,6 +6,7 @@
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
+const arcs = @import("arc.zig");
 const soft = @import("soft.zig");
 
 pub export var backEndData: [c.SMP_FRAMES][*c]c.backEndData_t = @splat(null);
@@ -309,6 +310,34 @@ fn stretchPic(cmd: *align(1) const c.stretchPicCommand_t) void {
     }
 }
 
+fn drawArc(cmd: *align(1) const c.arcCommand_t) void {
+    const arc: arcs.Arc = .{ .center = cmd.center, .toward = cmd.toward, .half = cmd.half, .inner = cmd.inner, .outer = cmd.outer };
+    const columns = arcs.columns(arc);
+    if (columns == 0) return;
+    if (backEnd.projection2D == 0) begin2D();
+    if (cmd.shader != tess.shader or tess.numIndexes == 0) {
+        endBatch();
+        backEnd.currentEntity = &backEnd.entity2D;
+        c.RB_BeginSurface(cmd.shader, 0);
+    }
+    c.RB_CheckOverflow(arcs.most_points, arcs.most_indexes);
+    const first = at(tess.numVertexes);
+    for (0..columns) |column| for (0..arcs.rings) |ring| {
+        const point = arcs.point(arc, column, ring);
+        const n = first + column * arcs.rings + ring;
+        tess.xyz[n][0..3].* = .{ point.at[0], point.at[1], 0 };
+        tess.texCoords[n][0] = .{ 0, 0 };
+        tess.vertexColors[n] = backEnd.color2D;
+        tess.vertexColors[n][3] = toByte(float(backEnd.color2D[3]) * point.alpha);
+        if (column + 1 == columns or ring + 1 == arcs.rings) continue;
+        for (arcs.corners(column, ring)) |corner| {
+            tess.indexes[at(tess.numIndexes)] = cast(c_uint, first + corner);
+            tess.numIndexes += 1;
+        }
+    };
+    tess.numVertexes += cast(c_int, columns * arcs.rings);
+}
+
 /// An image on a part of the window, above everything
 fn drawImage(source: c_uint, image: [*c]c.image_t, x: [2]f32, y: [2]f32, s: [2]f32, t: [2]f32, color: [4]f32) void {
     const indexes = [6]c.glIndex_t{ 0, 1, 2, 0, 2, 3 };
@@ -441,6 +470,7 @@ pub export fn RB_ExecuteRenderCommands(list: *const anyopaque) void {
             for (&backEnd.color2D, cmd.color) |*to, x| to.* = toByte(x * 255);
         },
         c.RC_STRETCH_PIC => stretchPic(take(c.stretchPicCommand_t, &p)),
+        c.RC_ARC => drawArc(take(c.arcCommand_t, &p)),
         c.RC_DRAW_SURFS => {
             const cmd = take(c.drawSurfsCommand_t, &p);
             endBatch();

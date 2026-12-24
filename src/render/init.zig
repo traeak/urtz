@@ -458,6 +458,7 @@ pub export fn GetRefAPI(version: c_int, client: *const c.refimport_t) ?*c.refexp
         .inPVS = &c.R_inPVS,
 
         .TakeVideoFrame = &c.RE_TakeVideoFrame,
+        .DrawArc = &c.RE_DrawArc,
     };
     return &calls.re;
 }

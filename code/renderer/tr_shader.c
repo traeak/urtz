@@ -1945,6 +1945,9 @@ static void FixRenderCommandList( int newShader ) {
 			case RC_VIDEOFRAME:
 				curCmd = (const void *)((const videoFrameCommand_t *)curCmd + 1);
 				break;
+			case RC_ARC:	// (src/render/arc.zig's)
+				curCmd = (const void *)((const arcCommand_t *)curCmd + 1);
+				break;
 			case RC_END_OF_LIST:
 			default:
 				return;

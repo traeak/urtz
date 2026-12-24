@@ -1550,6 +1550,16 @@ typedef struct {
 	float	s2, t2;
 } stretchPicCommand_t;
 
+// src/render/arc.zig: the C doesn't have it
+typedef struct {
+	int		commandId;
+	shader_t	*shader;
+	float	center[2];
+	float	toward[2];
+	float	half;
+	float	inner, outer;
+} arcCommand_t;
+
 typedef struct {
 	int		commandId;
 	trRefdef_t	refdef;
@@ -1588,7 +1598,8 @@ typedef enum {
 	RC_DRAW_BUFFER,
 	RC_SWAP_BUFFERS,
 	RC_SCREENSHOT,
-	RC_VIDEOFRAME
+	RC_VIDEOFRAME,
+	RC_ARC
 } renderCommand_t;
 
 
@@ -1632,6 +1643,7 @@ void R_SyncRenderThread( void );
 void R_AddDrawSurfCmd( drawSurf_t *drawSurfs, int numDrawSurfs );
 
 void RE_SetColor( const float *rgba );
+void RE_DrawArc( const float *center, const float *toward, float half, float inner, float outer, qhandle_t hShader );
 void RE_StretchPic ( float x, float y, float w, float h, 
 					  float s1, float t1, float s2, float t2, qhandle_t hShader );
 void RE_BeginFrame( stereoFrame_t stereoFrame );
