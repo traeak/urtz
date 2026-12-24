@@ -1297,3 +1297,27 @@ gib-throw velocity/origin being ~1 unit off in x at the fork point, i.e. the
 gibLimbVector capture for that part, not the flight integrator. That is a
 separate, narrow follow-up (recheck limb-2 ejection vector vs QVMREC_PART);
 the integrator itself now matches func224921+func224698 behaviour.
+
+## func224698 first-frame clip: mechanism VALIDATED, but my probe geometry was wrong
+
+Implemented a first-frame func224698 clip (box15/mask1023, 72-step cos/sin ring
+at R60, clip v to first block). RESULT (measured): value-diffs IMPROVED on
+every map (mand 2→1, fir 3→1, aus 3→2, abb 0→1) — confirming the MECHANISM is
+real: on the first frame a limb that grazes geometry has its velocity clipped,
+killing the horizontal so it then falls straight down (oracle abbey limb B).
+BUT mand regressed 0→8 missing: the ring emits far too many trapTrace calls and
+shatters the trap-sequence alignment. Reverted (tree clean, baseline holds).
+
+Correct probe geometry (from the oracle near death_spot, the ONLY box5/mask158
+traces): it is NOT a ring. It is a cast-then-drop placement probe:
+  #18638  box5 mask158  death_spot -> death_spot+(60,0,0)  f=1.0 (clear)
+  #18642  box5 mask158  (ds+60x)   -> (ds+60x)+(0,0,-30)    f=0.66 (hits)
+i.e. one 60-unit cast along a fixed axis, then a 30-unit drop from its end.
+func224698 uses mins/maxs from globals 29964/29976 (box5) and mask=part+588,
+NOT box15/mask1023. The per-angle trace in my sweep was the mistake.
+
+NEXT (narrow, still open): reproduce func224698's ACTUAL 1-2 trace probe
+(box5, mask158, 60-cast + 30-down, clip v on the drop's hit) on the limb's
+first frame only, then clip. The velocity-clip-on-first-frame payoff (value
+-diffs) is proven; getting the trace COUNT/hull/mask exactly right is the last
+step so it does not shift the sequence like the ring did.
