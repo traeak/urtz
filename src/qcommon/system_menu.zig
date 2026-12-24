@@ -1,10 +1,11 @@
 //! Changes the game's System menus (ui/system.menu and ui/ingame_system.menu of
 //! Urban Terror 4.3) as they are read.  Their "Graphics" page offers "Color
 //! Depth:", "Texture Quality:" (its bits) and "Compress Textures:", something
-//! only OpenGL did: those go, and what is below moves up.  A new page,
-//! "Quality", has this renderer's settings.  It is where the page "Special FX"
+//! only OpenGL did: those go, and what is below moves up.  Two new pages have
+//! this renderer's settings: "Quality", how clean the picture is, and
+//! "Effects", what is added to it.  "Quality" is where the page "Special FX"
 //! was, which the menus still have as a comment, and still hide by its name,
-//! "bumpy".
+//! "bumpy"; the buttons below it move down for "Effects".
 //! On their "Sound" page "dmaHD Enabled:", which is always on, makes way for
 //! "Headphones:", and "Quality:" offers 44 kHz too.
 //! The sensitivity slider of the controls menus (ui/controls.menu and
@@ -21,17 +22,23 @@ const List = std.ArrayListUnmanaged(u8);
 
 const gone = [_][]const u8{ "\"Color Depth:\"", "\"Texture Quality:\"", "\"Compress Textures:\"" };
 const row_height = 20;
-/// of the page "Quality", which has more rows
-const setting_height = 18;
+const button_height = 24;
 
 const Setting = struct { label: []const u8, cvar: []const u8, list: []const u8 };
-const settings = [_]Setting{
+/// The page "Quality"
+const quality = [_]Setting{
     .{ .label = "Anti-aliasing:", .cvar = "r_ext_multisample", .list = "\"Off\" 0 \"2x\" 2 \"4x\" 4 \"8x\" 8" },
     .{ .label = "Supersampling:", .cvar = "r_supersample", .list = "\"Off\" 1 \"1.5x\" 1.5 \"2x\" 2" },
     .{ .label = "Edge Smoothing:", .cvar = "r_edgeAA", .list = "\"Off\" 0 \"FXAA\" 1 \"SMAA\" 2" },
     .{ .label = "Sharpening:", .cvar = "r_sharpen", .list = "\"Off\" 0 \"Low\" 0.35 \"Mid\" 0.65 \"High\" 1" },
     .{ .label = "Anisotropic Filter:", .cvar = "r_ext_texture_filter_anisotropic", .list = "\"Off\" 0 \"On\" 1 \"2x\" 2 \"4x\" 4 \"8x\" 8 \"16x\" 16" },
     .{ .label = "Curve Detail:", .cvar = "r_curveDetail", .list = "\"Normal\" 1 \"Fine\" 2 \"Finest\" 4" },
+    .{ .label = "Contrast:", .cvar = "r_contrast", .list = "\"Low\" 0.75 \"Normal\" 1 \"High\" 1.25 \"Highest\" 1.5" },
+    .{ .label = "Colors:", .cvar = "r_saturation", .list = "\"Pale\" 0.75 \"Normal\" 1 \"Rich\" 1.25 \"Vivid\" 1.5" },
+};
+
+/// The page "Effects"
+const effects = [_]Setting{
     .{ .label = "Bloom:", .cvar = "r_bloom", .list = "\"Off\" 0 \"Low\" 1 \"Mid\" 2 \"High\" 4" },
     .{ .label = "Sun Shafts:", .cvar = "r_sunShafts", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 2" },
     .{ .label = "Ambient Occlusion:", .cvar = "r_ssao", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 1.5" },
@@ -40,8 +47,6 @@ const settings = [_]Setting{
     .{ .label = "Player Shadows:", .cvar = "r_playerShadows", .list = "\"Off\" 0 \"Light\" 0.5 \"Dark\" 1" },
     .{ .label = "Reflections:", .cvar = "r_shine", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 1.5" },
     .{ .label = "Dynamic Lights:", .cvar = "r_dlightMode", .list = "\"Simple\" 0 \"Per-pixel\" 1" },
-    .{ .label = "Contrast:", .cvar = "r_contrast", .list = "\"Low\" 0.75 \"Normal\" 1 \"High\" 1.25 \"Highest\" 1.5" },
-    .{ .label = "Colors:", .cvar = "r_saturation", .list = "\"Pale\" 0.75 \"Normal\" 1 \"Rich\" 1.25 \"Vivid\" 1.5" },
 };
 
 /// What differs between the two menus
@@ -54,43 +59,40 @@ const Menu = struct {
     buttons: []const u8,
     /// a button that doesn't hide "bumpy"
     forgets: ?[2][]const u8,
+    /// the buttons below "Quality": before their y, the y's, after it
+    lower: struct { []const u8, [3]u32, []const u8 },
 };
 
 const menus = [_]Menu{
     .{
         .name = "name \"system_menu\"",
-        .row = .{ 150, 22, 200 },
+        .row = .{ 150, 40, 200 },
         .text_align = .{ 40, 20 },
-        .buttons = button("ctr_quality", "visible 1", "Quality", 68, "hide graphics ; hide sound ; hide network ; show bumpy", "ctr_quality") ++
-            button("bumpy", "visible 0", "Apply", 145, "open vid_restart_popmenu", "bumpy"),
+        .buttons = button("ctr_quality", "visible 1", "Quality", 68, "hide graphics ; hide sound ; hide network ; hide effects ; show bumpy", "ctr_quality") ++
+            button("bumpy", "visible 0", "Apply", 169, "open vid_restart_popmenu", "bumpy") ++
+            button("ctr_effects", "visible 1", "Effects", 92, "hide graphics ; hide sound ; hide network ; hide bumpy ; show effects", "ctr_effects") ++
+            button("effects", "visible 0", "Apply", 169, "open vid_restart_popmenu", "effects"),
         .forgets = .{ "hide graphics ; hide sound ; show network }", "hide graphics ; hide sound ; hide bumpy ; show network }" },
+        .lower = .{ "rect 366 ", .{ 145, 116, 92 }, " 80 24" },
     },
     .{
         .name = "name \"ingame_system\"",
-        .row = .{ 30, 42, 259 },
+        .row = .{ 30, 60, 259 },
         .text_align = .{ 140, 15 },
-        .buttons =
-        \\itemDef {
-        \\    name quality_button
-        \\    type 1
-        \\    style 1
-        \\    rect 296 69 68 24
-        \\    forecolor 1 1 1 1
-        \\    backcolor 0 0 0 0
-        \\    visible 1
-        \\    text "Quality"
-        \\    textalignx 8
-        \\    textaligny 18
-        \\    textscale .25
-        \\    action { play "sound/misc/kcaction.wav" ; hide sound ; hide network ; hide graphics ; show bumpy }
-        \\    mouseEnter { setitemcolor quality_button backcolor 0 0 .55 1 }
-        \\    mouseExit { setitemcolor quality_button backcolor 0 0 0 0 }
-        \\}
-        \\
-        ,
+        .buttons = ingameButton("quality_button", "Quality", 69, "hide effects ; show bumpy") ++
+            ingameButton("effects_button", "Effects", 93, "hide bumpy ; show effects"),
         .forgets = null,
+        .lower = .{ "rect 296 ", .{ 161, 118, 93 }, " 68 24" },
     },
 };
+
+/// A button of ingame_system.menu
+fn ingameButton(comptime name: []const u8, comptime text: []const u8, comptime y: u32, comptime action: []const u8) []const u8 {
+    return "itemDef {\n\tname " ++ name ++ "\n\ttype 1\n\tstyle 1\n\t" ++ std.fmt.comptimePrint("rect 296 {d} 68 24", .{y}) ++
+        "\n\tforecolor 1 1 1 1\n\tbackcolor 0 0 0 0\n\tvisible 1\n\ttext \"" ++ text ++ "\"\n\ttextalignx 8\n\ttextaligny 18\n\ttextscale .25" ++
+        "\n\taction { play \"sound/misc/kcaction.wav\" ; hide sound ; hide network ; hide graphics ; " ++ action ++ " }" ++
+        "\n\tmouseEnter { setitemcolor " ++ name ++ " backcolor 0 0 .55 1 }\n\tmouseExit { setitemcolor " ++ name ++ " backcolor 0 0 0 0 }\n}\n";
+}
 
 /// A button of system.menu: what is clicked, and its text
 fn button(comptime name: []const u8, comptime visible: []const u8, comptime text: []const u8, comptime y: u32, comptime action: []const u8, comptime lit: []const u8) []const u8 {
@@ -282,7 +284,10 @@ pub fn change(a: Allocator, text: []const u8) ?[]u8 {
         out.appendSlice(a, f[1]) catch return null;
         out.appendSlice(a, text[old + f[0].len .. page]) catch return null;
     } else out.appendSlice(a, text[0..page]) catch return null;
-    addPage(a, &out, menu) catch return null;
+    makeRoom(a, &out, menu) catch return null;
+    out.appendSlice(a, menu.buttons) catch return null;
+    addPage(a, &out, menu, "bumpy", &quality) catch return null;
+    addPage(a, &out, menu, "effects", &effects) catch return null;
 
     at = page;
     while (Item.next(text, at, "name graphics")) |item| : (at = item.to) {
@@ -304,12 +309,28 @@ pub fn change(a: Allocator, text: []const u8) ?[]u8 {
     return out.toOwnedSlice(a) catch null;
 }
 
-fn addPage(a: Allocator, out: *List, menu: *const Menu) !void {
-    try out.appendSlice(a, menu.buttons);
+fn replaceAll(a: Allocator, out: *List, old: []const u8, new: []const u8) !void {
+    const changed = try std.mem.replaceOwned(u8, a, out.items, old, new);
+    out.deinit(a);
+    out.* = .fromOwnedSlice(changed);
+}
+
+/// The game's buttons below "Quality" a row lower, and hiding "Effects" too
+fn makeRoom(a: Allocator, out: *List, menu: *const Menu) !void {
+    var old: [32]u8 = undefined;
+    var new: [32]u8 = undefined;
+    // (the lowest first: one's new place is near another's old)
+    for (menu.lower[1]) |y| try replaceAll(a, out, //
+        std.fmt.bufPrint(&old, "{s}{d}{s}", .{ menu.lower[0], y, menu.lower[2] }) catch unreachable, //
+        std.fmt.bufPrint(&new, "{s}{d}{s}", .{ menu.lower[0], y + button_height, menu.lower[2] }) catch unreachable);
+    try replaceAll(a, out, "hide bumpy", "hide bumpy ; hide effects");
+}
+
+fn addPage(a: Allocator, out: *List, menu: *const Menu, name: []const u8, settings: []const Setting) !void {
     for (settings, 0..) |s, i| {
         try out.print(a,
             \\itemDef {{
-            \\    name bumpy
+            \\    name {s}
             \\    group grpSystem
             \\    type ITEM_TYPE_MULTI
             \\    text "{s}"
@@ -325,7 +346,7 @@ fn addPage(a: Allocator, out: *List, menu: *const Menu) !void {
             \\    action {{ play "sound/misc/kcaction.wav" }}
             \\}}
             \\
-        , .{ s.label, s.cvar, s.list, menu.row[0], menu.row[1] + cast(u32, i) * setting_height, menu.row[2], menu.text_align[0], menu.text_align[1] });
+        , .{ name, s.label, s.cvar, s.list, menu.row[0], menu.row[1] + cast(u32, i) * row_height, menu.row[2], menu.text_align[0], menu.text_align[1] });
     }
 }
 
@@ -350,11 +371,46 @@ test "what does nothing goes, and what is below it moves up" {
     try testing.expect(std.mem.find(u8, new, testItem("Fullscreen:", "100")) != null);
     try testing.expect(std.mem.endsWith(u8, new, comptime (testItem("Brightness:", "240") ++ "//SOUND\n} }\n")));
     try testing.expect(std.mem.find(u8, new, "rect 296 45 68 24") != null); // the page's button stays
-    for (settings) |s| {
+    for (quality ++ effects) |s| {
         const at = std.mem.find(u8, new, s.label) orelse return error.Missing;
         try testing.expect(at < std.mem.find(u8, new, "Video Mode:").?);
     }
     try testing.expectEqual(std.mem.count(u8, new, "{"), std.mem.count(u8, new, "}"));
+}
+
+test "no button is on another, whichever page is shown" {
+    for (menus) |menu| {
+        var ys: [16]u32 = undefined;
+        var count: usize = 0;
+        for (menu.lower[1]) |y| {
+            ys[count] = y + button_height;
+            count += 1;
+        }
+        var rest = menu.buttons;
+        while (std.mem.find(u8, rest, menu.lower[0])) |i| : (count += 1) {
+            rest = rest[i + menu.lower[0].len ..];
+            ys[count] = try std.fmt.parseInt(u32, rest[0..std.mem.findScalar(u8, rest, ' ').?], 10);
+        }
+        try testing.expect(5 <= count);
+        // each page's "Apply" is in the same place, and one of them is shown
+        for (ys[0..count]) |a| for (ys[0..count]) |b| try testing.expect(a == b or button_height <= @max(a, b) - @min(a, b));
+    }
+}
+
+test "the pages hide each other, and each button is there once" {
+    const buttons = "onOpen { show graphics ; hide bumpy}\nrect 296 45 68 24\naction { show sound ; hide bumpy}\nrect 296 93 68 24\nrect 296 118 68 24\nrect 296 161 68 24\n";
+    const menu = try std.mem.replaceOwned(u8, testing.allocator, test_menu, "//GRAPHICS\n", buttons ++ "//GRAPHICS\n");
+    defer testing.allocator.free(menu);
+    const new = change(testing.allocator, menu) orelse return error.NotChanged;
+    defer testing.allocator.free(new);
+    try testing.expect(std.mem.find(u8, new, "onOpen { show graphics ; hide bumpy ; hide effects}") != null);
+    try testing.expect(std.mem.find(u8, new, "show sound ; hide bumpy ; hide effects}") != null);
+    try testing.expect(std.mem.find(u8, new, "hide graphics ; hide effects ; show bumpy }") != null);
+    try testing.expect(std.mem.find(u8, new, "hide graphics ; hide bumpy ; show effects }") != null);
+    for ([_][]const u8{ "69", "93", "117", "142", "185" }) |y| {
+        var rect: [24]u8 = undefined;
+        try testing.expectEqual(1, std.mem.count(u8, new, try std.fmt.bufPrint(&rect, "rect 296 {s} 68 24", .{y})));
+    }
 }
 
 test "the sound page has headphones" {

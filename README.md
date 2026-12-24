@@ -65,7 +65,8 @@ console (the `~` key).
 ### 5. Settings
 
 Setup > System has the graphics settings. "Graphics" has the screen's mode, the
-frame rate and vertical sync. "Quality" has what this engine adds:
+frame rate and vertical sync. "Quality" and "Effects" have what this
+engine adds: how clean the picture is, and what is added to it.
 
 | Quality page | Setting | |
 |---|---|---|
@@ -75,6 +76,11 @@ frame rate and vertical sync. "Quality" has what this engine adds:
 | Sharpening | `r_sharpen` | crisper textures and edges |
 | Anisotropic Filter | `r_ext_texture_filter_anisotropic` | sharper floors and walls at an angle |
 | Curve Detail | `r_curveDetail` | rounder arches, pipes and pillars |
+| Contrast | `r_contrast` | darker shadows and brighter lights, or softer ones |
+| Colors | `r_saturation` | paler or richer colors |
+
+| Effects page | Setting | |
+|---|---|---|
 | Bloom | `r_bloom` | a glow around what is bright |
 | Ambient Occlusion | `r_ssao` | softer light in corners |
 | Soft Smoke | `r_softSmoke` | no hard line where smoke meets the ground and walls |
@@ -83,8 +89,6 @@ frame rate and vertical sync. "Quality" has what this engine adds:
 | Reflections | `r_shine` | polished floors, marble and windows reflect what is on the screen |
 | Dynamic Lights | `r_dlightMode` | muzzle flashes and explosions, for each pixel |
 | Sun Shafts | `r_sunShafts` | light that comes past what hides the sun |
-| Contrast | `r_contrast` | darker shadows and brighter lights, or softer ones |
-| Colors | `r_saturation` | paler or richer colors |
 
 Press Apply afterwards: some only change then. [New CVARs](#client-1) has the
 details. Settings are kept in `q3config.cfg`; what you put into `autoexec.cfg`
@@ -264,7 +268,7 @@ The old `Makefile` no longer builds anything: the code it expects is now in Zig.
 * `r_saturation` - how strong colors are: 1 (as the game has it, the default), 0 (grey) to 2. Can be changed at any time, and covers the whole screen
 * Smooth shades no longer show steps, most visible in the dark with a high `r_gamma`: the picture is drawn with ten bits a color where the graphics card can, and what lies between two of the screen's eight-bit steps becomes a fine, fixed pattern of both. Screenshots and videos have the same picture as the window. On a Radeon RX 6700 XT at 3440x1440 with `r_ext_multisample 8`, SMAA and bloom it all takes about 0.1 ms a frame
 * `r_gunScale` - how large the weapon in the player's hands is drawn: 1 (as the game has it, the default) down to 0.3, on top of the game's own "Smaller Gun" (`cg_gunSize`). It shrinks towards the middle of the lower edge, with the hands, the muzzle flash and the shells. Can be changed at any time. The gun's page of the game options has it as "Gun Size"
-* The System menu's page "Quality" is the engine's (`src/qcommon/system_menu.zig`), and has these and `r_dlightMode`. "Color Depth", "Texture Quality" and "Compress Textures", which only OpenGL used, are gone from "Graphics". The options' gun page has "Gun Size" (`r_gunScale`). The mouse sensitivity slider goes from 0.5 to 10 instead of 1 to 30; the console still takes any value. A menu other than that of Urban Terror 4.3 stays as it is
+* The System menu's pages "Quality" and "Effects" are the engine's (`src/qcommon/system_menu.zig`), and have these and `r_dlightMode`. "Color Depth", "Texture Quality" and "Compress Textures", which only OpenGL used, are gone from "Graphics". The options' gun page has "Gun Size" (`r_gunScale`). The mouse sensitivity slider goes from 0.5 to 10 instead of 1 to 30; the console still takes any value. A menu other than that of Urban Terror 4.3 stays as it is
 * `r_alphaToCoverage` - with `r_ext_multisample`, smooth edges also for what is cut out of its texture by the alpha: leaves, fences, grates. 1 (the default) or 0; takes effect with `vid_restart`
 * `r_dlightMode` - how muzzle flashes, explosions and other moving lights fall on the map. 1 (the default): worked out for each pixel from its distance and the angle of the surface, with a soft edge. 0: as in Quake 3, a small picture of a light stretched over each surface, with `r_dlightBacks` for the sides facing away. Can be changed at any time
 * `r_dlightBrightness` - how bright the lights of `r_dlightMode 1` are on the map, 0 to 7. 2 is the default; 1 is about as bright as in Quake 3, and higher values show less of the texture of pale walls close to a flash (some already at 2, many at 4). Can be changed at any time
