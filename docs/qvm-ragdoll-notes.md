@@ -1127,3 +1127,49 @@ clip-and-continue + sub-step loop; a naive "clip to plane, keep v" regresses
 mandolin (a floor-clipped limb keeps sliding instead of resting).  This is a
 dedicated integrator port, distinct from RNG/velocity (both solved) and the
 death-cam slide (func41848).
+
+## func41848 death-cam: the velocity law is friction+gravity, NOT a chain (SOLVED mechanism, not yet ported)
+
+Root cause of the residual mand/fir/aus dmg "1 order" + 2-3 value-diffs.
+
+The oracle camera-move ladder (mandolin, box24 hull mask0 clip65537,
+|v| = |Δ|/0.05 from the single move trace each dead think), f=1.0 (unclipped)
+so |v| is the true ps.velocity:
+
+  bedded on the gentle spawn slope (constant, ~12 plateau):
+    12.02, 11.92, 12.02, 12.07, 11.92   <- moves 2-6
+  ledge run (ground plane CONSTANT (-0.21,-0.09,0.97) the whole way):
+    17.44, 21.32, 23.81, 26.00, 27.61, 28.89, 29.66   <- moves 7-13, terminal ~29.7
+
+Constant plane + a DEcaying per-frame velocity step (−5.0, −3.4, −2.2, −2.0,
+−1.4, −1.2, −0.6) = FRICTION (speed-proportional drop), asymptoting to a
+slope-dependent terminal. Pure gravity+clip would grow LINEARLY; the decay is
+the tell. So func41848 runs the standard pipeline:
+
+  1. PM_Friction with control = |v| (stopspeed effectively 0 for the corpse),
+     friction f ≈ 6 (fit c = f·dt ≈ 0.36), scaling all three axes;
+  2. velocity[2] -= gravity·dt  (gravity 800 → 40/frame; slope-projected
+     gain along the plane G ≈ 15.8/frame at this slope);
+  3. PM_SlideMove: trace v·dt, clipVelocity(v, plane, OVERCLIP) on hit,
+     re-trace remaining time (the multi-plane loop already in pmoveSingle).
+
+Terminal check: g·sin(θ)·dt = f·dt·|v| ⇒ |v| ≈ 800·0.2285/6 ≈ 30.5 ≈ the
+observed 29.7. The gentle initial slope gives the ~12 plateau the same way.
+
+### Current native (wrong but layout-safe)
+pmoveSingle `.dead` arm approximates this as a "chain law":
+bedded (frac≤0.05) ⇒ v = unit(clip((0,0,-12),n))·12;  clear ⇒ v += 2·t.
+The cam_airborne latch (commit 817306f) fixed the wrong re-clamp-to-12. This
+reproduces moves 1-7 EXACTLY (12-plateau + first ledge step 17.437) but
+over-accumulates from move 8 (native 23.07 vs oracle 21.32) because there is
+no friction term.
+
+### Why it was NOT rewritten blindly
+The dead-think TRAP LAYOUT (lead/trail pointcontents probe counts) is gated
+on `fraction ≤ 0.05` of the ground probe, which depends on velocity. The
+chain law currently yields the EXACT oracle layout (mand/fir 0 missing/0
+extra, abbey value-clean). A friction+gravity velocity that is not bit-exact
+shifts those fractions ⇒ value-diffs become missing/extra traps = regression.
+Port it in a dedicated pass: reuse friction() with a stopspeed=0 param +
+gravity step + the existing slide loop, then re-verify probe counts on all
+four dmg maps before trusting it.
