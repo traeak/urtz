@@ -1010,9 +1010,9 @@ So the RNG is fully deterministic: seed 0x87a9, xorshift(<<5,<<21,>>27,
     v   = 150 * f
     v[2]= (220 - 150*sin(vp)) + (r2/32768.0 - 0.5)*100   // vp=view pitch
          == 170 - 150*sin(vp) + r2/32768*100,  (mand sin(vp)=0.1906 → base 141.41)
-Draw ORDER at kill: the 4 kill draws are the LAST 4; mand has exactly 26
+Draw ORDER at kill: the 4 kill draws are the LAST 4; mand has exactly 25
 pre-kill draws (20 = weapon-loadout func243645 ammo-class randomizer,
-+ the ctf/init set), verified: advance(0x87a9,26) → yaw1=81,z1≈240.03,
++ the ctf/init set), verified: advance(0x87a9,25) → yaw1=81,z1≈240.03,
 yaw2=297,z2≈157.28 = the captured limb v0. ✓
 BLOCKER to byte-exact limbs on non-mand maps: native must consume the
 SAME pre-kill RNG draws. The dominant ones are the per-weapon ammo

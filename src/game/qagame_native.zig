@@ -1254,6 +1254,63 @@ fn gametypeGameid() [*:0]const u8 {
     return GAMETYPE_DEFAULTS[i].gameid;
 }
 
+
+// --- QVM game RNG (func36717/36710) — watchpoint + stream verified ---
+// Single u32 state, seeded by Com_RandomSeeds at G_InitGame; the second
+// init reseed hash evaluates map-invariantly to 0x87a9.  Draw = the
+// classic xorshift(<<5,<<21,>>27) returning the low 15 bits.
+pub const RNG_RESEED: u32 = 0x87a9;
+var rng_state: u32 = RNG_RESEED;
+
+pub fn rngReset() void {
+    rng_state = RNG_RESEED;
+}
+
+/// One draw == func36717(): advances state, returns rand() & 32767.
+pub fn rngDraw() u32 {
+    var x = rng_state;
+    x ^= x << @intCast(5);
+    x ^= x << @intCast(21);
+    x ^= x >> @intCast(27);
+    rng_state = x;
+    return x & 32767;
+}
+
+/// The death-gib limb ejection law (func205330 -> func217992 ->
+/// func217198), validated against the mandolin captures: two draws,
+///   yaw_deg = draw % 360,
+///   v       = 150 * AngleVectors(viewAngles + (0, yaw_deg, 0)),
+///   v[2]   += (draw2/32768 - 0.5)*100 + 220.
+/// viewAngles is q3 order {pitch, yaw, roll}.  The RNG must be advanced
+/// to the kill-time draw index first (26 pre-kill draws on mandolin).
+pub fn gibLimbVector(view_angles: pmove.Vec3) pmove.Vec3 {
+    const yaw_deg: f32 = @floatFromInt(rngDraw() % 360);
+    const ang: pmove.Vec3 = .{ view_angles[0], view_angles[1] + yaw_deg, 0 };
+    var f: pmove.Vec3 = undefined;
+    var r: pmove.Vec3 = undefined;
+    var u: pmove.Vec3 = undefined;
+    pmove.angleVectors(ang, &f, &r, &u);
+    var v: pmove.Vec3 = .{ f[0] * 150, f[1] * 150, f[2] * 150 };
+    const r2: f32 = @floatFromInt(rngDraw());
+    v[2] += (r2 / 32768.0 - 0.5) * 100.0 + 220.0;
+    return v;
+}
+
+test "gib limb law reproduces the mandolin captures from seed 0x87a9" {
+    rng_state = RNG_RESEED;
+    // 25 pre-kill draws (weapon-loadout + ctf init consumers, see notes).
+    var i: usize = 0;
+    while (i < 25) : (i += 1) _ = rngDraw();
+    const va: pmove.Vec3 = .{ 11.0, 45.0, 0 };
+    const l1 = gibLimbVector(va);
+    const l2 = gibLimbVector(va);
+    try testing.expectApproxEqAbs(@as(f32, -86.5519), l1[0], 0.15);
+    try testing.expectApproxEqAbs(@as(f32, 119.1285), l1[1], 0.15);
+    try testing.expectApproxEqAbs(@as(f32, 240.0313), l1[2], 0.15);
+    try testing.expectApproxEqAbs(@as(f32, 140.0439), l2[0], 0.15);
+    try testing.expectApproxEqAbs(@as(f32, -45.5030), l2[1], 0.15);
+    try testing.expectApproxEqAbs(@as(f32, 157.2804), l2[2], 0.15); // raw draw (stored const 137.28 = -20 after 5 gravity steps)
+}
 /// The `g_survivor` value for the running gametype, as a trap string.
 fn gametypeSurvivor() [*:0]const u8 {
     const i: usize = if (gametype_num >= 0 and gametype_num < GAMETYPE_DEFAULTS.len)
