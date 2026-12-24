@@ -105,6 +105,11 @@ pub const State = struct {
     /// blocked (fraction < 1); gates the next dead think's mid-height
     /// content read.
     dead_contact_last: bool = false,
+    /// Latched once the death camera leaves its bedded settle and starts
+    /// accumulating velocity down a ledge.  func41848 never re-pins the
+    /// camera to the 12 downslope clamp after it has gone airborne — it
+    /// keeps integrating gravity+slide.  Reset at kill (with dead_thinks).
+    cam_airborne: bool = false,
     velocity: Vec3 = zero3,
     origin: Vec3 = zero3,
     speed: f32 = 320.0,
@@ -1915,7 +1920,6 @@ pub fn pmoveSingle(ctx: Context) void {
                 // nothing carries across thinks.
                 if (st.dead_thinks >= 2) {
                     const n = pml.ground_trace.plane_normal;
-                    std.debug.print("CHAIN t={d} n=({d},{d},{d})\n", .{ st.dead_thinks, n[0], n[1], n[2] });
                     const dote = -12.0 * n[2] * 1.001;
                     const t: [3]f32 = .{ -n[0] * dote, -n[1] * dote, -12.0 - n[2] * dote };
                     const m = @sqrt(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]);
@@ -1925,7 +1929,7 @@ pub fn pmoveSingle(ctx: Context) void {
                         // oracle's camera rests inert (snaps v=0, no glide
                         // traces, no mid read on all three flat maps).
                         st.velocity = zero3;
-                    } else if (st.dead_thinks == 2 or pml.ground_trace.fraction <= 0.05) {
+                    } else if (!st.cam_airborne and (st.dead_thinks == 2 or pml.ground_trace.fraction <= 0.05)) {
                         // Bedded against the plane: the camera is pinned
                         // to the plane-constrained speed of exactly 12.
                         st.velocity = [3]f32{ t[0] * (12.0 / m), t[1] * (12.0 / m), t[2] * (12.0 / m) };
@@ -1948,6 +1952,10 @@ pub fn pmoveSingle(ctx: Context) void {
                             st.velocity[1] + 2 * t[1],
                             st.velocity[2] + 2 * t[2],
                         };
+                        // Latch: once the camera leaves its bedded settle it
+                        // keeps accelerating down the ledge; func41848 never
+                        // re-pins to the 12 downslope clamp on a later touch.
+                        st.cam_airborne = true;
                     }
                 }
                 // The mid-height water recheck fires while the camera
