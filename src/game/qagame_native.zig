@@ -1663,16 +1663,25 @@ fn deathRagdollPhase(cn: usize) void {
             cp.o = tr.endpos;
             trapLinkEntity(&g_entities[corpse_parts[cn][pi]]);
         } else {
-            // func224921 hit path: velocity zeroed, part comes to rest
-            // (and stops emitting traces from the next frame on), followed
-            // by a contents read at the settled spot with pass entity -1
-            // (oracle mandolin RUN44/47, firingrange f47: `P` right after
-            // the landing part's relink).
-            cp.v = .{ 0, 0, 0 };
-            cp.moving = false;
-            cp.o = tr.endpos;
-            trapLinkEntity(&g_entities[corpse_parts[cn][pi]]);
-            _ = trapPointContents(cp.o, -1);
+            // func224698 hit path: clip velocity to the impact plane and
+            // CONTINUE (slide/fall), rather than stopping on first contact.
+            // A grazing wall hit leaves the limb falling (mand floor hits rest
+            // anyway once the clipped velocity collapses).  On a full stop
+            // (fraction 0 / startsolid) the part comes to rest and emits the
+            // settling contents read (pass entity -1).
+            if (tr.fraction <= 0.0 or tr.startsolid != 0 or tr.allsolid != 0) {
+                cp.v = .{ 0, 0, 0 };
+                cp.moving = false;
+                cp.o = tr.endpos;
+                trapLinkEntity(&g_entities[corpse_parts[cn][pi]]);
+                _ = trapPointContents(cp.o, -1);
+            } else {
+                const nrm = tr.plane.normal;
+                const d = cp.v[0] * nrm[0] + cp.v[1] * nrm[1] + cp.v[2] * nrm[2];
+                cp.v = .{ cp.v[0] - nrm[0] * d * 1.001, cp.v[1] - nrm[1] * d * 1.001, cp.v[2] - nrm[2] * d * 1.001 };
+                cp.o = tr.endpos;
+                trapLinkEntity(&g_entities[corpse_parts[cn][pi]]);
+            }
         }
         if (cp.moving) cp.v[2] -= 40; // full gravity (oracle limb z-steps: 220,180,140…)
     }
