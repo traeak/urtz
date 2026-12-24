@@ -1056,10 +1056,16 @@ Read from disasm (638 ops @ line 41864) + a ps.velocity watchpoint
 (QVMREC_WP 0x18cc0,12) + globals dump (QVMREC_FRICT).  Per dead think it:
   1. loads ground_normal from globals 0x2166c60/64/68 (= -0.2053,-0.0892,0.9746
      on the mandolin slope — NOT friction consts; the cam clips to this plane).
-  2. runs a q3 PM_Friction-style two-branch control (`OP_GEF` picks factor):
-     factor 0x3F800005≈1.0 (below stopterm) vs 0x3F7FBE88≈0.99888 (above),
-     applied as `v[i] *= factor` then scaled by a global → this is what caps
-     |v| to terminal ≈29.7 and gives the decaying-delta ladder.
+  2. CORRECTION: the ONLY float constants in func41848 are 1.001 (OVERCLIP)
+     and 0.999001 (1/OVERCLIP) — the `PM_SlideMove`/`clipVelocity` factors —
+     plus a -60.0 step (gravity-style clip step, cf. the 60-unit torso cast).
+     There is NO friction constant. func41848 is a clip/slide routine:
+     `v = clip(v + step, ground_normal, OVERCLIP)`, i.e. PM_SlideMove under a
+     gravity step, NOT PM_Friction.  The earlier "friction terminal |v|≈29.7"
+     read was a MEASUREMENT ARTIFACT — I derived |v| from move-trace *result*
+     endpos, which is clipped when fraction<1, so it under-reports the true
+     v and fakes a decaying ladder.  The real per-think velocity must come
+     from the ps.velocity watchpoint (0x18cc0), not the trace deltas.
   3. adds the gravity/downslope step, SlideMove-clips to ground_normal, writes
      velocity at pc 0x1e97f (post-move) and 0x1e9fd (post-clip re-slide).
 Callees: func41486, func41768, func39988, func40397, func40275, func57714
