@@ -1370,3 +1370,60 @@ probe (box5/mask158, cast-60 + drop-30, which additionally clips the limb so
 its horizontal collapses → the straight-down fall). That is a separate,
 first-frame-only sub-port with its own trace geometry, fully spec'd above.
 func224921 itself is now correct.
+
+================================================================
+OPEN TASK (only remaining dmg-work item): func224698 first-frame
+tumble probe — NOT yet ported. Read this before starting.
+================================================================
+
+Status: func41848 (death cam) and func224921 (per-frame limb integrator)
+are DONE and verified. The ONLY dmg residual is the func224698
+first-frame tumble probe. After it lands, mand/abb/fir/aus dmg should
+reach 0 missing and the `1 order` halts should clear.
+
+Symptom (dmg differential, all four maps):
+  - abbey/austria: `1 missing` limb trap (oracle emits a settling
+    trapPointContents(-1) that native never reaches).
+  - all four: `1 order` halt at the first limb sub-step, plus 2-3 value
+    diffs from the limb-2 trajectory forking.
+
+Exact divergence (abbey limb B): hits a wall on its FIRST frame
+(box15 mask1023 trace, plane=(1,0,0), f=0.1508) → oracle then falls
+STRAIGHT DOWN (next velocity (0,0,-20), xy frozen). Native's clip-continue
+keeps the wall-tangent (+y) and arcs, diverging.
+
+func224698 = a per-part probe run ONLY on the part's first frame
+(func224921 gates it on part+824==1). Decoded from bytecode
+(disasm func224698 @224698..224936) + oracle traces:
+  - imports: 103=TRAP_SIN, 104=TRAP_COS, 24=TRAP_TRACE.
+  - constants: pi/180, radius 60.0, radius 40.0, offset 30.0, loop bound 359.
+  - hull/mask from the oracle's near-death-spot probes: box5 (±5),
+    mask=158, one 60-unit cast then a 30-unit drop from ~2/3 along it.
+  - on the first blocked sub-probe it clips the limb velocity (collapses
+    horizontal → pure gravity), advances to endpos, stores the tumble
+    angle into part+64, and returns early.
+
+ATTEMPTS ALREADY MADE (all reverted — do NOT repeat these exact shapes):
+  1. "advance to endpos, keep velocity (no clip)"   → abb 4 / aus 6 missing (worse)
+  2. "clip velocity to hit plane, continue"          → CURRENT committed func224921
+                                                       behaviour; BEST (abb/aus 1)
+  3. "zero velocity on hit"                          → abb 3 / aus 3 / fir 2 (worse)
+  4. "rest on any fraction<1"                        → abb 8 / aus 10 (the old bug)
+  5. "72-step cos/sin ring sweep (box15/mask1023)
+      + clip on first block, first frame"            → improved VALUE (fir 3→1)
+                                                       but over-emitted traces,
+                                                       regressed mand 0→8 missing.
+                                                       Right MECHANISM, wrong
+                                                       trace hull/mask/count.
+
+The unsolved bit is the EXACT probe trace geometry so it does NOT shift the
+sequence: it is box5/mask158, a cast-60 + drop-30 (NOT a 72-step box15 ring,
+NOT a per-frame clip). Get the trace count/hull/mask/direction to match the
+oracle 1:1 on frame 1, THEN apply the velocity clip. Verify mand/fir stay at
+0 missing (they exercise the clip-continue steady path and must not regress).
+
+Instrumentation available: QVMREC_PART=224921 now scans the whole gentity
+heap for live-velocity slots (finds abbey's limb at slot 157, ejection
+v=(69.13,-130.01,146.02); raw z 146 − 20 calib = 126 = the trace). Widen it
+to dump the part's velocity on the specific first-frame to capture the
+exact clip transition.
