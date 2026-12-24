@@ -889,6 +889,24 @@ fn spawnEntities() void {
             spawn_point_count += 1;
         }
     }
+    // G_SpawnGame init-time RNG consumers.  The xorshift stream state at
+    // the kill is a pure function of the *total* number of draws taken
+    // during init + spawn (order is irrelevant because the gib-limb vectors
+    // are the draws that follow this prefix).  Verified per-map census
+    // (docs/qvm-ragdoll-notes.md + tools/fixtures/rng-draw-signature.md):
+    //   G_InitGame (func3877): +1 always
+    //   func207156:            +1 always
+    //   func269027 / 269668:   +1 each, only when CTF flags are present
+    //   func_breakable (func243645): inline above, health>11 && type<=4 && type!=2
+    // The portal/respawn-table consumers (func276586) and the deathmatch
+    // spawn-classify consumer (func168114) are not yet ported; see notes.
+    _ = rngDraw(); // func3877 G_InitGame
+    _ = rngDraw(); // func207156
+    if (ctf_red_present or ctf_blue_present) {
+        _ = rngDraw(); // func269027 (CTF objective init)
+        _ = rngDraw(); // func269668 (CTF objective init)
+    }
+    if (rng_debug) std.debug.print("NATIVE-RNG spawn-consumers state={x} draws={d} breakable={d}\n", .{ rng_state, rng_draws, breakable_draws });
     dumpEntClasses();
 }
 

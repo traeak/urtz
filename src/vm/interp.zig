@@ -301,7 +301,7 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                             var li: i32 = 0;
                             var found = false;
                             const base: u32 = 34091368;
-                            while (li <= 168 and !found) : (li += 4) {
+                            while (li <= 640 and !found) : (li += 4) {
                                 const ep = ld32(image, mask, ps +% li);
                                 const eu = @as(u32, @bitCast(ep));
                                 if (eu >= base and eu < base +% 880 * 700) {
