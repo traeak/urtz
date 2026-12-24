@@ -916,8 +916,12 @@ fn spawnEntities() void {
     _ = rngDraw(); // func3877 G_InitGame
     _ = rngDraw(); // func207156
     if (ctf_red_present or ctf_blue_present) _ = rngDraw(); // func269027
-    _ = rngDraw(); // func269668 (flags: own draw; no-flags: func168114 fallback)
-    if (dm_spawn_count > 0) _ = rngDraw(); // func168114 random deathmatch spawn pick
+    _ = rngDraw(); // func269668 (flags: own draw; no-flags: func268820->func168114)
+    // func6717 random spawn-point selection: fires exactly once per player
+    // spawn on every map — via func168114 when the map ships deathmatch
+    // spawns, or via its func276586 fallback branch when it does not (mand,
+    // which uses info_player_start).  Either way it is one draw.
+    _ = rngDraw(); // func6717 random spawn select (func168114 | func276586)
     var pi: usize = 0;
     while (pi < portal_count) : (pi += 1) _ = rngDraw(); // func276586 per portal entity
     if (rng_debug) std.debug.print("NATIVE-RNG spawn-consumers state={x} draws={d} breakable={d} portals={d}\n", .{ rng_state, rng_draws, breakable_draws, portal_count });
