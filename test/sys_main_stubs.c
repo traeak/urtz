@@ -207,7 +207,7 @@ static void scenario(unsigned s, int nops, const char *root) {
 	int i, j, at; char p[900];
 	seed(s); kind = rn(8) < 4 ? 0 : rn(5) ? 1 : 2; dedicated.value = rn(5) != 0; started = gone = 0; at = rn(6);
 	for (i = 0; i < 4; i++) { static const char *const n[] = { "cwd", "home", "base", "a directory with a very long name, past what fqpath holds" }; snprintf(dirs[i], 300, "%s/%s", root, n[i]); mkdir(dirs[i], 0755); snprintf(p, sizeof(p), "%s/game", dirs[i]); mkdir(p, 0755);
-		for (j = 0; j < 5; j++) { int k = rn(14); snprintf(p, sizeof(p), "%s/game/mod%d" ARCH_STRING DLL_EXT, dirs[i], j); if (k < 3) { if (symlink(dlls[k ? 0 : 1 + rn(2)], p)) abort(); } else if (k == 3) { int fd = open(p, O_CREAT | O_WRONLY, 0644); if (write(fd, "junk", 4) != 4) abort(); close(fd); } } }
+		for (j = 0; j < 10; j++) { int k = rn(14); snprintf(p, sizeof(p), "%s/game/mod%d%s" ARCH_STRING DLL_EXT, dirs[i], j % 5, j < 5 ? "." : ""); if (k < 3) { if (symlink(dlls[k ? 0 : 1 + rn(2)], p)) abort(); } else if (k == 3) { int fd = open(p, O_CREAT | O_WRONLY, 0644); if (write(fd, "junk", 4) != 4) abort(); close(fd); } } }
 	j = rn(6) ? 1 : 0; i = rn(2);
 	for (side = 0; side < 2; side++) { setcv("fs_homepath", dirs[1]); setcv("fs_basepath", dirs[2]); setcv("fs_cdpath", dirs[3]); setcv("fs_game", "game"); setcv("ttycon", j ? "1" : "0"); setcv("ttycon_ansicolor", i ? "1" : "0"); }
 	side = 0; changed = !j; if (rn(3) == 0) { HIT(WRAP); ref_eventHead = ref_eventTail = 0x7fffffff - rn(60); } openin();

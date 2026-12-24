@@ -116,7 +116,7 @@ static void tree(int many) {
 		snprintf(p, sizeof(p), "%s\\%s", d, b); if (strlen(p) > 230) continue; if (many || rn(4)) touch(p); else if (ndirs < 40 && b[strlen(b) - 1] != ' ' && !_mkdir(p)) strcpy(dirs[ndirs++], p);
 	}
 	for (i = 0; i < 4; i++) { snprintf(p, sizeof(p), "%s\\%s", root, bases[i]); _mkdir(p); if (i) setcv(i == 1 ? "fs_homepath" : i == 2 ? "fs_basepath" : "fs_cdpath", rn(9) ? p : ""); strcat(p, "\\game"); _mkdir(p); n = strlen(p);
-		for (j = 0; j < 5; j++) { int k = rn(14); sprintf(p + n, "\\mod%d" ARCH_STRING DLL_EXT, j); if (k < 3) { if (!CopyFileA(dlls[k ? 0 : 1 + rn(2)], p, 0)) { fprintf(elog, "can't copy %s to %s: %lu\n", dlls[0], p, GetLastError()); bad("no module to copy"); } } else if (k == 3) touch(p); } }
+		for (j = 0; j < 10; j++) { int k = rn(14); sprintf(p + n, "\\mod%d%s" ARCH_STRING DLL_EXT, j % 5, j < 5 ? "." : ""); if (k < 3) { if (!CopyFileA(dlls[k ? 0 : 1 + rn(2)], p, 0)) { fprintf(elog, "can't copy %s to %s: %lu\n", dlls[0], p, GetLastError()); bad("no module to copy"); } } else if (k == 3) touch(p); } }
 	setcv("fs_game", "game");
 }
 

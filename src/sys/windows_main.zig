@@ -89,17 +89,23 @@ fn tryLoad(base: [*c]const u8, game: [*c]const u8, file: [*:0]const u8, fqpath: 
     return lib;
 }
 
+fn tryBoth(base: [*c]const u8, game: [*c]const u8, file: *const [c.MAX_OSPATH]u8, old_file: *const [c.MAX_OSPATH]u8, fqpath: [*c]u8) win32.HANDLE {
+    return tryLoad(base, game, @ptrCast(file), fqpath) orelse tryLoad(base, game, @ptrCast(old_file), fqpath);
+}
+
 /// Sys_LoadDll: from the working directory, fs_homepath, fs_basepath or
-/// fs_cdpath, whichever has it first
+/// fs_cdpath, whichever has it first; qagame.x86_64.dll, or as Quake 3 has it,
+/// qagamex86_64.dll
 export fn Sys_LoadDll(name: [*:0]const u8, fqpath: [*c]u8, entry_point: *?*anyopaque, systemcalls: *const Syscalls) ?*anyopaque {
     var file: [c.MAX_OSPATH]u8 = undefined;
-    Com_sprintf(&file, file.len, "%s" ++ c.ARCH_STRING ++ c.DLL_EXT, name);
+    var old_file: [c.MAX_OSPATH]u8 = undefined;
+    Com_sprintf(&file, file.len, "%s." ++ c.ARCH_STRING ++ c.DLL_EXT, name);
+    Com_sprintf(&old_file, old_file.len, "%s" ++ c.ARCH_STRING ++ c.DLL_EXT, name);
     const game = c.Cvar_VariableString("fs_game");
-    const file_z: [*:0]const u8 = @ptrCast(&file);
-    const lib = tryLoad(c.Sys_Cwd(), game, file_z, fqpath) orelse
-        tryLoad(c.Cvar_VariableString("fs_homepath"), game, file_z, fqpath) orelse
-        tryLoad(c.Cvar_VariableString("fs_basepath"), game, file_z, fqpath) orelse
-        tryLoad(c.Cvar_VariableString("fs_cdpath"), game, file_z, fqpath) orelse {
+    const lib = tryBoth(c.Sys_Cwd(), game, &file, &old_file, fqpath) orelse
+        tryBoth(c.Cvar_VariableString("fs_homepath"), game, &file, &old_file, fqpath) orelse
+        tryBoth(c.Cvar_VariableString("fs_basepath"), game, &file, &old_file, fqpath) orelse
+        tryBoth(c.Cvar_VariableString("fs_cdpath"), game, &file, &old_file, fqpath) orelse {
         Com_Printf("Sys_LoadDll(%s) failed LoadLibrary() completely!\n", name);
         return null;
     };

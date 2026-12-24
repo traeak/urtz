@@ -783,6 +783,21 @@ static void* try_dlopen(const char* base, const char* gamedir, const char* fname
   return libHandle;
 }
 
+// name.x86_64.so, or as Quake 3 has it, namex86_64.so
+static void* try_both(const char* base, const char* gamedir, const char* name, char* fqpath )
+{
+  char  fname[MAX_OSPATH];
+  void* libHandle;
+
+  snprintf (fname, sizeof(fname), "%s." ARCH_STRING DLL_EXT, name);
+  libHandle = try_dlopen(base, gamedir, fname, fqpath);
+  if (!libHandle) {
+    snprintf (fname, sizeof(fname), "%s" ARCH_STRING DLL_EXT, name);
+    libHandle = try_dlopen(base, gamedir, fname, fqpath);
+  }
+  return libHandle;
+}
+
 void *Sys_LoadDll( const char *name, char *fqpath ,
                    intptr_t (**entryPoint)(int, ...),
                    intptr_t (*systemcalls)(intptr_t, ...) ) 
@@ -790,7 +805,6 @@ void *Sys_LoadDll( const char *name, char *fqpath ,
   void *libHandle;
   void  (*dllEntry)( intptr_t (*syscallptr)(intptr_t, ...) );
   char  curpath[MAX_OSPATH];
-  char  fname[MAX_OSPATH];
   char  *basepath;
   char  *homepath;
   char  *pwdpath;
@@ -802,7 +816,6 @@ void *Sys_LoadDll( const char *name, char *fqpath ,
   assert( name );
 
   getcwd(curpath, sizeof(curpath));
-  snprintf (fname, sizeof(fname), "%s" ARCH_STRING DLL_EXT, name);
 
   // TODO: use fs_searchpaths from files.c
   pwdpath = Sys_Cwd();
@@ -811,16 +824,16 @@ void *Sys_LoadDll( const char *name, char *fqpath ,
   cdpath = Cvar_VariableString( "fs_cdpath" );
   gamedir = Cvar_VariableString( "fs_game" );
 
-  libHandle = try_dlopen(pwdpath, gamedir, fname, fqpath);
+  libHandle = try_both(pwdpath, gamedir, name, fqpath);
 
   if(!libHandle && homepath)
-    libHandle = try_dlopen(homepath, gamedir, fname, fqpath);
+    libHandle = try_both(homepath, gamedir, name, fqpath);
 
   if(!libHandle && basepath)
-    libHandle = try_dlopen(basepath, gamedir, fname, fqpath);
+    libHandle = try_both(basepath, gamedir, name, fqpath);
 
   if(!libHandle && cdpath)
-    libHandle = try_dlopen(cdpath, gamedir, fname, fqpath);
+    libHandle = try_both(cdpath, gamedir, name, fqpath);
 
   if(!libHandle) {
 #if 0 // don't abort -- ln

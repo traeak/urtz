@@ -488,25 +488,36 @@ static HMODULE try_loadlib( const char *base, const char *gamedir, const char *f
 	return lib;
 }
 
+// name.x86_64.dll, or as Quake 3 has it, namex86_64.dll
+static HMODULE try_both( const char *base, const char *gamedir, const char *name, char *fqpath ) {
+	char	fname[MAX_OSPATH];
+	HMODULE	lib;
+
+	Com_sprintf( fname, sizeof( fname ), "%s." ARCH_STRING DLL_EXT, name );
+	lib = try_loadlib( base, gamedir, fname, fqpath );
+	if ( !lib ) {
+		Com_sprintf( fname, sizeof( fname ), "%s" ARCH_STRING DLL_EXT, name );
+		lib = try_loadlib( base, gamedir, fname, fqpath );
+	}
+	return lib;
+}
+
 void * QDECL Sys_LoadDll( const char *name, char *fqpath,
 		intptr_t (QDECL **entryPoint)( int, ... ),
 		intptr_t (QDECL *systemcalls)( intptr_t, ... ) ) {
 	HMODULE	lib;
 	void	(QDECL *dllEntry)( intptr_t (QDECL *syscallptr)( intptr_t, ... ) );
-	char	fname[MAX_OSPATH];
 	char	*gamedir = Cvar_VariableString( "fs_game" );
 
-	Com_sprintf( fname, sizeof( fname ), "%s" ARCH_STRING DLL_EXT, name );
-
-	lib = try_loadlib( Sys_Cwd(), gamedir, fname, fqpath );
+	lib = try_both( Sys_Cwd(), gamedir, name, fqpath );
 	if ( !lib ) {
-		lib = try_loadlib( Cvar_VariableString( "fs_homepath" ), gamedir, fname, fqpath );
+		lib = try_both( Cvar_VariableString( "fs_homepath" ), gamedir, name, fqpath );
 	}
 	if ( !lib ) {
-		lib = try_loadlib( Cvar_VariableString( "fs_basepath" ), gamedir, fname, fqpath );
+		lib = try_both( Cvar_VariableString( "fs_basepath" ), gamedir, name, fqpath );
 	}
 	if ( !lib ) {
-		lib = try_loadlib( Cvar_VariableString( "fs_cdpath" ), gamedir, fname, fqpath );
+		lib = try_both( Cvar_VariableString( "fs_cdpath" ), gamedir, name, fqpath );
 	}
 	if ( !lib ) {
 		Com_Printf( "Sys_LoadDll(%s) failed LoadLibrary() completely!\n", name );

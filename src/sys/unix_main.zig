@@ -113,16 +113,24 @@ fn tryLoad(base: [*c]const u8, game: [*c]const u8, file: [*:0]const u8, fqpath: 
     return lib;
 }
 
-/// Sys_LoadDll: from the working directory, fs_homepath, fs_basepath or
-/// fs_cdpath, whichever has it first
-export fn Sys_LoadDll(name: [*:0]const u8, fqpath: [*c]u8, entry_point: *?*anyopaque, systemcalls: *const Syscalls) ?*anyopaque {
-    var file: [c.MAX_OSPATH]u8 = undefined;
-    const suffix = c.ARCH_STRING ++ c.DLL_EXT;
+/// name, `dot`, the processor and the system's ending for libraries
+fn fileName(file: *[c.MAX_OSPATH]u8, name: [*:0]const u8, comptime dot: []const u8) void {
+    const suffix = dot ++ c.ARCH_STRING ++ c.DLL_EXT;
     const len = @min(std.mem.len(name), file.len - 1);
     @memcpy(file[0..len], name[0..len]);
     const end = @min(suffix.len, file.len - 1 - len);
     @memcpy(file[len..][0..end], suffix[0..end]);
     file[len + end] = 0;
+}
+
+/// Sys_LoadDll: from the working directory, fs_homepath, fs_basepath or
+/// fs_cdpath, whichever has it first; qagame.x86_64.so, or as Quake 3 has it,
+/// qagamex86_64.so
+export fn Sys_LoadDll(name: [*:0]const u8, fqpath: [*c]u8, entry_point: *?*anyopaque, systemcalls: *const Syscalls) ?*anyopaque {
+    var file: [c.MAX_OSPATH]u8 = undefined;
+    var old_file: [c.MAX_OSPATH]u8 = undefined;
+    fileName(&file, name, ".");
+    fileName(&old_file, name, "");
 
     const cwd = c.Sys_Cwd();
     const base = c.Cvar_VariableString("fs_basepath");
@@ -131,6 +139,7 @@ export fn Sys_LoadDll(name: [*:0]const u8, fqpath: [*c]u8, entry_point: *?*anyop
     const game = c.Cvar_VariableString("fs_game");
     const lib = for ([_][*c]const u8{ cwd, home, base, cd }) |path| {
         if (tryLoad(path, game, @ptrCast(&file), fqpath)) |lib| break lib;
+        if (tryLoad(path, game, @ptrCast(&old_file), fqpath)) |lib| break lib;
     } else {
         Com_Printf("Sys_LoadDll(%s) failed dlopen() completely!\n", name);
         return null;
