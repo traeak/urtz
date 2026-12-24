@@ -1001,6 +1001,9 @@ void SV_Init(void) {
     sv_dropSignature = Cvar_Get("sv_dropSignature", "", CVAR_ARCHIVE);
     sv_checkClientGuid = Cvar_Get("sv_checkClientGuid", "1", CVAR_ARCHIVE);
     sv_antiWallhack = Cvar_Get("sv_antiWallhack", "1", CVAR_ARCHIVE);
+    sv_antiWallhackLead = Cvar_Get("sv_antiWallhackLead", "50", CVAR_ARCHIVE);
+    sv_antiWallhackSounds = Cvar_Get("sv_antiWallhackSounds", "0", CVAR_ARCHIVE);
+    sv_antiWallhackLog = Cvar_Get("sv_antiWallhackLog", "0", CVAR_ARCHIVE);
     sv_maxRewind = Cvar_Get("sv_maxRewind", "200", CVAR_ARCHIVE);
 
     // initialize bot cvars so they are listed and can be set before loading the botlib

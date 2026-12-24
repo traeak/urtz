@@ -620,6 +620,9 @@ export fn SV_Init() void {
         .{ &c.sv_dropSignature, "sv_dropSignature", "", archive },
         .{ &c.sv_checkClientGuid, "sv_checkClientGuid", "1", archive },
         .{ &c.sv_antiWallhack, "sv_antiWallhack", "1", archive },
+        .{ &c.sv_antiWallhackLead, "sv_antiWallhackLead", "50", archive },
+        .{ &c.sv_antiWallhackSounds, "sv_antiWallhackSounds", "0", archive },
+        .{ &c.sv_antiWallhackLog, "sv_antiWallhackLog", "0", archive },
         .{ &c.sv_maxRewind, "sv_maxRewind", "200", archive },
     };
     for (cvars) |cvar| {

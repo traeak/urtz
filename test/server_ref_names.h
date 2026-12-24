@@ -54,6 +54,9 @@
 #define sv_dropSignature ref_sv_dropSignature
 #define sv_checkClientGuid ref_sv_checkClientGuid
 #define sv_antiWallhack ref_sv_antiWallhack
+#define sv_antiWallhackLead ref_sv_antiWallhackLead
+#define sv_antiWallhackSounds ref_sv_antiWallhackSounds
+#define sv_antiWallhackLog ref_sv_antiWallhackLog
 #define sv_maxRewind ref_sv_maxRewind
 #define SV_BroadcastMessageToClient ref_SV_BroadcastMessageToClient
 #define SV_LogPrintf ref_SV_LogPrintf

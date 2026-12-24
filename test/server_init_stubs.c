@@ -117,7 +117,7 @@ cvar_t *com_sv_running, *com_dedicated, *cl_shownet = &shownet;
 #define PTRS(X) X(sv_fps) X(sv_netstats) X(sv_timeout) X(sv_zombietime) X(sv_rconPassword) X(sv_rconRecoveryPassword) X(sv_rconAllowedSpamIP) X(sv_privatePassword) X(sv_allowDownload) \
  X(sv_maxclients) X(sv_privateClients) X(sv_hostname) X(sv_reconnectlimit) X(sv_showloss) X(sv_padPackets) X(sv_killserver) X(sv_mapname) X(sv_mapChecksum) X(sv_serverid) X(sv_minRate) X(sv_maxRate) \
  X(sv_minPing) X(sv_maxPing) X(sv_gametype) X(sv_pure) X(sv_floodProtect) X(sv_lanForceRate) X(sv_strictAuth) X(sv_clientsPerIp) X(sv_demoNotice) X(sv_tellPrefix) X(sv_sayPrefix) X(sv_demoFolder) \
- X(sv_authServerIP) X(sv_auth_engine) X(sv_disableRadio) X(sv_callvoteWaitTime) X(sv_ghostRadius) X(sv_hideChatCmd) X(sv_autoDemo) X(sv_noStamina) X(sv_noKnife) X(sv_dropSuffix) X(sv_dropSignature) X(sv_checkClientGuid) X(sv_antiWallhack) X(sv_maxRewind)
+ X(sv_authServerIP) X(sv_auth_engine) X(sv_disableRadio) X(sv_callvoteWaitTime) X(sv_ghostRadius) X(sv_hideChatCmd) X(sv_autoDemo) X(sv_noStamina) X(sv_noKnife) X(sv_dropSuffix) X(sv_dropSignature) X(sv_checkClientGuid) X(sv_antiWallhack) X(sv_antiWallhackLead) X(sv_antiWallhackSounds) X(sv_antiWallhackLog) X(sv_maxRewind)
 #define X(n) cvar_t *n;
 PTRS(X)
 #undef X
