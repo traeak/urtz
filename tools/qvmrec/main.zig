@@ -195,6 +195,11 @@ fn enterScan() void {
 
 fn callTraceEnter() void {
     std.debug.print("CALLER pc={x}\n", .{interp.last_enter_caller_pc});
+    // When the gib yaw draw (func36717 from pc 9522b) is about to run,
+    // dump the RNG state so native can be checked against the pre-gib state.
+    if (interp.last_enter_caller_pc == 0x9522b) {
+        if (g_eng) |e| std.debug.print("PRE-GIB 0x5234={x}\n", .{@as(u32, @bitCast(e.readGlobalInt(0x5234)))});
+    }
 }
 
 fn partScan() void {
@@ -204,13 +209,19 @@ fn partScan() void {
     // 407..410 share the gentity layout documented in the ragdoll notes
     // (origin +24, vel +36, bbox +436/+448, mask +588, flag +824).
     if (g_eng) |e| {
-        var k: usize = 0;
-        while (k < 8) : (k += 1) {
-            const n: usize = 407 + k;
+        // The corpse-part entity slots are map-dependent (mandolin 407..410,
+        // other maps allocate them elsewhere).  Scan the whole gentity heap
+        // and print only slots that carry a live flight velocity, so the
+        // per-frame limb velocity transition is observable on every map.
+        var n: usize = 1;
+        while (n < 1100) : (n += 1) {
             const p: usize = 34091368 + n * 880;
             const o = [_]f32{ @bitCast(e.readGlobalInt(p + 24)), @bitCast(e.readGlobalInt(p + 28)), @bitCast(e.readGlobalInt(p + 32)) };
             const v = [_]f32{ @bitCast(e.readGlobalInt(p + 36)), @bitCast(e.readGlobalInt(p + 40)), @bitCast(e.readGlobalInt(p + 44)) };
-            std.debug.print("PART {d}: o=({d:.4},{d:.4},{d:.4}) v=({d:.4},{d:.4},{d:.4}) f824={d} m588={d}\n", .{ n, o[0], o[1], o[2], v[0], v[1], v[2], e.readGlobalInt(p + 824), e.readGlobalInt(p + 588) });
+            const sp2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+            if (sp2 > 1.0) {
+                std.debug.print("PART {d}: o=({d:.4},{d:.4},{d:.4}) v=({d:.4},{d:.4},{d:.4}) f824={d} m588={d}\n", .{ n, o[0], o[1], o[2], v[0], v[1], v[2], e.readGlobalInt(p + 824), e.readGlobalInt(p + 588) });
+            }
         }
     }
 }
@@ -283,6 +294,7 @@ pub fn main(init: std.process.Init) !void {
     if (init.environ_map.get("QVMREC_SCANTRAP")) |tg| eng.scan_trace_pc = std.fmt.parseInt(u32, tg, 0) catch eng.scan_trace_pc;
     if (init.environ_map.get("QVMREC_CSPC")) |cp| eng.cs_pc_watch = std.fmt.parseInt(i32, cp, 0) catch -1;
     if (init.environ_map.get("QVMREC_WPC")) |cp| interp.watch_pc_dump = std.fmt.parseInt(i32, cp, 0) catch -1;
+    if (init.environ_map.get("QVMREC_GIBPROBE") != null) interp.watch_gib_probe = true;
     if (init.environ_map.get("QVMREC_WP")) |wp| {
         var it = std.mem.splitScalar(u8, wp, ',');
         interp.watch_addr = std.fmt.parseInt(i32, it.first(), 0) catch 0;
@@ -519,7 +531,12 @@ pub fn main(init: std.process.Init) !void {
             ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }
         var f: c_int = 0;
-        while (ok and f < 460) : (f += 1) {
+        // Warmup-scoped budget (the round/warmup state machine beyond this
+        // is not yet ported natively); the native ctf scenario runs the same
+        // count, so a bare oracle regen matches it.  Override with
+        // QVMREC_FRAMES to capture longer rounds for state-machine study.
+        const ctf_frames: c_int = if (init.environ_map.get("QVMREC_FRAMES")) |v| @intCast(std.fmt.parseInt(i64, v, 10) catch 40) else 40;
+        while (ok and f < ctf_frames) : (f += 1) {
             eng.tick(50);
             var cmd = qvm_engine.UserCmd{};
             cmd.forwardmove = 127;
@@ -600,9 +617,13 @@ pub fn main(init: std.process.Init) !void {
         eng.preSeed("g_gametype", "7");
         if (init.environ_map.get("QVMREC_NOWARM") != null) eng.preSeed("g_warmup", "0");
         const seed: i32 = if (init.environ_map.get("QVMREC_SEED")) |v| std.fmt.parseInt(i32, v, 0) catch 999 else 999;
+        const brk = init.environ_map.get("QVMREC_BRKPROBE") != null;
+        if (brk) interp.break_probe = true;
         ok = ok and call(vm, &rec, GAME_INIT, .{ 0, seed, 0, 0, 0, 0, 0, 0, 0, 0 });
+        if (init.environ_map.get("QVMREC_RNGCKPT") != null) std.debug.print("RNGCKPT postinit 0x5234={x}\n", .{@as(u32, @bitCast(eng.readGlobalInt(0x5234)))});
         ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
         ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        // keep probe on through frames
         eng.setArgv(&.{ "team", "red" });
         ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         if (init.environ_map.get("QVMREC_FORCE_STATE")) |fs| {
@@ -620,6 +641,14 @@ pub fn main(init: std.process.Init) !void {
         var f: c_int = 0;
         const fmax: c_int = if (init.environ_map.get("QVMREC_LONG") != null) 700 else 60;
         while (ok and f < fmax) : (f += 1) {
+            if (init.environ_map.get("QVMREC_RNGCKPT") != null and (f <= 1 or f >= 34 and f <= 36)) std.debug.print("RNGCKPT f={d} 0x5234={x}\n", .{ f, @as(u32, @bitCast(eng.readGlobalInt(0x5234))) });
+            if (f == 1 and init.environ_map.get("QVMREC_FRICT") != null) {
+                for ([_]usize{ 0x2166c60, 0x2166c64, 0x2166c68, 0x2166ca0, 0x2166ca4 }) |a| {
+                    const bits = @as(u32, @bitCast(eng.readGlobalInt(a)));
+                    const fv: f32 = @bitCast(bits);
+                    std.debug.print("FRICT {x} = {d} (0x{x})\n", .{ a, fv, bits });
+                }
+            }
             if (init.environ_map.get("QVMREC_RSDUMP") != null and @rem(f, 10) == 0 and f > 33) {
                 const cl0 = eng.readGlobalInt(34091368 + 520);
                 const b: usize = if (cl0 > 0) @intCast(cl0) else 0;

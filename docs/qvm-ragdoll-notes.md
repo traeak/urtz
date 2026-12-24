@@ -998,3 +998,375 @@ so the state lands where the QVM's does at kill; then compute limb v0
 with the formula above instead of the captured-mandolin constants.
 Consumer sites to inspect next: func243645 (loops under func249327 —
 the InitialSpawn/PickTeam chain), func276586, func168114.
+
+## GIB RNG — validated formula + exact port spec (this session)
+Reseed value CONFIRMED CONSTANT 0x87a9 on all four maps (it is a linear
+hash of QVM globals at G_InitGame that map-invariantly equals 0x87a9).
+So the RNG is fully deterministic: seed 0x87a9, xorshift(<<5,<<21,>>27,
+&32767). Per-limb, two draws:
+    yaw_deg = (r1 & 32767) % 360
+    ang = ps.viewangles; ang[YAW] += yaw_deg
+    f   = AngleVectors(ang)
+    v   = 150 * f
+    v[2]= (220 - 150*sin(vp)) + (r2/32768.0 - 0.5)*100   // vp=view pitch
+         == 170 - 150*sin(vp) + r2/32768*100,  (mand sin(vp)=0.1906 → base 141.41)
+Draw ORDER at kill: the 4 kill draws are the LAST 4; mand has exactly 25
+pre-kill draws (20 = weapon-loadout func243645 ammo-class randomizer,
++ the ctf/init set), verified: advance(0x87a9,25) → yaw1=81,z1≈240.03,
+yaw2=297,z2≈157.28 = the captured limb v0. ✓
+BLOCKER to byte-exact limbs on non-mand maps: native must consume the
+SAME pre-kill RNG draws. The dominant ones are the per-weapon ammo
+randomizer (func243645, 20× on mand/fir) and ctf-init set (func276586,
+func168114, func269027/269668, func207156×2, func210182×2), all during
+spawnEntities — the weapon subsystem is not ported, so the native RNG
+state at kill does not yet track. Port that subsystem (weapon spawn
+ammo-class draws gated on ent+760/ent+684 fields) and the limb law
+above then yields exact arcs for all maps. Until then native keeps the
+captured mandolin limb constants (correct only for mand).
+
+## FINAL death-cam velocity source (this session, mandolin dmg #17505 order halt)
+ps.velocity (0x18cc0..cc8) watchpoint, frame-stamped: every dead think writes
+velocity THREE times, all inside **func41848** (a 638-op routine, 104-byte
+frame, at disasm line 41864; it calls func41486/func41768/func39988/func40397):
+  - pc 0x1e839 (upd0): friction/clip result   (e.g. -1.80,-3.91,-7.28)
+  - pc 0x1e97f (upd1): post-move velocity      (-4.84,-11.56,-19.89) |v|≈23.4
+  - pc 0x1e9fd (upd2): post-slide re-clip      (-0.41,-0.92,-1.68)
+So the death camera is NOT an inertial `v += 2·t` glide, and it does NOT reset
+to 12 when bedded — those are the two bugs in the current `qagame_native`
+approximation. It runs the **full q3 friction + gravity + SlideMove pipeline**
+(friction caps it to a terminal |v|≈29.7 down a near-constant slope direction,
+which is why the oracle |v| ladder 12→17.5→21.3→23.9→26→27.5→28.8→29.7 has a
+decaying delta ratio ≈0.69-0.82 and a rising apparent terminal, not a clean
+geometric series).
+
+Confirmed NOT float noise: the first divergence (cam move trace idx19, a free
+f=1.0 move) already has native |v|=17.441 vs oracle 17.476 (Δ 0.034, from the
+under-accumulating `2·t`), and that deficit shifts the next ground-probe
+fraction to 0.048 vs 0.057 across the hard 0.05 gate → native resets to 12,
+oracle keeps accumulating → trajectory splits (-860.00 vs -860.41).
+
+FIX PATH (dedicated, multi-hour): port func41848's velocity recurrence exactly —
+read its friction (which friction/stopspeed cvars it reads via func40397?),
+the gravity term, and the SlideMove re-clip ordering — replacing the `v += 2·t`
++ bedded-reset block in pmove.zig (~line 1960). Until then mand/dmg is 2
+value-diff + 1 order, and the sloped-map ledge tails (fir/abbey/austria) stay.
+
+## func41848 — reverse-engineered port spec (death-cam move routine)
+Read from disasm (638 ops @ line 41864) + a ps.velocity watchpoint
+(QVMREC_WP 0x18cc0,12) + globals dump (QVMREC_FRICT).  Per dead think it:
+  1. loads ground_normal from globals 0x2166c60/64/68 (= -0.2053,-0.0892,0.9746
+     on the mandolin slope — NOT friction consts; the cam clips to this plane).
+  2. CORRECTION: the ONLY float constants in func41848 are 1.001 (OVERCLIP)
+     and 0.999001 (1/OVERCLIP) — the `PM_SlideMove`/`clipVelocity` factors —
+     plus a -60.0 step (gravity-style clip step, cf. the 60-unit torso cast).
+     There is NO friction constant. func41848 is a clip/slide routine:
+     `v = clip(v + step, ground_normal, OVERCLIP)`, i.e. PM_SlideMove under a
+     gravity step, NOT PM_Friction.  The earlier "friction terminal |v|≈29.7"
+     read was a MEASUREMENT ARTIFACT — I derived |v| from move-trace *result*
+     endpos, which is clipped when fraction<1, so it under-reports the true
+     v and fakes a decaying ladder.  The real per-think velocity must come
+     from the ps.velocity watchpoint (0x18cc0), not the trace deltas.
+  3. adds the gravity/downslope step, SlideMove-clips to ground_normal, writes
+     velocity at pc 0x1e97f (post-move) and 0x1e9fd (post-clip re-slide).
+Callees: func41486, func41768, func39988, func40397, func40275, func57714
+(slide/clip/friction helpers).
+
+PORT: replace the `v += 2·t` + `fraction<=0.05 → reset to 12` block in
+pmove.zig's `.dead` arm with the real friction+gravity+slide from func41848.
+Must match the exact friction factor branch, the gravity magnitude, and the
+re-clip ordering, or the ledge-run fraction still wobbles across the 0.05 gate.
+Estimated a focused multi-hour function port (638 ops + helpers); analysis
+is complete, implementation is the remaining work.
+
+## GIB LIMB VECTOR — fully decoded, wired, and RNG-exact (this session)
+Pre-gib RNG stream now BIT-EXACT vs QVM on all four maps (mand 36d70f9c,
+abbey/austria e5e2a668, fir 6fb6fc11) after porting all RNG consumers:
+  func3877 G_InitGame +1, func207156 +1, func269027 +1 (CTF flags),
+  func269668 +1 (always: flags→own site, no-flags→func268820→func168114),
+  func6717 random-spawn-select +1 (func168114 if info_player_deathmatch,
+  func276586 fallback otherwise — mand), func276586 +1 per misc_portal_*,
+  func_breakable +1 per (health>11 && type<=4 && type!=2).
+Limb vector law (qagame_native gibLimbVector, now WIRED at the kill):
+  yaw = (draw & 32767) % 360
+  v   = 150 * AngleVectors( { 10.986328125, view_yaw, view_roll } + (0,yaw,0) )
+  v[2] += (draw2/32768 - 0.5)*100 + 220
+  flight_v = v ; flight_v[2] -= 20   (one half-gravity step, matches oracle
+                                       first limb trace: mand 240→220,
+                                       abb 146.59→126.6)
+The pitch 10.9863 = ps.viewangles[0] = short-angle 2000 — URT keeps the
+spawn view pitch in a DELTA-angle model, so it persists at death; native
+computes viewangles absolutely from cmd (0 in dmg), so the gib supplies the
+true value. func217992 reads the angle at client->ps + 152.
+Effect on dmg value-diffs: firingrange 20→4, austria 13→7, abbey 8→6,
+mandolin 2 (unchanged — no regression). Remaining dmg diffs are the death-cam
+slide (func41848) and limb-flight integration (one extra limb trace+link the
+oracle emits — abbey/austria "missing"), i.e. slide/clip physics fidelity, not
+velocity or RNG.
+
+## Limb-flight "missing" traces — root cause = func224698 integrator fidelity
+After wiring the (now RNG-exact) limb velocities, abbey/austria dmg still show
+a handful of MISSING limb traces (oracle 14 flight traces, native 10).  The
+gap is NOT the velocity (limb1's 9-step arc matches bit-for-bit) — it is that
+the oracle's SECOND limb, after a partial hit (first trace f=0.1508), keeps
+MOVING: it clips to the hit surface and falls (a 4-trace straight-down chain
+at v≈(0,0,-20)), then rests (last f=0.2614).  Native's func224921-analog
+hit-path zeroes velocity and stops the limb on ANY fraction<1.
+
+The real integrator is **func224698** (223 ops, called via func224921 24×
+per kill = per-part-per-frame): a SUB-STEP loop — it traces the part, and on
+fraction!=1 clips velocity to the plane and CONTINUES (slide/fall) rather than
+stopping; it also carries gravity (CONST 40.0) and a tumble angle
+(π/180, loop bound 360 step 5) — i.e. a spinning limb that slides, not a
+point that stops.  Constants seen: 60.0 (step scale), 40.0 (gravity), 30.0,
+360.0, 0.017453 (deg2rad).
+
+Why mandolin still matches with the naive stop: its limbs hit a FLOOR head-on
+and come to rest in one trace, so stop==clip-here.  A wall/edge graze (abbey/
+austria spawn geometry) diverges.  Faithful fix = port func224698's
+clip-and-continue + sub-step loop; a naive "clip to plane, keep v" regresses
+mandolin (a floor-clipped limb keeps sliding instead of resting).  This is a
+dedicated integrator port, distinct from RNG/velocity (both solved) and the
+death-cam slide (func41848).
+
+## func41848 death-cam: the velocity law is friction+gravity, NOT a chain (SOLVED mechanism, not yet ported)
+
+Root cause of the residual mand/fir/aus dmg "1 order" + 2-3 value-diffs.
+
+The oracle camera-move ladder (mandolin, box24 hull mask0 clip65537,
+|v| = |Δ|/0.05 from the single move trace each dead think), f=1.0 (unclipped)
+so |v| is the true ps.velocity:
+
+  bedded on the gentle spawn slope (constant, ~12 plateau):
+    12.02, 11.92, 12.02, 12.07, 11.92   <- moves 2-6
+  ledge run (ground plane CONSTANT (-0.21,-0.09,0.97) the whole way):
+    17.44, 21.32, 23.81, 26.00, 27.61, 28.89, 29.66   <- moves 7-13, terminal ~29.7
+
+Constant plane + a DEcaying per-frame velocity step (−5.0, −3.4, −2.2, −2.0,
+−1.4, −1.2, −0.6) = FRICTION (speed-proportional drop), asymptoting to a
+slope-dependent terminal. Pure gravity+clip would grow LINEARLY; the decay is
+the tell. So func41848 runs the standard pipeline:
+
+  1. PM_Friction with control = |v| (stopspeed effectively 0 for the corpse),
+     friction f ≈ 6 (fit c = f·dt ≈ 0.36), scaling all three axes;
+  2. velocity[2] -= gravity·dt  (gravity 800 → 40/frame; slope-projected
+     gain along the plane G ≈ 15.8/frame at this slope);
+  3. PM_SlideMove: trace v·dt, clipVelocity(v, plane, OVERCLIP) on hit,
+     re-trace remaining time (the multi-plane loop already in pmoveSingle).
+
+Terminal check: g·sin(θ)·dt = f·dt·|v| ⇒ |v| ≈ 800·0.2285/6 ≈ 30.5 ≈ the
+observed 29.7. The gentle initial slope gives the ~12 plateau the same way.
+
+### Current native (wrong but layout-safe)
+pmoveSingle `.dead` arm approximates this as a "chain law":
+bedded (frac≤0.05) ⇒ v = unit(clip((0,0,-12),n))·12;  clear ⇒ v += 2·t.
+The cam_airborne latch (commit 817306f) fixed the wrong re-clamp-to-12. This
+reproduces moves 1-7 EXACTLY (12-plateau + first ledge step 17.437) but
+over-accumulates from move 8 (native 23.07 vs oracle 21.32) because there is
+no friction term.
+
+### Why it was NOT rewritten blindly
+The dead-think TRAP LAYOUT (lead/trail pointcontents probe counts) is gated
+on `fraction ≤ 0.05` of the ground probe, which depends on velocity. The
+chain law currently yields the EXACT oracle layout (mand/fir 0 missing/0
+extra, abbey value-clean). A friction+gravity velocity that is not bit-exact
+shifts those fractions ⇒ value-diffs become missing/extra traps = regression.
+Port it in a dedicated pass: reuse friction() with a stopspeed=0 param +
+gravity step + the existing slide loop, then re-verify probe counts on all
+four dmg maps before trusting it.
+
+## CORRECTION: func41848 death-cam is NOT the dmg residual — re-localized (this session)
+
+The premise that func41848's velocity law blocked the dmg scenarios was WRONG.
+Proof: with the current chain+cam_airborne code the camera produces 0 missing /
+0 extra traces on every map — the trap LAYOUT matches exactly. A pure
+friction(6)+gravity(800)+clip rewrite (attempted, reverted) does not fix any
+map's value-diffs and breaks mandolin (raw gravity digs the camera into the
+spawn slope → start_solid → v=0; the chain's slope-parallel 12 avoids it).
+The firingrange camera glides at a CONSTANT 20/s for 4 frames (Δ=1.0/frame),
+which rules out any friction term on the corpse at all.
+
+What the remaining dmg residuals ACTUALLY are (inspected value by value):
+1. func224921 limb integrator sub-step / rest pointcontents — the "1 order"
+   halt on ALL four dmg maps (oracle emits …G_TRACE G_LINKENTITY
+   G_POINT_CONTENTS… when a limb comes to rest mid-frame; native does one
+   trace per part per think and omits/retimes that rest read). Also the
+   "1 missing" on abbey + austria. Highest-value next target.
+2. Weapon / hitscan shot direction (fir #8595 mask122, aus #10336 mask212,
+   box 5): same start, different end direction — aim/spread divergence at the
+   pre-death fire. Separate subsystem (dmg scenario fires then dies).
+3. Austria team-count print (aus #1984): oracle "3 teams with 96 entities" vs
+   native "2 teams" — discrete logic, not physics.
+4. Grazing-probe trace-fraction rounding (mand #17229/#17505): identical
+   start/end/plane/hit-point, only fraction 0.0570 vs 0.0483 — sub-0.01
+   hull-trace plane-intersection math, not velocity.
+
+Net: func41848 is DONE. The dmg order/missing residuals now point at the
+func224921 limb sub-step loop (clip-and-re-trace within one think, emitting a
+rest pointcontents), NOT the death camera.
+
+## func224698 fully decoded = limb tumble-sweep probe loop (the func224921 integrator's collision core)
+
+func224921 (per-part) → func224698 (this) is a TUMBLE SWEEP, not a single
+step. Decoded from bytecode (disasm 224698..224936); trap ids confirmed:
+import 103 = TRAP_SIN, import 104 = TRAP_COS, import 24 = TRAP_TRACE.
+
+Float constants (exact):
+  0x3c8efa35 = π/180      angle→radians
+  0x42700000 = 60.0       coarse probe radius R1
+  0x42200000 = 40.0       fine   probe radius R2
+  0x41f00000 = 30.0       offset
+  0x43b38000 = 359.0      loop bound (degrees)
+
+Loop: local108 = part.tumble (struct field at part+64). Body per iteration:
+  angle_rad = (float)counter * (π/180)
+  c = COS(angle_rad); s = SIN(angle_rad)
+  probeA = origin; probeA[axis] += c*60 ; probeA[other] += s*60     (R=60)
+  tr1 = TRAP_TRACE(origin, mins@global29964, maxs@global29976, probeA, ent=origin, mask=origin+588)
+  if tr1.fraction == 1.0 (clear):            ; local52==0 && local48==0 && local56==1.0
+      probeB = origin; probeB[axis] += c*40 ; ...  (R=40, finer)
+      tr2 = TRAP_TRACE(..., probeB, ...)
+      if tr2.fraction == 1.0 && !startsolid && !allsolid: -> advance
+  on any hit (fraction<1, or startsolid/allsolid): clip velocity, REST,
+      store counter→part.tumble (part+64), OP_LEAVE (return early)
+  else: counter += 5 ; loop while (float)counter < part.tumble_start + 359
+
+So a limb flying over flat ground emits up to 72 traces (one per 5° of tumble)
+until a probe is blocked; the count depends on when the rotating limb extent
+first hits geometry. This is exactly why the oracle emits 3 limb traces then a
+rest pointcontents (mand #17505: TRACE TRACE TRACE PC PC PC) while native does
+1 trace/part/frame and rests too early (TRACE PC TRACE TRACE) → the single
+"1 order" halt on all four dmg maps + the "1 missing" on abbey/austria.
+
+## Port recipe (next pass) — do NOT ship blind (regression risk to 0-missing)
+Native deathRagdollPhase currently: 1 trapTrace/part/frame + gravity. Replace
+the per-part inner step with the func224698 sweep above:
+  1. keep a per-part tumble counter (init 0 at gib, carry across frames like
+     part+64 does — it is NOT reset each frame);
+  2. per frame, run the 5°-step angle loop from the carried counter, probing
+     origin + (cos,sin)*60 then *40 with the real mins/maxs/mask,
+     emitting a trapTrace per sub-step;
+  3. on first block: clip v to the hit plane, set moving=false, emit the
+     settling trapPointContents(origin, -1), store the angle, return.
+Must re-verify on ALL FOUR dmg maps that the tumble counts and rest placement
+land 0 missing / 0 extra (mand/fir currently 0-missing via the 1-trace model —
+do not regress them). Get sin/cos axis order and the R60→R40 nesting exactly
+from disasm 224698..224936 while implementing.
+
+## func224921 decoded — the tumble sweep is FRAME-COUNTER-GATED (refines the port)
+
+func224921(cn part) per-frame, decoded (disasm 224921..225133):
+  part+824 is a per-part frame counter, += 1 each call.
+  if (part+824 == 1)  func224698(part)      ; the 5°-step tumble sweep (see
+                                            ; above) — FIRST FRAME ONLY, it
+                                            ; emits the multiple probe traces
+  then (every frame):
+     end = origin(part+24) + velocity, with the part's own gravity term
+     tr = TRAP_TRACE(origin, mins=part+436, maxs=part+448, end, ent=0,
+                     mask=part+588)                              ; trap24 225079
+     if tr clear (startsolid==0 && fraction==1):                 ; local40==0 &&
+         origin = end   ; zero part+36/+40/+44                    ; local36==0
+     store origin into part+488; LINKENTITY(part)                 ; trap30
+
+So the ONLY multi-trace burst is the func224698 tumble sweep on part+824==1.
+Everything after is one move-trace + one link per part per frame — which is
+what native already emits, hence native is 0 missing / 0 extra on the steady
+limb frames across all maps. The lone residual "1 order" (+ abb/aus "1
+missing") is the func224698 first-frame tumble trace COUNT for one limb
+(oracle 3 sub-traces before rest, native 1) — a first-frame-only correction,
+NOT a per-frame integrator rewrite.
+
+=> Safe port shape: add a per-part frame counter; on the part's first processed
+   frame, run the func224698 angle sweep (emit a trapTrace per 5° angle, clip+
+   rest+pointcontents on first block) INSTEAD OF the single trace; on all later
+   frames keep native's current single move-trace path unchanged. Because the
+   change is confined to the first frame, verify mand/fir (currently 0-missing)
+   don't gain traces and abb/aus gain the missing one.
+
+## Limb clip experiment result (this pass) — clip-continue is CORRECT, do not remove
+
+Tried func224921's literal "advance to endpos, keep velocity (no clip)" rule:
+  abbey 1 missing → 4 missing, austria 1 → 6 missing; mand/fir unchanged.
+So the clip-to-plane-then-continue (commit 2d637e7) is REQUIRED (limbs grazing
+walls need the normal removed or they tunnel/over-advance). The clip stays.
+
+The remaining abbey/aus "1 missing" is NOT the clip rule and NOT func41848 and
+NOT a simple rest-threshold: it is a limb-2 TRAJECTORY divergence at the limb's
+2nd frame — oracle falls straight down (xy frozen), native's limb-2 forks to a
++y/up arc and over-generates limb traces (19 vs oracle 14). Root is the limb-2
+gib-throw velocity/origin being ~1 unit off in x at the fork point, i.e. the
+gibLimbVector capture for that part, not the flight integrator. That is a
+separate, narrow follow-up (recheck limb-2 ejection vector vs QVMREC_PART);
+the integrator itself now matches func224921+func224698 behaviour.
+
+## func224698 first-frame clip: mechanism VALIDATED, but my probe geometry was wrong
+
+Implemented a first-frame func224698 clip (box15/mask1023, 72-step cos/sin ring
+at R60, clip v to first block). RESULT (measured): value-diffs IMPROVED on
+every map (mand 2→1, fir 3→1, aus 3→2, abb 0→1) — confirming the MECHANISM is
+real: on the first frame a limb that grazes geometry has its velocity clipped,
+killing the horizontal so it then falls straight down (oracle abbey limb B).
+BUT mand regressed 0→8 missing: the ring emits far too many trapTrace calls and
+shatters the trap-sequence alignment. Reverted (tree clean, baseline holds).
+
+Correct probe geometry (from the oracle near death_spot, the ONLY box5/mask158
+traces): it is NOT a ring. It is a cast-then-drop placement probe:
+  #18638  box5 mask158  death_spot -> death_spot+(60,0,0)  f=1.0 (clear)
+  #18642  box5 mask158  (ds+60x)   -> (ds+60x)+(0,0,-30)    f=0.66 (hits)
+i.e. one 60-unit cast along a fixed axis, then a 30-unit drop from its end.
+func224698 uses mins/maxs from globals 29964/29976 (box5) and mask=part+588,
+NOT box15/mask1023. The per-angle trace in my sweep was the mistake.
+
+NEXT (narrow, still open): reproduce func224698's ACTUAL 1-2 trace probe
+(box5, mask158, 60-cast + 30-down, clip v on the drop's hit) on the limb's
+first frame only, then clip. The velocity-clip-on-first-frame payoff (value
+-diffs) is proven; getting the trace COUNT/hull/mask exactly right is the last
+step so it does not shift the sequence like the ring did.
+
+## abbey/aus residual PINNED to a single frame-1 limb velocity transition
+
+Per-limb chains (oracle abbey): limb1 xyΔ constant (3.46,-6.5) ×9 = inertial
+carry (native matches). limb2 xyΔ (0,0) ×4 = pure vertical fall from frame 1.
+
+Exact divergence (frame-2 of the limb that hits a wall on frame 1):
+  frame1 both: start=death_spot Δ=(-5.8,4.53,6.33) f=0.1508 PLANE=(1,0,0) (wall)
+  frame2 O:    start=(-1999.88,976.68,-6.05) Δ=(0.000,0.000,-1.0)  v=(0,0,-20)  PURE GRAVITY
+  frame2 N:    start=(-2000.88,976.68,-6.05) Δ=(0.010,4.540,4.33)  v=(0.2,91,87) STILL CARRIES ARC
+
+So on the frame-1 WALL hit (plane +x, f=0.1508) the oracle reduces the limb to
+gravity-only vertical (xy→0); native's clip-continue keeps the wall-tangent
+(+y) and the limb arcs → +3 extra traces. func224921 zeroes part+36/40/44 on
+the clear-advance branch (225099/225105/225111) — that is the horizontal being
+consumed. limb1 is unaffected because its per-frame move is the carry case.
+
+FIX (exact, still open): on a limb's first hit, zero the velocity to the
+plane-projected gravity (or replicate func224921's advance-branch velocity
+reset for THIS case) so the limb falls straight, NOT clip-and-keep-tangent.
+Must be conditioned so limb1's genuine carry (constant xyΔ) is preserved —
+that requires per-part velocity instrumentation (QVMREC_PART must scan the
+map's actual part slots, not the hardcoded 407..410 which are mandolin-only;
+that is why the earlier dump read zeros). This is the last limb-flight gap.
+
+## func224921 hit-response — DEFINITIVELY settled by 4-way empirical A/B (clip-continue wins)
+
+All four hit-response variants implemented + measured on the 4 dmg oracles
+(missing/extra traces; mand/fir are stable at 0-missing across all of them):
+
+  variant                         abbey        austria
+  ------------------------------------------------------
+  clip-to-plane + CONTINUE         1 missing   1 missing   ← committed (2d637e7), BEST
+  keep velocity (no clip)          4 missing   6 missing
+  zero velocity on hit             3 missing   3 missing   (+fir 2)
+  rest on ANY fraction<1           8 missing   10 missing  (the old pre-func224698 bug)
+
+So func224921 limbs DO slide (clip-to-plane, keep moving) through intermediate
+grazing hits; they are NOT pure "fly-until-first-contact-then-rest" (that was
+the original 8/10-missing bug), and they are NOT zeroed/held. The 3 settling
+trapPointContents(-1) (abbey: wall f=0.1508, floors f=0.2614/0.4414) are the
+FINAL rests once the clipped velocity collapses, not every hit.
+
+The lone remaining abbey/aus "1 missing" is therefore NOT in func224921's
+per-frame hit rule (exhausted). It lives in func224698's FIRST-FRAME tumble
+probe (box5/mask158, cast-60 + drop-30, which additionally clips the limb so
+its horizontal collapses → the straight-down fall). That is a separate,
+first-frame-only sub-port with its own trace geometry, fully spec'd above.
+func224921 itself is now correct.

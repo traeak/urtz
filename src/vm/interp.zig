@@ -76,6 +76,10 @@ pub var frame_ms: i64 = -1;
 /// When non-negative, every store4 executing at this pc dumps the enclosing
 /// frame's locals and the QVM globals window (mechanism RE aid).
 pub var watch_pc_dump: i32 = -1;
+pub var watch_gib_probe: bool = false;
+pub var break_probe: bool = false;
+var brk_scan_done: bool = false;
+pub var dump_all_breakable: bool = false;
 pub var watch_addr: i32 = 0;
 pub var watch_len: i32 = 0;
 /// When true every OP_STORE4 prints pc+addr (write-histogram forensics).
@@ -253,6 +257,12 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                             std.debug.print(" x{d}={x}", .{ xi, xw });
                         }
                         std.debug.print(" locals:", .{});
+                        std.debug.print(" INTS", .{});
+                        var qi: i32 = 60;
+                        while (qi <= 168) : (qi += 4) {
+                            const a = ps +% @as(i32, @intCast(qi));
+                            std.debug.print(" {d}={x}", .{ qi, ld32(image, mask, a) });
+                        }
                         var oi: i32 = 60;
                         while (oi <= 168) : (oi += 4) {
                             const a = ps +% @as(i32, @intCast(oi));
@@ -264,6 +274,56 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                         var gi: i32 = 0x2166c80;
                         while (gi <= 0x2166cd4) : (gi += 4) std.debug.print(" {x}:{d:.4}", .{ gi, @as(f32, @bitCast(ld32(image, mask, gi))) });
                         std.debug.print("\n", .{});
+                        // gib-predicate probe: at the func243645 draw site, local80
+                        // holds the gentity ptr; print the gate fields +536/+684/+760.
+                        if (watch_gib_probe) {
+                            const ep = ld32(image, mask, ps +% 80);
+                            const eu = @as(u32, @bitCast(ep));
+                            const base: u32 = 34091368;
+                            if (eu >= base and eu < base +% 880 * 700) {
+                                const ei = (eu - base) / @as(u32, 880);
+                                const f536 = ld32(image, mask, ep +% 536);
+                                const f684 = ld32(image, mask, ep +% 684);
+                                const f760 = ld32(image, mask, ep +% 760);
+                                var sb: [48]u8 = undefined;
+                                var sn: usize = 0;
+                                while (sn < 40) : (sn += 1) {
+                                    const ch = image[(@as(u32, @bitCast(f536)) +% @as(u32, @intCast(sn))) & mask];
+                                    if (ch == 0) break;
+                                    sb[sn] = ch;
+                                }
+                                std.debug.print("GIB ent={d} +684={d} +760={d} +536='{s}'\n", .{ ei, f684, f760, sb[0..sn] });
+                            }
+                        }
+                        if (watch_gib_probe) {
+                            // scan at every draw; union downstream
+                            // Find a gentity pointer among locals, print its classname.
+                            var li: i32 = 0;
+                            var found = false;
+                            const base: u32 = 34091368;
+                            while (li <= 640 and !found) : (li += 4) {
+                                const ep = ld32(image, mask, ps +% li);
+                                const eu = @as(u32, @bitCast(ep));
+                                if (eu >= base and eu < base +% 880 * 700) {
+                                    const ei = (eu - base) / @as(u32, 880);
+                                    const f536 = ld32(image, mask, ep +% 536);
+                                    var cn: [40]u8 = undefined;
+                                    var cl: usize = 0;
+                                    const su = @as(u32, @bitCast(f536));
+                                    if (su < mask) {
+                                        while (cl < 39) : (cl += 1) {
+                                            const ch = image[(su +% @as(u32, @intCast(cl))) & mask];
+                                            if (ch == 0) break;
+                                            cn[cl] = ch;
+                                        }
+                                    }
+                                    if (cl > 3 and su > 1000) {
+                                        std.debug.print("DRAWLI local={d} ent={d} cls='{s}'\n", .{ li, ei, cn[0..cl] });
+                                        found = true;
+                                    }
+                                }
+                            }
+                        }
                     }
                     if (watch_len > 0 and r1 >= watch_addr and r1 < watch_addr +% watch_len) {
                         std.debug.print("W ms={d} pc={x} addr={x} {x} -> {x}\n", .{ frame_ms, pc, r1, ld32(image, mask, r1), r0 });
@@ -343,6 +403,18 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                         }
                         if (trace_call_instr == u(r0)) {
                             std.debug.print("CALL {d} from pc={x}\n", .{ r0, pc });
+                        }
+                        if (break_probe and u(r0) == 243645) {
+                            const ep = ld32(image, mask, ps +% 0);
+                            const eu = @as(u32, @bitCast(ep));
+                            const base: u32 = 34091368;
+                            if (eu >= base and eu < base +% 880 * 700) {
+                                const ei = (eu - base) / @as(u32, 880);
+                                const f684 = ld32(image, mask, ep +% 684);
+                                const f760 = ld32(image, mask, ep +% 760);
+                                const drawn = (f760 <= 4 and f684 > 11);
+                                std.debug.print("BRK ent={d} +684={d} +760={d} draw={d}\n", .{ ei, f684, f760, @intFromBool(drawn) });
+                            }
                         }
                         if (enter_instr == u(r0)) {
                             last_enter_caller_pc = pc;

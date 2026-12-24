@@ -27,3 +27,5 @@ extracted/config/
 pi-session-*.html
 2026-*.txt
 qvm-*.tar.gz
+y
+trace.jsonl

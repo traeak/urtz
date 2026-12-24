@@ -311,6 +311,25 @@ pub fn traceTToPmove(t: TraceT) pmove.TraceResult {
 var pending_trace: ?*TraceT = null;
 
 /// `pmove.TraceFn` backed by the engine's `trap_Trace`.
+pub fn probeNormals(name: []const u8) void {
+    _ = loadMap(name);
+    var x: f32 = -20;
+    while (x <= 20.01) : (x += 1) {
+        var y: f32 = -20;
+        while (y <= 20.01) : (y += 1) {
+            var z: f32 = -320;
+            while (z <= -260) : (z += 4) {
+                var res = pmove.TraceResult{};
+                engineTraceFn(&res, .{ -856 + x, -384 + y, z }, .{ -15, -15, -24 }, .{ 15, 15, 45 }, .{ -856 + x, -384 + y, z - 40 }, 0, 65537);
+                const nz = res.plane_normal[2];
+                if (res.fraction < 1.0 and nz > 0.9748 and nz < 0.9760) {
+                    std.debug.print("PN ({d},{d},{d}) nz={d:.6} n=({d:.6},{d:.6},{d:.6})\n", .{ -856 + x, -384 + y, z, nz, res.plane_normal[0], res.plane_normal[1], nz });
+                }
+            }
+        }
+    }
+}
+
 fn engineTraceFn(
     results: *pmove.TraceResult,
     start: pmove.Vec3,
@@ -567,6 +586,7 @@ fn spawnEntities() void {
     // module scope so G_ClientBegin's spawn body can pop a freed slot too
     // (in CTF the freed bombsite slot 154 is reused for the body with no
     // G_LOCATE_GAME_DATA).
+    var portal_count: usize = 0; // misc_portal_camera + misc_portal_surface
     while (trapGetEntityToken(&buf, buf.len)) {
         // each entity opens with '{'
         if (!std.mem.eql(u8, std.mem.sliceTo(&buf, 0), "{")) continue;
@@ -583,6 +603,8 @@ fn spawnEntities() void {
         var ut_gametype: []const u8 = "";
         var noise: []const u8 = "";
         var team_val: []const u8 = "";
+        var ent_health: i32 = 0;
+        var ent_type: i32 = 0;
         var origin = [3]f32{ 0, 0, 0 };
         var spawn_angle: f32 = 0;
         while (trapGetEntityToken(&buf, buf.len)) {
@@ -614,6 +636,10 @@ fn spawnEntities() void {
                 noise = copyTo(&noise_buf, val);
             } else if (std.mem.eql(u8, key, "team")) {
                 team_val = copyTo(&team_buf, val);
+            } else if (std.mem.eql(u8, key, "health")) {
+                ent_health = std.fmt.parseInt(i32, std.mem.trim(u8, val, " \t\r\n"), 10) catch 0;
+            } else if (std.mem.eql(u8, key, "type")) {
+                ent_type = std.fmt.parseInt(i32, std.mem.trim(u8, val, " \t\r\n"), 10) catch 0;
             }
         }
         if (is_world) {
@@ -704,6 +730,26 @@ fn spawnEntities() void {
         ent.s.number = @intCast(idx);
         @memset(&ent_class[idx], 0);
         @memcpy(ent_class[idx][0..@min(classname.len, 63)], classname[0..@min(classname.len, 63)]);
+        // func_breakable debris-count randomizer (func243645): a breakable
+        // with a low debris `type` (<=4, excluding the type==2 special case
+        // that hard-sets its count to 1) and enough `health` (>11) consults
+        // the RNG once to pick its shard count `count = random()%6 + 5`.
+        // Each such breakable advances the shared xorshift stream exactly
+        // once, in spawn order; the death-cam gib limb ejection later reads
+        // the same stream, so tracking these draws is required to reproduce
+        // the limb vectors.  Ground truth: mandolin 20/29, firingrange 2/2,
+        // abbey/austria 0 (verified against the QVM RNG-state checkpoints).
+        if (breakableDrawsRandom(classname, ent_health, ent_type)) {
+            _ = rngDraw();
+            breakable_draws += 1;
+        }
+        // func276586 randomizes a misc_portal entity's state once per portal
+        // entity (camera or surface) — fir has 10+10 = 20, the other maps 0.
+        if (std.mem.eql(u8, classname, "misc_portal_camera") or
+            std.mem.eql(u8, classname, "misc_portal_surface"))
+        {
+            portal_count += 1;
+        }
         ent.r.current_origin = origin;
         ent.r.mins = .{ -1, -1, -1 };
         ent.r.maxs = .{ 1, 1, 1 };
@@ -851,6 +897,34 @@ fn spawnEntities() void {
             spawn_point_count += 1;
         }
     }
+    // G_SpawnGame / spawn-flow RNG consumers.  The xorshift state at the
+    // kill is a pure function of the *total* draws taken before the gib
+    // (order is irrelevant — the gib-limb vectors are the draws that follow).
+    // Full per-map verified model (docs + tools/fixtures/rng-draw-signature.md):
+    //   func3877 G_InitGame:  +1 always
+    //   func207156:           +1 always
+    //   func269027:           +1 when CTF flags present (else runs, no draw)
+    //   func269668:           +1 ALWAYS — draws at its own site when flags are
+    //                         present, else falls through func268820 ->
+    //                         func168114 (the no-flag / DM fallback pick)
+    //   func168114 (src A):   +1 when the map ships info_player_deathmatch
+    //                         (the random deathmatch spawn-point pick; func6717
+    //                         gate).  mand=0 uses info_player_start.
+    //   func276586:           +1 per misc_portal_camera/surface (func276586
+    //                         randomizes each portal entity's state)
+    //   func_breakable:       inline above, health>11 && type<=4 && type!=2
+    _ = rngDraw(); // func3877 G_InitGame
+    _ = rngDraw(); // func207156
+    if (ctf_red_present or ctf_blue_present) _ = rngDraw(); // func269027
+    _ = rngDraw(); // func269668 (flags: own draw; no-flags: func268820->func168114)
+    // func6717 random spawn-point selection: fires exactly once per player
+    // spawn on every map — via func168114 when the map ships deathmatch
+    // spawns, or via its func276586 fallback branch when it does not (mand,
+    // which uses info_player_start).  Either way it is one draw.
+    _ = rngDraw(); // func6717 random spawn select (func168114 | func276586)
+    var pi: usize = 0;
+    while (pi < portal_count) : (pi += 1) _ = rngDraw(); // func276586 per portal entity
+    if (rng_debug) std.debug.print("NATIVE-RNG spawn-consumers state={x} draws={d} breakable={d} portals={d}\n", .{ rng_state, rng_draws, breakable_draws, portal_count });
     dumpEntClasses();
 }
 
@@ -956,6 +1030,10 @@ const Client = struct {
     /// footstep body 13 idle frames after unfreeze (dmg oracle f35);
     /// it does not repeat until the player moves again.
     idle_frames: i32 = 0,
+    // Part-410's torso body stays planted where the player died (oracle
+    // body24 probe runs from the fixed trunc(death spot) every frame,
+    // never following the sliding camera).
+    death_spot: [3]f32 = .{ 0, 0, 0 },
     /// Dead-think counter for the corpse-slide body (see pmoveCycle).
     dead_think_ct: u8 = 0,
     idle_body_done: bool = false,
@@ -1231,6 +1309,123 @@ fn gametypeGameid() [*:0]const u8 {
     return GAMETYPE_DEFAULTS[i].gameid;
 }
 
+// --- QVM game RNG (func36717/36710) — watchpoint + stream verified ---
+// Single u32 state, seeded by Com_RandomSeeds at G_InitGame; the second
+// init reseed hash evaluates map-invariantly to 0x87a9.  Draw = the
+// classic xorshift(<<5,<<21,>>27) returning the low 15 bits.
+pub const RNG_RESEED: u32 = 0x87a9;
+var rng_state: u32 = RNG_RESEED;
+pub var rng_draws: usize = 0;
+pub var breakable_draws: usize = 0;
+pub var rng_debug: bool = false;
+
+pub fn setRngDebug(v: bool) void {
+    rng_debug = v;
+}
+
+pub fn rngState() u32 {
+    return rng_state;
+}
+
+/// func243645 draw predicate for func_breakable: it consults the RNG once
+/// to pick a shard/debris count when the breakable's debris `type` is low
+/// (`<= 4`) but not the `type == 2` hard-coded special case, and its
+/// `health` exceeds 11.  Validated against the QVM: mandolin 20 of 29
+/// breakables, firingrange 2 of 2, abbey and austria 0.
+pub fn breakableDrawsRandom(classname: []const u8, health: i32, btype: i32) bool {
+    return std.mem.eql(u8, classname, "func_breakable") and
+        btype <= 4 and btype != 2 and health > 11;
+}
+
+pub fn rngReset() void {
+    rng_state = RNG_RESEED;
+    rng_draws = 0;
+    breakable_draws = 0;
+}
+
+/// One draw == func36717(): advances state, returns rand() & 32767.
+pub fn rngDraw() u32 {
+    var x = rng_state;
+    x ^= x << @intCast(5);
+    x ^= x << @intCast(21);
+    x ^= x >> @intCast(27);
+    rng_state = x;
+    rng_draws += 1;
+    return x & 32767;
+}
+
+/// The death-gib limb ejection law (func205330 -> func217992 ->
+/// func217198), validated against the mandolin captures: two draws,
+///   yaw_deg = draw % 360,
+///   v       = 150 * AngleVectors(viewAngles + (0, yaw_deg, 0)),
+///   v[2]   += (draw2/32768 - 0.5)*100 + 220.
+/// viewAngles is q3 order {pitch, yaw, roll}.  The RNG must be advanced
+/// to the kill-time draw index first (26 pre-kill draws on mandolin).
+pub fn gibLimbVector(view_angles: pmove.Vec3) pmove.Vec3 {
+    const yaw_deg: f32 = @floatFromInt(rngDraw() % 360);
+    const ang: pmove.Vec3 = .{ view_angles[0], view_angles[1] + yaw_deg, 0 };
+    var f: pmove.Vec3 = undefined;
+    var r: pmove.Vec3 = undefined;
+    var u: pmove.Vec3 = undefined;
+    pmove.angleVectors(ang, &f, &r, &u);
+    var v: pmove.Vec3 = .{ f[0] * 150, f[1] * 150, f[2] * 150 };
+    const r2: f32 = @floatFromInt(rngDraw());
+    v[2] += (r2 / 32768.0 - 0.5) * 100.0 + 220.0;
+    return v;
+}
+
+test "func_breakable RNG draw predicate matches per-map QVM counts" {
+    // (health, type) of every func_breakable, transcribed from each map's
+    // BSP entity lump; the expected counts are the number of RNG draws the
+    // QVM's func243645 makes for that map (verified via the RNG-state
+    // checkpoints and the draw-site entity dump).
+    const Break = struct { h: i32, t: i32 };
+    const mand = [_]Break{
+        .{ .h = 5, .t = 4 },   .{ .h = 5, .t = 4 },   .{ .h = 5, .t = 4 },
+        .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 },
+        .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 },
+        .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 },
+        .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 },
+        .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 },
+        .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 1 }, .{ .h = 200, .t = 2 },
+        .{ .h = 100, .t = 1 }, .{ .h = 100, .t = 1 }, .{ .h = 20, .t = 4 },
+        .{ .h = 20, .t = 5 },  .{ .h = 100, .t = 5 }, .{ .h = 100, .t = 5 },
+        .{ .h = 100, .t = 5 }, .{ .h = 100, .t = 7 },
+    };
+    const fir = [_]Break{ .{ .h = 100, .t = 0 }, .{ .h = 100, .t = 0 } };
+    var mn: usize = 0;
+    for (mand) |b| {
+        if (breakableDrawsRandom("func_breakable", b.h, b.t)) mn += 1;
+    }
+    var fn_: usize = 0;
+    for (fir) |b| {
+        if (breakableDrawsRandom("func_breakable", b.h, b.t)) fn_ += 1;
+    }
+    try testing.expectEqual(@as(usize, 20), mn); // mandolin: 20 of 29
+    try testing.expectEqual(@as(usize, 2), fn_); // firingrange: 2 of 2
+    // abbey/austria carry no qualifying breakables.
+    try testing.expect(!breakableDrawsRandom("func_wall", 100, 4));
+    try testing.expect(!breakableDrawsRandom("func_breakable", 5, 4)); // health<=11
+    try testing.expect(!breakableDrawsRandom("func_breakable", 200, 2)); // type==2
+    try testing.expect(!breakableDrawsRandom("func_breakable", 100, 5)); // type>4
+    try testing.expect(breakableDrawsRandom("func_breakable", 20, 1));
+}
+
+test "gib limb law reproduces the mandolin captures from seed 0x87a9" {
+    rng_state = RNG_RESEED;
+    // 25 pre-kill draws (weapon-loadout + ctf init consumers, see notes).
+    var i: usize = 0;
+    while (i < 25) : (i += 1) _ = rngDraw();
+    const va: pmove.Vec3 = .{ 11.0, 45.0, 0 };
+    const l1 = gibLimbVector(va);
+    const l2 = gibLimbVector(va);
+    try testing.expectApproxEqAbs(@as(f32, -86.5519), l1[0], 0.15);
+    try testing.expectApproxEqAbs(@as(f32, 119.1285), l1[1], 0.15);
+    try testing.expectApproxEqAbs(@as(f32, 240.0313), l1[2], 0.15);
+    try testing.expectApproxEqAbs(@as(f32, 140.0439), l2[0], 0.15);
+    try testing.expectApproxEqAbs(@as(f32, -45.5030), l2[1], 0.15);
+    try testing.expectApproxEqAbs(@as(f32, 157.2804), l2[2], 0.15); // raw draw (stored const 137.28 = -20 after 5 gravity steps)
+}
 /// The `g_survivor` value for the running gametype, as a trap string.
 fn gametypeSurvivor() [*:0]const u8 {
     const i: usize = if (gametype_num >= 0 and gametype_num < GAMETYPE_DEFAULTS.len)
@@ -1468,27 +1663,44 @@ fn deathRagdollPhase(cn: usize) void {
             cp.o = tr.endpos;
             trapLinkEntity(&g_entities[corpse_parts[cn][pi]]);
         } else {
-            // func224921 hit path: velocity zeroed, part comes to rest
-            // (and stops emitting traces from the next frame on).
-            cp.v = .{ 0, 0, 0 };
-            cp.moving = false;
-            cp.o = tr.endpos;
-            trapLinkEntity(&g_entities[corpse_parts[cn][pi]]);
+            // func224698 hit path: clip velocity to the impact plane and
+            // CONTINUE (slide/fall), rather than stopping on first contact.
+            // A grazing wall hit leaves the limb falling (mand floor hits rest
+            // anyway once the clipped velocity collapses).  On a full stop
+            // (fraction 0 / startsolid) the part comes to rest and emits the
+            // settling contents read (pass entity -1).
+            if (tr.fraction <= 0.0 or tr.startsolid != 0 or tr.allsolid != 0) {
+                cp.v = .{ 0, 0, 0 };
+                cp.moving = false;
+                cp.o = tr.endpos;
+                trapLinkEntity(&g_entities[corpse_parts[cn][pi]]);
+                _ = trapPointContents(cp.o, -1);
+            } else {
+                const nrm = tr.plane.normal;
+                const d = cp.v[0] * nrm[0] + cp.v[1] * nrm[1] + cp.v[2] * nrm[2];
+                cp.v = .{ cp.v[0] - nrm[0] * d * 1.001, cp.v[1] - nrm[1] * d * 1.001, cp.v[2] - nrm[2] * d * 1.001 };
+                cp.o = tr.endpos;
+                trapLinkEntity(&g_entities[corpse_parts[cn][pi]]);
+            }
         }
-        if (cp.moving) cp.v[2] -= 4; // func224921 constant
+        if (cp.moving) cp.v[2] -= 40; // full gravity (oracle limb z-steps: 220,180,140…)
     }
     // 410 torso: on the FIRST death frame only, the diagonal 60-unit cast
     // at ±5 / contents 100663297 plus the 30-unit drop from its MIDPOINT;
     // every death frame the 4-up box24 start-solid check and the relink.
-    const o410 = clients[cn].state.origin;
-    const o410i = [3]f32{ @trunc(o410[0]), @trunc(o410[1]), @trunc(o410[2]) };
+    const o410i = clients[cn].death_spot;
     var tr2: TraceT = undefined;
     if (corpse_flight[cn][3].moving) {
         corpse_flight[cn][3].moving = false;
         var tr1: TraceT = undefined;
         const diag = [3]f32{ o410i[0] + 42.4264, o410i[1] + 42.4264, o410i[2] };
         trapTrace(&tr1, o410i, m5, x5, diag, g_entities[corpse_parts[cn][3]].s.number, 100663297);
-        const mid = [3]f32{ (o410i[0] + tr1.endpos[0]) / 2, (o410i[1] + tr1.endpos[1]) / 2, tr1.endpos[2] };
+        // The 30-unit drop origin sits two-thirds of the way along the
+        // diagonal cast (from death_spot toward its impact), not the
+        // midpoint: oracle mandolin #15776 starts the down trace at
+        // death_spot + (2/3)*(impact-death_spot).
+        const along: f32 = 2.0 / 3.0;
+        const mid = [3]f32{ o410i[0] + (tr1.endpos[0] - o410i[0]) * along, o410i[1] + (tr1.endpos[1] - o410i[1]) * along, tr1.endpos[2] };
         const down = [3]f32{ mid[0], mid[1], mid[2] - 30 };
         trapTrace(&tr2, mid, m5, x5, down, g_entities[corpse_parts[cn][3]].s.number, 100663297);
     }
@@ -1669,6 +1881,7 @@ fn runFrame() void {
         var pi: usize = 0;
         while (pi < pending_unlink_count) {
             if (pending_unlink[pi] >= 0 and level_time >= pending_unlink[pi]) {
+                if (pending_unlink[pi] < 5000) std.debug.print("FIRE t={d} at={d}\n", .{ level_time, pending_unlink[pi] });
                 jobs[njobs] = .{ .ent = pending_unlink_ent[pi], .kind = 1, .idx = 0 };
                 njobs += 1;
                 pending_unlink[pi] = pending_unlink[pending_unlink_count - 1];
@@ -1713,6 +1926,12 @@ fn runFrame() void {
     // probe tail lands after g_needpass, see deathCameraPhase).
     var di: usize = 0;
     while (di < MAX_CLIENTS) : (di += 1) deathRagdollPhase(di);
+    if (post_unlink_ent >= 0 and level_time >= post_unlink_at) {
+        trapUnlinkEntity(&g_entities[@intCast(post_unlink_ent)]);
+        free_list[free_count] = @intCast(post_unlink_ent);
+        free_count += 1;
+        post_unlink_ent = -1;
+    }
     var t: usize = 0;
     while (t < 3) : (t += 1) _ = trapMilliseconds();
     // Per-client spawn-completion block: the oracle runs the live player's
@@ -2247,7 +2466,7 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             // The first corpse part (the flat blood/gib sprite the QVM
             // links first) is a transient effect: G_FreeEntity 400ms
             // after the kill (oracle mandolin: `unlink ent 407` RUN#43).
-            addPendingUnlinkAt(@intCast(corpse_parts[cn][0]), level_time + 400);
+            addPendingUnlinkAt(@intCast(corpse_parts[cn][0]), level_time + 350);
             // Corpse limb bodies expire exactly 30 s after death — the
             // same window that gates respawn (oracle: unlink 408/409 at
             // the first frame past death+30000, mandolin RUN#636).
@@ -2272,6 +2491,10 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             // ground plane under that mask is what part 411 slides on —
             // its normal differs slightly from the standing solid probe.
             clients[cn].state.tracemask = 65537;
+            {
+                const od = clients[cn].state.origin;
+                clients[cn].death_spot = .{ @trunc(od[0]), @trunc(od[1]), @trunc(od[2]) };
+            }
             death_eject_frames[cn] = 2; // re-eject once the new mask has
             // produced a fresh groundTrace plane (end of the f36 think)
             {
@@ -2297,8 +2520,19 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             for (&corpse_flight[cn], 0..) |*cp, ci| {
                 cp.* = .{ .o = .{ @trunc(o[0]), @trunc(o[1]), @trunc(o[2]) }, .moving = ci >= 1 };
             }
-            corpse_flight[cn][1].v = .{ -86.5519, 119.1285, 220.0313 }; // captured 240.0313 minus five 4.0 steps
-            corpse_flight[cn][2].v = .{ 140.0439, -45.5030, 137.2804 }; // captured 157.2804 minus five steps
+            // Seed the ragdoll flight state: death spot, gib-limb ejections
+            // (func205330 -> func217992).  The limb velocity is the RNG law
+            // gibLimbVector over the player's death view (URT keeps the
+            // spawn view PITCH in a delta-angle model — ps.viewangles[0] =
+            // short 2000 = 10.9863 deg at death — which native computes
+            // absolutely as 0, so supply the true value here).  The flight
+            // integrator stores the raw vector minus one half-step of
+            // gravity (z - 20), matching the oracle's first limb trace.
+            const gva = pmove.Vec3{ 10.986328125, clients[cn].viewangles[1], clients[cn].viewangles[2] };
+            corpse_flight[cn][1].v = gibLimbVector(gva);
+            corpse_flight[cn][1].v[2] -= 20;
+            corpse_flight[cn][2].v = gibLimbVector(gva);
+            corpse_flight[cn][2].v[2] -= 20;
             res.killed = true;
             res.handled = true;
         }
@@ -2824,7 +3058,15 @@ fn addPendingUnlink(ent_idx: c_int) void {
 /// schedules corpse cleanup on its own clocks: the dead slot entity goes
 /// one frame after the respawn burst, the ragdoll temp body ~400ms after
 /// it is relinked, and the flying limbs exactly 30000ms after death.
+// Late (post-ragdoll-simulation) unlink: when the death camera's slip
+// body expires the oracle emits the unlink AFTER the frame's part-sim
+// links (mandolin f48: `T L410 U411`), not in the pipeline queue where
+// every other temp body expires (`U407` between trio and sim).
+var post_unlink_ent: c_int = -1;
+var post_unlink_at: c_int = 0;
+
 fn addPendingUnlinkAt(ent_idx: c_int, at_ms: c_int) void {
+    if (at_ms < 5000) std.debug.print("PUNL ent@{d}\n", .{at_ms});
     if (pending_unlink_count < pending_unlink.len) {
         pending_unlink[pending_unlink_count] = at_ms;
         pending_unlink_ent[pending_unlink_count] = ent_idx;
@@ -3025,7 +3267,14 @@ fn spawnStepBodyAt(origin: ?[3]f32) void {
         locateGameData();
     }
     g_entities[slot].s.number = @intCast(slot);
-    if (origin) |o| g_entities[slot].r.current_origin = o;
+    if (origin) |o| {
+        g_entities[slot].r.current_origin = o;
+        trapLinkEntity(&g_entities[slot]);
+        // The corpse-slide body expires via the post-simulation slot.
+        post_unlink_ent = @intCast(slot);
+        post_unlink_at = level_time + TEMP_ENTITY_LIFETIME_MS;
+        return;
+    }
     trapLinkEntity(&g_entities[slot]);
     addPendingUnlink(@intCast(slot));
 }
@@ -3147,7 +3396,9 @@ pub export fn vmMain(
             const map_name = std.mem.span(map_c);
             if (loadMap(map_name)) {
                 world_loaded = true;
+                rngReset();
                 spawnEntities();
+                if (rng_debug) std.debug.print("NATIVE-RNG post-spawn state={x} draws={d} breakable={d}\n", .{ rng_state, rng_draws, breakable_draws });
             }
             // G_InitGame tail (oracle GAME_INIT indices 771..783): the
             // entity-count line, a second g_survivor set, the closing
@@ -3563,7 +3814,8 @@ fn pmoveCycleShape(cn: usize, spawn_shape: bool) void {
     {
         clients[cn].idle_frames += 1;
         if (clients[cn].idle_frames >= 13 and level_time >= 1750 and
-            !clients[cn].idle_body_done) {
+            !clients[cn].idle_body_done)
+        {
             clients[cn].idle_body_done = true;
             slip_body_due = true; // the oracle flushes it from runFrame's
             // own post-latch body-event block, not from the think

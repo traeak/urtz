@@ -288,6 +288,10 @@ pub fn main(init: std.process.Init) !void {
     // Hand the native module the shim's variadic dispatcher.
     native.dllEntry(&qvm_engine.dllSyscall);
 
+    if (init.environ_map.get("PROBE_NORM") != null) {
+        native.probeNormals(std.mem.span(std.c.getenv("URTMAP") orelse "maps/ut4_mandolin.bsp"));
+        return;
+    }
     // Read the oracle before the scenarios run: the live paths need its
     // spawn origin to pin the native's spawn to the same point.
     const oracle_text = std.Io.Dir.cwd().readFileAlloc(io, oracle_path, gpa, .limited(1 << 26)) catch |e| {
@@ -304,6 +308,7 @@ pub fn main(init: std.process.Init) !void {
     if (init.environ_map.get("YAW_DEBUG") != null) native.yaw_debug = true;
     if (init.environ_map.get("MRS_DEBUG") != null) native.mrs_debug = true;
     if (init.environ_map.get("BODY_DEBUG") != null) native.setBodyDebug(true);
+    if (init.environ_map.get("RNG_DEBUG") != null) native.setRngDebug(true);
     if (init.environ_map.get("WATER_DEBUG") != null) native.setWaterDebug(true);
     if (init.environ_map.get("STEP_DEBUG") != null) native.setStepDebug(true);
     if (std.mem.eql(u8, scenario, "live")) {
@@ -397,13 +402,12 @@ pub fn main(init: std.process.Init) !void {
             eng.setUsercmd(0, cmd);
             _ = callNative(&rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             _ = callNative(&rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
-    if (init.environ_map.get("NATIVE_PROBE") != null) {
+            if (init.environ_map.get("NATIVE_PROBE") != null) {
                 const st = native.probeState(0);
                 std.debug.print("nprobe f={d} o=({d:.6},{d:.6},{d:.6}) v=({d:.6},{d:.6},{d:.6}) pm={d} fl=0x{x} pt={d} ge={d} wl={d} w={d}\n", .{ f, st.origin[0], st.origin[1], st.origin[2], st.velocity[0], st.velocity[1], st.velocity[2], st.pm_type, st.pm_flags, st.pm_time, st.ground_entity, st.waterlevel, st.weapon });
             }
         }
         _ = callNative(&rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
-
     } else if (std.mem.eql(u8, scenario, "dmg")) {
         // Mirror qvmrec's 'dmg': ctf boot (gt 7, warmup off), live red
         // spawn, idle until f35, then the `kill` console command — the
@@ -446,7 +450,6 @@ pub fn main(init: std.process.Init) !void {
             _ = callNative(&rec, GAME_RUN_FRAME, .{ @intCast(frame * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }
         _ = callNative(&rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
-
     }
     file_writer.end() catch {};
     if (init.environ_map.get("QAGAME_DUMPENTS") != null) native.dumpEntClasses();
