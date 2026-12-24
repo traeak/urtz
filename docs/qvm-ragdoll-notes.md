@@ -1251,3 +1251,33 @@ Must re-verify on ALL FOUR dmg maps that the tumble counts and rest placement
 land 0 missing / 0 extra (mand/fir currently 0-missing via the 1-trace model —
 do not regress them). Get sin/cos axis order and the R60→R40 nesting exactly
 from disasm 224698..224936 while implementing.
+
+## func224921 decoded — the tumble sweep is FRAME-COUNTER-GATED (refines the port)
+
+func224921(cn part) per-frame, decoded (disasm 224921..225133):
+  part+824 is a per-part frame counter, += 1 each call.
+  if (part+824 == 1)  func224698(part)      ; the 5°-step tumble sweep (see
+                                            ; above) — FIRST FRAME ONLY, it
+                                            ; emits the multiple probe traces
+  then (every frame):
+     end = origin(part+24) + velocity, with the part's own gravity term
+     tr = TRAP_TRACE(origin, mins=part+436, maxs=part+448, end, ent=0,
+                     mask=part+588)                              ; trap24 225079
+     if tr clear (startsolid==0 && fraction==1):                 ; local40==0 &&
+         origin = end   ; zero part+36/+40/+44                    ; local36==0
+     store origin into part+488; LINKENTITY(part)                 ; trap30
+
+So the ONLY multi-trace burst is the func224698 tumble sweep on part+824==1.
+Everything after is one move-trace + one link per part per frame — which is
+what native already emits, hence native is 0 missing / 0 extra on the steady
+limb frames across all maps. The lone residual "1 order" (+ abb/aus "1
+missing") is the func224698 first-frame tumble trace COUNT for one limb
+(oracle 3 sub-traces before rest, native 1) — a first-frame-only correction,
+NOT a per-frame integrator rewrite.
+
+=> Safe port shape: add a per-part frame counter; on the part's first processed
+   frame, run the func224698 angle sweep (emit a trapTrace per 5° angle, clip+
+   rest+pointcontents on first block) INSTEAD OF the single trace; on all later
+   frames keep native's current single move-trace path unchanged. Because the
+   change is confined to the first frame, verify mand/fir (currently 0-missing)
+   don't gain traces and abb/aus gain the missing one.
