@@ -74,6 +74,8 @@ static int		unfinishedView[4];
 static qboolean	unfinishedHasSun;
 static float	unfinishedSun[3];		// right, up, ahead
 static float	unfinishedSlope[2];
+static qboolean	unfinishedHasCamera;	// a view of the world as it is
+static gpuCamera_t	unfinishedCamera;
 
 static void RB_FinishView( void ) {
 	if ( !unfinished ) {
@@ -89,8 +91,8 @@ static void RB_FinishView( void ) {
 	if ( r_bloom->value > 0 ) {
 		rhi.Bloom( unfinishedView[0], unfinishedView[1], unfinishedView[2], unfinishedView[3], r_bloom->value, r_bloomThreshold->value );
 	}
-	if ( r_sunShafts->value > 0 && unfinishedHasSun ) {
-		rhi.Shafts( unfinishedView[0], unfinishedView[1], unfinishedView[2], unfinishedView[3], unfinishedSun, unfinishedSlope, r_sunShafts->value );
+	if ( r_sunShafts->value > 0 && unfinishedHasCamera ) {
+		rhi.Shafts( unfinishedView[0], unfinishedView[1], unfinishedView[2], unfinishedView[3], unfinishedHasSun ? unfinishedSun : NULL, unfinishedSlope, &unfinishedCamera, r_sunShafts->value );
 	}
 }
 
@@ -98,15 +100,24 @@ static void RB_FinishView( void ) {
 =================
 RB_FindSun
 
-For r_sunShafts: where the sun is in the view that was just drawn, if the
-sky's picture has one, some sky was drawn, and it isn't behind the viewer
+For r_sunShafts: the view that was just drawn, and where the sun is in it, if
+the sky's picture has one, some sky was drawn, and it isn't behind the viewer
 =================
 */
 static void RB_FindSun( void ) {
 	const orientationr_t	*o = &backEnd.viewParms.or;
 	float					ahead;
 
-	if ( !unfinished || !backEnd.skyRenderedThisView || ( tr.sunSeen[0] == 0 && tr.sunSeen[1] == 0 && tr.sunSeen[2] == 0 ) ) {
+	if ( !unfinished ) {
+		return;
+	}
+	unfinishedSlope[0] = 1 / backEnd.viewParms.projectionMatrix[0];
+	unfinishedSlope[1] = 1 / backEnd.viewParms.projectionMatrix[5];
+	unfinishedHasCamera = qtrue;
+	Com_Memcpy( unfinishedCamera.axis, o->axis, sizeof( unfinishedCamera.axis ) );
+	VectorCopy( o->origin, unfinishedCamera.origin );
+	unfinishedCamera.time = backEnd.refdef.time;
+	if ( !backEnd.skyRenderedThisView || ( tr.sunSeen[0] == 0 && tr.sunSeen[1] == 0 && tr.sunSeen[2] == 0 ) ) {
 		return;
 	}
 	ahead = DotProduct( tr.sunSeen, o->axis[0] );
@@ -117,8 +128,6 @@ static void RB_FindSun( void ) {
 	unfinishedSun[0] = -DotProduct( tr.sunSeen, o->axis[1] );
 	unfinishedSun[1] = DotProduct( tr.sunSeen, o->axis[2] );
 	unfinishedSun[2] = ahead;
-	unfinishedSlope[0] = 1 / backEnd.viewParms.projectionMatrix[0];
-	unfinishedSlope[1] = 1 / backEnd.viewParms.projectionMatrix[5];
 }
 
 /*
@@ -142,6 +151,7 @@ void RB_BeginDrawingView (void) {
 	} else {
 		unfinished = qtrue;
 		unfinishedHasSun = qfalse;
+		unfinishedHasCamera = qfalse;
 		unfinishedView[0] = backEnd.viewParms.viewportX;
 		unfinishedView[1] = backEnd.viewParms.viewportY;
 		unfinishedView[2] = backEnd.viewParms.viewportWidth;

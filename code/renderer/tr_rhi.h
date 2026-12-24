@@ -136,8 +136,9 @@ typedef struct {
 	/* the same for a glow around what is brighter than threshold (r_bloom) */
 	void	(*Bloom)( int x, int y, int w, int h, float strength, float threshold );
 	/* the same for light past what hides the sun (r_sunShafts).  sun: where it is, right, up and
-	   ahead; slope: how far right and up the view goes, one ahead */
-	void	(*Shafts)( int x, int y, int w, int h, const float sun[3], const float slope[2], float strength );
+	   ahead, or NULL if none is seen: the light that was there goes over some frames, so call it for
+	   each view of the world; slope: how far right and up the view goes, one ahead */
+	void	(*Shafts)( int x, int y, int w, int h, const float sun[3], const float slope[2], const gpuCamera_t *camera, float strength );
 
 	/* r_playerShadows: the shadows that the next Occlude puts on the map; after what is drawn for
 	   them */

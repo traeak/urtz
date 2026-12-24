@@ -551,15 +551,15 @@ fn skySurface(cmd: *align(1) c.drawSurfsCommand_t) void {
     cmd.numDrawSurfs = 1;
 }
 
-test "light past what hides the sun: only with a sun, ahead, and sky that was drawn" {
+test "light past what hides the sun: from a sun, ahead, and sky that was drawn; else the last goes" {
     inline for (.{ C, Z }) |S| for ([_]struct { on: f32 = 1, to: [3]f32 = .{ 0.6, -0.64, 0.48 }, sky: bool = true, flags: c_int = 0, then: bool = false, says: ?[]const u8 = null }{
         .{ .says = "\nshafts 3 4 500 400 sun 0.64 0.48 0.6 slope 2 0.5 strength 1\n" },
         .{ .on = 0.5, .then = true, .says = "\nshafts 3 4 500 400 sun 0.64 0.48 0.6 slope 2 0.5 strength 0.5\n" }, // a model in the HUD follows
         .{ .on = 0 },
         .{ .on = std.math.nan(f32) },
-        .{ .to = .{ 0, 0, 0 } }, // the sky has none
-        .{ .to = .{ -0.6, -0.64, 0.48 } }, // behind
-        .{ .sky = false },
+        .{ .to = .{ 0, 0, 0 }, .says = "\nshafts 3 4 500 400 sun 0 0 0 slope 2 0.5 strength 1\n" }, // the sky has none
+        .{ .to = .{ -0.6, -0.64, 0.48 }, .says = "\nshafts 3 4 500 400 sun 0 0 0 slope 2 0.5 strength 1\n" }, // behind
+        .{ .sky = false, .says = "\nshafts 3 4 500 400 sun 0 0 0 slope 2 0.5 strength 1\n" },
         .{ .flags = c.RDF_NOWORLDMODEL },
         .{ .flags = c.RDF_HYPERSPACE },
     }) |t| {
@@ -578,6 +578,8 @@ test "light past what hides the sun: only with a sun, ahead, and sky that was dr
             view.viewportWidth = 500;
             view.viewportHeight = 400;
             view.@"or".axis = if (i == 1) .{ .{ 0, 0, 1 }, .{ 0, 1, 0 }, .{ 1, 0, 0 } } else .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } };
+            view.@"or".origin = .{ cast(f32, i), 2, 3 };
+            cmd.refdef.time = if (i == 1) 999 else 1234;
             view.projectionMatrix[0] = 0.5;
             view.projectionMatrix[5] = 2;
             cmd.numDrawSurfs = 0;
@@ -588,6 +590,9 @@ test "light past what hides the sun: only with a sun, ahead, and sky that was dr
         if (t.says) |says| {
             const at = std.mem.find(u8, logged(), says) orelse return error.Missing;
             try testing.expect(at < std.mem.find(u8, logged(), "\nend of frame").?);
+            try testing.expect(std.mem.startsWith(u8, logged()[at + says.len ..], " camera "));
+            const line = logged()[at + says.len ..];
+            try testing.expect(std.mem.endsWith(u8, line[0..std.mem.findScalar(u8, line, '\n').?], " 1234"));
         } else try testing.expect(std.mem.find(u8, logged(), "\nshafts ") == null);
     };
 }

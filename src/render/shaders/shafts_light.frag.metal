@@ -11,6 +11,11 @@ struct ShaftUniforms_0
     float2 center_0;
     float span_0;
     float strength_0;
+    array<float4, int(3)> turn_0;
+    float2 old_slope_0;
+    float up_0;
+    float down_0;
+    float old_0;
 };
 
 struct KernelContext_0

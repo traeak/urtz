@@ -19,6 +19,7 @@
 //! like GL's scissored clears, so they are drawn as far-plane triangles.
 const std = @import("std");
 const cast = @import("cast").cast;
+const shaft_ease = @import("shaft_ease.zig");
 const c = @import("c");
 const eng = @import("../platform/engine.zig");
 const Size = @import("supersample.zig").Size;
@@ -70,6 +71,7 @@ const shader_bloom_up = ShaderCode.of("bloom_up.frag", "fsMain");
 const shader_shafts_sky = ShaderCode.of("shafts_sky.frag", "fsMain");
 const shader_shafts_light = ShaderCode.of("shafts_light.frag", "fsMain");
 const shader_shafts_blur = ShaderCode.of("shafts_blur.frag", "fsMain");
+const shader_shafts_ease = ShaderCode.of("shafts_ease.frag", "fsMain");
 const shader_shafts_add = ShaderCode.of("shafts_add.frag", "fsMain");
 const shader_shadow_near = ShaderCode.of("shadow_near.frag", "fsMain");
 const shader_shadow_first = ShaderCode.of("shadow_first.frag", "fsMain");
@@ -248,6 +250,12 @@ const ShaftUniforms = extern struct {
     center: [2]f32,
     span: f32 = 0,
     strength: f32 = 0,
+    turn: [3][4]f32 = @splat(@splat(0)),
+    old_slope: [2]f32 = .{ 1, 1 },
+    up: f32 = 1,
+    down: f32 = 1,
+    old: f32 = 0,
+    unused: [3]f32 = @splat(0),
 };
 
 /// For r_sunShafts, made on first use
@@ -258,9 +266,14 @@ const Shafts = struct {
     sky: ?*c.SDL_GPUTexture = null,
     /// the light, a quarter as large as the window
     light: [2]?*c.SDL_GPUTexture = @splat(null),
+    /// the light that is shown, now and in the last frame, by turns
+    shown: [2]?*c.SDL_GPUTexture = @splat(null),
+    latest: usize = 0,
+    last: ?shaft_ease.Shown = null,
     find: ?*c.SDL_GPUGraphicsPipeline = null,
     gather: ?*c.SDL_GPUGraphicsPipeline = null,
     blur: ?*c.SDL_GPUGraphicsPipeline = null,
+    ease: ?*c.SDL_GPUGraphicsPipeline = null,
     add: ?*c.SDL_GPUGraphicsPipeline = null,
     state: Made = .none,
 
@@ -1742,7 +1755,7 @@ fn createShafts() bool {
     if (samples != c.SDL_GPU_SAMPLECOUNT_1)
         shafts.sky_ms = createTarget(sky_format, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET) orelse return false;
     const size = Shafts.size();
-    for (&shafts.light) |*t| t.* = createTexture(bloom_format, size[0], size[1], 1, usage) orelse return false;
+    for ([_]*?*c.SDL_GPUTexture{ &shafts.light[0], &shafts.light[1], &shafts.shown[0], &shafts.shown[1] }) |t| t.* = createTexture(bloom_format, size[0], size[1], 1, usage) orelse return false;
 
     const find = createShader(shader_shafts_sky, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0) orelse return false;
     defer c.SDL_ReleaseGPUShader(device, find);
@@ -1750,21 +1763,24 @@ fn createShafts() bool {
     defer c.SDL_ReleaseGPUShader(device, gather);
     const blur = createShader(shader_shafts_blur, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1) orelse return false;
     defer c.SDL_ReleaseGPUShader(device, blur);
+    const ease = createShader(shader_shafts_ease, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1) orelse return false;
+    defer c.SDL_ReleaseGPUShader(device, ease);
     const add = createShader(shader_shafts_add, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1) orelse return false;
     defer c.SDL_ReleaseGPUShader(device, add);
     const one = c.SDL_GPU_SAMPLECOUNT_1;
     shafts.find = createFullPipeline(find, sky_format, samples, .behind) orelse return false;
     shafts.gather = createFullPipeline(gather, bloom_format, one, .replace) orelse return false;
     shafts.blur = createFullPipeline(blur, bloom_format, one, .replace) orelse return false;
+    shafts.ease = createFullPipeline(ease, bloom_format, one, .replace) orelse return false;
     shafts.add = createFullPipeline(add, scene_format, samples, .screen) orelse return false;
     return true;
 }
 
 fn releaseShafts() void {
-    for ([_]?*c.SDL_GPUTexture{ shafts.sky_ms, shafts.sky } ++ shafts.light) |t| {
+    for ([_]?*c.SDL_GPUTexture{ shafts.sky_ms, shafts.sky } ++ shafts.light ++ shafts.shown) |t| {
         if (t) |x| c.SDL_ReleaseGPUTexture(device, x);
     }
-    for ([_]?*c.SDL_GPUGraphicsPipeline{ shafts.find, shafts.gather, shafts.blur, shafts.add }) |p| {
+    for ([_]?*c.SDL_GPUGraphicsPipeline{ shafts.find, shafts.gather, shafts.blur, shafts.ease, shafts.add }) |p| {
         if (p) |x| c.SDL_ReleaseGPUGraphicsPipeline(device, x);
     }
     shafts = .{};
@@ -1823,14 +1839,17 @@ fn findSky(cb: *c.SDL_GPUCommandBuffer, part: c.SDL_Rect) void {
 /// r_sunShafts: adds light of `strength` that comes from the sky around the
 /// sun and past what hides it, in this part of what has been drawn (GL window
 /// coordinates), before the 2D pictures.  `sun`: where it is, one unit away,
-/// right, up and ahead (more than 0); `slope`: how far right and up the view
-/// goes, one ahead
-export fn UrtGpu_Shafts(x: c_int, y: c_int, w: c_int, h: c_int, sun: *const [3]f32, slope: *const [2]f32, strength: f32) void {
+/// right, up and ahead (more than 0), or null if none is seen: the light that
+/// was there then goes over some frames.  `slope`: how far right and up the
+/// view goes, one ahead
+export fn UrtGpu_Shafts(x: c_int, y: c_int, w: c_int, h: c_int, sun_seen: ?*const [3]f32, slope: *const [2]f32, camera: *const c.gpuCamera_t, strength: f32) void {
     const dev = device orelse return;
     const r = dims.rect(.{ .x = x, .y = y, .w = w, .h = h });
     const part = clampRect(r.x, r.y, r.w, r.h);
-    if (part.w <= 0 or part.h <= 0 or !(0 < sun[2]) or !(0 < slope[0]) or !(0 < slope[1])) return;
+    if (part.w <= 0 or part.h <= 0 or !(0 < slope[0]) or !(0 < slope[1])) return;
+    const near = if (sun_seen) |sun| (if (0 < sun[2]) nearSun(r, sun, slope) else null) else null;
     if (shafts.state == .none) {
+        if (near == null) return;
         const made = createShafts();
         if (!made) {
             eng.print("GPU renderer: r_sunShafts doesn't work here: {s}\n", .{sdlError()});
@@ -1839,44 +1858,56 @@ export fn UrtGpu_Shafts(x: c_int, y: c_int, w: c_int, h: c_int, sun: *const [3]f
         shafts.state = if (made) .ready else .failed;
     }
     if (shafts.state == .failed) return;
-    const near = nearSun(r, sun, slope) orelse return;
     flush();
     if (scene_fresh) return; // nothing there yet
+    const step_or_none, const now = shaft_ease.next(shafts.last, .{
+        .axis = camera.axis,
+        .origin = camera.origin,
+        .time = camera.time,
+        .view = .{ x, y, w, h },
+        .slope = slope.*,
+    }, near != null);
+    shafts.last = now;
+    const step = step_or_none orelse return;
 
-    const scene_texel = texelOf(dims.scene);
-    const view = [4]f32{
-        cast(f32, r.x) * scene_texel[0],       cast(f32, r.y) * scene_texel[1],
-        cast(f32, r.x + r.w) * scene_texel[0], cast(f32, r.y + r.h) * scene_texel[1],
+    const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse {
+        shafts.last = null;
+        return;
     };
+    defer _ = c.SDL_SubmitGPUCommandBuffer(cb);
+    const scene_texel = texelOf(dims.scene);
     var u: ShaftUniforms = .{
-        .view = view,
-        .sun = sun.* ++ .{0},
+        .view = .{
+            cast(f32, r.x) * scene_texel[0],       cast(f32, r.y) * scene_texel[1],
+            cast(f32, r.x + r.w) * scene_texel[0], cast(f32, r.y + r.h) * scene_texel[1],
+        },
+        .sun = @splat(0),
         .slope = slope.*,
         .texel = texelOf(Shafts.size()),
-        .center = .{
-            std.math.lerp(view[0], view[2], 0.5 + 0.5 * sun[0] / (sun[2] * slope[0])),
-            std.math.lerp(view[1], view[3], 0.5 - 0.5 * sun[1] / (sun[2] * slope[1])),
-        },
+        .center = .{ 0, 0 },
+        .old_slope = step.slope,
+        .up = step.up,
+        .down = step.down,
+        .old = if (step.old) 1 else 0,
     };
-    const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
-    defer _ = c.SDL_SubmitGPUCommandBuffer(cb);
-    findSky(cb, near);
+    for (&u.turn, step.turn) |*to, row| to.* = row ++ .{0};
+    if (near) |around| {
+        lightShafts(cb, &u, sun_seen.?, around);
+        u.strength = strength;
+    }
+
     var target = std.mem.zeroes(c.SDL_GPUColorTargetInfo);
     target.store_op = c.SDL_GPU_STOREOP_STORE;
     target.load_op = c.SDL_GPU_LOADOP_DONT_CARE;
-    target.texture = shafts.light[0];
+    const old = shafts.shown[shafts.latest];
+    shafts.latest ^= 1;
+    target.texture = shafts.shown[shafts.latest];
     c.SDL_PushGPUFragmentUniformData(cb, 0, &u, @sizeOf(ShaftUniforms));
-    smoothPass(cb, shafts.gather, &target, null, &.{
-        .{ .texture = scene, .sampler = present_sampler },
-        .{ .texture = shafts.sky, .sampler = present_sampler },
+    smoothPass(cb, shafts.ease, &target, null, &.{
+        .{ .texture = shafts.light[1], .sampler = present_sampler },
+        .{ .texture = old, .sampler = present_sampler },
     });
-    // the last pass looks at places that are a quarter closer to the sun each
-    for ([_]f32{ 0.25 / 36.0, 0.25 / 6.0, 0.25 }, 0..) |span, i| {
-        u.span = span;
-        c.SDL_PushGPUFragmentUniformData(cb, 0, &u, @sizeOf(ShaftUniforms));
-        target.texture = shafts.light[(i + 1) % 2];
-        smoothPass(cb, shafts.blur, &target, null, &.{.{ .texture = shafts.light[i % 2], .sampler = present_sampler }});
-    }
+
     target.load_op = c.SDL_GPU_LOADOP_LOAD;
     target.texture = scene;
     if (samples != c.SDL_GPU_SAMPLECOUNT_1) {
@@ -1885,9 +1916,34 @@ export fn UrtGpu_Shafts(x: c_int, y: c_int, w: c_int, h: c_int, sun: *const [3]f
         target.store_op = c.SDL_GPU_STOREOP_RESOLVE_AND_STORE;
     }
     u.texel = scene_texel;
-    u.strength = strength;
     c.SDL_PushGPUFragmentUniformData(cb, 0, &u, @sizeOf(ShaftUniforms));
-    smoothPass(cb, shafts.add, &target, part, &.{.{ .texture = shafts.light[1], .sampler = present_sampler }});
+    smoothPass(cb, shafts.add, &target, part, &.{.{ .texture = shafts.shown[shafts.latest], .sampler = present_sampler }});
+}
+
+/// The light as it should be in this frame, into shafts.light[1]
+fn lightShafts(cb: *c.SDL_GPUCommandBuffer, u: *ShaftUniforms, sun: *const [3]f32, near: c.SDL_Rect) void {
+    u.sun = sun.* ++ .{0};
+    u.center = .{
+        std.math.lerp(u.view[0], u.view[2], 0.5 + 0.5 * sun[0] / (sun[2] * u.slope[0])),
+        std.math.lerp(u.view[1], u.view[3], 0.5 - 0.5 * sun[1] / (sun[2] * u.slope[1])),
+    };
+    findSky(cb, near);
+    var target = std.mem.zeroes(c.SDL_GPUColorTargetInfo);
+    target.store_op = c.SDL_GPU_STOREOP_STORE;
+    target.load_op = c.SDL_GPU_LOADOP_DONT_CARE;
+    target.texture = shafts.light[0];
+    c.SDL_PushGPUFragmentUniformData(cb, 0, u, @sizeOf(ShaftUniforms));
+    smoothPass(cb, shafts.gather, &target, null, &.{
+        .{ .texture = scene, .sampler = present_sampler },
+        .{ .texture = shafts.sky, .sampler = present_sampler },
+    });
+    // the last pass looks at places that are a quarter closer to the sun each
+    for ([_]f32{ 0.25 / 36.0, 0.25 / 6.0, 0.25 }, 0..) |span, i| {
+        u.span = span;
+        c.SDL_PushGPUFragmentUniformData(cb, 0, u, @sizeOf(ShaftUniforms));
+        target.texture = shafts.light[(i + 1) % 2];
+        smoothPass(cb, shafts.blur, &target, null, &.{.{ .texture = shafts.light[i % 2], .sampler = present_sampler }});
+    }
 }
 
 // ---- less light where surfaces meet (ambient occlusion) ----------------------

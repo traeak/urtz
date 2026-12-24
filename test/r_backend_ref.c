@@ -298,9 +298,14 @@ void UrtGpu_Smooth( int mode, int x, int y, int w, int h ) { logf_( "smooth %d %
 void UrtGpu_Sharpen( int x, int y, int w, int h, float amount ) { logf_( "sharpen %d %d %d %d %g\n", x, y, w, h, amount ); }
 void UrtGpu_Bloom( int x, int y, int w, int h, float strength, float threshold ) { logf_( "bloom %d %d %d %d %g %g\n", x, y, w, h, strength, threshold ); }
 static float same_nan( float x ) { return x != x ? 999 : x; } // whatever its sign
-void UrtGpu_Shafts( int x, int y, int w, int h, const float sun[3], const float slope[2], float strength ) {
+void UrtGpu_Shafts( int x, int y, int w, int h, const float sun[3], const float slope[2], const gpuCamera_t *camera, float strength ) {
+	const float none[3] = { 0, 0, 0 };
+	if ( !sun ) {
+		sun = none;
+	}
 	logf_( "shafts %d %d %d %d sun %g %g %g slope %g %g strength %g\n", x, y, w, h, same_nan( sun[0] ), same_nan( sun[1] ), same_nan( sun[2] ),
 		same_nan( slope[0] ), same_nan( slope[1] ), strength );
+	logf_( " camera %x %x %d\n", hash( camera->axis, sizeof( camera->axis ) ), hash( camera->origin, sizeof( camera->origin ) ), camera->time );
 }
 void UrtGpu_Shadows( int count, const gpuShadow_t *list ) { logf_( "shadows %d %x\n", count, hash( list, count * sizeof( *list ) ) ); }
 void RB_PlayerShadows( void ) {

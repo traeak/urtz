@@ -40,6 +40,8 @@ var unfinished: ?struct {
     sun: ?[3]f32 = null,
     /// how far right and up the view goes, one unit ahead
     slope: [2]f32 = undefined,
+    /// null in a view that isn't of the world as it is
+    camera: ?c.gpuCamera_t = null,
 } = null;
 
 /// r_edgeAA, r_sharpen, r_bloom and r_sunShafts: once the world is drawn, and before what is
@@ -55,20 +57,23 @@ fn finishView() void {
     const strength = c.r_bloom.*.value;
     if (0 < strength) c.rhi.Bloom.?(v[0], v[1], v[2], v[3], strength, c.r_bloomThreshold.*.value);
     const light = c.r_sunShafts.*.value;
-    if (0 < light) if (last.sun) |*sun| c.rhi.Shafts.?(v[0], v[1], v[2], v[3], sun, &last.slope, light);
+    if (0 < light) if (last.camera) |*camera| c.rhi.Shafts.?(v[0], v[1], v[2], v[3], if (last.sun) |*sun| sun else null, &last.slope, camera, light);
 }
 
-/// For r_sunShafts: where the sun is in the view that was just drawn, if the
-/// sky's picture has one (sun.zig), some sky was drawn, and it isn't behind the viewer
+/// For r_sunShafts: the view that was just drawn, and where the sun is in it,
+/// if the sky's picture has one (sun.zig), some sky was drawn, and it isn't
+/// behind the viewer
 fn findSun() void {
     const view = if (unfinished) |*v| v else return;
+    const o = &backEnd.viewParms.@"or";
+    view.slope = .{ 1 / backEnd.viewParms.projectionMatrix[0], 1 / backEnd.viewParms.projectionMatrix[5] };
+    view.camera = .{ .axis = o.axis, .origin = o.origin, .time = backEnd.refdef.time };
     const to = tr.sunSeen;
     if (backEnd.skyRenderedThisView == 0 or (to[0] == 0 and to[1] == 0 and to[2] == 0)) return;
-    const axis = &backEnd.viewParms.@"or".axis;
+    const axis = &o.axis;
     const sun = [3]f32{ -dot(to, axis[1]), dot(to, axis[2]), dot(to, axis[0]) };
     if (!(0.05 < sun[2])) return;
     view.sun = sun;
-    view.slope = .{ 1 / backEnd.viewParms.projectionMatrix[0], 1 / backEnd.viewParms.projectionMatrix[5] };
 }
 
 /// Clears the view's part of the window and sets its camera

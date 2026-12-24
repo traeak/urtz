@@ -204,9 +204,9 @@ fn bloom(x: c_int, y: c_int, w: c_int, h: c_int, strength: f32, threshold: f32) 
     c.UrtGpu_Bloom(x, y, w, h, strength, threshold);
 }
 
-fn shafts(x: c_int, y: c_int, w: c_int, h: c_int, sun: [*c]const f32, slope: [*c]const f32, strength: f32) callconv(.c) void {
+fn shafts(x: c_int, y: c_int, w: c_int, h: c_int, sun: [*c]const f32, slope: [*c]const f32, camera: [*c]const c.gpuCamera_t, strength: f32) callconv(.c) void {
     count(c.RHI_CALL_SHAFTS);
-    c.UrtGpu_Shafts(x, y, w, h, sun, slope, strength);
+    c.UrtGpu_Shafts(x, y, w, h, sun, slope, camera, strength);
 }
 
 fn shadows(num: c_int, list: [*c]const c.gpuShadow_t) callconv(.c) void {

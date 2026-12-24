@@ -203,9 +203,9 @@ static void GPUR_Bloom( int x, int y, int w, int h, float strength, float thresh
 	UrtGpu_Bloom( x, y, w, h, strength, threshold );
 }
 
-static void GPUR_Shafts( int x, int y, int w, int h, const float sun[3], const float slope[2], float strength ) {
+static void GPUR_Shafts( int x, int y, int w, int h, const float sun[3], const float slope[2], const gpuCamera_t *camera, float strength ) {
 	COUNT(SHAFTS);
-	UrtGpu_Shafts( x, y, w, h, sun, slope, strength );
+	UrtGpu_Shafts( x, y, w, h, sun, slope, camera, strength );
 }
 
 static void GPUR_Shadows( int count, const gpuShadow_t *shadows ) {

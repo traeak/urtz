@@ -272,7 +272,7 @@ pub fn build(b: *std.Build) void {
     const slangc = b.option([]const u8, "slangc", "Slang compiler for `zig build shaders`") orelse "slangc";
     const shaders_step = b.step("shaders", "Regenerate GPU renderer shaders (needs slangc and libdxcompiler)");
     const update_shaders = b.addUpdateSourceFiles();
-    for ([_][]const u8{ "q3", "clear", "present", "smaa_edges", "smaa_weights", "smaa_blend", "fxaa", "sharpen", "bloom_down", "bloom_up", "shafts_sky", "shafts_light", "shafts_blur", "shafts_add", "occlusion_z", "occlusion_half", "occlusion_make", "occlusion_blur", "occlusion_add", "shadow_near", "shadow_first", "shadow_mask", "shadow_add" }) |name| {
+    for ([_][]const u8{ "q3", "clear", "present", "smaa_edges", "smaa_weights", "smaa_blend", "fxaa", "sharpen", "bloom_down", "bloom_up", "shafts_sky", "shafts_light", "shafts_blur", "shafts_ease", "shafts_add", "occlusion_z", "occlusion_half", "occlusion_make", "occlusion_blur", "occlusion_add", "shadow_near", "shadow_first", "shadow_mask", "shadow_add" }) |name| {
         const smaa = std.mem.startsWith(u8, name, "smaa");
         const bloom = std.mem.startsWith(u8, name, "bloom");
         const shafts = std.mem.startsWith(u8, name, "shafts");
@@ -698,6 +698,12 @@ pub fn build(b: *std.Build) void {
     const r_shade_test_run = b.addRunArtifact(b.addTest(.{ .root_module = r_shade_test_mod }));
     test_step.dependOn(&r_shade_test_run.step);
     b.step("render-shade-test", "Test drawing with shaders").dependOn(&r_shade_test_run.step);
+
+    // How the sun's light comes and goes (src/render/shaft_ease.zig).
+    const ease_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/shaft_ease.zig"), .target = target, .optimize = optimize });
+    const ease_test_run = b.addRunArtifact(b.addTest(.{ .root_module = ease_test_mod }));
+    test_step.dependOn(&ease_test_run.step);
+    b.step("render-shafts-test", "Test how sun shafts come and go").dependOn(&ease_test_run.step);
 
     // Plants that sway (src/render/sway.zig).
     const sway_test_mod = zmod(b, .{
