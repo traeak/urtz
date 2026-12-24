@@ -198,7 +198,10 @@ typedef struct {
 
 	// incoming fragment assembly buffer
 	int			fragmentSequence;
-	int			fragmentLength;	
+	int			fragmentLength;		// of the whole message, once its last fragment is here
+	unsigned	fragmentsHere;		// a bit for each fragment
+	unsigned	fragmentsLast;		// the last one's, once it is here
+	qboolean	lateFragments;		// finish a message also after a later one was read
 	byte		fragmentBuffer[MAX_MSGLEN];
 
 	// outgoing fragment buffer

@@ -777,6 +777,11 @@ void SV_SendClientMessages(void) {
         if (c->netchan.unsentFragments) {
             c->nextSnapshotTime = svs.time + SV_RateMsec(c, c->netchan.unsentLength - c->netchan.unsentFragmentStart);
             SV_Netchan_TransmitNextFragment(c);
+            // the small message after a gamestate, when it overtakes the last
+            // of it, has the client drop all of it: they are kept apart
+            if (!c->netchan.unsentFragments && c->state != CS_ACTIVE &&
+                c->nextSnapshotTime < svs.time + SV_FloatToInt(1000 * com_timescale->value))
+                c->nextSnapshotTime = svs.time + SV_FloatToInt(1000 * com_timescale->value);
             continue;
         }
 

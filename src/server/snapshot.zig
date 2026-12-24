@@ -406,6 +406,11 @@ export fn SV_SendClientMessages() void {
             // the rest of the last message first
             client.nextSnapshotTime = c.svs.time +% rateMsec(client, net.unsentLength - net.unsentFragmentStart);
             chan.SV_Netchan_TransmitNextFragment(client);
+            // the small message after a gamestate, when it overtakes the last
+            // of it, has the client drop all of it: they are kept apart
+            if (net.unsentFragments == 0 and client.state != c.CS_ACTIVE) {
+                client.nextSnapshotTime = @max(client.nextSnapshotTime, c.svs.time +% toInt(1000 * c.com_timescale.*.value));
+            }
             continue;
         }
         SV_SendClientSnapshot(client);

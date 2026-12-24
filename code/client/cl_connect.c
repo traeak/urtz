@@ -1019,6 +1019,20 @@ void CL_ConnectionlessPacket(netadr_t from, msg_t *msg) {
 }
 
 /**
+ * CL_Leftover
+ *
+ * @description A packet of the last connection to the server, which goes on
+ * sending for up to two seconds after we left.  Its number is far past what
+ * the server can have sent since we asked to connect.
+ */
+static qboolean CL_Leftover(const msg_t *msg) {
+    int since = cls.realtime - clc.connectTime;
+    if (cls.state != CA_CONNECTED || clc.netchan.remoteAddress.type == NA_LOOPBACK) return qfalse;
+    if (since < 0 || since >= 3000) return qfalse;
+    return (LittleLong(*(int *)msg->data) & 0x7fffffff) > 16 + since / 8;
+}
+
+/**
  * CL_PacketEvent
  *
  * @description A packet has arrived from the main event loop
@@ -1051,6 +1065,13 @@ void CL_PacketEvent(netadr_t from, msg_t *msg) {
         return;
     }
 
+    if (CL_Leftover(msg)) {
+        Com_DPrintf("%s: packet of the last connection\n", NET_AdrToString(from));
+        return;
+    }
+
+    // the small message after the gamestate doesn't keep it from being read
+    clc.netchan.lateFragments = cls.state == CA_CONNECTED;
     if (!CL_Netchan_Process(&clc.netchan, msg)) {
         return; // out of order, duplicated, etc
     }

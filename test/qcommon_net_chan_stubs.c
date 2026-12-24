@@ -46,7 +46,8 @@ static const char *stat_names[64] = { "operations", "sent whole", "fragment sent
 	"out-of-band data", "out-of-band data too long", "VM packet", "VM packet refused", "address: localhost", "address with a port",
 	"address unresolved", "address 255.255.255.255", "message sent and read whole", "Netchan_Transmit refused", "fragment past msg exactly",
 	"out-of-band print", "round trip of fragments", "round trip of a whole number of fragments", "round trip of 16381-16384",
-	"message past msg (directed)", "fragments to the end of the buffer", 0 };
+	"message past msg (directed)", "fragments to the end of the buffer",
+	"fragments out of order", "finished after a later message", "lost to a later message", "after a stray fragment", 0 };
 const char *nc_stat_name(int i) { return i < 64 ? stat_names[i] : 0; }
 #define HIT(i) do { if (!side) nc_stats[i]++; } while (0)
 
@@ -210,7 +211,7 @@ static void op_send_and_read(void) {	/* end to end: a message, in fragments, rea
 	while (s->unsentFragments && n++ < 20) A->Netchan_TransmitNextFragment(s);
 	if (NPK - 30 < npk[side]) npk[side] = 0;	/* room for all of it */
 	/* not put together with what the receiver has of another of the same number */
-	clean = r->fragmentSequence != s->outgoingSequence || r->fragmentLength == 0;
+	clean = r->fragmentSequence < s->outgoingSequence || 32 <= r->fragmentSequence - s->outgoingSequence || (r->fragmentSequence == s->outgoingSequence && r->fragmentsHere == 0);
 	first = npk[side]; n = 0;
 	A->Netchan_Transmit(s, len, payload);
 	while (s->unsentFragments && n++ < 20) A->Netchan_TransmitNextFragment(s);
@@ -255,7 +256,7 @@ static void op_hostile(void) {	/* a header made up */
 	static const int lens[] = { 0, 1300, 1299, 1301, -1, 32767, -32768, 16384, 16380, 100 };
 	seq = rn(3) ? ch->incomingSequence + 1 + rn(3) - 1 : (int)rnd();
 	if (rn(4)) seq |= 1u << 31;
-	start = rn(3) ? ch->fragmentLength : lens[rn(10)];
+	start = rn(3) ? 1300 * rn(13) : lens[rn(10)];
 	flen = rn(2) ? lens[rn(10)] : body - rn(3);
 	MSG_InitOOB(&m, d, sizeof(d));
 	MSG_WriteLong(&m, seq);
@@ -266,10 +267,67 @@ static void op_hostile(void) {	/* a header made up */
 	if (flen < 0) HIT(8);
 	{	/* what the channel will see, for the stats */
 		int max = pick_max(ch->fragmentLength + (flen > 0 ? flen : 0)), cut = len < max ? len : max, sq = seq & ~(1u << 31);
-		int fl = sq == ch->fragmentSequence ? ch->fragmentLength : 0, hdr = 4 + (ch->sock == NS_SERVER ? 2 : 0) + 4;
-		if ((seq & (1u << 31)) && ch->incomingSequence < sq && start == fl && 0 <= flen && cut < hdr + flen && hdr <= cut) HIT(9);
+		int hdr = 4 + (ch->sock == NS_SERVER ? 2 : 0) + 4;
+		if ((seq & (1u << 31)) && ch->incomingSequence < sq && ch->fragmentSequence <= sq && 0 <= start && start % 1300 == 0 && 0 <= flen && cut < hdr + flen && hdr <= cut) HIT(9);
 		process(ch, d, len, max);
 	}
+}
+/* a message in fragments and a small one after it, which come in any order and
+ * some twice: each is read once and whole; the first is lost when the small one
+ * is there before the rest of it, unless the channel finishes late ones */
+static void op_shuffle(void) {
+	int a = rn(NCH), b = (a + 1 + rn(NCH - 1)) % NCH, len = 1300 + rn(MAX_MSGLEN - 1300 + 1), i, n = 0, first, order[64], k, frags, seen = 0, late = rn(2);
+	int big = 0, small = 0, smallat = -1, before = 0, done = 0, inorder = 1, want, seq;
+	netchan_t *s = &chans[side][a], *r = &chans[side][b];
+	netadr_t to = pick_adr();
+	to.type = NA_IP;
+	if (rn(4) == 0) len = 1300 * (1 + rn(12));
+	for (i = 0; i < len; i++) payload[i] = (byte)rnd();
+	A->Netchan_Setup(NS_SERVER, s, to, 1); A->Netchan_Setup(NS_CLIENT, r, to, 1);
+	r->lateFragments = late;
+	if (rn(4) == 0) { r->fragmentSequence = 40 + rn(1000); r->fragmentsHere = 1 + rn(4); HIT(48); }	/* a stray one far ahead */
+	cur_sock = s->sock;
+	if (NPK - 30 < npk[side]) npk[side] = 0;
+	first = npk[side];
+	seq = s->outgoingSequence;
+	A->Netchan_Transmit(s, len, payload);
+	while (s->unsentFragments && n++ < 20) A->Netchan_TransmitNextFragment(s);
+	frags = npk[side] - first;
+	A->Netchan_Transmit(s, 10, (const byte *)"smallsmall");
+	n = frags + 1;
+	for (i = 0; i < n; i++) order[i] = i;
+	for (i = n - 1; 0 < i; i--) { int j = rn(i + 1), t = order[i]; order[i] = order[j]; order[j] = t; }
+	if (rn(2)) {	/* the small one last, or near it */
+		for (i = 0; order[i] != frags; i++) ;
+		k = n - 1 - rn(2); order[i] = order[k]; order[k] = frags;
+	}
+	for (i = 0; i < n; i++) {
+		int twice = rn(4) == 0;
+		if (order[i] == frags) { smallat = i; before = seen; } else { if (order[i] != seen) inorder = 0; seen++; }
+		if (seen == frags && order[i] != frags) done = i;
+		do {
+			msg_t m; int rr, l;
+			make_msg(&m, pk[side][first + order[i]].data, pk[side][first + order[i]].len, MSGMAX);
+			rr = A->Netchan_Process(r, &m);
+			note_msg("shuffled", rr, &m); check_msg(&m);
+			if (!rr) continue;
+			l = m.cursize - m.readcount;
+			if (order[i] == frags) { small++; if (l != 10 || memcmp(m.data + m.readcount, "smallsmall", 10)) bads("the small message isn't the one sent"); }
+			else {
+				big++;
+				if (l != len || memcmp(m.data + m.readcount, payload, len)) bads("the message put together isn't the one sent");
+				if (LittleLong(*(int *)m.data) != seq) bads("the message put together has another number");
+			}
+		} while (twice--);
+	}
+	want = done < smallat || (late && before);
+	if (small != 1) bads("the small message wasn't read once");
+	if (big != want) bads("the message in fragments was lost, or read again");
+	if (r->incomingSequence != seq + 1) bads("the channel isn't at the last message");
+	if (!inorder && big) HIT(45);
+	if (big && smallat < done) HIT(46);
+	if (!big) HIT(47);
+	npk[side] = first;
 }
 /* a whole message of fragments, made up: to the end of the fragment buffer,
  * past it, and to the end of msg and past it */
@@ -278,7 +336,7 @@ static void op_big(void) {
 	netchan_t *ch = &chans[side][rn(NCH)];
 	int seq = ch->incomingSequence + 1, k, n = 12, last = lasts[rn(7)], total, max, r = 0, eff = 0;
 	byte d[1500]; msg_t m;
-	int clean = ch->fragmentSequence != seq || ch->fragmentLength == 0;
+	int clean = ch->fragmentSequence < seq || 32 <= ch->fragmentSequence - seq || (ch->fragmentSequence == seq && ch->fragmentsHere == 0);
 	if (rn(4) == 0) n = rn(12);
 	total = n * 1300 + last;
 	switch (rn(3)) { case 0: max = total + 3; break; case 1: max = total + 4; break; default: max = MSGMAX; }
@@ -434,7 +492,8 @@ int nc_run(unsigned seed_, int nops, int verbose_, char *why, int whylen) {
 						if (last) HIT(3);
 					}
 				}
-				else if (k < 30) op_send_and_read();
+				else if (k < 25) op_send_and_read();
+				else if (k < 30) op_shuffle();
 				else if (k < 42) op_deliver();
 				else if (k < 57) op_hostile();
 				else if (k < 60) op_big();

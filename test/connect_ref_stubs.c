@@ -59,6 +59,7 @@ static const char *marks[] = {
 	"CL_Netchan_Process 0", "CL_WriteDemoMessage", "timed out", "missing some files", "Need paks", "To play on this server", "does not have a download URL",
 	"CL_HTTP_BeginDownload", "donedl", "loaded in the event loop", "CL_InitCGame", "FS_Restart", "only the map", "not the map", "a list cut short", "userinfo \"",
 	"Com_MD5File 0", "Com_MD5File 1", "cl_guid ", "stay connected", "connect to ourselves", "said yes", "said no", "a yes left over", "closed the download", "a chat's %",
+	"packet of the last connection", "late fragments 0", "late fragments 1",
 };
 #define NMARKS ((int)(sizeof(marks) / sizeof(marks[0])))
 static int mark_hits[NMARKS];
@@ -269,7 +270,7 @@ int Com_EventLoop(void) {
 	return 0;
 }
 qboolean CL_Netchan_Process(netchan_t *chan, msg_t *m) {
-	tr("CL_Netchan_Process %d", op_process);
+	tr("CL_Netchan_Process %d", op_process); tr("late fragments %d", chan->lateFragments);
 	m->readcount = op_process == 2 ? 8 : 4;
 	return op_process != 0;
 }
@@ -498,6 +499,12 @@ int conn_run(unsigned seed, int nops, int verb, char *why, int whylen) {
 			if (op_from.type != NA_IP && op_from.type != NA_LOOPBACK) { op_from.type = NA_IP; }
 			if (!pick(3)) clc.lastPacketTime = cls.realtime - 2998 - pick(4);
 			if (!pick(20)) cls.state = CA_UNINITIALIZED + pick(4);
+			if (packet_len >= 4 && *(int *)packet != -1 && pick(2)) {	/* near the number of a packet of the last connection */
+				int since = pick(4) ? pick(3000) : 2998 + pick(4) - 3000 * pick(2);
+				if (pick(2)) cls.state = CA_CONNECTED;
+				clc.connectTime = cls.realtime - since;
+				*(int *)packet = (16 + since / 8 + pick(4) - 1) | (pick(2) ? 0x80000000 : 0);
+			}
 			conn_stats[1]++;
 			break;
 		case OP_ADD: case OP_FORWARD: {

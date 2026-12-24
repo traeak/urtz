@@ -22,6 +22,10 @@
 //!    after 3 seconds without one, and the client hung there for good.  Only
 //!    the server's own count now; and while we download a map, having left,
 //!    the disconnect is expected.
+//!  - After a quick reconnect a packet the server had still sent to the last
+//!    connection could come after the connectResponse: it can't be read, an
+//!    error that ended the new connection, or its number, far ahead, had the
+//!    server's packets dropped as old ones.
 //!  - rcon with spaces before it, as in an indented config, sent part of
 //!    its own name with the command.
 //!  - A yes to one download could stay for a later server's.
@@ -463,6 +467,19 @@ fn connectionlessPacket(from: c.netadr_t, msg: *c.msg_t) void {
     }
 }
 
+/// Whether a server's packet is one of the last connection to it, which it
+/// goes on sending for up to two seconds after we left: one that comes after
+/// the connectResponse can't be read, and its number is far past what the
+/// server can have sent since we asked to connect (at up to 125 a second).
+/// (After a connection of a second or so it isn't, and that isn't noticed.)
+fn leftover(msg: *const c.msg_t) bool {
+    if (c.cls.state != c.CA_CONNECTED or c.clc.netchan.remoteAddress.type == c.NA_LOOPBACK) return false;
+    const since = c.cls.realtime -% c.clc.connectTime;
+    if (since < 0 or 3000 <= since) return false;
+    const sequence = std.mem.readInt(c_int, msg.data[0..4], .little) & std.math.maxInt(c_int);
+    return 16 + @divTrunc(since, 8) < sequence;
+}
+
 /// A packet has come
 export fn CL_PacketEvent(from: c.netadr_t, msg: *c.msg_t) void {
     // only the server's own packets keep the connection from timing out,
@@ -479,6 +496,12 @@ export fn CL_PacketEvent(from: c.netadr_t, msg: *c.msg_t) void {
         Com_DPrintf("%s: sequenced packet without connection\n", c.NET_AdrToString(from));
         return;
     }
+    if (leftover(msg)) {
+        Com_DPrintf("%s: packet of the last connection\n", c.NET_AdrToString(from));
+        return;
+    }
+    // the small message after the gamestate doesn't keep it from being read
+    clc.netchan.lateFragments = @intFromBool(c.cls.state == c.CA_CONNECTED);
     if (c.CL_Netchan_Process(&clc.netchan, msg) == 0) return; // out of order, duplicated, etc
 
     const header = msg.readcount; // its length differs

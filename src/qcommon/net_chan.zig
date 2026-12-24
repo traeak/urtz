@@ -5,6 +5,12 @@
 //! the one way every packet leaves (to the loopback, the packet delay of
 //! src/net/netsim.zig, or the socket).
 //!
+//! The fragments of a message are taken in any order (the C dropped all that
+//! came before one still missing, so a gamestate with one of them overtaken had
+//! to come again), and the channel can be told (lateFragments) to finish a
+//! message after a later one was read: what a client that has no gamestate yet
+//! wants, as the small message after it is easily read first.
+//!
 //! NET_OutOfBandPrint takes printf arguments, so it stays in C
 //! (code/qcommon/net_varargs.c): it formats and calls NET_SendPacket here.
 //!
@@ -126,8 +132,8 @@ export fn Netchan_Transmit(chan: *c.netchan_t, length: c_int, data: [*c]const u8
 }
 
 /// Whether the packet is one to read: not out of order, and not a fragment
-/// (but the last, which puts the whole message into msg, which must hold
-/// MAX_MSGLEN)
+/// (but the one that completes a message, which puts all of it into msg,
+/// which must hold MAX_MSGLEN)
 export fn Netchan_Process(chan: *c.netchan_t, msg: *c.msg_t) c.qboolean {
     c.MSG_BeginReadingOOB(msg);
     var sequence = c.MSG_ReadLong(msg);
@@ -154,43 +160,56 @@ export fn Netchan_Process(chan: *c.netchan_t, msg: *c.msg_t) c.qboolean {
     }
     const show = showdrop.*.integer != 0 or showpackets.*.integer != 0;
 
+    // the rest of a message that a later one overtook?
+    const late = fragmented and chan.lateFragments != 0 and chan.fragmentsHere != 0 and
+        sequence == chan.fragmentSequence and sequence < chan.incomingSequence;
     // out of order, or again
-    if (sequence <= chan.incomingSequence) {
+    if (sequence <= chan.incomingSequence and !late) {
         if (show) Com_Printf("%s:Out of order packet %i at %i\n", NET_AdrToString(chan.remoteAddress), sequence, chan.incomingSequence);
         return c.qfalse;
     }
 
     // those dropped don't keep this one from being read
-    chan.dropped = sequence -% (chan.incomingSequence +% 1);
+    chan.dropped = if (late) 0 else sequence -% (chan.incomingSequence +% 1);
     if (0 < chan.dropped and show) {
         Com_Printf("%s:Dropped %i packets at %i\n", NET_AdrToString(chan.remoteAddress), chan.dropped, sequence);
     }
 
     if (fragmented) {
-        // the fragments in order: after one missed, the message is only put
-        // together when it comes again
+        // of a message before the one being put together (one far before it
+        // starts over: that one was a stray)
+        if (sequence < chan.fragmentSequence and chan.fragmentSequence - sequence < 32) {
+            if (show) Com_Printf("%s:Dropped a message fragment\n", NET_AdrToString(chan.remoteAddress));
+            return c.qfalse;
+        }
         if (sequence != chan.fragmentSequence) {
             chan.fragmentSequence = sequence;
             chan.fragmentLength = 0;
+            chan.fragmentsHere = 0;
+            chan.fragmentsLast = 0;
         }
-        if (fragment_start != chan.fragmentLength) {
-            if (show) Com_Printf("%s:Dropped a message fragment\n", NET_AdrToString(chan.remoteAddress));
-            // what came so far is kept
-            return c.qfalse;
-        }
-        if (fragment_length < 0 or msg.cursize < msg.readcount + fragment_length or
-            chan.fragmentBuffer.len < cast(usize, chan.fragmentLength + fragment_length))
+        // each has its place, as all but the last are of one size
+        if (fragment_start < 0 or @rem(fragment_start, fragment_size) != 0 or
+            fragment_length < 0 or fragment_size < fragment_length or
+            msg.cursize < msg.readcount + fragment_length or
+            chan.fragmentBuffer.len < cast(usize, fragment_start + fragment_length))
         {
             if (show) Com_Printf("%s:illegal fragment length\n", NET_AdrToString(chan.remoteAddress));
             return c.qfalse;
         }
         const len: usize = cast(usize, fragment_length);
-        const at: usize = cast(usize, chan.fragmentLength);
+        const at: usize = cast(usize, fragment_start);
         @memcpy(chan.fragmentBuffer[at..][0..len], msg.data[cast(usize, msg.readcount)..][0..len]);
-        chan.fragmentLength += fragment_length;
+        const bit = @as(c_uint, 1) << @intCast(@divTrunc(fragment_start, fragment_size));
+        chan.fragmentsHere |= bit;
+        // only the last is shorter
+        if (fragment_length < fragment_size) {
+            chan.fragmentLength = fragment_start + fragment_length;
+            chan.fragmentsLast = bit;
+        }
 
-        // not the last
-        if (fragment_length == fragment_size) return c.qfalse;
+        // some still missing: all up to the last make 2 * last - 1
+        if (chan.fragmentsLast == 0 or chan.fragmentsHere != 2 * chan.fragmentsLast - 1) return c.qfalse;
 
         // with the sequence number before it
         if (msg.maxsize < chan.fragmentLength + 4) {
@@ -204,10 +223,12 @@ export fn Netchan_Process(chan: *c.netchan_t, msg: *c.msg_t) c.qboolean {
         @memcpy(msg.data[4..][0..total], chan.fragmentBuffer[0..total]);
         msg.cursize = chan.fragmentLength + 4;
         chan.fragmentLength = 0;
+        chan.fragmentsHere = 0;
+        chan.fragmentsLast = 0;
         msg.readcount = 4;
         msg.bit = 32;
         // acknowledged too
-        chan.incomingSequence = sequence;
+        if (!late) chan.incomingSequence = sequence;
         return c.qtrue;
     }
 
