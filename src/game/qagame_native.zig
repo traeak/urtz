@@ -1742,18 +1742,30 @@ fn deathCameraPhase(cn: usize) void {
 fn runFrame() void {
     // G_RunFrame, in the oracle's logic-trap order: one millisecond read,
     // then a single pass over the cvar registry.  Each cvar gets a
-    // G_CVAR_UPDATE; broadcast cvars are followed inline by the
-    // "Server: X changed to Y" command, and a few cvars carry extra
-    // side effects (warnings / configstrings) emitted right after their
-    // update.  The frame closes with the sv_allowDownload read, four more
-    // clock reads and the g_needpass re-assert.
+    // G_CVAR_UPDATE; a cvar whose value actually changed since the last frame
+    // then gets its "Server: X changed to Y" broadcast (broadcast cvars only)
+    // and, for a few of them, extra side effects (warnings / configstrings)
+    // emitted right after.  The frame closes with the sv_allowDownload read,
+    // four more clock reads and the g_needpass re-assert.
     _ = trapMilliseconds();
     var i: usize = 0;
     while (i < cvar_count) : (i += 1) {
         const r = &cvar_registry[i];
         const name = std.mem.sliceTo(&r.name, 0);
         if (isNeverUpdate(name)) continue;
+        // G_LogServerSettings reports a *change*, not the whole list.  The
+        // engine only copies a cvar into the game's copy when its
+        // modificationCount moved (src/qcommon/cvar.zig:486), so comparing the
+        // count across trap_CvarUpdate is exactly the game's `modified` test:
+        // set by the console, by a config, or by the game itself during
+        // G_InitGame -- which is why the boot frame carries the burst the oracle
+        // trace shows and every later frame carries nothing.  Broadcasting the
+        // full registry each frame instead overflows the client's server-command
+        // queue, and SV_AddServerCommand drops the client: "Server command
+        // overflow", 25x per second against the oracle's single line.
+        const seen = r.cvar.modification_count;
         trapCvarUpdate(&r.cvar);
+        if (seen == r.cvar.modification_count) continue;
         if (isBroadcast(name)) {
             var cmd_buf: [512]u8 = undefined;
             const val = std.mem.sliceTo(&r.cvar.string, 0);
@@ -2752,7 +2764,18 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
 pub const MAX_GENTITIES: usize = 1024;
 
 /// `entityShared_t` mirror (g_public.h:58).  `qboolean` is a 4-byte enum.
+///
+/// The leading `s` is not a mistake: the C struct starts with its *own*
+/// `entityState_t` copy, so `sizeof(entityShared_t)` is 308, not 100, and
+/// every field below it sits 208 bytes further into the record.  The engine
+/// reads `ent->r.linked`, `ent->r.currentOrigin`, `ent->r.absmin` ... at those
+/// offsets, so the copy must be present even though the module only ever
+/// writes `SharedEntity.s`.  Omitting it shrinks the record to 308 and the
+/// server rejects the arrays:
+///   G_LOCATE_GAME_DATA: bad entities (64 of 308 bytes) or clients (468 bytes)
 pub const EntityShared = extern struct {
+    /// Unused duplicate of the enclosing `sharedEntity_t.s`; layout padding only.
+    s: msg.EntityState = std.mem.zeroes(msg.EntityState),
     linked: c_int = 0,
     linkcount: c_int = 0,
     sv_flags: c_int = 0,
@@ -3511,7 +3534,12 @@ pub export fn vmMain(
             conn_buf[conn_s.len] = 0;
             trapSendServerCommand(-1, @ptrCast(&conn_buf));
             _ = .{ first_time, is_bot };
-            return 1; // connected
+            // Accepted.  The return value is not a boolean: the engine reads
+            // it as `VM_ExplicitArgPtr(denied)` (src/server/client.zig:325),
+            // so *any* non-zero value is a pointer to a rejection reason and
+            // gets passed to va() as "%s".  Returning 1 here made the server
+            // strlen(0x1) and take a signal 11 on every connect.
+            return 0; // NULL = not rejected
         },
         @backingInt(GameCommand.client_begin) => {
             const cn: usize = @intCast(arg0);
@@ -4088,7 +4116,8 @@ test "vmMain client_connect activates a client" {
     record_count = 0;
     dllEntry(fakeSyscall);
     const r = vmMain(2, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); // GAME_CLIENT_CONNECT cn=3
-    try testing.expectEqual(@as(isize, 1), r);
+    // 0 means accepted: a non-zero return is read as a rejection-reason pointer.
+    try testing.expectEqual(@as(isize, 0), r);
     try testing.expect(clients[3].active);
 }
 
@@ -4517,26 +4546,36 @@ test "setg writes a registered cvar through trap_CvarSet from the console" {
 // ---------------------------------------------------------------------------
 
 test "EntityShared mirrors the C layout byte for byte" {
-    try testing.expectEqual(@as(usize, 0), @offsetOf(EntityShared, "linked"));
-    try testing.expectEqual(@as(usize, 4), @offsetOf(EntityShared, "linkcount"));
-    try testing.expectEqual(@as(usize, 8), @offsetOf(EntityShared, "sv_flags"));
-    try testing.expectEqual(@as(usize, 12), @offsetOf(EntityShared, "single_client"));
-    try testing.expectEqual(@as(usize, 16), @offsetOf(EntityShared, "bmodel"));
-    try testing.expectEqual(@as(usize, 20), @offsetOf(EntityShared, "mins"));
-    try testing.expectEqual(@as(usize, 32), @offsetOf(EntityShared, "maxs"));
-    try testing.expectEqual(@as(usize, 44), @offsetOf(EntityShared, "contents"));
-    try testing.expectEqual(@as(usize, 48), @offsetOf(EntityShared, "absmin"));
-    try testing.expectEqual(@as(usize, 60), @offsetOf(EntityShared, "absmax"));
-    try testing.expectEqual(@as(usize, 72), @offsetOf(EntityShared, "current_origin"));
-    try testing.expectEqual(@as(usize, 84), @offsetOf(EntityShared, "current_angles"));
-    try testing.expectEqual(@as(usize, 96), @offsetOf(EntityShared, "owner_num"));
-    try testing.expectEqual(@as(usize, 100), @sizeOf(EntityShared));
+    // entityShared_t nests an entityState_t (g_public.h:59), so the shared
+    // fields start at 208, not 0.  These offsets are the ones the engine's
+    // SV_LinkEntity / SV_BuildBrushSnapshot / G_LINKENTITY path reads.
+    try testing.expectEqual(@as(usize, 208), @offsetOf(EntityShared, "linked"));
+    try testing.expectEqual(@as(usize, 212), @offsetOf(EntityShared, "linkcount"));
+    try testing.expectEqual(@as(usize, 216), @offsetOf(EntityShared, "sv_flags"));
+    try testing.expectEqual(@as(usize, 220), @offsetOf(EntityShared, "single_client"));
+    try testing.expectEqual(@as(usize, 224), @offsetOf(EntityShared, "bmodel"));
+    try testing.expectEqual(@as(usize, 228), @offsetOf(EntityShared, "mins"));
+    try testing.expectEqual(@as(usize, 240), @offsetOf(EntityShared, "maxs"));
+    try testing.expectEqual(@as(usize, 252), @offsetOf(EntityShared, "contents"));
+    try testing.expectEqual(@as(usize, 256), @offsetOf(EntityShared, "absmin"));
+    try testing.expectEqual(@as(usize, 268), @offsetOf(EntityShared, "absmax"));
+    try testing.expectEqual(@as(usize, 280), @offsetOf(EntityShared, "current_origin"));
+    try testing.expectEqual(@as(usize, 292), @offsetOf(EntityShared, "current_angles"));
+    try testing.expectEqual(@as(usize, 304), @offsetOf(EntityShared, "owner_num"));
+    try testing.expectEqual(@as(usize, 308), @sizeOf(EntityShared));
 }
 
 test "SharedEntity is entityState_t followed by entityShared_t" {
     try testing.expectEqual(@as(usize, 0), @offsetOf(SharedEntity, "s"));
     try testing.expectEqual(@sizeOf(msg.EntityState), @offsetOf(SharedEntity, "r"));
     try testing.expectEqual(@sizeOf(msg.EntityState) + @sizeOf(EntityShared), @sizeOf(SharedEntity));
+    // sizeof(sharedEntity_t) == 516 in the engine (entityState_t 208 +
+    // entityShared_t 308).  G_LOCATE_GAME_DATA drops the server when the
+    // module advertises anything smaller, so pin the absolute value.
+    try testing.expectEqual(@as(usize, 516), @sizeOf(SharedEntity));
+    // The nested copy must stay in step with the real one; the engine reads
+    // ent->s from the head of the record, never r.s.
+    try testing.expectEqual(@as(usize, 0), @offsetOf(EntityShared, "s"));
 }
 
 test "GAME_INIT issues G_LOCATE_GAME_DATA with the array sizes" {
@@ -4553,6 +4592,9 @@ test "GAME_INIT issues G_LOCATE_GAME_DATA with the array sizes" {
     try testing.expectEqual(@as(c_int, 64), last_locate_args.num_ents);
     try testing.expectEqual(@as(c_int, @intCast(@sizeOf(SharedEntity))), last_locate_args.sizeof_ent);
     try testing.expectEqual(@as(c_int, @intCast(@sizeOf(msg.PlayerState))), last_locate_args.sizeof_client);
+    // sizeof(playerState_t) in the engine; the server's check is
+    // sizeof_client >= that, so a short mirror drops the server too.
+    try testing.expectEqual(@as(c_int, 468), last_locate_args.sizeof_client);
 }
 
 test "pmoveCycle syncs the playerState and entity slot" {
