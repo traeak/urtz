@@ -1650,7 +1650,12 @@ fn deathRagdollPhase(cn: usize) void {
         var tr1: TraceT = undefined;
         const diag = [3]f32{ o410i[0] + 42.4264, o410i[1] + 42.4264, o410i[2] };
         trapTrace(&tr1, o410i, m5, x5, diag, g_entities[corpse_parts[cn][3]].s.number, 100663297);
-        const mid = [3]f32{ (o410i[0] + tr1.endpos[0]) / 2, (o410i[1] + tr1.endpos[1]) / 2, tr1.endpos[2] };
+        // The 30-unit drop origin sits two-thirds of the way along the
+        // diagonal cast (from death_spot toward its impact), not the
+        // midpoint: oracle mandolin #15776 starts the down trace at
+        // death_spot + (2/3)*(impact-death_spot).
+        const along: f32 = 2.0 / 3.0;
+        const mid = [3]f32{ o410i[0] + (tr1.endpos[0] - o410i[0]) * along, o410i[1] + (tr1.endpos[1] - o410i[1]) * along, tr1.endpos[2] };
         const down = [3]f32{ mid[0], mid[1], mid[2] - 30 };
         trapTrace(&tr2, mid, m5, x5, down, g_entities[corpse_parts[cn][3]].s.number, 100663297);
     }
