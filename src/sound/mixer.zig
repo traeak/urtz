@@ -14,6 +14,8 @@
 //!   and level for each ear, less treble from behind, bass by height),
 //!   11 the same without the height, 20 dmaEX2 (with a reverb echo), 21
 //!   dmaEX2 without it, 30 dmaEX (plain stereo panning).
+//! - Or, with s_headphones, what a listener's ears would hear of each sound
+//!   (ears.zig), whatever the mixer.
 //! - It paints the channels, looping sounds and the music stream into a
 //!   paint buffer and writes that into the device's ring (src/platform/
 //!   audio.zig, SNDDMA_*).
@@ -53,6 +55,7 @@
 //!   divided by zero, or looped forever).
 const std = @import("std");
 const cast = @import("cast").cast;
+const ears = @import("ears.zig");
 
 pub const vec3 = [3]f32;
 
@@ -265,6 +268,15 @@ var s_show: *Cvar = undefined;
 var dmaHD_Mixer: *Cvar = undefined;
 var dmaEX_StereoSeparation: *Cvar = undefined;
 var dmaHD_Interpolation: *Cvar = undefined;
+var s_headphones: *Cvar = undefined;
+
+/// For s_headphones, how the listener hears a sound and how what was painted
+/// last of it was heard: of the channels, and of the looping sounds by entity
+const Listening = struct { now: ears.Heard = .{}, before: ears.Heard = .{} };
+var heard: [MAX_CHANNELS]Listening = @splat(.{});
+var loops_heard: [MAX_GENTITIES]Listening = @splat(.{});
+/// whose each looping channel is
+var loop_entity: [MAX_CHANNELS]usize = @splat(0);
 
 pub var allocatedSoundMemory: c_int = 0;
 pub var voltable: [256]f32 = undefined;
@@ -741,6 +753,7 @@ fn S_Base_StartSound(origin: ?*const vec3, entityNum: c_int, entchannel: c_int, 
         break :blk c;
     };
 
+    heard[ch - &s_channels[0]] = .{};
     if (origin) |o| {
         ch.origin = o.*;
         ch.fixed_origin = 1;
@@ -1218,12 +1231,42 @@ fn spatializeOrigin(so: *const vec3, ch: *Channel) void {
     }
 }
 
+fn headphones() bool {
+    return s_headphones.integer != 0 and dma.channels == 2;
+}
+
+/// How the listener hears a sound with s_headphones: as far, as loud and as
+/// late as with mixer 10
+fn listen(so: *const vec3, ch: *const Channel) ears.Heard {
+    const sod = sub3(so.*, listener_origin);
+    var from: vec3 = undefined;
+    VectorRotate(&sod, &listener_axis, &from);
+    const dist = VectorNormalize(&from);
+    if (dist == 0) from = .{ 1, 0, 0 };
+    var attenuation: c_int = if (inwater != 0) 2 else 6;
+    if (ch.thesfx) |s| {
+        if (s.weaponsound != 0) attenuation *= 2;
+    }
+    const far = if (dist < 80) 0 else toInt(dist);
+    const vol = f(volClamp(calcVol(ch, far, attenuation))) * 0.5;
+    return .{
+        .on = true,
+        .from = from,
+        .away = @min(dist / 40, 1),
+        .treble = if (inwater != 0) vol * 0.2 else vol, // water keeps the bass
+        .bass = vol,
+        .delay = calcSampleOffset(far, if (inwater != 0) 19 else 17),
+    };
+}
+
 /// The looping sounds, each in a channel of its own.
 fn addLoopSounds() void {
     numLoopChannels = 0;
     const time = Com_Milliseconds();
     loopFrame +%= 1;
-    for (&loopSounds) |*loop| {
+    for (&loopSounds, &loops_heard, 0..) |*loop, *l, entity| {
+        l.now = .{};
+        if (loop.active == 0) l.before = .{};
         if (MAX_CHANNELS <= numLoopChannels) continue;
         // (already merged into an earlier sound: dmaHD never merges)
         if (loop.active == 0 or loop.mergeFrame == loopFrame) continue;
@@ -1233,6 +1276,7 @@ fn addLoopSounds() void {
         ch.fixed_origin = 1;
         ch.master_vol = if (loop.kill != 0) 127 else 90; // 3D / sphere
         spatializeOrigin(&loop.origin, ch);
+        if (headphones()) l.now = listen(&loop.origin, ch);
 
         loop.sfx.?.lastTimeUsed = time;
 
@@ -1243,6 +1287,7 @@ fn addLoopSounds() void {
         ch.r.bassvol = volClamp(ch.r.bassvol);
         ch.thesfx = loop.sfx;
         ch.doppler = 0;
+        loop_entity[cast(usize, numLoopChannels)] = entity;
         numLoopChannels += 1;
     }
 }
@@ -1256,7 +1301,9 @@ fn dmaHD_Respatialize(entityNum: c_int, head: *const vec3, axis: *const [3]vec3,
     listener_origin = head.*;
     listener_axis = axis.*;
 
-    for (&s_channels) |*ch| {
+    if (headphones()) ears.prepare(dma.speed);
+    for (&s_channels, &heard) |*ch, *h| {
+        h.now = .{};
         if (ch.thesfx == null) continue;
         spatializeReset(ch);
         if (ch.entnum == listener_number) {
@@ -1275,6 +1322,7 @@ fn dmaHD_Respatialize(entityNum: c_int, head: *const vec3, axis: *const [3]vec3,
         } else {
             const origin = if (ch.fixed_origin != 0) ch.origin else loopSounds[cast(usize, ch.entnum)].origin;
             spatializeOrigin(&origin, ch);
+            if (headphones()) h.now = listen(&origin, ch);
         }
     }
     addLoopSounds();
@@ -1412,6 +1460,15 @@ fn paintChannel(ch: *Channel, sc: *const Sfx, count: c_int, sampleOffset: c_int,
     }
 }
 
+/// A sound as the listener's ears hear it, up to the end of the paint buffer
+fn paintHeard(h: *Listening, sc: *const Sfx, loops: bool, at: c_int, out: []SamplePair) void {
+    if (sc.soundData) |data| {
+        const source: ears.Source = .{ .data = data, .length = cast(usize, @max(sc.soundLength, 0)), .loops = loops };
+        ears.paint(h.now, h.before, source, at, f(snd_vol) / 256, @ptrCast(out));
+    }
+    h.before = h.now;
+}
+
 /// The paint buffer into the device's ring, in its format, up to endtime.
 fn transferPaintBuffer(endtime: c_int) void {
     const buf = dma.buffer orelse return;
@@ -1482,18 +1539,29 @@ fn paintChannels(endtime: c_int) void {
         }
 
         // the channels
-        for (&s_channels) |*ch| {
+        for (&s_channels, &heard) |*ch, *h| {
             const sc = ch.thesfx orelse continue;
             const sampleOffset = s_paintedtime -% ch.startSample;
+            if (h.now.on) {
+                paintHeard(h, sc, false, sampleOffset, paintbuffer[0..span]);
+                continue;
+            }
+            h.before = .{};
             var count = end -% s_paintedtime;
             if (sc.soundLength <= sampleOffset +% count) count = sc.soundLength -% sampleOffset;
             if (0 < count) paintChannel(ch, sc, count, sampleOffset, 0);
         }
 
         // the looping sounds, from the top when they reach the end
-        for (loop_channels[0..cast(usize, numLoopChannels)]) |*ch| {
+        for (loop_channels[0..cast(usize, numLoopChannels)], loop_entity[0..cast(usize, numLoopChannels)]) |*ch, entity| {
             const sc = ch.thesfx orelse continue;
             if (sc.soundData == null or sc.soundLength == 0) continue;
+            const h = &loops_heard[entity];
+            if (h.now.on) {
+                paintHeard(h, sc, true, s_paintedtime, paintbuffer[0..span]);
+                continue;
+            }
+            h.before = .{};
             var ltime = s_paintedtime;
             while (true) {
                 const sampleOffset = @rem(ltime, sc.soundLength);
@@ -1552,13 +1620,14 @@ fn getSoundtime() void {
 
 /// Frees the channels that have finished and starts the new ones.
 fn scanChannelStarts() void {
-    for (&s_channels) |*ch| {
+    for (&s_channels, &heard) |*ch, *h| {
         const sfx = ch.thesfx orelse continue;
         if (ch.startSample == START_SAMPLE_IMMEDIATE) {
             ch.startSample = s_paintedtime;
             continue;
         }
-        if (ch.startSample +% sfx.soundLength <= s_paintedtime) channelFree(ch);
+        const late: c_int = if (h.now.on) ears.tail(h.now) else 0; // (at the ears)
+        if (ch.startSample +% sfx.soundLength +% late <= s_paintedtime) channelFree(ch);
     }
 }
 
@@ -1710,6 +1779,7 @@ pub export fn S_Base_Init(si: ?*SoundInterface) c_int {
         Cvar_Set("dmaEX_StereoSeparation", "2.0");
         dmaEX_StereoSeparation = Cvar_Get("dmaEX_StereoSeparation", "0.9", CVAR_ARCHIVE);
     }
+    s_headphones = Cvar_Get("s_headphones", "0", CVAR_ARCHIVE);
     dmaHD_Interpolation = Cvar_Get("dmaHD_interpolation", "3", CVAR_ARCHIVE);
     getInterpolatedSample = switch (dmaHD_Interpolation.integer) {
         0 => interpNone,

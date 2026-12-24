@@ -267,6 +267,7 @@ The old `Makefile` no longer builds anything: the code it expects is now in Zig.
 * `r_alphaToCoverage` - with `r_ext_multisample`, smooth edges also for what is cut out of its texture by the alpha: leaves, fences, grates. 1 (the default) or 0; takes effect with `vid_restart`
 * `r_dlightMode` - how muzzle flashes, explosions and other moving lights fall on the map. 1 (the default): worked out for each pixel from its distance and the angle of the surface, with a soft edge. 0: as in Quake 3, a small picture of a light stretched over each surface, with `r_dlightBacks` for the sides facing away. Can be changed at any time
 * `r_dlightBrightness` - how bright the lights of `r_dlightMode 1` are on the map, 0 to 7. 2 is the default; 1 is about as bright as in Quake 3, and higher values show less of the texture of pale walls close to a flash (some already at 2, many at 4). Can be changed at any time
+* `s_headphones` - 1: other players' and the map's sounds are filtered as your two ears would hear them, so that ahead, behind, above and below sound different on headphones; 0 (the default) leaves them to `dmaHD_mixer`. For headphones only: over loudspeakers it sounds wrong. Sounds carry as far as without it, and your own stay as they are. Can be changed at any time. The page "Sound" has it as "Headphones", where "dmaHD Enabled", which did nothing any more, was
 
 ## Credits
 
@@ -277,3 +278,4 @@ The old `Makefile` no longer builds anything: the code it expects is now in Zig.
 * [Slackin] & RJC862003 for orginal snaps sv_fps unlock concept 
 * Daniele Pantaleone [https://github.com/danielepantaleone] for awesome sever centric fork of iourt
 * Pugbot.net for public testing
+* Bill Gardner and Keith Martin of the MIT Media Lab, whose [measurements of a dummy head's ears](https://sound.media.mit.edu/resources/KEMAR.html) `s_headphones` uses

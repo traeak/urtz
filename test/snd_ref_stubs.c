@@ -599,3 +599,22 @@ int snd_run( int side_num, unsigned seed, int nops, snd_digest_t *out ) {
 	digest( s, &out[n++], nops, qfalse, qtrue );
 	return n;
 }
+
+/* ---- for the tests of the Zig alone: a device and a clock to set ---- */
+
+void snd_stage( int speed, int samples ) {
+	cfg_fail = 0;
+	cfg_speed = speed;
+	cfg_samples = samples;
+	stub_time = stub_dmapos = stub_recording = 0;
+	op_jmp_set = 0;
+	s_volume = Cvar_Get( "s_volume", "1", 0 );
+	s_musicVolume = Cvar_Get( "s_musicvolume", "0", 0 );
+	s_doppler = Cvar_Get( "s_doppler", "0", 0 );
+	cl_aviFrameRate = Cvar_Get( "cl_aviFrameRate", "25", 0 );
+	Cvar_Set( "s_volume", "1" );
+	Cvar_Set( "s_mixahead", "0.2" );
+	Cvar_Set( "s_mixPreStep", "0.05" );
+	Cvar_Set( "dmaHD_mixer", "10" );
+}
+void snd_clock( int msec, int dmapos ) { stub_time = msec; stub_dmapos = dmapos; }

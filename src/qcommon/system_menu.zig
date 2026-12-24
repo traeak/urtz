@@ -5,6 +5,8 @@
 //! "Quality", has this renderer's settings.  It is where the page "Special FX"
 //! was, which the menus still have as a comment, and still hide by its name,
 //! "bumpy".
+//! On their "Sound" page "dmaHD Enabled:", which is always on, makes way for
+//! "Headphones:", and "Quality:" offers 44 kHz too.
 //! The sensitivity slider of the controls menus (ui/controls.menu and
 //! ui/ingame_controls.menu) went from 1 to 30, with what players use in its
 //! first bit: it goes from 0.5 to 10.
@@ -57,7 +59,7 @@ const Menu = struct {
 const menus = [_]Menu{
     .{
         .name = "name \"system_menu\"",
-        .row = .{ 150, 40, 200 },
+        .row = .{ 150, 22, 200 },
         .text_align = .{ 40, 20 },
         .buttons = button("ctr_quality", "visible 1", "Quality", 68, "hide graphics ; hide sound ; hide network ; show bumpy", "ctr_quality") ++
             button("bumpy", "visible 0", "Apply", 145, "open vid_restart_popmenu", "bumpy"),
@@ -65,7 +67,7 @@ const menus = [_]Menu{
     },
     .{
         .name = "name \"ingame_system\"",
-        .row = .{ 30, 60, 259 },
+        .row = .{ 30, 42, 259 },
         .text_align = .{ 140, 15 },
         .buttons =
         \\itemDef {
@@ -152,6 +154,13 @@ const Item = struct {
         for (gone) |label| if (std.mem.find(u8, text[item.from..item.to], label) != null) return true;
         return false;
     }
+};
+
+/// Of the page "Sound"
+const sound_changes = [_][2][]const u8{
+    .{ "text \"dmaHD Enabled:\"", "text \"Headphones:\"" },
+    .{ "cvar \"dmaHD_enable\"", "cvar \"s_headphones\"" },
+    .{ "\"22 (High)\" 22 }", "\"22 (High)\" 22 \"44 (Best)\" 44 }" },
 };
 
 /// The slider's default, least and most
@@ -247,6 +256,10 @@ pub fn change(a: Allocator, text: []const u8) ?[]u8 {
         out.appendSlice(a, text[item.y_to..item.to]) catch return null;
     }
     out.appendSlice(a, text[at..]) catch return null;
+    for (sound_changes) |change_| {
+        const from = std.mem.find(u8, out.items, change_[0]) orelse continue;
+        out.replaceRange(a, from, change_[0].len, change_[1]) catch return null;
+    }
     return out.toOwnedSlice(a) catch null;
 }
 
@@ -301,6 +314,15 @@ test "what does nothing goes, and what is below it moves up" {
         try testing.expect(at < std.mem.find(u8, new, "Video Mode:").?);
     }
     try testing.expectEqual(std.mem.count(u8, new, "{"), std.mem.count(u8, new, "}"));
+}
+
+test "the sound page has headphones" {
+    const old = "//SOUND\ncvarfloatlist { \"11 (Low)\" 11 \"22 (High)\" 22 }\ntext \"dmaHD Enabled:\"\ncvar \"dmaHD_enable\"\ncvartest \"dmaHD_enable\"\n";
+    const menu = try std.mem.replaceOwned(u8, testing.allocator, test_menu, "//SOUND\n", old);
+    defer testing.allocator.free(menu);
+    const new = change(testing.allocator, menu) orelse return error.NotChanged;
+    defer testing.allocator.free(new);
+    try testing.expect(std.mem.endsWith(u8, new, "22 \"44 (Best)\" 44 }\ntext \"Headphones:\"\ncvar \"s_headphones\"\ncvartest \"dmaHD_enable\"\n} }\n"));
 }
 
 test "the sensitivity slider is finer" {
