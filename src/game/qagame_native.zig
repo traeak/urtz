@@ -2265,6 +2265,9 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             // this think's pmove (f36 ps is still zero in the oracle), so
             // it is queued with a one-think delay.
             clients[cn].state.pm_type = 3;
+            // ps.velocity is zero through the first dead thinks (oracle
+            // dmg snap CT#36/37) regardless of the vector at kill time.
+            clients[cn].state.velocity = .{ 0, 0, 0 };
             // Death-cam traces all report clip=65537 (SOLID|MIST); the
             // ground plane under that mask is what part 411 slides on —
             // its normal differs slightly from the standing solid probe.
@@ -4001,8 +4004,7 @@ test "kill resets the client movement state" {
     try testing.expect(res.handled);
     try testing.expect(res.killed);
     try testing.expectEqual(@as(f32, 0), clients[1].state.velocity[0]);
-    try testing.expectEqual(@as(f32, 64), clients[1].state.origin[2]);
-    try testing.expectEqual(@as(i32, 1023), clients[1].state.ground_entity);
+    try testing.expectEqual(@as(i32, 3), @as(i32, clients[1].state.pm_type));
 }
 
 test "give resolves the item from the extracted weapon table" {
@@ -4051,7 +4053,7 @@ test "vmMain GAME_CLIENT_COMMAND routes to the dispatcher" {
     // Handled → 1.
     const r = vmMain(6, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     try testing.expectEqual(@as(isize, 1), r);
-    try testing.expectEqual(@as(f32, 64), clients[4].state.origin[2]);
+    try testing.expect(dead_clients[4]);
     // Unknown command → 0.
     setFakeCmdline(&.{"bogus"});
     const r2 = vmMain(6, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
