@@ -1321,3 +1321,27 @@ NEXT (narrow, still open): reproduce func224698's ACTUAL 1-2 trace probe
 first frame only, then clip. The velocity-clip-on-first-frame payoff (value
 -diffs) is proven; getting the trace COUNT/hull/mask exactly right is the last
 step so it does not shift the sequence like the ring did.
+
+## abbey/aus residual PINNED to a single frame-1 limb velocity transition
+
+Per-limb chains (oracle abbey): limb1 xyΔ constant (3.46,-6.5) ×9 = inertial
+carry (native matches). limb2 xyΔ (0,0) ×4 = pure vertical fall from frame 1.
+
+Exact divergence (frame-2 of the limb that hits a wall on frame 1):
+  frame1 both: start=death_spot Δ=(-5.8,4.53,6.33) f=0.1508 PLANE=(1,0,0) (wall)
+  frame2 O:    start=(-1999.88,976.68,-6.05) Δ=(0.000,0.000,-1.0)  v=(0,0,-20)  PURE GRAVITY
+  frame2 N:    start=(-2000.88,976.68,-6.05) Δ=(0.010,4.540,4.33)  v=(0.2,91,87) STILL CARRIES ARC
+
+So on the frame-1 WALL hit (plane +x, f=0.1508) the oracle reduces the limb to
+gravity-only vertical (xy→0); native's clip-continue keeps the wall-tangent
+(+y) and the limb arcs → +3 extra traces. func224921 zeroes part+36/40/44 on
+the clear-advance branch (225099/225105/225111) — that is the horizontal being
+consumed. limb1 is unaffected because its per-frame move is the carry case.
+
+FIX (exact, still open): on a limb's first hit, zero the velocity to the
+plane-projected gravity (or replicate func224921's advance-branch velocity
+reset for THIS case) so the limb falls straight, NOT clip-and-keep-tangent.
+Must be conditioned so limb1's genuine carry (constant xyΔ) is preserved —
+that requires per-part velocity instrumentation (QVMREC_PART must scan the
+map's actual part slots, not the hardcoded 407..410 which are mandolin-only;
+that is why the earlier dump read zeros). This is the last limb-flight gap.
