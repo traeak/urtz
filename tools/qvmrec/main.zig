@@ -520,7 +520,12 @@ pub fn main(init: std.process.Init) !void {
             ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }
         var f: c_int = 0;
-        while (ok and f < 460) : (f += 1) {
+        // Warmup-scoped budget (the round/warmup state machine beyond this
+        // is not yet ported natively); the native ctf scenario runs the same
+        // count, so a bare oracle regen matches it.  Override with
+        // QVMREC_FRAMES to capture longer rounds for state-machine study.
+        const ctf_frames: c_int = if (init.environ_map.get("QVMREC_FRAMES")) |v| @intCast(std.fmt.parseInt(i64, v, 10) catch 40) else 40;
+        while (ok and f < ctf_frames) : (f += 1) {
             eng.tick(50);
             var cmd = qvm_engine.UserCmd{};
             cmd.forwardmove = 127;
@@ -604,7 +609,7 @@ pub fn main(init: std.process.Init) !void {
         const brk = init.environ_map.get("QVMREC_BRKPROBE") != null;
         if (brk) interp.break_probe = true;
         ok = ok and call(vm, &rec, GAME_INIT, .{ 0, seed, 0, 0, 0, 0, 0, 0, 0, 0 });
-        if (init.environ_map.get("QVMREC_RNGCKPT") != null) std.debug.print("RNGCKPT postinit 0x5234={x}\n", .{ @as(u32, @bitCast(eng.readGlobalInt(0x5234))) });
+        if (init.environ_map.get("QVMREC_RNGCKPT") != null) std.debug.print("RNGCKPT postinit 0x5234={x}\n", .{@as(u32, @bitCast(eng.readGlobalInt(0x5234)))});
         ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
         ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         // keep probe on through frames

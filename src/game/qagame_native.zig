@@ -1273,7 +1273,6 @@ fn gametypeGameid() [*:0]const u8 {
     return GAMETYPE_DEFAULTS[i].gameid;
 }
 
-
 // --- QVM game RNG (func36717/36710) — watchpoint + stream verified ---
 // Single u32 state, seeded by Com_RandomSeeds at G_InitGame; the second
 // init reseed hash evaluates map-invariantly to 0x87a9.  Draw = the
@@ -1346,7 +1345,7 @@ test "func_breakable RNG draw predicate matches per-map QVM counts" {
     // checkpoints and the draw-site entity dump).
     const Break = struct { h: i32, t: i32 };
     const mand = [_]Break{
-        .{ .h = 5, .t = 4 }, .{ .h = 5, .t = 4 }, .{ .h = 5, .t = 4 },
+        .{ .h = 5, .t = 4 },   .{ .h = 5, .t = 4 },   .{ .h = 5, .t = 4 },
         .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 },
         .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 },
         .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 },
@@ -1354,10 +1353,10 @@ test "func_breakable RNG draw predicate matches per-map QVM counts" {
         .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 4 },
         .{ .h = 100, .t = 4 }, .{ .h = 100, .t = 1 }, .{ .h = 200, .t = 2 },
         .{ .h = 100, .t = 1 }, .{ .h = 100, .t = 1 }, .{ .h = 20, .t = 4 },
-        .{ .h = 20, .t = 5 }, .{ .h = 100, .t = 5 }, .{ .h = 100, .t = 5 },
+        .{ .h = 20, .t = 5 },  .{ .h = 100, .t = 5 }, .{ .h = 100, .t = 5 },
         .{ .h = 100, .t = 5 }, .{ .h = 100, .t = 7 },
     };
-    const fir = [_]Break{.{ .h = 100, .t = 0 }, .{ .h = 100, .t = 0 }};
+    const fir = [_]Break{ .{ .h = 100, .t = 0 }, .{ .h = 100, .t = 0 } };
     var mn: usize = 0;
     for (mand) |b| {
         if (breakableDrawsRandom("func_breakable", b.h, b.t)) mn += 1;

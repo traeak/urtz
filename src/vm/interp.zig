@@ -285,7 +285,8 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                                 const f536 = ld32(image, mask, ep +% 536);
                                 const f684 = ld32(image, mask, ep +% 684);
                                 const f760 = ld32(image, mask, ep +% 760);
-                                var sb: [48]u8 = undefined; var sn: usize = 0;
+                                var sb: [48]u8 = undefined;
+                                var sn: usize = 0;
                                 while (sn < 40) : (sn += 1) {
                                     const ch = image[(@as(u32, @bitCast(f536)) +% @as(u32, @intCast(sn))) & mask];
                                     if (ch == 0) break;
@@ -306,7 +307,8 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                                 if (eu >= base and eu < base +% 880 * 700) {
                                     const ei = (eu - base) / @as(u32, 880);
                                     const f536 = ld32(image, mask, ep +% 536);
-                                    var cn: [40]u8 = undefined; var cl: usize = 0;
+                                    var cn: [40]u8 = undefined;
+                                    var cl: usize = 0;
                                     const su = @as(u32, @bitCast(f536));
                                     if (su < mask) {
                                         while (cl < 39) : (cl += 1) {
