@@ -198,7 +198,7 @@ fn callTraceEnter() void {
     // When the gib yaw draw (func36717 from pc 9522b) is about to run,
     // dump the RNG state so native can be checked against the pre-gib state.
     if (interp.last_enter_caller_pc == 0x9522b) {
-        if (g_eng) |e| std.debug.print("PRE-GIB 0x5234={x}\n", .{ @as(u32, @bitCast(e.readGlobalInt(0x5234))) });
+        if (g_eng) |e| std.debug.print("PRE-GIB 0x5234={x}\n", .{@as(u32, @bitCast(e.readGlobalInt(0x5234)))});
     }
 }
 
