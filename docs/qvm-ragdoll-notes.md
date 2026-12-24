@@ -959,3 +959,42 @@ sequence is REQUIRED to replay limb arcs on non-mandolin maps. This is
 the root of abbey/austria dmg `missing` items once halts pass the
 first limb landing. (dmg-chain branch carries the new physics; main
 line stays at cb5d0fc until limb-RNG lands.)
+
+## GIB LIMB LAW — FULLY CRACKED (xorshift128-style RNG ported)
+### The RNG
+- State: one u32 global at data 0x5234, init 1337, reseeded by
+  func36710(Com_RandomSeeds) with the GAME_INIT arg1 (harness: 999) —
+  then a SECOND Com_RandomSeeds(0x87a9) later at init.
+- Draw (func36717): x = state; x ^= x<<5; x ^= x<<21; x ^= (unsigned)x>>27;
+  state = x; returns x & 32767.  random() = ret/32768.
+- Verified: mand z1 = draw#28 (state 0x5f497e3a → r 0.9861 → z 240.02 ✓),
+  abbey z1 = draw#8 (0x77bb06a0 ✓). Stream identical across maps — only
+  the CONSUMER COUNT before death differs (per-map init work).
+
+### The limb ejection formula (func205330 → func217992 → func217198)
+Per limb slot (2 limbs), draws in order [yaw,z],[yaw,z]:
+    yaw_arg = (rand() & 32767) % 360            // integer degrees!
+    f = AngleVectors(ps.viewangles + (yaw_arg,0,0))   // inline sin/cos
+    v = 150 * f                                  // |v.xy| = 150·cos(pitch) = 147.26 ✓
+    v[2] += (z_rand − 0.5)·100 + 220             // z_rand∈[0,1): z∈[170,270) minus 150·sin(pitch)
+    throw via func217198(gib..., 2000)
+- mand: yaw args 81,297; z 240.03,157.28 (all reproduced from draws 27..30)
+- abbey/austria: same 6-draw prefix → identical limbs (draws 7,8,9,10);
+  firingrange: 20 extra draws at func276586 + 2@func168114 + 2@func249327…
+- Limb flight thereafter = ballistic: v.z −= 40 per think, stop-on-hit
+  with a POIN(pass −1) at the settled spot (already implemented).
+
+### RNG consumers to wire in the native port (count, not semantics)
+calltrace(func36717) census, all before the first frame except gibs:
+  func249327-area (connect/team-pick path: calls func36306 TeamCount!)
+    mand 20× via func243645@b473d; fir 2× ; abbey/aus 0×
+  func276586: fir 20×, mand 1×, abbey ?
+  func168114: fir 2×
+  func269668, func269027, func210182(×2 sites), func207156(×2 sites): ~1 each
+  func205330 (kill): 2× yaw ; func217992 (gib throw): 2× z
+PORT PLAN: give qagame_native an rng() with this exact step; call it at
+the mirrored sites (team pick during clientConnect, spawn randomizers)
+so the state lands where the QVM's does at kill; then compute limb v0
+with the formula above instead of the captured-mandolin constants.
+Consumer sites to inspect next: func243645 (loops under func249327 —
+the InitialSpawn/PickTeam chain), func276586, func168114.
