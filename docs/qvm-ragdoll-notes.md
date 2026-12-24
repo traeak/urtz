@@ -1023,3 +1023,30 @@ state at kill does not yet track. Port that subsystem (weapon spawn
 ammo-class draws gated on ent+760/ent+684 fields) and the limb law
 above then yields exact arcs for all maps. Until then native keeps the
 captured mandolin limb constants (correct only for mand).
+
+## FINAL death-cam velocity source (this session, mandolin dmg #17505 order halt)
+ps.velocity (0x18cc0..cc8) watchpoint, frame-stamped: every dead think writes
+velocity THREE times, all inside **func41848** (a 638-op routine, 104-byte
+frame, at disasm line 41864; it calls func41486/func41768/func39988/func40397):
+  - pc 0x1e839 (upd0): friction/clip result   (e.g. -1.80,-3.91,-7.28)
+  - pc 0x1e97f (upd1): post-move velocity      (-4.84,-11.56,-19.89) |v|≈23.4
+  - pc 0x1e9fd (upd2): post-slide re-clip      (-0.41,-0.92,-1.68)
+So the death camera is NOT an inertial `v += 2·t` glide, and it does NOT reset
+to 12 when bedded — those are the two bugs in the current `qagame_native`
+approximation. It runs the **full q3 friction + gravity + SlideMove pipeline**
+(friction caps it to a terminal |v|≈29.7 down a near-constant slope direction,
+which is why the oracle |v| ladder 12→17.5→21.3→23.9→26→27.5→28.8→29.7 has a
+decaying delta ratio ≈0.69-0.82 and a rising apparent terminal, not a clean
+geometric series).
+
+Confirmed NOT float noise: the first divergence (cam move trace idx19, a free
+f=1.0 move) already has native |v|=17.441 vs oracle 17.476 (Δ 0.034, from the
+under-accumulating `2·t`), and that deficit shifts the next ground-probe
+fraction to 0.048 vs 0.057 across the hard 0.05 gate → native resets to 12,
+oracle keeps accumulating → trajectory splits (-860.00 vs -860.41).
+
+FIX PATH (dedicated, multi-hour): port func41848's velocity recurrence exactly —
+read its friction (which friction/stopspeed cvars it reads via func40397?),
+the gravity term, and the SlideMove re-clip ordering — replacing the `v += 2·t`
++ bedded-reset block in pmove.zig (~line 1960). Until then mand/dmg is 2
+value-diff + 1 order, and the sloped-map ledge tails (fir/abbey/austria) stay.
