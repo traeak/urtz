@@ -288,6 +288,10 @@ pub fn main(init: std.process.Init) !void {
     // Hand the native module the shim's variadic dispatcher.
     native.dllEntry(&qvm_engine.dllSyscall);
 
+    if (init.environ_map.get("PROBE_NORM") != null) {
+        native.probeNormals(std.mem.span(std.c.getenv("URTMAP") orelse "maps/ut4_mandolin.bsp"));
+        return;
+    }
     // Read the oracle before the scenarios run: the live paths need its
     // spawn origin to pin the native's spawn to the same point.
     const oracle_text = std.Io.Dir.cwd().readFileAlloc(io, oracle_path, gpa, .limited(1 << 26)) catch |e| {

@@ -1919,7 +1919,36 @@ pub fn pmoveSingle(ctx: Context) void {
                     const dote = -12.0 * n[2] * 1.001;
                     const t: [3]f32 = .{ -n[0] * dote, -n[1] * dote, -12.0 - n[2] * dote };
                     const m = @sqrt(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]);
-                    st.velocity = if (m > 0) [3]f32{ t[0] * (12.0 / m), t[1] * (12.0 / m), t[2] * (12.0 / m) } else zero3;
+                    if (m < 1.0) {
+                        // Flat plane: the clip leaves only the +0.012
+                        // overClip residue — not a slide direction.  The
+                        // oracle's camera rests inert (snaps v=0, no glide
+                        // traces, no mid read on all three flat maps).
+                        st.velocity = zero3;
+                    } else if (st.dead_thinks == 2 or pml.ground_trace.fraction <= 0.05) {
+                        // Bedded against the plane: the camera is pinned
+                        // to the plane-constrained speed of exactly 12.
+                        st.velocity = [3]f32{ t[0] * (12.0 / m), t[1] * (12.0 / m), t[2] * (12.0 / m) };
+                    } else {
+                        // Clear of the surface (fraction > 0.05 — the SAME
+                        // threshold that switches the mid waterlevel read
+                        // off at CT#43): the clipped gravity step
+                        // accumulates (oracle v.x += -2.41/think, growth
+                        // decaying via the glide's plane clips).
+                        // The QVM dead think adds the clipped gravity
+                        // step T3 TWICE per think (its pmove pump runs the
+                        // gravity pass on the cmd stamp twice — the sync
+                        // double-call seen on death frames):
+                        // CT#44 v = unit(T3)·12 + 2·T3 = (-15.55,-6.75,
+                        // -3.82) matches the oracle glide step (-0.78,
+                        // -0.34,-0.19)/0.05 to 0.03.  The glide's plane
+                        // clips bound the growth (no artificial drag).
+                        st.velocity = [3]f32{
+                            st.velocity[0] + 2 * t[0],
+                            st.velocity[1] + 2 * t[1],
+                            st.velocity[2] + 2 * t[2],
+                        };
+                    }
                 }
                 // The mid-height water recheck fires while the camera
                 // both has a live glide vector AND its ground trace is
@@ -1936,26 +1965,38 @@ pub fn pmoveSingle(ctx: Context) void {
                     pt[2] -= 7;
                     _ = ctx.pointcontents(pt, st.client_num);
                 }
-                // Single-shot glide (never when v == 0: the death frame
-                // itself emits no move trace): trace the full step once;
-                // on a hit clip v to the plane ONCE and re-derive the
-                // step — no multi-plane re-loop (that re-amplified).
+                // PM_SlideMove loop (never when v == 0: the death frame
+                // emits no move trace).  Trace the full step; on a hit,
+                // advance to the impact, clip v to the plane and RE-TRACE
+                // the remaining time (q3's 4-plane loop) — the oracle's
+                // extra glide traces at CT#43+ (the ledge run) are exactly
+                // these re-traces.  While the hull rides the plane
+                // parallel (fraction 1) the loop is a single trace.
                 const speed2 = st.velocity[0] * st.velocity[0] + st.velocity[1] * st.velocity[1] + st.velocity[2] * st.velocity[2];
                 if (speed2 > 0) {
-                    const o = st.origin;
-                    var mv = TraceResult{};
-                    const end = [3]f32{ o[0] + st.velocity[0] * pml.frametime, o[1] + st.velocity[1] * pml.frametime, o[2] + st.velocity[2] * pml.frametime };
-                    ctx.trace(&mv, o, st.mins, st.maxs, end, st.client_num, st.tracemask);
-                    var final_end = end;
-                    if (mv.fraction < 1.0 and !mv.allsolid and !mv.start_solid) {
+                    var o = st.origin;
+                    var ft = pml.frametime;
+                    var hit = false;
+                    var si: usize = 0;
+                    while (si < 4) : (si += 1) {
+                        var mv = TraceResult{};
+                        const end = [3]f32{ o[0] + st.velocity[0] * ft, o[1] + st.velocity[1] * ft, o[2] + st.velocity[2] * ft };
+                        ctx.trace(&mv, o, st.mins, st.maxs, end, st.client_num, st.tracemask);
+                        if (mv.fraction >= 1.0) {
+                            o = end;
+                            break;
+                        }
+                        if (mv.allsolid or mv.start_solid) {
+                            st.velocity = zero3;
+                            break;
+                        }
+                        hit = true;
+                        o = mv.endpos;
                         st.velocity = clipVelocity(st.velocity, mv.plane_normal, OVERCLIP);
-                        final_end = .{ o[0] + st.velocity[0] * pml.frametime, o[1] + st.velocity[1] * pml.frametime, o[2] + st.velocity[2] * pml.frametime };
-                    } else if (mv.allsolid or mv.start_solid) {
-                        st.velocity = zero3;
-                        final_end = o;
+                        ft -= ft * mv.fraction;
                     }
-                    st.dead_contact_last = mv.fraction < 1.0;
-                    st.origin = final_end;
+                    st.dead_contact_last = hit;
+                    st.origin = o;
                 }
                 groundTrace(st, &pml, ctx.cmd.*, ctx.trace);
                 st.ground_normal = pml.ground_trace.plane_normal;

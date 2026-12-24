@@ -311,6 +311,25 @@ pub fn traceTToPmove(t: TraceT) pmove.TraceResult {
 var pending_trace: ?*TraceT = null;
 
 /// `pmove.TraceFn` backed by the engine's `trap_Trace`.
+pub fn probeNormals(name: []const u8) void {
+    _ = loadMap(name);
+    var x: f32 = -20;
+    while (x <= 20.01) : (x += 1) {
+        var y: f32 = -20;
+        while (y <= 20.01) : (y += 1) {
+            var z: f32 = -320;
+            while (z <= -260) : (z += 4) {
+                var res = pmove.TraceResult{};
+                engineTraceFn(&res, .{ -856 + x, -384 + y, z }, .{ -15, -15, -24 }, .{ 15, 15, 45 }, .{ -856 + x, -384 + y, z - 40 }, 0, 65537);
+                const nz = res.plane_normal[2];
+                if (res.fraction < 1.0 and nz > 0.9748 and nz < 0.9760) {
+                    std.debug.print("PN ({d},{d},{d}) nz={d:.6} n=({d:.6},{d:.6},{d:.6})\n", .{ -856 + x, -384 + y, z, nz, res.plane_normal[0], res.plane_normal[1], nz });
+                }
+            }
+        }
+    }
+}
+
 fn engineTraceFn(
     results: *pmove.TraceResult,
     start: pmove.Vec3,
@@ -956,6 +975,10 @@ const Client = struct {
     /// footstep body 13 idle frames after unfreeze (dmg oracle f35);
     /// it does not repeat until the player moves again.
     idle_frames: i32 = 0,
+    // Part-410's torso body stays planted where the player died (oracle
+    // body24 probe runs from the fixed trunc(death spot) every frame,
+    // never following the sliding camera).
+    death_spot: [3]f32 = .{ 0, 0, 0 },
     /// Dead-think counter for the corpse-slide body (see pmoveCycle).
     dead_think_ct: u8 = 0,
     idle_body_done: bool = false,
@@ -1484,8 +1507,7 @@ fn deathRagdollPhase(cn: usize) void {
     // 410 torso: on the FIRST death frame only, the diagonal 60-unit cast
     // at ±5 / contents 100663297 plus the 30-unit drop from its MIDPOINT;
     // every death frame the 4-up box24 start-solid check and the relink.
-    const o410 = clients[cn].state.origin;
-    const o410i = [3]f32{ @trunc(o410[0]), @trunc(o410[1]), @trunc(o410[2]) };
+    const o410i = clients[cn].death_spot;
     var tr2: TraceT = undefined;
     if (corpse_flight[cn][3].moving) {
         corpse_flight[cn][3].moving = false;
@@ -2280,6 +2302,10 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             // ground plane under that mask is what part 411 slides on —
             // its normal differs slightly from the standing solid probe.
             clients[cn].state.tracemask = 65537;
+            {
+                const od = clients[cn].state.origin;
+                clients[cn].death_spot = .{ @trunc(od[0]), @trunc(od[1]), @trunc(od[2]) };
+            }
             death_eject_frames[cn] = 2; // re-eject once the new mask has
             // produced a fresh groundTrace plane (end of the f36 think)
             {
