@@ -998,3 +998,28 @@ so the state lands where the QVM's does at kill; then compute limb v0
 with the formula above instead of the captured-mandolin constants.
 Consumer sites to inspect next: func243645 (loops under func249327 —
 the InitialSpawn/PickTeam chain), func276586, func168114.
+
+## GIB RNG — validated formula + exact port spec (this session)
+Reseed value CONFIRMED CONSTANT 0x87a9 on all four maps (it is a linear
+hash of QVM globals at G_InitGame that map-invariantly equals 0x87a9).
+So the RNG is fully deterministic: seed 0x87a9, xorshift(<<5,<<21,>>27,
+&32767). Per-limb, two draws:
+    yaw_deg = (r1 & 32767) % 360
+    ang = ps.viewangles; ang[YAW] += yaw_deg
+    f   = AngleVectors(ang)
+    v   = 150 * f
+    v[2]= (220 - 150*sin(vp)) + (r2/32768.0 - 0.5)*100   // vp=view pitch
+         == 170 - 150*sin(vp) + r2/32768*100,  (mand sin(vp)=0.1906 → base 141.41)
+Draw ORDER at kill: the 4 kill draws are the LAST 4; mand has exactly 26
+pre-kill draws (20 = weapon-loadout func243645 ammo-class randomizer,
++ the ctf/init set), verified: advance(0x87a9,26) → yaw1=81,z1≈240.03,
+yaw2=297,z2≈157.28 = the captured limb v0. ✓
+BLOCKER to byte-exact limbs on non-mand maps: native must consume the
+SAME pre-kill RNG draws. The dominant ones are the per-weapon ammo
+randomizer (func243645, 20× on mand/fir) and ctf-init set (func276586,
+func168114, func269027/269668, func207156×2, func210182×2), all during
+spawnEntities — the weapon subsystem is not ported, so the native RNG
+state at kill does not yet track. Port that subsystem (weapon spawn
+ammo-class draws gated on ent+760/ent+684 fields) and the limb law
+above then yields exact arcs for all maps. Until then native keeps the
+captured mandolin limb constants (correct only for mand).
