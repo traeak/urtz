@@ -253,6 +253,12 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                             std.debug.print(" x{d}={x}", .{ xi, xw });
                         }
                         std.debug.print(" locals:", .{});
+                        std.debug.print(" INTS", .{});
+                        var qi: i32 = 60;
+                        while (qi <= 168) : (qi += 4) {
+                            const a = ps +% @as(i32, @intCast(qi));
+                            std.debug.print(" {d}={x}", .{ qi, ld32(image, mask, a) });
+                        }
                         var oi: i32 = 60;
                         while (oi <= 168) : (oi += 4) {
                             const a = ps +% @as(i32, @intCast(oi));
