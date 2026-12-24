@@ -298,7 +298,7 @@ fn logVar(what: []const u8, v: ?*c.libvar_t) void {
 }
 
 fn libvarBody(comptime S: type, r: Rng) void {
-    var buf: [128]u8 = undefined;
+    var buf: [128]u8 = @splat(0); // (randValue looks at what is there)
     for (0..envNum("BOT_UTIL_OPS", 200)) |_| {
         const name = varNames[r.uintLessThan(usize, varNames.len)].ptr;
         const value = randValue(r, &buf).ptr;

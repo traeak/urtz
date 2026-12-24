@@ -179,12 +179,12 @@ fn hold(port: c_ushort, tag: u8, after: i64) !void {
 test "packets leave by their time, whoever they are for" {
     defer gone.clearAndFree(std.testing.allocator);
     try hold(1, 'a', 60_000_000);
-    try hold(2, 'b', 1);
+    try hold(2, 'b', 20_000);
     try hold(1, 'c', 60_000_000);
     try hold(3, 'd', 30_000_000);
-    try std.testing.expect(NetSim_MsUntilNext() <= 0);
-    std.Thread.yield() catch {};
-    while (nowMicros() < ring[head].release_us) {}
+    try std.testing.expect(NetSim_MsUntilNext() <= 20);
+    while (nowMicros() < ring[head].release_us) std.Thread.yield() catch {};
+    try std.testing.expectEqual(0, NetSim_MsUntilNext());
     NetSim_Flush();
     try std.testing.expectEqual(1, gone.items.len);
     try std.testing.expectEqual('b', gone.items[0].tag);
