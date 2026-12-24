@@ -84,6 +84,7 @@ cvar_t    *sv_antiWallhackLead;             // src/server/hide.zig
 cvar_t    *sv_antiWallhackSounds;           // src/server/hide.zig
 cvar_t    *sv_antiWallhackLog;              // src/server/watch.zig
 cvar_t    *sv_maxRewind;                    // src/server/lagcap.zig: the C doesn't have it
+cvar_t    *sv_pingFloor;                    // src/server/pingfloor.zig: the C does not have it
 
 #define SV_OUTPUTBUF_LENGTH (1024 - 16)
 

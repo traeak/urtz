@@ -119,6 +119,7 @@ void NetSim_Queue(int length, const void *data, const netadr_t *to, int delayMs,
 	HIT(cur_sock == NS_CLIENT ? 24 : 25); notef("delay %d %d", delayMs, jitterMs); caught("queue", length, data, *to, cur_sock);
 }
 void NetSim_Flush(void) { note("flush"); }
+int NetSim_Hold(int length, const void *data, const netadr_t *to) { return 0; }
 qboolean Sys_StringToAdr(const char *s, netadr_t *a) {
 	int b[4];
 	notef("resolve %s", s);

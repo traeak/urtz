@@ -1005,6 +1005,7 @@ void SV_Init(void) {
     sv_antiWallhackSounds = Cvar_Get("sv_antiWallhackSounds", "0", CVAR_ARCHIVE);
     sv_antiWallhackLog = Cvar_Get("sv_antiWallhackLog", "0", CVAR_ARCHIVE);
     sv_maxRewind = Cvar_Get("sv_maxRewind", "200", CVAR_ARCHIVE);
+    sv_pingFloor = Cvar_Get("sv_pingFloor", "0", CVAR_ARCHIVE);
 
     // initialize bot cvars so they are listed and can be set before loading the botlib
     SV_BotInitCvars();

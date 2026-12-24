@@ -51,6 +51,7 @@ const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("server_c");
 const lagcap = @import("lagcap.zig");
+const pingfloor = @import("pingfloor.zig");
 const slots = @import("slots.zig");
 const toInt = @import("num.zig").toInt;
 
@@ -1140,6 +1141,7 @@ fn userMove(client: *c.client_t, msg: *c.msg_t, delta: bool) void {
     }
 
     // for the ping
+    pingfloor.answer(client, client.messageAcknowledge);
     client.frames[cast(usize, client.messageAcknowledge & c.PACKET_MASK)].messageAcked = c.svs.time;
 
     // on a pure server without its "cp" yet: if it's in the game, start over,

@@ -1316,6 +1316,27 @@ pub fn build(b: *std.Build) void {
     const lagcap_run = b.addRunArtifact(b.addTest(.{ .root_module = lagcap_mod }));
     b.step("test-lagcap", "Test sv_maxRewind").dependOn(&lagcap_run.step);
     test_step.dependOn(&lagcap_run.step);
+    // Who is held back to a least ping (src/server/pingfloor.zig), and the
+    // packets that wait (src/net/netsim.zig).
+    const floor_mod = zmod(b, .{
+        .root_source_file = b.path("src/server/pingfloor_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "server_c", .module = server_c.createModule() }},
+    });
+    const netsim_mod = zmod(b, .{
+        .root_source_file = b.path("src/net/netsim.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    const floor_step = b.step("test-pingfloor", "Test sv_pingFloor");
+    for ([_]*std.Build.Module{ floor_mod, netsim_mod }) |m| {
+        const run = b.addRunArtifact(b.addTest(.{ .root_module = m }));
+        floor_step.dependOn(&run.step);
+        test_step.dependOn(&run.step);
+    }
     const sight_step = b.step("test-sight", "Test sv_antiWallhack");
     for ([_]*std.Build.Module{ sight_mod, hide_mod, watch_mod }) |m| {
         const run = b.addRunArtifact(b.addTest(.{ .root_module = m }));
