@@ -1281,3 +1281,19 @@ NOT a per-frame integrator rewrite.
    frames keep native's current single move-trace path unchanged. Because the
    change is confined to the first frame, verify mand/fir (currently 0-missing)
    don't gain traces and abb/aus gain the missing one.
+
+## Limb clip experiment result (this pass) — clip-continue is CORRECT, do not remove
+
+Tried func224921's literal "advance to endpos, keep velocity (no clip)" rule:
+  abbey 1 missing → 4 missing, austria 1 → 6 missing; mand/fir unchanged.
+So the clip-to-plane-then-continue (commit 2d637e7) is REQUIRED (limbs grazing
+walls need the normal removed or they tunnel/over-advance). The clip stays.
+
+The remaining abbey/aus "1 missing" is NOT the clip rule and NOT func41848 and
+NOT a simple rest-threshold: it is a limb-2 TRAJECTORY divergence at the limb's
+2nd frame — oracle falls straight down (xy frozen), native's limb-2 forks to a
++y/up arc and over-generates limb traces (19 vs oracle 14). Root is the limb-2
+gib-throw velocity/origin being ~1 unit off in x at the fork point, i.e. the
+gibLimbVector capture for that part, not the flight integrator. That is a
+separate, narrow follow-up (recheck limb-2 ejection vector vs QVMREC_PART);
+the integrator itself now matches func224921+func224698 behaviour.
