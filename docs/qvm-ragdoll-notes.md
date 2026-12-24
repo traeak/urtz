@@ -1203,3 +1203,51 @@ What the remaining dmg residuals ACTUALLY are (inspected value by value):
 Net: func41848 is DONE. The dmg order/missing residuals now point at the
 func224921 limb sub-step loop (clip-and-re-trace within one think, emitting a
 rest pointcontents), NOT the death camera.
+
+## func224698 fully decoded = limb tumble-sweep probe loop (the func224921 integrator's collision core)
+
+func224921 (per-part) → func224698 (this) is a TUMBLE SWEEP, not a single
+step. Decoded from bytecode (disasm 224698..224936); trap ids confirmed:
+import 103 = TRAP_SIN, import 104 = TRAP_COS, import 24 = TRAP_TRACE.
+
+Float constants (exact):
+  0x3c8efa35 = π/180      angle→radians
+  0x42700000 = 60.0       coarse probe radius R1
+  0x42200000 = 40.0       fine   probe radius R2
+  0x41f00000 = 30.0       offset
+  0x43b38000 = 359.0      loop bound (degrees)
+
+Loop: local108 = part.tumble (struct field at part+64). Body per iteration:
+  angle_rad = (float)counter * (π/180)
+  c = COS(angle_rad); s = SIN(angle_rad)
+  probeA = origin; probeA[axis] += c*60 ; probeA[other] += s*60     (R=60)
+  tr1 = TRAP_TRACE(origin, mins@global29964, maxs@global29976, probeA, ent=origin, mask=origin+588)
+  if tr1.fraction == 1.0 (clear):            ; local52==0 && local48==0 && local56==1.0
+      probeB = origin; probeB[axis] += c*40 ; ...  (R=40, finer)
+      tr2 = TRAP_TRACE(..., probeB, ...)
+      if tr2.fraction == 1.0 && !startsolid && !allsolid: -> advance
+  on any hit (fraction<1, or startsolid/allsolid): clip velocity, REST,
+      store counter→part.tumble (part+64), OP_LEAVE (return early)
+  else: counter += 5 ; loop while (float)counter < part.tumble_start + 359
+
+So a limb flying over flat ground emits up to 72 traces (one per 5° of tumble)
+until a probe is blocked; the count depends on when the rotating limb extent
+first hits geometry. This is exactly why the oracle emits 3 limb traces then a
+rest pointcontents (mand #17505: TRACE TRACE TRACE PC PC PC) while native does
+1 trace/part/frame and rests too early (TRACE PC TRACE TRACE) → the single
+"1 order" halt on all four dmg maps + the "1 missing" on abbey/austria.
+
+## Port recipe (next pass) — do NOT ship blind (regression risk to 0-missing)
+Native deathRagdollPhase currently: 1 trapTrace/part/frame + gravity. Replace
+the per-part inner step with the func224698 sweep above:
+  1. keep a per-part tumble counter (init 0 at gib, carry across frames like
+     part+64 does — it is NOT reset each frame);
+  2. per frame, run the 5°-step angle loop from the carried counter, probing
+     origin + (cos,sin)*60 then *40 with the real mins/maxs/mask,
+     emitting a trapTrace per sub-step;
+  3. on first block: clip v to the hit plane, set moving=false, emit the
+     settling trapPointContents(origin, -1), store the angle, return.
+Must re-verify on ALL FOUR dmg maps that the tumble counts and rest placement
+land 0 missing / 0 extra (mand/fir currently 0-missing via the 1-trace model —
+do not regress them). Get sin/cos axis order and the R60→R40 nesting exactly
+from disasm 224698..224936 while implementing.
