@@ -108,3 +108,14 @@
 mand/fir pre-kill dominated by func243645 = UT4 **loadout-spawned weapon items**
 (gentity 73..93, runtime-created from gear templates per spawn point — NOT BSP
 weapon entities, which these maps lack). abbey/austria use only the 5-draw init set.
+
+## Validation of the gib law against oracle captures
+advance(0x87a9, 25) → mand limb1/2 raw = (-86.55,119.13,240.02)/(140.04,-45.50,157.28) ✓
+advance(0x87a9, 6)  → abbey limb1/2 raw z = 146.48/145.91 (oracle 146.59/146.02),
+                      yaw1=142° with viewYaw≈0, pitch≈11 → xy matches (-116,90.6)/(69.2,-130) ✓
+Law confirmed on two maps. The remaining work is producing the pre-kill ADVANCE
+count natively: abbey/aus = 6 fixed init consumers (no loadout); mand/fir need the
+UT4 gear→weapon-item loadout spawner (func243645 ammo-class randomizer over the
+runtime-created gentity block) to reach 25/26 draws.
+NOTE: k here counts advances before the first per-limb yaw; the raw calltrace census
+undercounts by 1 (a draw inside func205330 precedes the limb loop).
