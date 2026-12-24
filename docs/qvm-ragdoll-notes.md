@@ -1077,3 +1077,28 @@ Must match the exact friction factor branch, the gravity magnitude, and the
 re-clip ordering, or the ledge-run fraction still wobbles across the 0.05 gate.
 Estimated a focused multi-hour function port (638 ops + helpers); analysis
 is complete, implementation is the remaining work.
+
+## GIB LIMB VECTOR — fully decoded, wired, and RNG-exact (this session)
+Pre-gib RNG stream now BIT-EXACT vs QVM on all four maps (mand 36d70f9c,
+abbey/austria e5e2a668, fir 6fb6fc11) after porting all RNG consumers:
+  func3877 G_InitGame +1, func207156 +1, func269027 +1 (CTF flags),
+  func269668 +1 (always: flags→own site, no-flags→func268820→func168114),
+  func6717 random-spawn-select +1 (func168114 if info_player_deathmatch,
+  func276586 fallback otherwise — mand), func276586 +1 per misc_portal_*,
+  func_breakable +1 per (health>11 && type<=4 && type!=2).
+Limb vector law (qagame_native gibLimbVector, now WIRED at the kill):
+  yaw = (draw & 32767) % 360
+  v   = 150 * AngleVectors( { 10.986328125, view_yaw, view_roll } + (0,yaw,0) )
+  v[2] += (draw2/32768 - 0.5)*100 + 220
+  flight_v = v ; flight_v[2] -= 20   (one half-gravity step, matches oracle
+                                       first limb trace: mand 240→220,
+                                       abb 146.59→126.6)
+The pitch 10.9863 = ps.viewangles[0] = short-angle 2000 — URT keeps the
+spawn view pitch in a DELTA-angle model, so it persists at death; native
+computes viewangles absolutely from cmd (0 in dmg), so the gib supplies the
+true value. func217992 reads the angle at client->ps + 152.
+Effect on dmg value-diffs: firingrange 20→4, austria 13→7, abbey 8→6,
+mandolin 2 (unchanged — no regression). Remaining dmg diffs are the death-cam
+slide (func41848) and limb-flight integration (one extra limb trace+link the
+oracle emits — abbey/austria "missing"), i.e. slide/clip physics fidelity, not
+velocity or RNG.
