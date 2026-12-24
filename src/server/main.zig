@@ -91,6 +91,9 @@ pub export var sv_dropSuffix: [*c]c.cvar_t = null;
 pub export var sv_dropSignature: [*c]c.cvar_t = null;
 pub export var sv_checkClientGuid: [*c]c.cvar_t = null;
 pub export var sv_antiWallhack: [*c]c.cvar_t = null;
+pub export var sv_antiWallhackLead: [*c]c.cvar_t = null;
+pub export var sv_antiWallhackSounds: [*c]c.cvar_t = null;
+pub export var sv_antiWallhackLog: [*c]c.cvar_t = null;
 pub export var sv_maxRewind: [*c]c.cvar_t = null;
 
 /// What lasts from one call to the next (static in the C's functions)

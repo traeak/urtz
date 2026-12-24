@@ -10,6 +10,10 @@ export var sv: c.server_t = undefined;
 export var svs: c.serverStatic_t = undefined;
 var fps: c.cvar_t = undefined;
 export var sv_fps: [*c]c.cvar_t = &fps;
+var lead: c.cvar_t = undefined;
+export var sv_antiWallhackLead: [*c]c.cvar_t = &lead;
+var sounds: c.cvar_t = undefined;
+export var sv_antiWallhackSounds: [*c]c.cvar_t = &sounds;
 
 var clients: [4]c.client_t = undefined;
 var states: [4]c.playerState_t = undefined;
@@ -50,6 +54,8 @@ fn start() void {
     svs.clients = &clients;
     svs.numClients = clients.len;
     fps.integer = 20;
+    lead.value = 50;
+    sounds.value = 0;
     // long after anything a test before this left behind
     time += 100000;
     sv.time = time;
@@ -147,7 +153,7 @@ test "someone seen stays for half a second" {
 
 test "sounds" {
     start();
-    ents[1].s.event = 7;
+    ents[1].s.event = 39;
     hide.listen();
     try testing.expect(sent());
     sv.time += 500;
@@ -155,16 +161,101 @@ test "sounds" {
     try testing.expect(sent());
     sv.time += 1;
     try testing.expect(!sent());
-    ents[1].s.event = 7 | 0x100; // the same again
+    ents[1].s.event = 39 | 0x100; // the same again
     hide.listen();
     try testing.expect(sent());
-    ents[1].r.currentOrigin[0] = 1500; // too far away to hear
+    ents[1].r.currentOrigin[0] = 1100; // too far away to hear
     try testing.expect(!sent());
     ents[1].r.currentOrigin[0] = 500;
     sv.time += 1000;
     try testing.expect(!sent());
     ents[1].s.loopSound = 3;
     try testing.expect(sent());
+}
+
+fn sentPast() bool {
+    return !hide.hides(&clients[0], &.{ -500, -200, 26 }, &ents[1]);
+}
+
+/// Whether someone so far away is sent just after this event
+fn heardFrom(event: c_int, away: f32) !bool {
+    start();
+    ents[1].r.currentOrigin[0] = away - 500;
+    ents[1].s.event = event;
+    hide.listen();
+    const was = sent();
+    sv.time += 501;
+    try testing.expect(!sent());
+    return was;
+}
+
+test "how far away each sound is heard" {
+    // a footstep, and new ones; a shot and others
+    for ([_]c_int{ 39, 39 | 0x100, 39 | 0x300, 1, 3, 5 }) |event| {
+        try testing.expect(try heardFrom(event, 1570));
+        try testing.expect(!try heardFrom(event, 1590));
+    }
+    for ([_]c_int{ 6, 31, 38, 40, 99 | 0x100 }) |event| {
+        try testing.expect(try heardFrom(event, 3100));
+        try testing.expect(!try heardFrom(event, 3120));
+    }
+    // a shot, and a step after it
+    start();
+    ents[1].r.currentOrigin[0] = 2000;
+    ents[1].s.event = 31;
+    hide.listen();
+    sv.time += 50;
+    ents[1].s.event = 39;
+    hide.listen();
+    try testing.expect(sent());
+}
+
+test "sv_antiWallhackSounds: only footsteps are heard further away" {
+    for ([_]struct { event: c_int, away: f32, most: f32, want: bool }{
+        .{ .event = 31, .away = 900, .most = 1000, .want = true },
+        .{ .event = 31, .away = 1100, .most = 1000, .want = false },
+        .{ .event = 99, .away = 1100, .most = 1000, .want = false },
+        .{ .event = 39, .away = 1100, .most = 1000, .want = true },
+        .{ .event = 39, .away = 1600, .most = 1000, .want = false },
+        .{ .event = 39, .away = 1500, .most = 1, .want = true },
+        .{ .event = 31, .away = 3200, .most = 5000, .want = false },
+        .{ .event = 31, .away = 3000, .most = -1, .want = true },
+    }) |case| {
+        start();
+        sounds.value = case.most;
+        ents[1].r.currentOrigin[0] = case.away - 500;
+        ents[1].s.event = case.event;
+        hide.listen();
+        try testing.expectEqual(case.want, sent());
+    }
+    start();
+    ents[1].s.loopSound = 3;
+    try testing.expect(sent());
+    sounds.value = 900;
+    try testing.expect(!sent());
+    sounds.value = 0;
+    ents[1].r.currentOrigin[0] = 1500;
+    try testing.expect(!sent());
+}
+
+test "sv_antiWallhackLead: how much before" {
+    start(); // no more than half a second
+    wall_end = 0;
+    clients[0].ping = 0;
+    lead.value = 5000;
+    states[1].velocity = .{ 0, 100, 0 };
+    ents[1].r.currentOrigin = .{ 500, 21, 0 };
+    try testing.expect(!sentPast());
+    // 110 units from the corner, at 1000 a second: 110 ms, of which the frame is 50
+    for ([_][2]f32{ .{ 0, 0 }, .{ 40, 0 }, .{ 80, 1 }, .{ 500, 1 }, .{ -50, 0 }, .{ std.math.nan(f32), 0 } }) |case| {
+        start();
+        wall_end = 0;
+        clients[0].ping = 0;
+        lead.value = case[0];
+        states[1].velocity = .{ 0, 1000, 0 };
+        ents[1].r.currentOrigin = .{ 500, 21, 0 };
+        try testing.expectEqual(case[1] != 0, sentPast());
+    }
 }
 
 test "who is about to come into view is sent before" {

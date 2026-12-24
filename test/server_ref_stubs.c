@@ -71,7 +71,8 @@ void QDECL Com_Error(int code, const char *fmt, ...) {
 static cvar_t cv[16], cvsave[16];
 static int nslots, nslots_save; /* svs.numClients */
 cvar_t *com_timescale = &cv[0], *sv_fps = &cv[1], *sv_maxclients = &cv[2], *sv_padPackets = &cv[3], *sv_minRate = &cv[4], *sv_maxRate = &cv[5],
-	*sv_lanForceRate = &cv[6], *sv_floodProtect = &cv[7], *cl_shownet = &cv[8], *sv_antiWallhack = &cv[9]; /* 0 but in src/server/hide_test.zig */
+	*sv_lanForceRate = &cv[6], *sv_floodProtect = &cv[7], *cl_shownet = &cv[8], *sv_antiWallhack = &cv[9], *sv_antiWallhackLead = &cv[10],
+	*sv_antiWallhackSounds = &cv[11], *sv_antiWallhackLog = &cv[12]; /* 0 but in src/server/hide_test.zig and watch_test.zig */
 void Cvar_Set(const char *n, const char *v) {
 	tf("Cvar_Set %s %s", n, v); HIT(24);
 	if (!Q_stricmp(n, "sv_maxRate")) sv_maxRate->integer = atoi(v);

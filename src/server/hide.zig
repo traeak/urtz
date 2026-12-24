@@ -8,7 +8,9 @@
 //!  - who comes into view within the time it takes the viewer to know: both
 //!    are looked at where they are and where they will be
 //!  - who can be heard, as sounds come with the player that makes them.  A
-//!    cheat still sees those, about where a good ear would have them.
+//!    cheat still sees those, about where a good ear would have them.  With
+//!    sv_antiWallhackSounds only footsteps can be heard further away than that.
+//! sv_antiWallhackLead is how much earlier than has to be someone is sent.
 //! src/cm/sight.zig says which walls hide.
 const std = @import("std");
 const cast = @import("cast").cast;
@@ -21,8 +23,10 @@ extern fn CM_SightBoxHidden(eye: *const [3]f32, mins: *const [3]f32, maxs: *cons
 const keep = 500;
 /// milliseconds a sound's event stays with a player, and some for lost packets
 const sound_time = 500;
-/// a sound isn't heard from further away (snd_dma.c: 80 + 1 / 0.0008)
-const hearing = 1400;
+/// a sound isn't heard from further away (src/sound/mixer.zig: 256 steps of 6
+/// units, and an ear is 40 to the side), and a weapon's from twice that
+const hearing = 1536 + 40;
+const hearing_weapon = 2 * 1536 + 40;
 /// closer than this everyone is sent
 const near = 160;
 /// how far to the side or up someone may look past a corner at once
@@ -35,9 +39,35 @@ const never = std.math.minInt(c_int);
 
 /// when each viewer last saw each player
 var seen: [slots_max][slots_max]c_int = @splat(@splat(never));
-/// each player's last event, and when it came
+/// each player's last event, and when the last of each kind came
 var events: [slots_max]c_int = @splat(0);
-var heard: [slots_max]c_int = @splat(never);
+var heard: [slots_max][2]c_int = @splat(@splat(never));
+
+/// a footstep's event in Urban Terror 4.3 (a shot's is 31); Quake 3's own, 1
+/// to 5, are those on the ground, on metal and in water
+const footstep = 39;
+
+const Kind = enum(usize) {
+    step,
+    /// it may be a weapon's
+    other,
+
+    fn of(event: c_int) Kind {
+        const number = event & ~@as(c_int, 0x300); // two bits that say it is a new one
+        return if (number == footstep or (1 <= number and number <= 5)) .step else .other;
+    }
+
+    fn range(kind: Kind) f32 {
+        if (kind == .step) return hearing;
+        return limited(hearing_weapon);
+    }
+};
+
+/// How far a sound that isn't a footstep counts
+fn limited(full: f32) f32 {
+    const most = c.sv_antiWallhackSounds.*.value;
+    return if (0 < most) @min(full, most) else full;
+}
 
 /// Whether `then` is no longer ago than `time`, and not from a map before
 fn within(then: c_int, time: c_int) bool {
@@ -57,7 +87,7 @@ pub fn listen() void {
         const event = c.SV_GentityNum(cast(c_int, i)).*.s.event;
         if (event == events[i]) continue;
         events[i] = event;
-        if (event != 0) heard[i] = c.sv.time;
+        if (event != 0) heard[i][@backingInt(Kind.of(event))] = c.sv.time;
     }
 }
 
@@ -85,10 +115,23 @@ pub fn hides(client: *const c.client_t, eye: *const [3]f32, ent: *const c.shared
         seen[viewer][other] = c.sv.time;
         return false;
     }
-    if (ent.s.loopSound != 0 or within(heard[other], sound_time)) {
-        if (distance(eye.*, ent.r.currentOrigin) < hearing) return false;
+    return !canHear(eye, ent);
+}
+
+fn canHear(eye: *const [3]f32, ent: *const c.sharedEntity_t) bool {
+    const away = distance(eye.*, ent.r.currentOrigin);
+    if (ent.s.loopSound != 0 and away < limited(hearing)) return true;
+    for (heard[cast(usize, ent.s.number)], 0..) |then, i| {
+        const kind: Kind = if (i == 0) .step else .other;
+        if (within(then, sound_time) and away < kind.range()) return true;
     }
-    return true;
+    return false;
+}
+
+/// Whether the viewer has had no sight of the other for so many milliseconds,
+/// nor was about to.  For players that hides() is asked about.
+pub fn unseen(viewer: usize, other: usize, time: c_int) bool {
+    return !within(seen[viewer][other], time);
 }
 
 fn distance(a: [3]f32, b: [3]f32) f32 {
@@ -103,7 +146,9 @@ fn inSight(client: *const c.client_t, me: *const c.playerState_t, them: *const c
 
     // what the viewer is sent now is seen a ping and a snapshot later
     const fps = cast(f32, std.math.clamp(c.sv_fps.*.integer, 5, 125));
-    const later = cast(f32, std.math.clamp(client.ping, 0, 400)) / 1000 + 1 / fps + 0.05;
+    const lead = c.sv_antiWallhackLead.*.value;
+    const more_time: f32 = if (0 < lead) @min(lead, 500) else 0; // (0 if it isn't a number)
+    const later = (cast(f32, std.math.clamp(client.ping, 0, 400)) + more_time) / 1000 + 1 / fps;
 
     // the box around where they are and where they will be
     const then = ahead(at, them.velocity, later);

@@ -36,6 +36,7 @@ const slots = @import("slots.zig");
 const toInt = @import("num.zig").toInt;
 const chan = @import("net_chan.zig");
 const hide = @import("hide.zig");
+const watch = @import("watch.zig");
 
 extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
 extern fn Com_Printf(fmt: [*:0]const u8, ...) void;
@@ -212,8 +213,8 @@ fn inPvs(ent: *const c.svEntity_t, pvs: [*c]const u8) bool {
 }
 
 /// SV_AddEntitiesVisibleFromPoint.  `watcher`: who isn't sent players that
-/// are behind walls (sv_antiWallhack), if anyone; what a portal's camera sees
-/// is always sent
+/// are behind walls (sv_antiWallhack), if anyone, or whose sight is only looked
+/// at (sv_antiWallhackLog); what a portal's camera sees is always sent
 fn addVisibleFrom(origin: [*c]const f32, frame: *c.clientSnapshot_t, seen: *Seen, watcher: ?*const c.client_t) void {
     // an error's shutdown message may have to go out after the server has
     // shut down
@@ -244,7 +245,7 @@ fn addVisibleFrom(origin: [*c]const f32, frame: *c.clientSnapshot_t, seen: *Seen
         // blocked by a door?  (doors can straddle two areas)
         if (c.CM_AreasConnected(area, sv_ent.areanum) == 0 and c.CM_AreasConnected(area, sv_ent.areanum2) == 0) continue;
         if (!inPvs(sv_ent, pvs)) continue;
-        if (watcher) |client| if (hide.hides(client, origin[0..3], ent)) continue;
+        if (watcher) |client| if (hide.hides(client, origin[0..3], ent) and c.sv_antiWallhack.*.integer != 0) continue;
         seen.add(sv_ent, ent);
 
         // a portal shows what its camera sees
@@ -284,8 +285,10 @@ fn buildSnapshot(client: *c.client_t) void {
     eye[2] += cast(f32, ps.viewheight);
     var seen: Seen = .{};
     // (a bot's snapshot is how it hears, and it doesn't cheat)
-    const watched = c.sv_antiWallhack.*.integer != 0 and client.gentity.*.r.svFlags & c.SVF_BOT == 0;
+    const logged = c.sv_antiWallhackLog.*.integer != 0;
+    const watched = (c.sv_antiWallhack.*.integer != 0 or logged) and client.gentity.*.r.svFlags & c.SVF_BOT == 0;
     addVisibleFrom(&eye, frame, &seen, if (watched) client else null);
+    if (watched and logged) watch.look(client, &eye);
 
     // what portals added is out of order
     const nums = seen.nums[0..seen.count];
