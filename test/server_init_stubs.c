@@ -117,10 +117,14 @@ cvar_t *com_sv_running, *com_dedicated, *cl_shownet = &shownet;
 #define PTRS(X) X(sv_fps) X(sv_netstats) X(sv_timeout) X(sv_zombietime) X(sv_rconPassword) X(sv_rconRecoveryPassword) X(sv_rconAllowedSpamIP) X(sv_privatePassword) X(sv_allowDownload) \
  X(sv_maxclients) X(sv_privateClients) X(sv_hostname) X(sv_reconnectlimit) X(sv_showloss) X(sv_padPackets) X(sv_killserver) X(sv_mapname) X(sv_mapChecksum) X(sv_serverid) X(sv_minRate) X(sv_maxRate) \
  X(sv_minPing) X(sv_maxPing) X(sv_gametype) X(sv_pure) X(sv_floodProtect) X(sv_lanForceRate) X(sv_strictAuth) X(sv_clientsPerIp) X(sv_demoNotice) X(sv_tellPrefix) X(sv_sayPrefix) X(sv_demoFolder) \
- X(sv_authServerIP) X(sv_auth_engine) X(sv_disableRadio) X(sv_callvoteWaitTime) X(sv_ghostRadius) X(sv_hideChatCmd) X(sv_autoDemo) X(sv_noStamina) X(sv_noKnife) X(sv_dropSuffix) X(sv_dropSignature) X(sv_checkClientGuid) X(sv_antiWallhack) X(sv_antiWallhackLead) X(sv_antiWallhackSounds) X(sv_antiWallhackLog) X(sv_maxRewind)
+ X(sv_authServerIP) X(sv_auth_engine) X(sv_disableRadio) X(sv_callvoteWaitTime) X(sv_ghostRadius) X(sv_hideChatCmd) X(sv_autoDemo) X(sv_noStamina) X(sv_noKnife) X(sv_dropSuffix) X(sv_dropSignature) X(sv_checkClientGuid) X(sv_antiWallhack) X(sv_antiWallhackLead) X(sv_antiWallhackSounds) X(sv_antiWallhackLog) X(sv_maxRewind) X(sv_pingFloor)
 #define X(n) cvar_t *n;
 PTRS(X)
 #undef X
+/* src/net/netsim.zig; not called with sv_pingFloor 0: src/server/pingfloor_test.zig tests it */
+long long NetSim_Now(void) { abort(); }
+void NetSim_HoldUntil(long long us) { abort(); }
+void NetSim_SendAll(void) { abort(); }
 cvar_t *sv_master[MAX_MASTER_SERVERS];
 #define X(n) &n,
 static cvar_t **const ptrs[] = { PTRS(X) &sv_master[0], &sv_master[1], &sv_master[2], &sv_master[3], &sv_master[4] };

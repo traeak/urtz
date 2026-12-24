@@ -26,6 +26,7 @@ const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("server_c");
 const slots = @import("slots.zig");
+const pingfloor = @import("pingfloor.zig");
 
 extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
 extern fn Com_Printf(fmt: [*:0]const u8, ...) void;
@@ -442,6 +443,7 @@ export fn SV_SpawnServer(server: [*:0]u8, kill_bots: c.qboolean) void {
     var last_map: [c.MAX_QPATH]u8 = undefined;
     c.Q_strncpyz(&last_map, c.sv_mapname.*.string, last_map.len);
 
+    pingfloor.letGo();
     c.SV_ShutdownGameProgs();
     Com_Printf("------ Server Initialization ------\n");
     Com_Printf("Server: %s\n", server);
@@ -624,6 +626,7 @@ export fn SV_Init() void {
         .{ &c.sv_antiWallhackSounds, "sv_antiWallhackSounds", "0", archive },
         .{ &c.sv_antiWallhackLog, "sv_antiWallhackLog", "0", archive },
         .{ &c.sv_maxRewind, "sv_maxRewind", "200", archive },
+        .{ &c.sv_pingFloor, "sv_pingFloor", "0", archive },
     };
     for (cvars) |cvar| {
         const found = c.Cvar_Get(cvar[1], cvar[2], cvar[3]);
@@ -640,6 +643,7 @@ export fn SV_Init() void {
 
 /// SV_FinalMessage: to all clients, at once, as the server is about to go
 export fn SV_FinalMessage(message: [*:0]u8) void {
+    pingfloor.stop();
     // twice, in case one is lost
     for (0..2) |_| {
         for (slots.all()) |*client| {

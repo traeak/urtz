@@ -212,10 +212,15 @@ static const char *const cvar_names[] = {
 	"sv_antiWallhackSounds",
 	"sv_antiWallhackLog",
 	"sv_maxRewind",
+	"sv_pingFloor",
 	0 };
 #define DEF(n) extern cvar_t *ref_##n;
-DEF(sv_fps) DEF(sv_netstats) DEF(sv_timeout) DEF(sv_zombietime) DEF(sv_rconPassword) DEF(sv_rconRecoveryPassword) DEF(sv_rconAllowedSpamIP) DEF(sv_privatePassword) DEF(sv_allowDownload) DEF(sv_maxclients) DEF(sv_privateClients) DEF(sv_hostname) DEF(sv_reconnectlimit) DEF(sv_showloss) DEF(sv_padPackets) DEF(sv_killserver) DEF(sv_mapname) DEF(sv_mapChecksum) DEF(sv_serverid) DEF(sv_minRate) DEF(sv_maxRate) DEF(sv_minPing) DEF(sv_maxPing) DEF(sv_gametype) DEF(sv_pure) DEF(sv_floodProtect) DEF(sv_lanForceRate) DEF(sv_strictAuth) DEF(sv_clientsPerIp) DEF(sv_demoNotice) DEF(sv_tellPrefix) DEF(sv_sayPrefix) DEF(sv_demoFolder) DEF(sv_authServerIP) DEF(sv_auth_engine) DEF(sv_disableRadio) DEF(sv_callvoteWaitTime) DEF(sv_ghostRadius) DEF(sv_hideChatCmd) DEF(sv_autoDemo) DEF(sv_noStamina) DEF(sv_noKnife) DEF(sv_dropSuffix) DEF(sv_dropSignature) DEF(sv_checkClientGuid) DEF(sv_antiWallhack) DEF(sv_antiWallhackLead) DEF(sv_antiWallhackSounds) DEF(sv_antiWallhackLog) DEF(sv_maxRewind)
+DEF(sv_fps) DEF(sv_netstats) DEF(sv_timeout) DEF(sv_zombietime) DEF(sv_rconPassword) DEF(sv_rconRecoveryPassword) DEF(sv_rconAllowedSpamIP) DEF(sv_privatePassword) DEF(sv_allowDownload) DEF(sv_maxclients) DEF(sv_privateClients) DEF(sv_hostname) DEF(sv_reconnectlimit) DEF(sv_showloss) DEF(sv_padPackets) DEF(sv_killserver) DEF(sv_mapname) DEF(sv_mapChecksum) DEF(sv_serverid) DEF(sv_minRate) DEF(sv_maxRate) DEF(sv_minPing) DEF(sv_maxPing) DEF(sv_gametype) DEF(sv_pure) DEF(sv_floodProtect) DEF(sv_lanForceRate) DEF(sv_strictAuth) DEF(sv_clientsPerIp) DEF(sv_demoNotice) DEF(sv_tellPrefix) DEF(sv_sayPrefix) DEF(sv_demoFolder) DEF(sv_authServerIP) DEF(sv_auth_engine) DEF(sv_disableRadio) DEF(sv_callvoteWaitTime) DEF(sv_ghostRadius) DEF(sv_hideChatCmd) DEF(sv_autoDemo) DEF(sv_noStamina) DEF(sv_noKnife) DEF(sv_dropSuffix) DEF(sv_dropSignature) DEF(sv_checkClientGuid) DEF(sv_antiWallhack) DEF(sv_antiWallhackLead) DEF(sv_antiWallhackSounds) DEF(sv_antiWallhackLog) DEF(sv_maxRewind) DEF(sv_pingFloor)
 extern cvar_t *ref_sv_master[MAX_MASTER_SERVERS];
+/* src/net/netsim.zig; not called with sv_pingFloor 0: src/server/pingfloor_test.zig tests it */
+long long NetSim_Now(void) { abort(); }
+void NetSim_HoldUntil(long long us) { abort(); }
+void NetSim_SendAll(void) { abort(); }
 static cvar_t *named(const char *n) {
 	int i;
 	for (i = 0; cvar_names[i]; i++) if (!Q_stricmp(n, cvar_names[i])) return &cv[i];
@@ -277,6 +282,7 @@ static void cvars_init(void) {
 	sv_antiWallhackSounds = ref_sv_antiWallhackSounds = &cv[k++];
 	sv_antiWallhackLog = ref_sv_antiWallhackLog = &cv[k++];
 	sv_maxRewind = ref_sv_maxRewind = &cv[k++];
+	sv_pingFloor = ref_sv_pingFloor = &cv[k++];
 	for (i = 0; i < MAX_MASTER_SERVERS; i++) { sprintf(master_names[i], "sv_master%d", i + 1); sv_master[i] = ref_sv_master[i] = &cv[k++]; sv_master[i]->name = master_names[i]; }
 	com_dedicated = &cv[k++]; com_cl_running = &cv[k++]; com_sv_running = &cv[k++]; com_timescale = &cv[k++]; com_speeds = &cv[k++];
 	cl_paused = &cv[k++]; sv_paused = &cv[k++]; cl_shownet = &cv[k++]; com_developer = &cv[k++];

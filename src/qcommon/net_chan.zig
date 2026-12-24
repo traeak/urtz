@@ -37,6 +37,7 @@ extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
 extern fn va(format: [*:0]const u8, ...) [*c]u8;
 extern fn NetSim_Queue(length: c_int, data: ?*const anyopaque, to: *const c.netadr_t, delay_ms: c_int, jitter_ms: c_int) void;
 extern fn NetSim_Flush() void;
+extern fn NetSim_Hold(length: c_int, data: ?*const anyopaque, to: *const c.netadr_t) c_int;
 
 const fragment_size = c.MAX_PACKETLEN - 100;
 const fragment_bit: c_int = @bitCast(@as(c_uint, 1 << 31));
@@ -328,6 +329,8 @@ pub export fn NET_SendPacket(sock: c.netsrc_t, length: c_int, data: ?*const anyo
         c.NA_BOT, c.NA_BAD => return,
         else => {},
     }
+    // to a player with a low ping (sv_pingFloor)?
+    if (sock == c.NS_SERVER and NetSim_Hold(length, data, &to) != 0) return;
     if (sock == c.NS_CLIENT and (0 < c.cl_packetdelay.*.integer or 0 < c.cl_packetjitter.*.integer)) {
         NetSim_Queue(length, data, &to, c.cl_packetdelay.*.integer, c.cl_packetjitter.*.integer);
     } else if (sock == c.NS_SERVER and (0 < c.sv_packetdelay.*.integer or 0 < c.sv_packetjitter.*.integer)) {

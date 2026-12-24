@@ -58,6 +58,7 @@
 #define sv_antiWallhackSounds ref_sv_antiWallhackSounds
 #define sv_antiWallhackLog ref_sv_antiWallhackLog
 #define sv_maxRewind ref_sv_maxRewind
+#define sv_pingFloor ref_sv_pingFloor
 #define SV_BroadcastMessageToClient ref_SV_BroadcastMessageToClient
 #define SV_LogPrintf ref_SV_LogPrintf
 #define SV_LoadPositionFromFile ref_SV_LoadPositionFromFile

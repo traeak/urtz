@@ -12,6 +12,7 @@
 //!  - One message in eight ended with a byte of whatever was on the stack.
 const c = @import("server_c");
 const cast = @import("cast").cast;
+const pingfloor = @import("pingfloor.zig");
 
 extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
 extern fn Com_DPrintf(fmt: [*:0]const u8, ...) void;
@@ -49,10 +50,22 @@ fn decode(client: *c.client_t, msg: *c.msg_t) void {
     xorWith(msg.data, msg.readcount + c.SV_DECODE_START, msg.cursize, client.challenge ^ server_id ^ message_ack, @ptrCast(command));
 }
 
+fn nextFragment(client: *c.client_t) void {
+    pingfloor.begin(client);
+    defer pingfloor.end();
+    c.Netchan_TransmitNextFragment(&client.netchan);
+}
+
+fn transmit(client: *c.client_t, msg: *c.msg_t) void {
+    pingfloor.begin(client);
+    defer pingfloor.end();
+    c.Netchan_Transmit(&client.netchan, msg.cursize, msg.data);
+}
+
 /// SV_Netchan_TransmitNextFragment: and after the last one, the first
 /// message waiting
 pub export fn SV_Netchan_TransmitNextFragment(client: *c.client_t) void {
-    c.Netchan_TransmitNextFragment(&client.netchan);
+    nextFragment(client);
     if (client.netchan.unsentFragments != 0) return;
 
     // make sure the netchan queue has been properly initialized (you never know)
@@ -63,7 +76,7 @@ pub export fn SV_Netchan_TransmitNextFragment(client: *c.client_t) void {
     Com_DPrintf("#462 Netchan_TransmitNextFragment: popping a queued message for transmit\n");
     const waiting: *c.netchan_buffer_t = client.netchan_start_queue;
     encode(client, &waiting.msg);
-    c.Netchan_Transmit(&client.netchan, waiting.msg.cursize, waiting.msg.data);
+    transmit(client, &waiting.msg);
     client.netchan_start_queue = waiting.next;
     if (client.netchan_start_queue == null) {
         Com_DPrintf("#462 Netchan_TransmitNextFragment: emptied queue\n");
@@ -83,7 +96,7 @@ pub export fn SV_Netchan_Transmit(client: *c.client_t, msg: *c.msg_t) void {
     if (0 < msg.cursize and msg.bit & 7 == 0) msg.data[cast(usize, msg.cursize - 1)] = 0;
     if (client.netchan.unsentFragments == 0) {
         encode(client, msg);
-        c.Netchan_Transmit(&client.netchan, msg.cursize, msg.data);
+        transmit(client, msg);
         return;
     }
     Com_DPrintf("#462 SV_Netchan_Transmit: unsent fragments, stacked\n");
@@ -96,7 +109,7 @@ pub export fn SV_Netchan_Transmit(client: *c.client_t, msg: *c.msg_t) void {
     client.netchan_end_queue.* = waiting;
     client.netchan_end_queue = &waiting.next;
     // the next fragment of the current message for now
-    c.Netchan_TransmitNextFragment(&client.netchan);
+    nextFragment(client);
 }
 
 /// SV_Netchan_Process

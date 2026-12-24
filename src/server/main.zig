@@ -29,6 +29,7 @@ const cast = @import("cast").cast;
 const builtin = @import("builtin");
 const c = @import("server_c");
 const slots = @import("slots.zig");
+const pingfloor = @import("pingfloor.zig");
 const toInt = @import("num.zig").toInt;
 
 extern fn Com_Printf(fmt: [*:0]const u8, ...) void;
@@ -95,6 +96,7 @@ pub export var sv_antiWallhackLead: [*c]c.cvar_t = null;
 pub export var sv_antiWallhackSounds: [*c]c.cvar_t = null;
 pub export var sv_antiWallhackLog: [*c]c.cvar_t = null;
 pub export var sv_maxRewind: [*c]c.cvar_t = null;
+pub export var sv_pingFloor: [*c]c.cvar_t = null;
 
 /// What lasts from one call to the next (static in the C's functions)
 var master_adr: [c.MAX_MASTER_SERVERS]c.netadr_t = std.mem.zeroes([c.MAX_MASTER_SERVERS]c.netadr_t);
@@ -684,6 +686,7 @@ export fn SV_CalcPings() void {
         } else {
             cl.ping = @min(@divTrunc(total, count), 999);
         }
+        if (pingfloor.ping(cl)) |ms| cl.ping = ms;
         // for the game too
         c.SV_GameClientNum(cast(c_int, i)).*.ping = cl.ping;
     }
