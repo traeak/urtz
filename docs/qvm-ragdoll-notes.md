@@ -1102,3 +1102,28 @@ mandolin 2 (unchanged — no regression). Remaining dmg diffs are the death-cam
 slide (func41848) and limb-flight integration (one extra limb trace+link the
 oracle emits — abbey/austria "missing"), i.e. slide/clip physics fidelity, not
 velocity or RNG.
+
+## Limb-flight "missing" traces — root cause = func224698 integrator fidelity
+After wiring the (now RNG-exact) limb velocities, abbey/austria dmg still show
+a handful of MISSING limb traces (oracle 14 flight traces, native 10).  The
+gap is NOT the velocity (limb1's 9-step arc matches bit-for-bit) — it is that
+the oracle's SECOND limb, after a partial hit (first trace f=0.1508), keeps
+MOVING: it clips to the hit surface and falls (a 4-trace straight-down chain
+at v≈(0,0,-20)), then rests (last f=0.2614).  Native's func224921-analog
+hit-path zeroes velocity and stops the limb on ANY fraction<1.
+
+The real integrator is **func224698** (223 ops, called via func224921 24×
+per kill = per-part-per-frame): a SUB-STEP loop — it traces the part, and on
+fraction!=1 clips velocity to the plane and CONTINUES (slide/fall) rather than
+stopping; it also carries gravity (CONST 40.0) and a tumble angle
+(π/180, loop bound 360 step 5) — i.e. a spinning limb that slides, not a
+point that stops.  Constants seen: 60.0 (step scale), 40.0 (gravity), 30.0,
+360.0, 0.017453 (deg2rad).
+
+Why mandolin still matches with the naive stop: its limbs hit a FLOOR head-on
+and come to rest in one trace, so stop==clip-here.  A wall/edge graze (abbey/
+austria spawn geometry) diverges.  Faithful fix = port func224698's
+clip-and-continue + sub-step loop; a naive "clip to plane, keep v" regresses
+mandolin (a floor-clipped limb keeps sliding instead of resting).  This is a
+dedicated integrator port, distinct from RNG/velocity (both solved) and the
+death-cam slide (func41848).
