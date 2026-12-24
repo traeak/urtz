@@ -388,6 +388,7 @@ fn fixCommands(place: usize) void {
         c.RC_SCREENSHOT => @sizeOf(c.screenshotCommand_t),
         c.RC_VIDEOFRAME => @sizeOf(c.videoFrameCommand_t),
         c.RC_ARC => @sizeOf(c.arcCommand_t),
+        c.RC_GLOW => @sizeOf(c.glowCommand_t),
         else => return, // RC_END_OF_LIST
     };
 }

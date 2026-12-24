@@ -314,6 +314,7 @@ qboolean R_GetEntityToken( char *a, int b ) NEVER
 qboolean R_inPVS( const vec3_t a, const vec3_t b ) NEVER
 void RE_TakeVideoFrame( int a, int b, byte *c, byte *d, qboolean e ) NEVER
 void RE_DrawArc( const float *a, const float *b, float c, float d, float e, qhandle_t f ) NEVER
+void RE_DrawGlow( const float *a, qhandle_t b ) NEVER
 
 /* ---- a game ------------------------------------------------------------------ */
 

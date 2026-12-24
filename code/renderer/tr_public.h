@@ -103,6 +103,10 @@ typedef struct {
 	// a smooth arc: its circle's middle and the side it is on, half its angle,
 	// and its radii in pixels (src/render/arc.zig: the C doesn't have it)
 	void	(*DrawArc)( const float *center, const float *toward, float half, float inner, float outer, qhandle_t hShader );
+
+	// a glow along the screen's border on a side: right and down, a unit vector
+	// (src/render/glow.zig: the C doesn't have it)
+	void	(*DrawGlow)( const float *toward, qhandle_t hShader );
 } refexport_t;
 
 //

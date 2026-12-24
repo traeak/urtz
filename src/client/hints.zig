@@ -1,7 +1,7 @@
 //! Hints over the game's view, both off unless asked for.  cl_damageHint: an arc on a ring around the
 //! crosshair for each hit, on the side the shot came from (the top is ahead,
 //! the bottom behind); it stays on that side of the world as the view turns,
-//! and fades.
+//! and fades.  2: the screen's border flashes red on that side instead.
 //!
 //! The game sends which way the shot flew with the player's state
 //! (damageYaw, 256 to the circle), and 255 with a damagePitch of 255 for
@@ -39,6 +39,8 @@ const Damage = struct {
 /// ms a hint is shown, the last part of it fading
 const shown = 1500;
 const fading = 1000;
+/// and a flash, fading from the start
+const flash = 800;
 /// a hit this close to another's side (a cosine) is shown as the same
 const same_side = 0.966;
 
@@ -99,6 +101,12 @@ fn onRing(from: [2]f32, left: [2]f32) [2]f32 {
 fn alphaAt(hit: Hit, time: c_int) f32 {
     const rest = cast(f32, shown - (time -% hit.time)) / fading;
     return hit.strength * std.math.clamp(rest, 0, 1);
+}
+
+/// The flash of a hit: quick at first, then slower
+fn flashAt(hit: Hit, time: c_int) f32 {
+    const rest = std.math.clamp(1 - cast(f32, time -% hit.time) / flash, 0, 1);
+    return hit.strength * rest * rest;
 }
 
 /// The half width (a tangent) and radii of the screen's height
@@ -209,10 +217,12 @@ pub fn draw() void {
     if (ps.pm_type == c.PM_INTERMISSION or c.Cvar_VariableIntegerValue("cg_draw2D") == 0) return;
     if (cl_soundHint.*.integer != 0) drawSounds(ps.clientNum);
     if (cl_damageHint.*.integer != 0) for (hits.list) |slot| if (slot) |hit| {
-        const color = [4]f32{ 1, 0.1, 0.05, 0.9 * alphaAt(hit, c.cl.serverTime) };
+        const flashes = 2 <= cl_damageHint.*.integer;
+        const color = [4]f32{ 1, 0.1, 0.05, if (flashes) 0.6 * flashAt(hit, c.cl.serverTime) else 0.9 * alphaAt(hit, c.cl.serverTime) };
         if (color[3] <= 0) continue;
         c.re.SetColor.?(&color);
-        drawArc(damage_arc, onRing(hit.from, view_left));
+        const side = onRing(hit.from, view_left);
+        if (flashes) c.re.DrawGlow.?(&side, c.cls.whiteShader) else drawArc(damage_arc, side);
     };
     c.re.SetColor.?(null);
 }
@@ -309,6 +319,16 @@ test "which changes are hits" {
     // another player's view
     h.see(6, .{ .event = 3, .yaw = 50, .pitch = 1, .count = 30 }, 3100);
     try testing.expectEqual(0, count(&h));
+}
+
+test "a flash is brightest at the hit, and over before the arc" {
+    const hit: Hit = .{ .from = .{ 1, 0 }, .strength = 0.7, .time = 1000 };
+    try testing.expectEqual(0.7, flashAt(hit, 1000));
+    // (the game's clock can be a little behind the last state's)
+    try testing.expectEqual(0.7, flashAt(hit, 980));
+    try testing.expect(flashAt(hit, 1200) < flashAt(hit, 1100));
+    try testing.expectEqual(0, flashAt(hit, 1000 + flash));
+    try testing.expect(flash < shown);
 }
 
 test "the sounds' sides" {

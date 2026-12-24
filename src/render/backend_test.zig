@@ -508,6 +508,31 @@ test "arcs share a batch with pictures, each with its own points" {
     try testing.expectEqual(cast(c_int, index), tess.numIndexes);
 }
 
+test "a glow shares a batch with pictures, with its own points" {
+    const glow = @import("glow.zig");
+    var prng = std.Random.DefaultPrng.init(1);
+    var l = ready(Z);
+    l.pic(prng.random(), 3);
+    const toward = [2]f32{ -1, 0 };
+    for (0..2) |_| l.add(c.glowCommand_t, .{ .commandId = c.RC_GLOW, .shader = &u_shaders[3], .toward = toward });
+    finish(Z, l);
+    const tess = &c.tess;
+    const size = [2]f32{ cast(f32, c.glConfig.vidWidth), cast(f32, c.glConfig.vidHeight) };
+    var index: usize = 6;
+    for (0..2) |i| {
+        const first = 4 + i * glow.most_points;
+        for (0..glow.columns) |column| for (0..glow.rings) |ring|
+            try testing.expectEqual(glow.point(toward, size, column, ring).at, tess.xyz[first + column * glow.rings + ring][0..2].*);
+        for (0..glow.columns - 1) |column| if (glow.seen(toward, column)) for (0..glow.rings - 1) |ring| for (glow.corners(column, ring)) |corner| {
+            try testing.expectEqual(first + corner, tess.indexes[index]);
+            index += 1;
+        };
+    }
+    try testing.expectEqual(@as(c_int, 4 + 2 * glow.most_points), tess.numVertexes);
+    try testing.expectEqual(cast(c_int, index), tess.numIndexes);
+    try testing.expect(index < 6 + 2 * glow.most_indexes);
+}
+
 test "a view is smoothed once, before the 2D pictures above it" {
     inline for (.{ C, Z }) |S| for ([_]struct { flags: c_int, pics: bool, on: f32, times: usize }{
         .{ .flags = 0, .pics = true, .on = 1, .times = 1 },

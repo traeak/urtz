@@ -7,6 +7,7 @@ const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
 const arcs = @import("arc.zig");
+const glow = @import("glow.zig");
 const soft = @import("soft.zig");
 
 pub export var backEndData: [c.SMP_FRAMES][*c]c.backEndData_t = @splat(null);
@@ -338,6 +339,33 @@ fn drawArc(cmd: *align(1) const c.arcCommand_t) void {
     tess.numVertexes += cast(c_int, columns * arcs.rings);
 }
 
+fn drawGlow(cmd: *align(1) const c.glowCommand_t) void {
+    const toward: [2]f32 = cmd.toward;
+    if (backEnd.projection2D == 0) begin2D();
+    if (cmd.shader != tess.shader or tess.numIndexes == 0) {
+        endBatch();
+        backEnd.currentEntity = &backEnd.entity2D;
+        c.RB_BeginSurface(cmd.shader, 0);
+    }
+    c.RB_CheckOverflow(glow.most_points, glow.most_indexes);
+    const first = at(tess.numVertexes);
+    const size = [2]f32{ float(c.glConfig.vidWidth), float(c.glConfig.vidHeight) };
+    for (0..glow.columns) |column| for (0..glow.rings) |ring| {
+        const point = glow.point(toward, size, column, ring);
+        const n = first + column * glow.rings + ring;
+        tess.xyz[n][0..3].* = .{ point.at[0], point.at[1], 0 };
+        tess.texCoords[n][0] = .{ 0, 0 };
+        tess.vertexColors[n] = backEnd.color2D;
+        tess.vertexColors[n][3] = toByte(float(backEnd.color2D[3]) * point.alpha);
+        if (column + 1 == glow.columns or ring + 1 == glow.rings or !glow.seen(toward, column)) continue;
+        for (glow.corners(column, ring)) |corner| {
+            tess.indexes[at(tess.numIndexes)] = cast(c_uint, first + corner);
+            tess.numIndexes += 1;
+        }
+    };
+    tess.numVertexes += glow.most_points;
+}
+
 /// An image on a part of the window, above everything
 fn drawImage(source: c_uint, image: [*c]c.image_t, x: [2]f32, y: [2]f32, s: [2]f32, t: [2]f32, color: [4]f32) void {
     const indexes = [6]c.glIndex_t{ 0, 1, 2, 0, 2, 3 };
@@ -471,6 +499,7 @@ pub export fn RB_ExecuteRenderCommands(list: *const anyopaque) void {
         },
         c.RC_STRETCH_PIC => stretchPic(take(c.stretchPicCommand_t, &p)),
         c.RC_ARC => drawArc(take(c.arcCommand_t, &p)),
+        c.RC_GLOW => drawGlow(take(c.glowCommand_t, &p)),
         c.RC_DRAW_SURFS => {
             const cmd = take(c.drawSurfsCommand_t, &p);
             endBatch();

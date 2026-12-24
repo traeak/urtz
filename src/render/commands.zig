@@ -169,6 +169,14 @@ pub export fn RE_DrawArc(center: [*c]const f32, toward: [*c]const f32, half: f32
     cmd.outer = outer;
 }
 
+/// A glow along the screen's border (glow.zig), in the color last set
+pub export fn RE_DrawGlow(toward: [*c]const f32, shader: c.qhandle_t) void {
+    if (c.tr.registered == 0) return;
+    const cmd = add(c.glowCommand_t, c.RC_GLOW) orelse return;
+    cmd.shader = c.R_GetShaderByHandle(shader);
+    cmd.toward = toward[0..2].*;
+}
+
 pub export fn RE_TakeVideoFrame(width: c_int, height: c_int, capture: [*c]u8, encode: [*c]u8, motion_jpeg: c.qboolean) void {
     if (c.tr.registered == 0) return;
     const cmd = add(c.videoFrameCommand_t, c.RC_VIDEOFRAME) orelse return;

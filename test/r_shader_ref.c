@@ -387,6 +387,8 @@ static void reset_commands( void ) {
 	c += sizeof( videoFrameCommand_t );
 	*(int *)c = RC_ARC;
 	c += sizeof( arcCommand_t );
+	*(int *)c = RC_GLOW;
+	c += sizeof( glowCommand_t );
 	ds = (drawSurfsCommand_t *)c;
 	memset( ds, 0, sizeof *ds );
 	ds->commandId = RC_DRAW_SURFS;

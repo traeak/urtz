@@ -709,6 +709,10 @@ pub fn build(b: *std.Build) void {
     const arc_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/arc.zig"), .target = target, .optimize = optimize });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = arc_test_mod })).step);
 
+    // A glow along the screen's border, for the hints (src/render/glow.zig).
+    const glow_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/glow.zig"), .target = target, .optimize = optimize });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = glow_test_mod })).step);
+
     // Plants that sway (src/render/sway.zig).
     const sway_test_mod = zmod(b, .{
         .root_source_file = b.path("src/render/sway_test.zig"),
