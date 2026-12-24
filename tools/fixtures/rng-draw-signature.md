@@ -168,3 +168,25 @@ bit-exactly at frame-0 on mandolin/abbey/austria (see commits). Full pre-kill
 match needs the two consumers above; each is a bounded-but-deep RE of an
 internal spawn/portal table (entity-registration order dependent), not a
 BSP-derivable count for the mand/abb edge entries.
+
+## func168114 — fully traced provenance (this session)
+func168114 is the **random deathmatch spawn-point selection**. Call chain:
+    func175123 (SpawnBody / spawn selection, 1549 ops)
+      └─ if (ent->+3096 == 3)   // spawnType == deathmatch-random
+           func168657            // thin wrapper, copies two vectors to globals
+             └─ func6717
+                  └─ if (func276433(hash 0x82C2D8F2) != NULL)  // deathmatch spawn lookup hit
+                       func168114  -> draws random() to pick the spawn point
+func168114 draws once per entry; entries == the number of deathmatch-random
+spawn selections the scenario performs (mand=0 spawns via info_player_start so
+the spawnType/lookup gate fails; abb/aus=1; fir=2).
+
+So func168114's count is an EMERGENT runtime output of the spawn/respawn flow
+(gametype 7 here; per-spawn +3096==3 gate + the deathmatch lookup), NOT a
+static BSP-entity count. Native currently spawns deterministically
+(chosenSpawn(), no RNG) so it never runs this path — that's the entire gap.
+
+To reproduce natively: port func175123's deathmatch-random spawn selection
+enough to fire the same number of rngDraw() calls per scenario (once per
+random deathmatch pick). This is a real chunk of the respawn subsystem; the
+1-vs-2 fir/abbey difference is decided by that selection loop, not the map.
