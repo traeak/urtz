@@ -14,16 +14,16 @@ const builtin = @import("builtin");
 const jit = @import("jit.zig");
 const Op = @import("types.zig").Op;
 
-const win64 = builtin.os.tag == .windows;
+pub const win64 = builtin.os.tag == .windows;
 
-const R = enum(u4) { rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15 };
+pub const R = enum(u4) { rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15 };
 /// Integer argument registers of the C calling convention.
-const A = if (win64) [4]R{ .rcx, .rdx, .r8, .r9 } else [4]R{ .rdi, .rsi, .rdx, .rcx };
+pub const A = if (win64) [4]R{ .rcx, .rdx, .r8, .r9 } else [4]R{ .rdi, .rsi, .rdx, .rcx };
 
-const Mem = struct { base: R, index: ?R = null, scale: u2 = 0, disp: i32 = 0 };
+pub const Mem = struct { base: R, index: ?R = null, scale: u2 = 0, disp: i32 = 0 };
 
 /// Operand stack slot `k` relative to the index in bl.
-fn slot(k: i32) Mem {
+pub fn slot(k: i32) Mem {
     return .{ .base = .r13, .index = .rbx, .scale = 2, .disp = 4 * k };
 }
 /// The data segment at offset `r` (already masked).
@@ -31,41 +31,41 @@ fn data(r: R) Mem {
     return .{ .base = .r12, .index = r };
 }
 
-const Cond = enum(u8) { o, no, b, ae, e, ne, be, a, s, ns, p, np, l, ge, le, g };
+pub const Cond = enum(u8) { o, no, b, ae, e, ne, be, a, s, ns, p, np, l, ge, le, g };
 
 /// Branch/call targets: instructions 0..count-1, then these.
-const Label = enum(u32) { exit, err_call, err_jump, err_div, err_overflow, ccall };
-const n_labels = std.enums.values(Label).len;
+pub const Label = enum(u32) { exit, err_call, err_jump, err_div, err_overflow, ccall };
+pub const n_labels = std.enums.values(Label).len;
 
-const Asm = struct {
+pub const Asm = struct {
     buf: std.ArrayList(u8) = .empty,
     gpa: std.mem.Allocator,
     fixups: std.ArrayList(struct { pos: u32, target: u32 }) = .empty,
     table_refs: std.ArrayList(u32) = .empty,
     count: u32,
 
-    fn byte(a: *Asm, v: u8) !void {
+    pub fn byte(a: *Asm, v: u8) !void {
         try a.buf.append(a.gpa, v);
     }
-    fn bytes(a: *Asm, v: []const u8) !void {
+    pub fn bytes(a: *Asm, v: []const u8) !void {
         try a.buf.appendSlice(a.gpa, v);
     }
-    fn imm32(a: *Asm, v: i32) !void {
+    pub fn imm32(a: *Asm, v: i32) !void {
         try a.bytes(&std.mem.toBytes(std.mem.nativeToLittle(i32, v)));
     }
-    fn imm64(a: *Asm, v: u64) !void {
+    pub fn imm64(a: *Asm, v: u64) !void {
         try a.bytes(&std.mem.toBytes(std.mem.nativeToLittle(u64, v)));
     }
-    fn pos(a: *Asm) u32 {
+    pub fn pos(a: *Asm) u32 {
         return cast(u32, a.buf.items.len);
     }
 
-    fn rex(a: *Asm, w: bool, reg: u4, index: u4, base: u4) !void {
+    pub fn rex(a: *Asm, w: bool, reg: u4, index: u4, base: u4) !void {
         const v: u8 = 0x40 | @as(u8, @intFromBool(w)) << 3 | @as(u8, reg >> 3) << 2 | @as(u8, index >> 3) << 1 | @as(u8, base >> 3);
         if (v != 0x40) try a.byte(v);
     }
     /// [prefix] [REX] opcode ModRM(+SIB, disp) with a memory operand.
-    fn mem(a: *Asm, pfx: ?u8, w: bool, op: []const u8, reg: u4, m: Mem) !void {
+    pub fn mem(a: *Asm, pfx: ?u8, w: bool, op: []const u8, reg: u4, m: Mem) !void {
         if (pfx) |p| try a.byte(p);
         const b: u4 = @backingInt(m.base);
         const x: u4 = if (m.index) |i| @backingInt(i) else 0;
@@ -78,7 +78,7 @@ const Asm = struct {
         if (mod == 1) try a.byte(@bitCast(cast(i8, m.disp))) else if (mod == 2) try a.imm32(m.disp);
     }
     /// [prefix] [REX] opcode ModRM with a register operand (rm).
-    fn rr(a: *Asm, pfx: ?u8, w: bool, op: []const u8, reg: u4, rm: u4) !void {
+    pub fn rr(a: *Asm, pfx: ?u8, w: bool, op: []const u8, reg: u4, rm: u4) !void {
         if (pfx) |p| try a.byte(p);
         try a.rex(w, reg, 0, rm);
         try a.bytes(op);
@@ -86,45 +86,45 @@ const Asm = struct {
     }
 
     // -- instructions --
-    fn load(a: *Asm, r: R, m: Mem) !void { // mov r32, m32
+    pub fn load(a: *Asm, r: R, m: Mem) !void { // mov r32, m32
         try a.mem(null, false, &.{0x8B}, @backingInt(r), m);
     }
-    fn store(a: *Asm, m: Mem, r: R) !void { // mov m32, r32
+    pub fn store(a: *Asm, m: Mem, r: R) !void { // mov m32, r32
         try a.mem(null, false, &.{0x89}, @backingInt(r), m);
     }
-    fn storeImm(a: *Asm, m: Mem, v: i32) !void { // mov m32, imm32
+    pub fn storeImm(a: *Asm, m: Mem, v: i32) !void { // mov m32, imm32
         try a.mem(null, false, &.{0xC7}, 0, m);
         try a.imm32(v);
     }
-    fn movImm(a: *Asm, r: R, v: i32) !void { // mov r32, imm32
+    pub fn movImm(a: *Asm, r: R, v: i32) !void { // mov r32, imm32
         try a.rex(false, 0, 0, @backingInt(r));
         try a.byte(0xB8 + @as(u8, @backingInt(r) & 7));
         try a.imm32(v);
     }
-    fn movImm64(a: *Asm, r: R, v: u64) !void { // mov r64, imm64
+    pub fn movImm64(a: *Asm, r: R, v: u64) !void { // mov r64, imm64
         try a.rex(true, 0, 0, @backingInt(r));
         try a.byte(0xB8 + @as(u8, @backingInt(r) & 7));
         try a.imm64(v);
     }
-    fn mov(a: *Asm, dst: R, src: R) !void { // mov r32, r32
+    pub fn mov(a: *Asm, dst: R, src: R) !void { // mov r32, r32
         try a.rr(null, false, &.{0x89}, @backingInt(src), @backingInt(dst));
     }
-    fn lea(a: *Asm, r: R, m: Mem) !void { // lea r32, m
+    pub fn lea(a: *Asm, r: R, m: Mem) !void { // lea r32, m
         try a.mem(null, false, &.{0x8D}, @backingInt(r), m);
     }
-    fn andImm(a: *Asm, r: R, v: u32) !void { // and r32, imm32
+    pub fn andImm(a: *Asm, r: R, v: u32) !void { // and r32, imm32
         try a.rr(null, false, &.{0x81}, 4, @backingInt(r));
         try a.imm32(@bitCast(v));
     }
-    fn cmpImm(a: *Asm, r: R, v: i32) !void { // cmp r32, imm32
+    pub fn cmpImm(a: *Asm, r: R, v: i32) !void { // cmp r32, imm32
         try a.rr(null, false, &.{0x81}, 7, @backingInt(r));
         try a.imm32(v);
     }
     /// add/sub bl, n: move the operand stack index.
-    fn spAdd(a: *Asm, n: i8) !void {
+    pub fn spAdd(a: *Asm, n: i8) !void {
         if (0 < n) try a.bytes(&.{ 0x80, 0xC3, cast(u8, n) }) else if (n < 0) try a.bytes(&.{ 0x80, 0xEB, cast(u8, -@as(i16, n)) });
     }
-    fn push(a: *Asm, v: union(enum) { imm: i32, reg: R }) !void {
+    pub fn push(a: *Asm, v: union(enum) { imm: i32, reg: R }) !void {
         try a.spAdd(1);
         switch (v) {
             .imm => |i| try a.storeImm(slot(0), i),
@@ -132,45 +132,45 @@ const Asm = struct {
         }
     }
     /// r = r & dataMask: r is now an offset into the data segment.
-    fn mask(a: *Asm, r: R, m: u32) !void {
+    pub fn mask(a: *Asm, r: R, m: u32) !void {
         try a.andImm(r, m);
     }
 
-    fn rel32(a: *Asm, target: u32) !void {
+    pub fn rel32(a: *Asm, target: u32) !void {
         try a.fixups.append(a.gpa, .{ .pos = a.pos(), .target = target });
         try a.imm32(0);
     }
-    fn label(a: *Asm, l: Label) u32 {
+    pub fn label(a: *Asm, l: Label) u32 {
         return a.count + @backingInt(l);
     }
-    fn jmp(a: *Asm, target: u32) !void {
+    pub fn jmp(a: *Asm, target: u32) !void {
         try a.byte(0xE9);
         try a.rel32(target);
     }
-    fn jcc(a: *Asm, cc: Cond, target: u32) !void {
+    pub fn jcc(a: *Asm, cc: Cond, target: u32) !void {
         try a.bytes(&.{ 0x0F, 0x80 + @backingInt(cc) });
         try a.rel32(target);
     }
-    fn call(a: *Asm, target: u32) !void {
+    pub fn call(a: *Asm, target: u32) !void {
         try a.byte(0xE8);
         try a.rel32(target);
     }
     /// Short forward jump, patched by `here`.
-    fn jcc8(a: *Asm, cc: ?Cond) !u32 {
+    pub fn jcc8(a: *Asm, cc: ?Cond) !u32 {
         try a.byte(if (cc) |x| 0x70 + @backingInt(x) else 0xEB);
         try a.byte(0);
         return a.pos();
     }
-    fn here(a: *Asm, from: u32) void {
+    pub fn here(a: *Asm, from: u32) void {
         a.buf.items[from - 1] = cast(u8, a.pos() - from);
         std.debug.assert(a.pos() - from <= 127); // rel8
     }
     /// Call a C function: rax = fn, its arguments already in A[...].
-    fn ccall(a: *Asm, f: usize) !void {
+    pub fn ccall(a: *Asm, f: usize) !void {
         try a.movImm64(.rax, f);
         try a.call(a.label(.ccall));
     }
-    fn sse(a: *Asm, op: u8, x: u4, m: Mem) !void { // F3 0F op xmm, m32
+    pub fn sse(a: *Asm, op: u8, x: u4, m: Mem) !void { // F3 0F op xmm, m32
         try a.mem(0xF3, false, &.{ 0x0F, op }, x, m);
     }
 };
@@ -186,15 +186,8 @@ pub const Output = struct {
     }
 };
 
-pub fn compile(gpa: std.mem.Allocator, p: *const jit.Program) !Output {
-    var a: Asm = .{ .gpa = gpa, .count = p.count };
-    defer a.buf.deinit(gpa);
-    defer a.fixups.deinit(gpa);
-    defer a.table_refs.deinit(gpa);
-    const offs = try gpa.alloc(u32, p.count + n_labels);
-    defer gpa.free(offs);
-
-    // ---- entry stub: fn (image, opstack, ps) callconv(.c) u32 ----
+/// The start of the entry stub: fn (image, opstack, ps) callconv(.c) u32.
+pub fn enterStub(a: *Asm) !void {
     // pushes + 8 leave rsp 16-aligned; rbp marks the frame errors unwind to
     for ([_]u8{ 0x55, 0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57 }) |b| try a.byte(b); // push rbp rbx r12 r13 r14 r15
     try a.bytes(&.{ 0x48, 0x83, 0xEC, 0x08 }); // sub rsp, 8
@@ -204,12 +197,51 @@ pub fn compile(gpa: std.mem.Allocator, p: *const jit.Program) !Output {
     try a.mov(.r14, A[2]);
     try a.bytes(&.{ 0x31, 0xDB }); // xor ebx, ebx
     try a.mem(null, true, &.{0x8D}, @backingInt(R.r15), .{ .base = .rsp, .disp = -jit.NATIVE_STACK_LIMIT }); // lea r15, [rsp - limit]
-    try a.call(0); // vmMain
-    try a.mov(.rax, .rbx);
+}
+
+/// Its end, which errors jump to: returns eax.
+pub fn exitStub(a: *Asm, offs: []u32) !void {
     offs[a.label(.exit)] = a.pos();
     try a.bytes(&.{ 0x48, 0x89, 0xEC }); // mov rsp, rbp
     try a.bytes(&.{ 0x48, 0x83, 0xC4, 0x08 }); // add rsp, 8
     for ([_]u8{ 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x5D, 0xC3 }) |b| try a.byte(b); // pop r15 r14 r13 r12 rbx rbp; ret
+}
+
+/// The error exits, and the way to call C.
+pub fn sharedStubs(a: *Asm, offs: []u32) !void {
+    inline for (.{ .{ Label.err_call, jit.Status.bad_call }, .{ Label.err_jump, jit.Status.bad_jump }, .{ Label.err_div, jit.Status.div }, .{ Label.err_overflow, jit.Status.overflow } }) |e| {
+        offs[a.label(e[0])] = a.pos();
+        try a.movImm(.rax, cast(i32, @backingInt(e[1])));
+        try a.jmp(a.label(.exit));
+    }
+    // C call with rax = function: realign the stack (QVM calls leave it
+    // anywhere) and, on Windows, give the callee its 32 bytes of home space
+    offs[a.label(.ccall)] = a.pos();
+    const frame: u8 = if (win64) 48 else 16;
+    const save: i32 = if (win64) 32 else 0;
+    try a.bytes(&.{ 0x49, 0x89, 0xE3 }); // mov r11, rsp
+    try a.bytes(&.{ 0x48, 0x83, 0xE4, 0xF0 }); // and rsp, -16
+    try a.bytes(&.{ 0x48, 0x83, 0xEC, frame }); // sub rsp, frame
+    try a.mem(null, true, &.{0x89}, @backingInt(R.r11), .{ .base = .rsp, .disp = save }); // mov [rsp+save], r11
+    try a.bytes(&.{ 0xFF, 0xD0 }); // call rax
+    try a.mem(null, true, &.{0x8B}, @backingInt(R.rsp), .{ .base = .rsp, .disp = save }); // mov rsp, [rsp+save]
+    try a.byte(0xC3);
+}
+
+/// Compile with every check, assuming nothing of the program: for those
+/// flow.zig doesn't accept (jit_x64_fast.zig has the others).
+pub fn compile(gpa: std.mem.Allocator, p: *const jit.Program) !Output {
+    var a: Asm = .{ .gpa = gpa, .count = p.count };
+    defer a.buf.deinit(gpa);
+    defer a.fixups.deinit(gpa);
+    defer a.table_refs.deinit(gpa);
+    const offs = try gpa.alloc(u32, p.count + n_labels);
+    defer gpa.free(offs);
+
+    try enterStub(&a);
+    try a.call(0); // vmMain
+    try a.mov(.rax, .rbx);
+    try exitStub(&a, offs);
 
     // ---- the program ----
     const mask = p.data_mask;
@@ -437,24 +469,7 @@ pub fn compile(gpa: std.mem.Allocator, p: *const jit.Program) !Output {
         }
     }
 
-    // ---- shared stubs ----
-    inline for (.{ .{ Label.err_call, jit.Status.bad_call }, .{ Label.err_jump, jit.Status.bad_jump }, .{ Label.err_div, jit.Status.div }, .{ Label.err_overflow, jit.Status.overflow } }) |e| {
-        offs[a.label(e[0])] = a.pos();
-        try a.movImm(.rax, cast(i32, @backingInt(e[1])));
-        try a.jmp(a.label(.exit));
-    }
-    // C call with rax = function: realign the stack (QVM calls leave it
-    // anywhere) and, on Windows, give the callee its 32 bytes of home space
-    offs[a.label(.ccall)] = a.pos();
-    const frame: u8 = if (win64) 48 else 16;
-    const save: i32 = if (win64) 32 else 0;
-    try a.bytes(&.{ 0x49, 0x89, 0xE3 }); // mov r11, rsp
-    try a.bytes(&.{ 0x48, 0x83, 0xE4, 0xF0 }); // and rsp, -16
-    try a.bytes(&.{ 0x48, 0x83, 0xEC, frame }); // sub rsp, frame
-    try a.mem(null, true, &.{0x89}, @backingInt(R.r11), .{ .base = .rsp, .disp = save }); // mov [rsp+save], r11
-    try a.bytes(&.{ 0xFF, 0xD0 }); // call rax
-    try a.mem(null, true, &.{0x8B}, @backingInt(R.rsp), .{ .base = .rsp, .disp = save }); // mov rsp, [rsp+save]
-    try a.byte(0xC3);
+    try sharedStubs(&a, offs);
 
     for (a.fixups.items) |fx| {
         const rel: i64 = @as(i64, offs[fx.target]) - (@as(i64, fx.pos) + 4);

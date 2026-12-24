@@ -36,13 +36,33 @@ the C header in a test). `-Dqvm-jit=false` runs QVMs in the interpreter.
   JIT likewise (ui ~140,000, game 19,623, cgame 31,878 with client-time
   values masked). Screenshots match apart from the fps counter, for the
   interpreter and the JIT, on Linux and (JIT) Windows under Wine.
+* On x86-64 there are two translators. `flow.zig` checks that a program has
+  the shape compilers make: a row of functions, branches that stay inside
+  them, and an operand stack whose depth is known at every instruction. If
+  so (cgame, ui and game all are), `jit_x64_fast.zig` keeps values in
+  registers, puts constants and addresses into the instructions that use
+  them, and accesses the stack frame that ENTER checked without a mask;
+  other addresses are masked as before. Its code is 3.5 times smaller
+  (cgame 1.4 MB, was 4.8, without the call table). A program of another
+  shape gets `jit_x64.zig`'s code, which checks everything. What a valid
+  QVM can't notice: in the fast code a call that doesn't land on an ENTER, a
+  computed jump out of the function or to where a value is on the operand
+  stack, and a programStack that runs below 0 are errors, where the slow
+  code and the interpreter carry on; and a function that returns nothing
+  returns 0, not what the operand stack held. arm64 has only the slow kind.
+* `zig build test-vm` runs only the tests of this layer.
 * Speed, on a dedicated server with 10 bots at `timescale 8` for 25 s
   (83% of its CPU in the C interpreter): the Zig JIT uses 1.0 s of CPU,
   the C JIT it replaced 1.7 s, the Zig interpreter (threaded dispatch:
   each opcode jumps straight to the next) 2.1-2.4 s, the C interpreter
-  2.9-3.3 s. The JIT's code for the game QVM is 8.0 MB on x86-64
-  (including its 2.4 MB jump table; the C JIT's was 9.4 MB), 9.4 MB on
-  arm64.
+  2.9-3.3 s. Its code for the game QVM was 8.0 MB on x86-64 (including
+  its 2.4 MB jump table; the C JIT's was 9.4 MB), 9.4 MB on arm64.
+  The fast code, measured later on a slower day for the machine: 1.0 s
+  where the slow code takes 2.0, and 3.9 MB. Replaying a demo, cgame and ui
+  take a quarter of the processor cycles they took, as many as in Quake3e.
+* The fast code against the interpreter on the real game QVM: `qvmrec`'s
+  six scenarios on four maps, up to 400 frames each, make the same system
+  calls, and leave the same data segment after every call into the VM.
 * arm64: the dedicated server, built static for arm64 Linux, runs the game
   QVM compiled under qemu (bots, `map_restart`). macOS on Apple Silicon
   maps the code `MAP_JIT` and flips it between writable and executable;

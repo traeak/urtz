@@ -2,14 +2,15 @@
 //! code/qcommon/vm_x86_64.c (x86-64 System V only, no longer built) with
 //! backends for x86-64 (System V and Windows) and arm64 (Linux, macOS,
 //! Windows): jit_x64.zig and jit_a64.zig.  Exports VM_Compile /
-//! VM_CallCompiled.
+//! VM_CallCompiled.  On x86-64 a program of the shape compilers make
+//! (flow.zig) gets faster code, from jit_x64_fast.zig.
 //!
 //! The generated code does what the interpreter (interp.zig) does, store for
 //! store, so the data segment after a call is identical (the differential
 //! test compares it); the same hardening applies:
 //!   * every data access is masked into the data segment;
-//!   * the operand stack is a ring indexed by a byte (256 slots, plus a few
-//!     spare so no access needs to wrap), so it can't overrun memory;
+//!   * the operand stack is a ring indexed by a byte (256 slots, plus
+//!     spare ones so no access needs to wrap), so it can't overrun memory;
 //!   * OP_CALL / OP_JUMP targets are checked against the instruction count,
 //!     branch targets at compile time; integer division by zero and
 //!     INT_MIN / -1 are errors, OP_CVFI of NaN / out of range gives INT_MIN;
@@ -37,11 +38,19 @@ pub const backend = switch (builtin.cpu.arch) {
     else => @compileError("no QVM JIT for this architecture"),
 };
 
+const flow = @import("flow.zig");
+const fast = if (builtin.cpu.arch == .x86_64) @import("jit_x64_fast.zig") else struct {};
+
 extern var vm_debugLevel: c_int;
+
+/// For the tests: compile everything as if flow.zig refused it, and how many
+/// programs got the faster code.
+pub var refuse_all = false;
+pub var n_fast: u32 = 0;
 
 /// Operand stack slots: a 256-entry ring plus spare slots for the small
 /// positive offsets generated code adds to the ring index.
-pub const OPSTACK_SLOTS = 256 + 8;
+pub const OPSTACK_SLOTS = 256 + 32;
 /// How far below its entry the generated code may take the native stack.
 pub const NATIVE_STACK_LIMIT = 128 * 1024;
 
@@ -252,7 +261,7 @@ fn compile(vm: *Vm, header: *t.Header) !void {
         .data_mask = @bitCast(vm.dataMask),
         .vm = vm,
     };
-    var out = try backend.compile(gpa, &prog);
+    var out = try translate(gpa, &prog);
     defer out.deinit(gpa);
 
     // code, then the jump table: native address of every instruction
@@ -273,6 +282,19 @@ fn compile(vm: *Vm, header: *t.Header) !void {
     vm.codeLength = cast(c_int, size);
     vm.destroy = destroy;
     if (vm_debugLevel != 0) t.Com_Printf("VM file %s compiled to %i bytes of code\n", &vm.name, cast(c_int, size));
+}
+
+fn translate(gpa: std.mem.Allocator, prog: *const Program) !backend.Output {
+    if (builtin.cpu.arch == .x86_64 and !refuse_all) {
+        if (try flow.analyze(gpa, prog)) |found| {
+            var f = found;
+            defer f.deinit(gpa);
+            n_fast += 1;
+            return fast.compile(gpa, prog, &f);
+        }
+        t.Com_Printf("VM file %s has an unusual shape: it gets slower code\n", &prog.vm.name);
+    }
+    return backend.compile(gpa, prog);
 }
 
 /// Run vmMain(args[0], args[1..10]) and return its result.  May be entered

@@ -576,7 +576,9 @@ pub fn build(b: *std.Build) void {
     vm_test_mod.addCSourceFiles(.{ .files = &.{"test/vm_test_stubs.c"}, .flags = &c_flags });
     // the stubs' Com_Error longjmps like the engine's (see addCommon)
     if (os == .windows) vm_test_mod.addCMacro("__USE_MINGW_SETJMP_NON_SEH", "1");
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = vm_test_mod })).step);
+    const vm_test_run = b.addRunArtifact(b.addTest(.{ .root_module = vm_test_mod }));
+    test_step.dependOn(&vm_test_run.step);
+    b.step("test-vm", "Run only the QVM tests").dependOn(&vm_test_run.step);
 
     // JPEG decoder and encoder (src/image/jpeg.zig) vs. jpeg-6.
     const jpeg_test_mod = zmod(b, .{

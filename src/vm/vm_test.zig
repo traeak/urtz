@@ -82,7 +82,32 @@ const Gen = struct {
             }
             return;
         }
-        switch (g.r.uintLessThan(u8, 10)) {
+        switch (g.r.uintLessThan(u8, 14)) {
+            10 => { // memory at a constant from a local's address, some of it outside the frame
+                try g.emit(.local, 64 + 4 * g.r.intRangeAtMost(i32, 0, 15));
+                try g.emit(.@"const", 4 * g.r.intRangeAtMost(i32, -40, 40));
+                try g.emit(([_]Op{ .add, .sub })[g.r.uintLessThan(usize, 2)], 0);
+                try g.emit(([_]Op{ .load1, .load2, .load4 })[g.r.uintLessThan(usize, 3)], 0);
+            },
+            11 => { // the same, in one step
+                try g.emit(.local, FRAME + 4 * g.r.intRangeAtMost(i32, -40, 40) + g.r.intRangeAtMost(i32, 0, 3));
+                try g.emit(([_]Op{ .load1, .load2, .load4 })[g.r.uintLessThan(usize, 3)], 0);
+            },
+            12 => { // shift by a constant
+                try g.expr(depth - 1);
+                try g.emit(.@"const", g.r.intRangeAtMost(i32, 0, 31));
+                try g.emit(([_]Op{ .lsh, .rshi, .rshu })[g.r.uintLessThan(usize, 3)], 0);
+            },
+            13 => { // one of two values, by a branch taken with the first on the stack
+                const l = try g.newLabel();
+                try g.expr(depth - 1);
+                try g.expr(depth - 1);
+                try g.expr(depth - 1);
+                try g.code.append(g.gpa, .{ .op = ([_]Op{ .eq, .lti, .gtu, .nef })[g.r.uintLessThan(usize, 4)], .label = l });
+                try g.emit(.pop, 0);
+                try g.expr(depth - 1);
+                g.place(l);
+            },
             0 => {
                 try g.expr(depth - 1);
                 // (no OP_CVFI here: float -> int of NaN or out-of-range values
@@ -174,7 +199,7 @@ const Gen = struct {
     fn stmts(g: *Gen, n: u32) anyerror!void {
         var k: u32 = 0;
         while (k < n) : (k += 1) {
-            switch (g.r.uintLessThan(u8, 9)) {
+            switch (g.r.uintLessThan(u8, 10)) {
                 0, 1 => { // global store, unaligned allowed
                     try g.emit(.@"const", g.r.intRangeAtMost(i32, 0, LOW));
                     try g.expr(3);
@@ -259,6 +284,24 @@ const Gen = struct {
                         try g.stmts(1);
                     },
                 },
+                9 => { // more values at once than there are registers for
+                    const many = g.r.intRangeAtMost(u32, 5, 12);
+                    const floats = g.r.boolean();
+                    try g.emit(.@"const", g.r.intRangeAtMost(i32, 0, LOW));
+                    for (0..many) |_| {
+                        try g.expr(1);
+                        if (floats) {
+                            try g.emit(.@"const", 0x7fff);
+                            try g.emit(.band, 0);
+                            try g.emit(.cvif, 0);
+                        }
+                    }
+                    for (1..many) |_| {
+                        const ops = if (floats) [_]Op{ .addf, .subf, .addf } else [_]Op{ .sub, .bxor, .add };
+                        try g.emit(ops[g.r.uintLessThan(usize, 3)], 0);
+                    }
+                    try g.emit(.store4, 0);
+                },
                 else => {
                     try g.expr(4);
                     try g.emit(.pop, 0);
@@ -327,7 +370,17 @@ const Impl = struct {
 const impls = [_]Impl{
     .{ .name = "C interpreter", .prepare = ref_VM_PrepareInterpreter, .call = ref_VM_CallInterpreted },
     .{ .name = "Zig interpreter", .prepare = VM_PrepareInterpreter, .call = VM_CallInterpreted },
-} ++ if (has_jit) [_]Impl{.{ .name = "JIT", .prepare = VM_Compile, .call = VM_CallCompiled }} else [_]Impl{};
+} ++ if (has_jit) [_]Impl{
+    .{ .name = "JIT", .prepare = VM_Compile, .call = VM_CallCompiled },
+    .{ .name = "JIT, every check", .prepare = compileRefused, .call = VM_CallCompiled },
+} else [_]Impl{};
+
+/// The code for programs flow.zig refuses (on arm64, the only code).
+fn compileRefused(vm: *t.Vm, header: *t.Header) callconv(.c) void {
+    jit.refuse_all = true;
+    defer jit.refuse_all = false;
+    VM_Compile(vm, header);
+}
 
 var cur_vm: *t.Vm = undefined;
 var cur_impl: Impl = undefined;
@@ -441,6 +494,7 @@ test "cvfi of NaN and out-of-range values gives INT_MIN, like x86" {
 test "Zig QVM interpreter and JIT match the C interpreter on random programs" {
     const gpa = std.testing.allocator;
     var n_ins: usize = 0;
+    if (has_jit) jit.n_fast = 0;
     for (0..2500) |seed| {
         var prng = std.Random.DefaultPrng.init(seed);
         var g: Gen = .{ .r = prng.random(), .gpa = gpa };
@@ -470,6 +524,7 @@ test "Zig QVM interpreter and JIT match the C interpreter on random programs" {
         }
     }
     try std.testing.expect(100_000 < n_ins);
+    if (builtin.cpu.arch == .x86_64) try std.testing.expectEqual(@as(u32, 2500), jit.n_fast);
 }
 
 // ---- errors ---------------------------------------------------------------------
@@ -635,12 +690,169 @@ test "errors raised in and by the VM" {
     };
     // (not the C interpreter: it crashes on these, SIGFPE for the divisions)
     for (impls[1..]) |impl| for (cases) |c| {
-        if (c[2] and !std.mem.eql(u8, impl.name, "JIT")) continue;
+        if (c[2] and !std.mem.startsWith(u8, impl.name, "JIT")) continue;
         const err = try runCatching(gpa, impl, c[0]);
         errdefer std.debug.print("{s}: expected \"{s}\", got \"{?s}\"\n", .{ impl.name, c[1], err });
         try std.testing.expect(err != null);
         try std.testing.expectEqualStrings(c[1], err.?);
     };
+}
+
+/// Programs whose vmMain(0) goes where flow.zig says no program does. The
+/// slow code follows them, as the interpreter does; the fast code, which
+/// relies on it, stops.
+const strays = struct {
+    /// vmMain, then a function that returns 5.
+    fn wrap(g: *Gen, body: *const fn (*Gen) anyerror!void) !void {
+        _ = try g.newLabel();
+        try programs.prologue(g);
+        try body(g);
+        try programs.epilogue(g);
+        try g.emit(.enter, FRAME);
+        try g.emit(.@"const", 5);
+        try g.emit(.leave, FRAME);
+    }
+    /// `to`, in a way no compiler sees through.
+    fn hidden(g: *Gen, to: i32) !void {
+        try g.emit(.local, FRAME + 8);
+        try g.emit(.load4, 0); // vmMain's 0
+        try g.emit(.@"const", to);
+        try g.emit(.add, 0);
+    }
+    fn call(g: *Gen, hide: bool) !void {
+        const to = cast(i32, g.code.items.len) + @as(i32, if (hide) 9 else 6);
+        if (hide) try hidden(g, to) else try g.emit(.@"const", to);
+        try g.emit(.call, 0);
+        try g.emit(.pop, 0);
+        try g.code.append(g.gpa, .{ .op = .@"const", .label = 0 });
+        try g.emit(.jump, 0);
+        try g.emit(.ignore, 0); // it lands here, and leaves
+        try g.emit(.@"const", 3);
+        try g.emit(.ignore, 0);
+        try g.emit(.leave, FRAME);
+    }
+    fn callInside(g: *Gen) !void {
+        try call(g, false);
+    }
+    fn callInsideHidden(g: *Gen) !void {
+        try call(g, true);
+    }
+    /// The next function's code, past its ENTER.
+    fn jumpOut(g: *Gen) !void {
+        try g.emit(.@"const", cast(i32, g.code.items.len) + 2 + 2 + 1);
+        try g.emit(.jump, 0);
+    }
+    fn jumpOutHidden(g: *Gen) !void {
+        try hidden(g, cast(i32, g.code.items.len) + 5 + 2 + 1);
+        try g.emit(.jump, 0);
+    }
+    fn jumpBeforeHidden(g: *Gen) !void {
+        try hidden(g, 0); // vmMain's ENTER
+        try g.emit(.jump, 0);
+    }
+    /// To where a value is on the stack.
+    fn jumpDeepHidden(g: *Gen) !void {
+        try hidden(g, cast(i32, g.code.items.len) + 7);
+        try g.emit(.jump, 0);
+        try g.emit(.@"const", 1);
+        try g.emit(.ignore, 0);
+        try g.emit(.pop, 0);
+    }
+};
+
+test "calls and jumps the fast code refuses" {
+    if (builtin.cpu.arch != .x86_64) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    const cases = .{
+        .{ strays.callInside, "VM program counter out of range in OP_CALL" },
+        .{ strays.callInsideHidden, "VM program counter out of range in OP_CALL" },
+        .{ strays.jumpOut, "VM program counter out of range in OP_JUMP" },
+        .{ strays.jumpOutHidden, "VM program counter out of range in OP_JUMP" },
+        .{ strays.jumpBeforeHidden, "VM program counter out of range in OP_JUMP" },
+        .{ strays.jumpDeepHidden, "VM program counter out of range in OP_JUMP" },
+    };
+    inline for (cases, 0..) |c, n| {
+        const build = struct {
+            fn build(g: *Gen) !void {
+                try strays.wrap(g, c[0]);
+            }
+        }.build;
+        errdefer std.debug.print("case {d}\n", .{n});
+        jit.n_fast = 0;
+        const err = try runCatching(gpa, impls[2], build);
+        try std.testing.expectEqual(@as(u32, 1), jit.n_fast);
+        try std.testing.expect(err != null);
+        try std.testing.expectEqualStrings(c[1], err.?);
+    }
+}
+
+test "addresses beside the frame wrap in the data segment" {
+    const gpa = std.testing.allocator;
+    // a frame that leaves 208 bytes below it, and the 48 above
+    const big = DATA_SIZE - 256;
+    const ps = DATA_SIZE - 48 - big;
+    for ([_]i32{ -ps - 400, -ps - 4, -ps, -4, 0, big + 40, big + 48, big + 400 }) |d| {
+        var g: Gen = .{ .r = undefined, .gpa = gpa };
+        defer g.code.deinit(gpa);
+        defer g.labels.deinit(gpa);
+        try g.emit(.enter, big);
+        try g.emit(.@"const", (ps + d) & (DATA_SIZE - 1));
+        try g.emit(.@"const", 77);
+        try g.emit(.store4, 0);
+        try g.emit(.local, d);
+        try g.emit(.load4, 0);
+        try g.emit(.leave, big);
+        const img = try g.encode(&.{});
+        defer gpa.free(img);
+        for (impls) |impl| {
+            var r = try run(gpa, impl, img);
+            defer gpa.free(r.data);
+            defer r.log.deinit(gpa);
+            errdefer std.debug.print("{s}: local {d}\n", .{ impl.name, d });
+            try std.testing.expectEqual(@as(c_int, 77), r.ret[0]);
+        }
+    }
+}
+
+test "programs of another shape get the slow code" {
+    if (builtin.cpu.arch != .x86_64) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    const I = Ins;
+    const cases = [_]struct { []const Ins, bool }{
+        .{ &.{ I{ .op = .enter, .arg = 64 }, .{ .op = .push }, .{ .op = .leave, .arg = 64 } }, true },
+        // leaves another frame than it entered
+        .{ &.{ I{ .op = .enter, .arg = 64 }, .{ .op = .push }, .{ .op = .leave, .arg = 60 } }, false },
+        // no ENTER at the start
+        .{ &.{ I{ .op = .push }, .{ .op = .leave, .arg = 0 } }, false },
+        // runs on: off the end, and into the next function
+        .{ &.{ I{ .op = .enter, .arg = 64 }, .{ .op = .ignore } }, false },
+        .{ &.{ I{ .op = .enter, .arg = 64 }, .{ .op = .ignore }, .{ .op = .enter, .arg = 64 }, .{ .op = .push }, .{ .op = .leave, .arg = 64 } }, false },
+        // too little, and too much, on the operand stack
+        .{ &.{ I{ .op = .enter, .arg = 64 }, .{ .op = .pop }, .{ .op = .push }, .{ .op = .leave, .arg = 64 } }, false },
+        .{ &.{ I{ .op = .enter, .arg = 64 }, .{ .op = .push }, .{ .op = .push }, .{ .op = .leave, .arg = 64 } }, false },
+        .{ &([_]I{.{ .op = .enter, .arg = 64 }} ++ @as([31]I, @splat(.{ .op = .push })) ++ @as([30]I, @splat(.{ .op = .pop })) ++ [_]I{.{ .op = .leave, .arg = 64 }}), false },
+        // a branch to another depth, to another function, to the ENTER
+        .{ &.{ I{ .op = .enter, .arg = 64 }, .{ .op = .push }, .{ .op = .push }, .{ .op = .eq, .arg = 5 }, .{ .op = .push }, .{ .op = .leave, .arg = 64 } }, false },
+        .{ &.{ I{ .op = .enter, .arg = 64 }, .{ .op = .push }, .{ .op = .push }, .{ .op = .eq, .arg = 7 }, .{ .op = .push }, .{ .op = .leave, .arg = 64 }, .{ .op = .enter, .arg = 0 }, .{ .op = .push }, .{ .op = .leave, .arg = 0 } }, false },
+        .{ &.{ I{ .op = .enter, .arg = 64 }, .{ .op = .push }, .{ .op = .push }, .{ .op = .eq, .arg = 0 }, .{ .op = .push }, .{ .op = .leave, .arg = 64 } }, false },
+        // frames that can't be in the data segment
+        .{ &.{ I{ .op = .enter, .arg = -64 }, .{ .op = .push }, .{ .op = .leave, .arg = -64 } }, false },
+        .{ &.{ I{ .op = .enter, .arg = DATA_SIZE - 40 }, .{ .op = .push }, .{ .op = .leave, .arg = DATA_SIZE - 40 } }, false },
+    };
+    for (cases, 0..) |c, n| {
+        errdefer std.debug.print("case {d}\n", .{n});
+        var ops: [80]Op = undefined;
+        var args: [80]i32 = undefined;
+        for (c[0], 0..) |ins, i| {
+            ops[i] = ins.op;
+            args[i] = ins.arg;
+        }
+        const len = c[0].len;
+        const prog: jit.Program = .{ .ops = ops[0..len], .args = args[0..len], .ret_pc = args[0..len], .count = cast(u32, len), .data_mask = DATA_SIZE - 1, .vm = undefined };
+        var found = try @import("flow.zig").analyze(gpa, &prog);
+        defer if (found) |*f| f.deinit(gpa);
+        try std.testing.expectEqual(c[1], found != null);
+    }
 }
 
 // ---- checked system-call arguments (args.zig) ----
