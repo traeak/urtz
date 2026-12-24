@@ -1345,3 +1345,28 @@ Must be conditioned so limb1's genuine carry (constant xyΔ) is preserved —
 that requires per-part velocity instrumentation (QVMREC_PART must scan the
 map's actual part slots, not the hardcoded 407..410 which are mandolin-only;
 that is why the earlier dump read zeros). This is the last limb-flight gap.
+
+## func224921 hit-response — DEFINITIVELY settled by 4-way empirical A/B (clip-continue wins)
+
+All four hit-response variants implemented + measured on the 4 dmg oracles
+(missing/extra traces; mand/fir are stable at 0-missing across all of them):
+
+  variant                         abbey        austria
+  ------------------------------------------------------
+  clip-to-plane + CONTINUE         1 missing   1 missing   ← committed (2d637e7), BEST
+  keep velocity (no clip)          4 missing   6 missing
+  zero velocity on hit             3 missing   3 missing   (+fir 2)
+  rest on ANY fraction<1           8 missing   10 missing  (the old pre-func224698 bug)
+
+So func224921 limbs DO slide (clip-to-plane, keep moving) through intermediate
+grazing hits; they are NOT pure "fly-until-first-contact-then-rest" (that was
+the original 8/10-missing bug), and they are NOT zeroed/held. The 3 settling
+trapPointContents(-1) (abbey: wall f=0.1508, floors f=0.2614/0.4414) are the
+FINAL rests once the clipped velocity collapses, not every hit.
+
+The lone remaining abbey/aus "1 missing" is therefore NOT in func224921's
+per-frame hit rule (exhausted). It lives in func224698's FIRST-FRAME tumble
+probe (box5/mask158, cast-60 + drop-30, which additionally clips the limb so
+its horizontal collapses → the straight-down fall). That is a separate,
+first-frame-only sub-port with its own trace geometry, fully spec'd above.
+func224921 itself is now correct.
