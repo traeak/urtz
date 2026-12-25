@@ -680,3 +680,67 @@ scaled to exactly 12".  The struct at `0x18ca0` is now known to be the **pending
 wrong — but it was written before the struct's identity was known, and "the camera's velocity"
 is now an assumption rather than a measurement, so re-verify it before treating 12 as the
 camera's per-think target rather than its initial speed.
+
+### Tried it: the drive is a *relaxation*, not q3's clamped accelerate — and my "over-determined
+### fit" argument from the previous section was wrong
+
+Implementing what the section above concluded falsified it.  In `pmoveSingle`'s
+`pm_type == .dead` branch (not `airMove`, and **not** `deathCameraPhase`, which is unreferenced
+dead code — see the annotation there), the old law is an unbounded accumulation:
+
+```c
+v += 2·t;          // t = clip((0,0,−12), n)  →  |v| grows by |2t| ≈ 5.6 every think, to 83 by think 59
+```
+
+Substituting **q3's `AccelerateMovement`** with accel 6, wishspeed 30 — the parameter set the
+previous section derived — did fire and *did* saturate, but in **two thinks**: 12 → 21 → 30.
+That is what its form dictates: `accelspeed = min(accel·dt·W, W − dot(v,ŵ))` is a **constant**
+9.0 per think until the clamp bites, whereas the oracle's increments shrink *proportionally*
+(5.47, 3.78, 2.62, 2.15, 1.52, 1.26, 0.89).  The correct form is the relaxation
+
+```c
+v += k·(W·ŵ − v);          // ŵ = unit downslope of this think's ground plane
+```
+
+which with k = 0.308 tracks the oracle almost think for think:
+
+```text
+think     1     2     3     4     5     6     7     8
+port    12.07 12.07 12.07 12.07 17.69 21.63 24.36 26.33
+oracle  12.00 12.00 12.00 12.00 17.48 21.26 23.88 26.03
+port    27.70 28.62 28.99 …saturating ≈29–30
+oracle  27.55 28.80 29.69
+```
+
+and it collapses the trace-shape deltas from **18 to 3**, because the camera no longer runs
+into geometry it used to overshoot into.
+
+What it does **not** do is improve the primary metric.  Scanning the two constants on mandolin
+`dmg` (score = missing·10 + order + value + shape):
+
+| law | missing | order | value | shape | score |
+|---|---|---|---|---|---|
+| baseline `v += 2·t` (linear) | 0 | 1 | **16** | 18 | 35 |
+| q3 accelerate, accel 6, W 30 | 3 | 1 | 25 | 3 | 59 |
+| relaxation k 0.308, W 30 | 3 | 1 | 25 | 3 | 59 |
+| relaxation k 0.308, W 32 | 0 | 1 | 21 | 9 | 31 |
+| relaxation k 0.308, W 36 | 3 | 1 | 25 | 3 | 59 |
+| relaxation k 0.42, W 30 | 0 | 1 | 35 | 6 | 42 |
+
+Best variant beats baseline on the *composite* (31 vs 35) but loses on value diffs (21 vs 16),
+so it was reverted rather than kept: picking W = 32 because it scores best on one map is exactly
+the constant-scanning this repository already warns about, and the three maps other than
+mandolin were untouched by every variant — no evidence the constants generalise.  Also note the
+`missing 3` rows: the camera's speed conditions some later trap emission, so a wrong constant
+costs actual calls, not just numbers.
+
+**The lesson about the fit itself.**  `A = accel·W·dt`, `F = accel·dt` and `terminal = A/F = W`
+are *algebraically dependent*, so "three independent quantities landing on one parameter set"
+proved nothing — and on the first three ramp points the clamp form and the relaxation form are
+both linear and agree to 0.01, which is why the fit could not tell them apart.  Distinguishing
+them requires the later points, where they diverge (constant add vs proportional decay).  The
+form was settled by **running it**, in one build, after a whole turn of arithmetic could not.
+
+Next step is still the op-by-op lift of **func57714**, which owns this velocity: it will give the
+relaxation factor and the drive magnitude as *facts*, and the shape-delta collapse above says
+that once those are exact, the value diffs and the three missing traps should follow.

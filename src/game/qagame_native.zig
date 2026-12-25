@@ -1820,6 +1820,13 @@ fn deathRagdollPhase(cn: usize) void {
 /// The camera's own slide phase after g_needpass: two 0.25 probes
 /// around one full-velocity move trace (the move the THINK no longer
 /// makes for dead clients).
+///
+/// NOTE: this function is currently **unreferenced** — nothing in runFrame calls it
+/// (only `deathRagdollPhase` does, at the death-frame loop).  The camera's glide is
+/// performed inside `pmoveSingle`'s `pm_type == .dead` branch, which owns the probes, the
+/// velocity law and the glide trace loop.  A comment elsewhere in pmove.zig still says the
+/// "cam sim lives in runFrame"; that is stale, and following it wastes time placing camera
+/// changes in dead code.  Either wire this up or delete it when the camera is next touched.
 fn deathCameraPhase(cn: usize) void {
     if (!dead_clients[cn] or !clients[cn].spawned) return;
     if (level_time < death_cam_start[cn]) return;
