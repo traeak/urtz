@@ -813,7 +813,10 @@ fn spawnEntities() void {
         // ut_spawn candidate was found.
         if (std.mem.eql(u8, classname, "team_CTF_redflag")) ctf_red_present = true;
         if (std.mem.eql(u8, classname, "team_CTF_blueflag")) ctf_blue_present = true;
-        if (std.mem.eql(u8, classname, "info_ut_spawn") and gametypeActive(ut_gametype)) {
+        // Free for all never consults `info_ut_spawn`, masked or not: on abbey
+        // the 31 unmasked ut_spawn points are ignored entirely and the sweep is
+        // the 17 deathmatch points (see the `ffa` scenarios for all four maps).
+        if (std.mem.eql(u8, classname, "info_ut_spawn") and gametype_num != 0 and gametypeActive(ut_gametype)) {
             ut_spawn_active = true;
             if (spawn_point_count < MAX_SPAWN_POINTS) {
                 spawn_points[spawn_point_count] = origin;
@@ -917,9 +920,15 @@ fn spawnEntities() void {
     //   abbey       31 ut_spawn unmasked, 17 dm -> 33 box (ut_spawn;
     //              the 17 deathmatch points are ignored entirely)
     if (spawn_point_count == 0) {
+        // Free for all falls further still: a map with no deathmatch spawn
+        // point uses its info_player_start set -- mandolin has neither dm nor
+        // ut_spawn candidates for gametype 0, yet its `ffa` sweep is 13, which
+        // is exactly its 13 info_player_start points.
+        const use_start = gametype_num == 0 and dm_spawn_count == 0;
+        const n: usize = if (use_start) @min(start_spawn_count, MAX_SPAWN_POINTS) else @min(dm_spawn_count, MAX_SPAWN_POINTS);
         var k: usize = 0;
-        while (k < dm_spawn_count and spawn_point_count < MAX_SPAWN_POINTS) : (k += 1) {
-            spawn_points[spawn_point_count] = dm_spawns[k];
+        while (k < n) : (k += 1) {
+            spawn_points[spawn_point_count] = if (use_start) start_spawns[k] else dm_spawns[k];
             spawn_angles[spawn_point_count] = 0;
             spawn_point_count += 1;
         }
@@ -976,6 +985,11 @@ fn isFreeClass(classname: []const u8) bool {
         if (std.mem.eql(u8, classname, "info_ut_bombsite")) return true;
         return false;
     }
+    // Free for all has no bomb to plant, so the bombsites are freed the same
+    // way: one unlink each, slot recycled for the next one (austria ent 88,
+    // abbey's two, mandolin's).  Bomb mode (8) is the only gametype observed
+    // linking them, so it stays the only one.
+    if (gametype_num == 0 and std.mem.eql(u8, classname, "info_ut_bombsite")) return true;
     return std.mem.eql(u8, classname, "team_CTF_blueflag") or
         std.mem.eql(u8, classname, "team_CTF_redflag");
 }
@@ -2166,11 +2180,9 @@ fn ctfRoundStart(cn: usize) void {
     } else {
         // Free for all never ran the spectator CLIENT_BEGIN, so no body was
         // reserved earlier: the `ffa` oracle allocates it at exactly this point
-        // (LOCATE 121 immediately followed by LINK ent 120).
-        const b: usize = @intCast(num_entities);
-        num_entities += 1;
-        locateGameData();
-        g_entities[b].s.number = @intCast(b);
+        // (LOCATE immediately followed by LINK), through the same free-list
+        // allocator every other body uses.
+        const b = allocBody();
         g_entities[b].r.current_origin = clients[cn].state.origin;
         trapLinkEntity(&g_entities[b]);
         clients[cn].spawn_body = @intCast(b);
@@ -3316,11 +3328,27 @@ pub fn calcAbsBounds(ent: *SharedEntity) void {
 /// re-locate so the engine sees the new count, stamp the entity's own
 /// number, and link it.  The spawn loop is not involved here, so nothing
 /// else sets `s.number`, and an unstamped body announces itself as ent 0.
-fn addTempBody() usize {
-    const idx: usize = @intCast(num_entities);
+/// Allocate a body through G_Spawn's free-list-first allocator: a recycled
+/// slot is relinked without another G_LOCATE_GAME_DATA, and only the
+/// high-water case extends the array and re-locates.  Free for all and CTF
+/// both hand this path the bombsite slots they freed during G_Spawn, which is
+/// why the abbey oracle links a body with no preceding locate.
+fn allocBody() usize {
+    if (free_count > 0) {
+        free_count -= 1;
+        const slot = free_list[free_count];
+        g_entities[slot].s.number = @intCast(slot);
+        return slot;
+    }
+    const slot: usize = @intCast(num_entities);
     num_entities += 1;
     locateGameData();
-    g_entities[idx].s.number = @intCast(idx);
+    g_entities[slot].s.number = @intCast(slot);
+    return slot;
+}
+
+fn addTempBody() usize {
+    const idx = allocBody();
     trapLinkEntity(&g_entities[idx]);
     addPendingUnlink(@intCast(idx)); // temp bodies expire ~350ms later
     return idx;

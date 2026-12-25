@@ -15,7 +15,7 @@ mkdir -p "$ORACLE_DIR"
 printf '%-24s %s\n' "scenario" "missing/extra/order/value"
 printf '%-24s %s\n' "--------" "-------------------------"
 for m in $MAPS; do
-  for sc in boot shot live move ctf dmg; do
+  for sc in boot shot live move ffa ctf dmg; do
     o="$ORACLE_DIR/${m}_${sc}.jsonl"
     # Only regenerate if missing, or if the caller forces it.
     if [ ! -s "$o" ] || [ -n "${REGEN:-}" ]; then
