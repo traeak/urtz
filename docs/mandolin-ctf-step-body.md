@@ -638,3 +638,45 @@ while its **direction rotates** about 3.5°/think decaying to ~1.9°/think; the 
 extends a carried vector, grows linearly, drives start-solid and then repeats the identical
 blocked trace (four consecutive `f=0.0000` at the tail of its run), and emits 42 move traces
 where the oracle emits 27.
+
+### The camera drive, in Q3's accelerate form
+
+Fitting the increments of the measured speed against the speed itself gives a straight line,
+`inc = A − F·v`, which is exactly Q3's accelerate: `v += (wishdir·W − v)·(accel·dt)` with
+`A = accel·W·dt` and `F = accel·dt`, terminal speed `W`.
+
+```text
+all 7 ramp points   A = 8.552  F = 0.2686  terminal = 31.84   max residual 0.218
+first 3 ramp points A = 9.171  F = 0.3082  terminal = 29.76   residuals 0.002, 0.006, 0.003
+```
+
+Taking `accel = 6.0` (Q3's default friction) and `dt = 0.05`: `F = accel·dt = 0.30` ✓ and
+`A = 6·30·0.05 = 9.0` ✓ and `W = A/F = 30` ✓.  **Three independently fitted numbers land on one
+parameter set** — wishspeed 30, accel 6, dt 0.05 — which is not the plateau situation the
+`slide_accel` note in `free-for-all-spawn.md` warns about: here the ratios, not just the bound,
+agree.  Recomputing the implied drive vector per think, `T = v + Δv/0.3`, gives |T| = 30.00,
+30.07, 30.00, 31.03, 31.10 during the ramp and 28.4–29.4 in the rotating stretch — a drive of
+magnitude ≈ 30 whose *direction* turns think to think, which is the downslope direction of the
+current ground plane.
+
+So the law to implement is the ordinary accelerate toward `downslope(ground_normal) · 30` with
+accel 6, and the two behaviours that looked like separate mysteries both follow from it: the
+speed saturates because accelerate is self-limiting, and the direction swings because the
+downslope vector is re-derived from a plane that changes as the camera moves over it.
+
+Two cautions for whoever writes it.  First, **it is not unconditional**: on thinks 1–4 the drive
+equals the velocity exactly (no change at all, |v| pinned at 12.000), which is what a frame with
+the slide path *not* taken looks like — so the accelerate must sit where the oracle's slide flag
+gates it, not on every dead think.  Second, the port currently produces this velocity through
+the dead client's ordinary pmove (`dead_gravity_slide` in pmove.zig, `pm_type == .dead`), so the
+change belongs in that path; bolting a formula onto `deathCameraPhase` would double-count the
+update pmove already performs.  Not implemented here for that reason.
+
+Finally, a flag on the existing note in `handleCommand`'s kill branch: it attributes a
+watchpoint hit at **`0x18cc0`** to "the dead camera's velocity recomputed every dead think,
+scaled to exactly 12".  The struct at `0x18ca0` is now known to be the **pending-effect queue**
+(capacity 40 at +104, produced at +108, consumed at +464, entries at +112), and `0x18cc0` is
+`+32` inside it, one of its hottest fields (425 writes in the run).  That does not prove the note
+wrong — but it was written before the struct's identity was known, and "the camera's velocity"
+is now an assumption rather than a measurement, so re-verify it before treating 12 as the
+camera's per-think target rather than its initial speed.
