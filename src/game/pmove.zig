@@ -1168,10 +1168,30 @@ pub fn walkMove(
 ) WalkOutcome {
     const slick = ground.surface_flags & SURF_SLICK != 0;
     const knockback = state.pm_flags & PMF_TIME_KNOCKBACK != 0;
+    // Wall contact recorded by the previous frame's slide (PMF_URT_WALL).
+    const wall = state.pm_flags & PMF_URT_WALL != 0;
 
     // begin swimming
     if (state.waterlevel > 2 and dot(forward_in, ground.plane_normal) > 0) {
         return .water; // PM_WaterMove: slice 5
+    }
+
+    // Riding a wall on the ground: the unit-ahead sweep comes between the
+    // ground probe (the caller's) and everything the ground frame does next.
+    // It sits BEFORE `checkJump` because the oracle issues it on the jump frame
+    // too -- firingrange think 44 leaves the ground with vz=230 and still has
+    // the three probes at the head of its trace list, which is the whole
+    // residue (5 missing traps) once the velocity is exact.
+    //
+    // It reaches along the view direction alone -- NOT the wish vector.  On
+    // think 42 the cmd is forward 127 / right 40 at a 42 deg yaw: the mixed
+    // wish vector points at 24.5 deg, the oracle's sweep ends at 41.8 deg, i.e.
+    // the forward vector by itself.
+    if (wall and trace != null) {
+        var flat_fwd = forward_in;
+        flat_fwd[2] = 0;
+        _ = normalize(&flat_fwd);
+        wallRideProbeURT(state, trace.?, flat_fwd);
     }
 
     // jumped away
@@ -1182,6 +1202,7 @@ pub fn walkMove(
     }
 
     friction(state, p, frametime, true, slick, knockback, false);
+    if (step_debug) std.debug.print("FRIC v=({d:.4},{d:.4},{d:.4}) pm_time={d} fl=0x{x}\n", .{ state.velocity[0], state.velocity[1], state.velocity[2], state.pm_time, state.pm_flags });
 
     const scale_f = cmdScale(cmd.*, state.speed);
 
@@ -1239,12 +1260,19 @@ pub fn walkMove(
     // frame differs.  On steady ground frames vz is already planar so
     // the swap is arithmetically invisible there.
     if (swap_clip_accel) state.velocity = clipVelocity(state.velocity, ground.plane_normal, OVERCLIP);
-    // A wall-contact frame accelerates at the ordinary ground rate: on the
-    // firingrange `ffa` landing frame the oracle moves (-0.25,48.25) ->
-    // (40.25,46.50), which solves to accel ~5.0, while a plain post-jump frame
-    // of the same pm_flags moves to (99.75,73.75) at the slide value.
-    const wall = state.pm_flags & PMF_URT_WALL != 0;
-    const accel = if (slick or knockback) p.air_accelerate else if (state.waterlevel > 0) p.accelerate else if (wall) p.accelerate else if (state.pm_flags & PMF_URT_SLIDE != 0 and p.slide_accel > 0) p.slide_accel else p.friction + 0.05;
+    // A wall-contact frame accelerates as an ORDINARY ground frame, not as a
+    // slide frame.  Frame 42 of firingrange/ffa is the clean measurement: both
+    // sides enter it identically at v=(-0.25,48.25,0.25), post-friction
+    // v=(-0.1464,28.2503,0.1464), wishdir=(0.911,0.415), and the oracle leaves
+    // it at (40.25,46.50).  Its gain along wishdir is 44.3 against our 54.8
+    // when this branch took `p.accelerate` = 5.0 -- a ratio of 0.808, which is
+    // 4.05/5.0 to three digits, and 4.05 is the `p.friction + 0.05` every
+    // ordinary ground frame here already uses.  Substituting that expression
+    // predicts an end point of (40.3,46.6).
+    // The branch still has to precede the `PMF_URT_SLIDE` test: that flag is
+    // armed by the jump and never cleared, so falling through would pick
+    // `slide_accel` (10) and restore the double-rate overshoot.
+    const accel = if (slick or knockback) p.air_accelerate else if (state.waterlevel > 0) p.accelerate else if (wall) p.friction + 0.05 else if (state.pm_flags & PMF_URT_SLIDE != 0 and p.slide_accel > 0) p.slide_accel else p.friction + 0.05;
     accelerate(state, wishdir, wishspeed, accel, frametime);
 
     // slick/knockback pulls you down; otherwise don't reset z for slopes
@@ -1287,18 +1315,6 @@ pub fn walkMove(
 
     if (trace) |tf| {
         var impact: f32 = 0;
-        // Riding a wall on the ground: the unit-ahead sweep comes between the
-        // ground probe (the caller's) and the committing slide.  It reaches
-        // along the view direction alone -- NOT the wish vector.  On
-        // firingrange think 42 the cmd is forward 127 / right 40 at a 42 deg
-        // yaw: the mixed wish vector points at 24.5 deg, the oracle's sweep
-        // ends at 41.8 deg, i.e. the forward vector by itself.
-        if (wall) {
-            var flat_fwd = forward_in;
-            flat_fwd[2] = 0;
-            _ = normalize(&flat_fwd);
-            wallRideProbeURT(state, tf, flat_fwd);
-        }
         // URT's walk step-up is the same `PM_StepSlideMove` decision layer
         // (`func60091`) the air path uses, NOT the GPL `PM_StepSlideMove`
         // with its down-then-up probe at the unraised origin.  The oracle's
