@@ -217,6 +217,48 @@ fn bothTrace(a: []const u8, b: []const u8) bool {
     return std.mem.startsWith(u8, ta, "trace ") and std.mem.startsWith(u8, tb, "trace ");
 }
 
+/// `between(s,"mins=(",")")` -> the text between the two markers.
+fn between(s: []const u8, open: []const u8, close: u8) ?[]const u8 {
+    const i = std.mem.indexOf(u8, s, open) orelse return null;
+    const start = i + open.len;
+    const j = std.mem.indexOfScalarPos(u8, s, start, close) orelse return null;
+    return s[start..j];
+}
+
+/// The whitespace-terminated token following `label`.
+fn tokAfter(s: []const u8, label: []const u8) ?[]const u8 {
+    const i = std.mem.indexOf(u8, s, label) orelse return null;
+    const start = i + label.len;
+    var j = start;
+    while (j < s.len and s[j] != ' ' and s[j] != '\n' and s[j] != '\r') j += 1;
+    return s[start..j];
+}
+
+/// Count trace calls by their hull/contents signature.
+///
+/// This exists because the missing/extra histogram is keyed by trap NAME: an
+/// equal number of G_TRACE calls with different shapes cancels to "0 missing,
+/// 0 extra".  That blind spot hid a corpse limb that swept two thinks too long
+/// on every map -- 2, 3, 4 and 5 extra ±15/clip=65537 sweeps -- until the
+/// annotations were eyeballed.  The signature is (mins, maxs, mask, clip),
+/// deliberately excluding positions: those are what the value comparison covers.
+fn traceShapes(calls: []const Call, counts: *std.StringHashMap(usize), alloc: std.mem.Allocator) !void {
+    for (calls) |c| {
+        for (c.ann) |line| {
+            const s = std.mem.trim(u8, line, " \t");
+            if (!std.mem.startsWith(u8, s, "trace (")) continue;
+            const mins = between(s, "mins=(", ')') orelse continue;
+            const maxs = between(s, "maxs=(", ')') orelse continue;
+            const mask = tokAfter(s, "mask=") orelse continue;
+            const clip = tokAfter(s, "clip=") orelse continue;
+            const key = try std.fmt.allocPrint(alloc, "{s} / {s} / mask={s} clip={s}", .{ mins, maxs, mask, clip });
+            const g = try counts.getOrPut(key);
+            if (!g.found_existing) g.value_ptr.* = 0;
+            g.value_ptr.* += 1;
+        }
+    }
+}
+
 fn annDiff(a: []const []const u8, b: []const []const u8) ?[2][]const u8 {
     const n = @min(a.len, b.len);
     for (0..n) |i| {
@@ -676,6 +718,32 @@ pub fn main(init: std.process.Init) !void {
     const ocalls = try parseCalls(gpa, oracle_text);
     const ncalls = try parseCalls(gpa, native_text);
     const vd = valueDiff(ocalls, ncalls, 400);
+    // Shape-level comparison, which the name histogram above cannot do: an
+    // equal number of G_TRACE calls with different hulls cancels to zero there.
+    var oshapes = std.StringHashMap(usize).init(gpa);
+    var nshapes = std.StringHashMap(usize).init(gpa);
+    try traceShapes(ocalls, &oshapes, gpa);
+    try traceShapes(ncalls, &nshapes, gpa);
+    var shape_bad: usize = 0;
+    std.debug.print("\n-- trace shape signatures (hull/contents; invisible to the name histogram) --\n", .{});
+    var sit = oshapes.keyIterator();
+    while (sit.next()) |k| {
+        const oc2 = oshapes.get(k.*).?;
+        const nc2 = nshapes.get(k.*) orelse 0;
+        if (nc2 != oc2) {
+            shape_bad += @abs(@as(isize, @intCast(nc2)) - @as(isize, @intCast(oc2)));
+            std.debug.print("  {s}: oracle {d}, native {d}\n", .{ k.*, oc2, nc2 });
+        }
+    }
+    var nit2 = nshapes.keyIterator();
+    while (nit2.next()) |k| {
+        if (oshapes.contains(k.*)) continue;
+        const nc2 = nshapes.get(k.*).?;
+        shape_bad += nc2;
+        std.debug.print("  {s}: oracle 0, native {d}\n", .{ k.*, nc2 });
+    }
+    if (shape_bad == 0) std.debug.print("  (none)\n", .{});
+
     if (vd.checked == 0) {
         std.debug.print("  (no aligned logic traps to compare)\n", .{});
     } else if (vd.bad == 0 and !vd.stopped) {
@@ -695,6 +763,7 @@ pub fn main(init: std.process.Init) !void {
     // at coordinates of a few thousand units they are one or two bits, not
     // behaviour.  The value-diff number stays the strict one.
     if (vd.near > 0) std.debug.print("qvmdiff: {d} value-diffs within 2 f32 ulp (not counted)\n", .{vd.near});
+    if (shape_bad > 0) std.debug.print("qvmdiff: {d} trace-shape signature deltas\n", .{shape_bad});
 }
 
 fn joinSeq(a: std.mem.Allocator, seq: []const []const u8) []const u8 {
