@@ -21,12 +21,17 @@ const cast = @import("cast").cast;
 const bsp = @import("bsp");
 const pk3 = @import("pk3");
 const r = @import("bsp.zig");
+const light_pages = @import("light_pages.zig");
+const c_ = @import("renderer_c");
 
 const testing = std.testing;
 const gpa = testing.allocator;
 
 extern fn r_settings(map_over_bright_bits: c_int, over_bright_bits: c_int, vertex_light: c_int, lightmap: c_int, fullbright: c_int, single_shader: c_int, subdivisions: f32, max_models: c_int) void;
 extern fn r_permedia2(on: c_int) void;
+extern fn r_merge(largest: c_int) void;
+extern fn r_lightmap_pixels(i: c_int) ?[*]const light_pages.Pixel;
+extern fn r_num_lightmaps() c_int;
 extern fn r_loaded_already(on: c_int) void;
 extern fn r_set_vis(vis: ?[*]const u8) void;
 extern fn r_reset() void;
@@ -628,6 +633,129 @@ test "generated maps load as tr_bsp.c loads them, under varied settings" {
     // Some maps had cracks to stitch.
     std.debug.print("generated maps: {d} of 400 stitched cracks\n", .{stitched});
     try testing.expect(0 < stitched);
+}
+
+fn lightmapOf(s: *const r.Surface) c_int {
+    return @as(*const c_.shader_t, @ptrCast(@alignCast(s.shader.?))).lightmapIndex;
+}
+
+test "r_mergeLightmaps: the same light, from larger pages" {
+    defer defaultSettings();
+    defer r_merge(0);
+    var moved: usize = 0;
+    var stayed: usize = 0;
+    var outside: usize = 0;
+    var several: usize = 0;
+    for (0..400) |seed| {
+        errdefer std.debug.print("map {d}\n", .{seed});
+        var prng: std.Random.DefaultPrng = .init(seed);
+        const rr = prng.random();
+        var g: Gen = .{ .r = rr };
+        defer g.deinit();
+        try g.generate();
+        const n: usize = cast(usize, g.num_lightmaps);
+        if (n < 2) continue;
+        // some past the edges of their lightmap
+        if (rr.boolean()) for (0..3) |_| {
+            const at = rr.uintLessThan(usize, g.verts.items.len);
+            g.verts.items[at].lightmap[rr.uintLessThan(usize, 2)] = if (rr.boolean()) -0.25 else 1.5;
+        };
+        const map = try g.bytes();
+        defer gpa.free(map);
+        r_settings(rr.intRangeAtMost(c_int, 0, 2), 0, 0, 0, 0, 0, 4, 1024);
+
+        // as it was, then on pages
+        r_reset();
+        r_hunk_reset();
+        r_merge(0);
+        try testing.expectEqual(0, r_try_load(1, "maps/test.bsp", map.ptr, cast(c_int, map.len)));
+        const plain: *const r.World = @ptrCast(@alignCast(r_tr_world().?));
+        const tiles = try gpa.alloc(light_pages.Tile, n);
+        defer gpa.free(tiles);
+        for (tiles, 0..) |*t, i| t.* = r_lightmap_pixels(cast(c_int, i)).?[0..t.len].*;
+
+        const largest: usize = if (rr.boolean()) 256 else 2048;
+        r_merge(cast(c_int, largest));
+        try testing.expectEqual(0, r_try_load(0, "maps/test.bsp", map.ptr, cast(c_int, map.len)));
+        const layout = light_pages.Layout.init(n, largest).?;
+        const pages = layout.pages(n);
+        if (1 < pages) several += 1;
+        try testing.expectEqual(cast(c_int, pages + n), r_num_lightmaps());
+        for (0..pages) |p| {
+            const want = try gpa.alloc(light_pages.Pixel, layout.width * layout.height);
+            defer gpa.free(want);
+            @memset(want, .{ 0, 0, 0, 255 });
+            for (tiles, 0..) |*t, i| if (i / layout.room() == p) layout.put(want, i, t);
+            try testing.expectEqualSlices(light_pages.Pixel, want, r_lightmap_pixels(cast(c_int, p)).?[0..want.len]);
+        }
+
+        try testing.expectEqual(plain.numsurfaces, w.numsurfaces);
+        const count = cast(usize, w.numsurfaces);
+        for (plain.surfaces.?[0..count], w.surfaces.?[0..count], 0..) |*a, *b, i| {
+            errdefer std.debug.print("surface {d}\n", .{i});
+            try testing.expectEqual(a.data.?.*, b.data.?.*);
+            var before: [2][*]const [2]f32 = undefined;
+            var stride: usize = undefined;
+            var points: usize = undefined;
+            if (a.data.?.* == r.SF.face) {
+                const faces = [2]*const r.SurfaceFace{ @ptrCast(@alignCast(a.data.?)), @ptrCast(@alignCast(b.data.?)) };
+                points = cast(usize, faces[0].numPoints);
+                stride = @sizeOf(@TypeOf(faces[0].points[0])) / 8;
+                for (&before, faces) |*to, f| to.* = @ptrCast(@as([*]const f32, @ptrCast(&f.points)) + 5);
+            } else if (a.data.?.* == r.SF.grid) {
+                const grids = [2]*const r.GridMesh{ @ptrCast(@alignCast(a.data.?)), @ptrCast(@alignCast(b.data.?)) };
+                points = cast(usize, grids[0].width * grids[0].height);
+                for (&before, grids) |*to, f| to.* = @ptrCast(&@as([*]const r.DrawVert, @ptrCast(&f.verts))[0].lightmap);
+                stride = 0;
+            } else continue;
+            const step = if (stride != 0) stride * 8 else @sizeOf(r.DrawVert);
+            const lm = lightmapOf(a);
+            const now = lightmapOf(b);
+            // (the default shader, for a face with too many points or errors)
+            const is_default = @as(*const c_.shader_t, @ptrCast(@alignCast(a.shader.?))).name[0] == '<';
+            var all_within = true;
+            var on_page = false;
+            if (is_default) continue;
+            if (0 <= lm and cast(usize, lm) < n) {
+                on_page = now < cast(c_int, pages);
+                if (on_page) {
+                    try testing.expectEqual(cast(c_int, cast(usize, lm) / layout.room()), now);
+                } else {
+                    try testing.expectEqual(cast(c_int, pages) + lm, now);
+                    // its own texture, as it was
+                    try testing.expectEqualSlices(light_pages.Pixel, &tiles[cast(usize, lm)], r_lightmap_pixels(now).?[0..tiles[0].len]);
+                }
+            } else if (0 <= lm) try testing.expectEqual(-3, now) else try testing.expectEqual(lm, now);
+            for (0..points) |k| {
+                const x: *const [2]f32 = @ptrCast(@alignCast(@as([*]const u8, @ptrCast(before[0])) + k * step));
+                const y: *const [2]f32 = @ptrCast(@alignCast(@as([*]const u8, @ptrCast(before[1])) + k * step));
+                if (!light_pages.within(x.*)) all_within = false;
+                const want = if (on_page) layout.place(cast(usize, lm), x.*) else x.*;
+                for (want, y) |p, q| try testing.expectApproxEqAbs(p, q, 1e-6);
+            }
+            // only where the shader takes the light, and it alone, from there
+            const sh: *const c_.shader_t = @ptrCast(@alignCast(b.shader.?));
+            var plain_use = true;
+            for (sh.stages) |stage| {
+                if (stage == null) break;
+                for (&stage.*.bundle) |*x| {
+                    if (0 < x.numTexMods or (x.tcGen == c_.TCGEN_LIGHTMAP) != (x.isLightmap != 0)) plain_use = false;
+                }
+            }
+            if (on_page) try testing.expect(plain_use);
+            // (of a patch, places between those the file has can be within)
+            if (a.data.?.* == r.SF.face and 0 <= lm and cast(usize, lm) < n) try testing.expectEqual(all_within and plain_use, on_page);
+            if (on_page) {
+                moved += 1;
+                try testing.expect(all_within);
+            } else if (0 <= lm and cast(usize, lm) < n) {
+                stayed += 1;
+                if (!all_within) outside += 1;
+            }
+        }
+    }
+    std.debug.print("lightmaps on pages: {d} surfaces, {d} not, {d} of them past the edges; {d} maps with several pages\n", .{ moved, stayed, outside, several });
+    try testing.expect(50 < moved and 20 < stayed and 3 < outside and 5 < several);
 }
 
 test "a hunk that grows down, as the engine's high side" {

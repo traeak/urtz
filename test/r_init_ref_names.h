@@ -73,6 +73,7 @@
 #define r_lockpvs ref_r_lockpvs
 #define r_lodCurveError ref_r_lodCurveError
 #define r_curveDetail ref_r_curveDetail
+#define r_mergeLightmaps ref_r_mergeLightmaps
 #define r_lodbias ref_r_lodbias
 #define r_lodscale ref_r_lodscale
 #define r_mapOverBrightBits ref_r_mapOverBrightBits

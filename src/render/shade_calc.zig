@@ -88,6 +88,36 @@ fn cross(a: Vec3, b: Vec3) Vec3 {
     return .{ a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
 }
 
+const Four = @Vector(4, f32);
+
+/// Of four [4]f32s, all the x, all the y and all the z
+inline fn columns(v: *const [4][4]f32) [3]Four {
+    const a: Four = v[0];
+    const b: Four = v[1];
+    const d: Four = v[2];
+    const e: Four = v[3];
+    const xy0 = @shuffle(f32, a, b, [4]i32{ 0, -1, 1, -2 });
+    const xy1 = @shuffle(f32, d, e, [4]i32{ 0, -1, 1, -2 });
+    const zw0 = @shuffle(f32, a, b, [4]i32{ 2, -3, 3, -4 });
+    const zw1 = @shuffle(f32, d, e, [4]i32{ 2, -3, 3, -4 });
+    return .{
+        @shuffle(f32, xy0, xy1, [4]i32{ 0, 1, -1, -2 }),
+        @shuffle(f32, xy0, xy1, [4]i32{ 2, 3, -3, -4 }),
+        @shuffle(f32, zw0, zw1, [4]i32{ 0, 1, -1, -2 }),
+    };
+}
+
+inline fn four(x: f32) Four {
+    return @splat(x);
+}
+
+/// rsqrt for four at once
+inline fn rsqrts(x: Four) Four {
+    const i: @Vector(4, i32) = @bitCast(x);
+    const y: Four = @bitCast(@as(@Vector(4, i32), @splat(0x5f3759df)) -% (i >> @splat(1)));
+    return y * (four(1.5) - (x * four(0.5) * y * y));
+}
+
 /// Q_rsqrt: roughly 1 / sqrt(x)
 inline fn rsqrt(x: f32) f32 {
     const y: f32 = @bitCast(0x5f3759df -% (@as(i32, @bitCast(x)) >> 1));
@@ -448,7 +478,31 @@ pub fn diffuseColor() void {
     const ambient: @Vector(4, f32) = .{ a[0], a[1], a[2], 0 };
     const directed: @Vector(4, f32) = .{ b[0], b[1], b[2], 0 };
     const dir = ent.*.lightDir;
-    for (colors(), normals()) |*color, n| {
+
+    // Four at a time, with the same arithmetic as for one
+    const all = colors();
+    const facing = normals();
+    const whole = all.len & ~@as(usize, 3);
+    const Ints = @Vector(4, i32);
+    var i: usize = 0;
+    while (i < whole) : (i += 4) {
+        const n = columns(facing[i..][0..4]);
+        const incoming = n[0] * four(dir[0]) + n[1] * four(dir[1]) + n[2] * four(dir[2]);
+        var lit: Ints = @splat(@bitCast([4]u8{ 0, 0, 0, 255 }));
+        inline for (0..3) |k| {
+            // the low byte of @min(toInts(light), 255), with less: it is 0
+            // of the lowest int, so of what doesn't fit too
+            const light = four(a[k]) + incoming * four(b[k]);
+            const fits: Ints = @select(i32, light < four(2147483648.0), @as(Ints, @splat(255)), @as(Ints, @splat(0)));
+            const whole_light: Ints = @intFromFloat(@max(@min(light, four(255)), four(-2147483648.0)));
+            lit |= (whole_light & fits) << @splat(8 * k);
+        }
+        const dark: Ints = @splat(@bitCast(ambient_color));
+        const four_colors: *[4]Color = all[i..][0..4];
+        four_colors.* = @bitCast(@select(i32, incoming <= four(0), dark, lit));
+    }
+
+    for (all[whole..], facing[whole..]) |*color, n| {
         const incoming = dot(n, dir);
         if (incoming <= 0) {
             color.* = ambient_color;
@@ -500,7 +554,26 @@ pub fn fogTexCoords(st: [][2]f32) void {
 
 pub fn environmentTexCoords(st: [][2]f32) void {
     const eye = c.backEnd.@"or".viewOrigin;
-    for (st, positions(), normals()) |*to, v, n| {
+
+    // Four at a time, with the same arithmetic as for one
+    const at = positions();
+    const facing = normals();
+    const whole = st.len & ~@as(usize, 3);
+    var i: usize = 0;
+    while (i < whole) : (i += 4) {
+        const v = columns(at[i..][0..4]);
+        const n = columns(facing[i..][0..4]);
+        const to_eye = [3]Four{ four(eye[0]) - v[0], four(eye[1]) - v[1], four(eye[2]) - v[2] };
+        const by = rsqrts(to_eye[0] * to_eye[0] + to_eye[1] * to_eye[1] + to_eye[2] * to_eye[2]);
+        const viewer = [3]Four{ to_eye[0] * by, to_eye[1] * by, to_eye[2] * by };
+        const d = n[0] * viewer[0] + n[1] * viewer[1] + n[2] * viewer[2];
+        const s = four(0.5) + (n[1] * four(2) * d - viewer[1]) * four(0.5);
+        const t = four(0.5) - (n[2] * four(2) * d - viewer[2]) * four(0.5);
+        st[i..][0..2].* = @bitCast(@shuffle(f32, s, t, [4]i32{ 0, -1, 1, -2 }));
+        st[i + 2 ..][0..2].* = @bitCast(@shuffle(f32, s, t, [4]i32{ 2, -3, 3, -4 }));
+    }
+
+    for (st[whole..], at[whole..], facing[whole..]) |*to, v, n| {
         const viewer = normalizedFast(.{ eye[0] - v[0], eye[1] - v[1], eye[2] - v[2] });
         const d = dot(n, viewer);
         to.* = .{

@@ -1982,7 +1982,23 @@ except `r_ext_texture_filter_anisotropic`, `r_ext_max_anisotropy` and
 * A frame's vertices and indexes are written straight into the memory the GPU
   copies from (`src/render/upload_list.zig`), not into lists of their own
   first. That memory may be uncached: write it from its start on, and never
-  read it back.
+  read it back. `src/render/vertex.zig` makes the vertices, 16 bytes at a time.
+* `r_mergeLightmaps` (on by default): the map's lightmaps are put together on a
+  few large pages (`src/render/light_pages.zig`), so that surfaces that differ
+  only in their lightmap are drawn at once: 14 to 21% fewer draws in timed demos
+  of Turnpike and Paris, though hardly more frames a second (0 to 2%) on a fast
+  processor. The
+  loader moves the surfaces' lightmap coordinates; a surface keeps a lightmap of
+  its own if its coordinates go past the edges, or its shader uses them for
+  anything but the lightmap. The first numbers in `tr.lightmaps` are the pages,
+  the ones after them the single lightmaps. Single pixels where two walls meet
+  can come from the other wall. A shader that `R_RemapShader` puts in another's
+  place has one lightmap for all surfaces, as before; which one, and so how they
+  look, can differ with this on.
+* A surface that is in several leaves of the map gets only the dynamic lights
+  that reach the first one visited (as in Quake III), unless another surface in
+  its batch has the light. So `r_mergeLightmaps` can change which walls a shot
+  lights up.
 * Shaders: one Slang source per pipeline in `src/render/shaders/*.slang`,
   compiled to SPIR-V (Vulkan), MSL (Metal) and DXIL (D3D12); the outputs
   are committed, so normal builds need no shader tools, and the backend

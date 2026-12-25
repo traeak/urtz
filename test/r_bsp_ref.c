@@ -106,6 +106,8 @@ cvar_t *r_singleShader = &cv_singleShader;
 cvar_t *r_subdivisions = &cv_subdivisions;
 static cvar_t cv_detail;
 cvar_t *r_curveDetail = &cv_detail; /* 0, as 1: curve_test.zig has the others */
+static cvar_t cv_merge;
+cvar_t *r_mergeLightmaps = &cv_merge; /* 0, as tr_bsp.c has none; see r_merge */
 
 static jmp_buf r_jmp;
 static char r_err[1024];
@@ -218,6 +220,8 @@ void R_SyncRenderThread( void ) {
 typedef struct sh_s {
 	struct sh_s *next;
 	shader_t s;
+	shaderStage_t stage[2];
+	texModInfo_t mod;
 } sh_t;
 static sh_t *shaders;
 static shader_t default_shader;
@@ -245,9 +249,34 @@ shader_t *R_FindShader( const char *name, int lightmapIndex, qboolean mipRawImag
 	p->s.fogParms.color[1] = ( ( h >> 8 ) & 255 ) / 255.0f;
 	p->s.fogParms.color[2] = ( ( h >> 16 ) & 255 ) / 255.0f;
 	p->s.fogParms.depthForOpaque = h % 3 == 0 ? 0.5f : (float)( ( h >> 24 ) * 4 );
+	/* a texture and, with a number for one, a lightmap: some use the
+	   lightmap's coordinates in a way that r_mergeLightmaps can't move */
+	p->s.stages[0] = &p->stage[0];
+	p->stage[0].bundle[0].tcGen = TCGEN_TEXTURE;
+	if ( lightmapIndex >= 0 ) {
+		p->s.stages[1] = &p->stage[1];
+		p->stage[1].bundle[0].tcGen = TCGEN_LIGHTMAP;
+		p->stage[1].bundle[0].isLightmap = qtrue;
+		if ( h % 5 == 0 ) {
+			p->stage[0].bundle[0].tcGen = TCGEN_LIGHTMAP;
+		} else if ( h % 5 == 1 ) {
+			p->stage[1].bundle[0].numTexMods = 1;
+			p->stage[1].bundle[0].texMods = &p->mod;
+		} else if ( h % 5 == 2 ) {	/* both at once */
+			p->stage[0].bundle[1] = p->stage[1].bundle[0];
+			p->s.stages[1] = NULL;
+		}
+	}
 	p->next = shaders;
 	shaders = p;
 	return &p->s;
+}
+
+/* The last lightmaps' pixels, by number */
+static byte *lightmap_pics[MAX_LIGHTMAPS];
+
+const byte *r_lightmap_pixels( int i ) {
+	return lightmap_pics[i];
 }
 
 /* Images: logged with a hash of their pixels. */
@@ -262,6 +291,11 @@ image_t *R_CreateImage( const char *name, const byte *pic, int width, int height
 	}
 	logf_( "image %s %dx%d %d %d %d %016llx\n", name, width, height, mipmap, allowPicmip, glWrapClampMode,
 		(unsigned long long)h );
+	if ( sscanf( name, "*lightmap%d", &i ) == 1 && i < MAX_LIGHTMAPS ) {
+		free( lightmap_pics[i] );
+		lightmap_pics[i] = malloc( width * height * 4 );
+		memcpy( lightmap_pics[i], pic, width * height * 4 );
+	}
 	img = calloc( 1, sizeof *img );
 	Q_strncpyz( img->imgName, name, sizeof img->imgName );
 	return img;
@@ -302,6 +336,12 @@ void r_settings( int mapOverBrightBits, int overbrightBits, int vertexLight, int
 	cv_subdivisions.value = subdivisions;
 	cv_subdivisions.integer = (int)subdivisions;
 	max_models = maxModels;
+}
+
+/* r_mergeLightmaps, for cards with textures up to this size (0: off) */
+void r_merge( int largest ) {
+	cv_merge.integer = largest != 0;
+	glConfig.maxTextureSize = largest;
 }
 
 void r_permedia2( int on ) {

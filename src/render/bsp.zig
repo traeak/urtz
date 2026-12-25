@@ -26,6 +26,7 @@ const curve = @import("curve.zig");
 const stitch = @import("stitch.zig");
 const c = @import("renderer_c");
 const sway = @import("sway.zig");
+const light_pages = @import("light_pages.zig");
 
 const vec3 = [3]f32;
 
@@ -384,6 +385,13 @@ const Loader = struct {
     /// Surfaces whose fog or lightmap number was out of range.
     bad_fogs: u32 = 0,
     bad_lightmaps: u32 = 0,
+    /// The file from the first lightmap on
+    lightmap_data: []const u8 = &.{},
+    max_intensity: f32 = 0,
+    /// r_mergeLightmaps
+    merged: ?Merged = null,
+
+    const Merged = struct { layout: light_pages.Layout, pages: usize, n: usize };
 
     fn lump(l: *const Loader, which: bsp.Lump) []const u8 {
         return l.file.lump(which) orelse
@@ -439,35 +447,71 @@ const Loader = struct {
         // if we are in r_vertexLight mode, we don't need the lightmaps at all
         if (l.settings.vertexLight) return;
 
-        var image: [LIGHTMAP_SIZE * LIGHTMAP_SIZE * 4]u8 = undefined;
-        var max_intensity: f32 = 0;
-        const start = @intFromPtr(buf.ptr) - @intFromPtr(l.file.data.ptr);
-        for (0..cast(usize, n)) |i| {
-            // The second lightmap of the hack lies past the lump: what
-            // follows it in the file, and zeros past the file's end.
-            var src: [size]u8 = @splat(0);
-            const from = @min(start + i * size, l.file.data.len);
-            const avail = l.file.data[from..][0..@min(size, l.file.data.len - from)];
-            @memcpy(src[0..avail.len], avail);
-            for (0..LIGHTMAP_SIZE * LIGHTMAP_SIZE) |j| {
-                const px = src[j * 3 ..][0..3];
-                if (l.settings.lightmapMode == 2) {
-                    // color code by intensity as development tool (FIXME: check range)
-                    var intensity = 0.33 * cast(f32, px[0]) + 0.685 * cast(f32, px[1]) + 0.063 * cast(f32, px[2]);
-                    if (255 < intensity) intensity = 1.0 else intensity /= 255.0;
-                    if (max_intensity < intensity) max_intensity = intensity;
-                    const rgb = hsvToRgb(intensity, 1.0, 0.5);
-                    for (0..3) |k| image[j * 4 + k] = cast(u8, rgb[k] * 255);
-                } else {
-                    const color = l.colorShift(.{ px[0], px[1], px[2], 0 });
-                    image[j * 4 ..][0..3].* = color[0..3].*;
-                }
-                image[j * 4 + 3] = 255;
-            }
-            c.tr.lightmaps[i] = c.R_CreateImage(c.va(@constCast("*lightmap%d"), cast(c_int, i)), &image, LIGHTMAP_SIZE, LIGHTMAP_SIZE, c.qfalse, c.qfalse, c.GL_CLAMP);
+        l.lightmap_data = l.file.data[@intFromPtr(buf.ptr) - @intFromPtr(l.file.data.ptr) ..];
+        if (c.r_mergeLightmaps.*.integer == 0 or !l.mergeLightmaps(buf.len / size)) {
+            for (0..cast(usize, n)) |i| l.ownLightmap(i, i);
         }
         if (l.settings.lightmapMode == 2) {
-            print(false, "Brightest lightmap value: {d}\n", .{cast(c_int, max_intensity * 255)});
+            print(false, "Brightest lightmap value: {d}\n", .{cast(c_int, l.max_intensity * 255)});
+        }
+    }
+
+    /// The file's `i`th lightmap as an image of its own, tr.lightmaps[to]
+    fn ownLightmap(l: *Loader, i: usize, to: usize) void {
+        var image: light_pages.Tile = undefined;
+        l.lightmapPixels(i, &image);
+        c.tr.lightmaps[to] = c.R_CreateImage(c.va(@constCast("*lightmap%d"), cast(c_int, to)), @ptrCast(&image), LIGHTMAP_SIZE, LIGHTMAP_SIZE, c.qfalse, c.qfalse, c.GL_CLAMP);
+    }
+
+    /// r_mergeLightmaps: all on a few pages, the first of tr.lightmaps.  The
+    /// numbers after those are the single ones', for what can't use a page
+    /// (litShader).  False if they are to stay single.
+    fn mergeLightmaps(l: *Loader, n: usize) bool {
+        if (n < 2) return false;
+        const layout = light_pages.Layout.init(n, cast(usize, std.math.clamp(c.glConfig.maxTextureSize, 0, 2048))) orelse return false;
+        const pages = layout.pages(n);
+        if (MAX_LIGHTMAPS < pages + n) return false;
+        const memory = std.heap.page_allocator;
+        const page = memory.alloc(light_pages.Pixel, layout.width * layout.height) catch return false;
+        defer memory.free(page);
+        for (0..pages) |p| {
+            @memset(page, .{ 0, 0, 0, 255 });
+            const first = p * layout.room();
+            for (first..@min(first + layout.room(), n)) |i| {
+                var image: light_pages.Tile = undefined;
+                l.lightmapPixels(i, &image);
+                layout.put(page, i, &image);
+            }
+            c.tr.lightmaps[p] = c.R_CreateImage(c.va(@constCast("*lightmap%d"), cast(c_int, p)), @ptrCast(page.ptr), cast(c_int, layout.width), cast(c_int, layout.height), c.qfalse, c.qfalse, c.GL_CLAMP);
+        }
+        c.tr.numLightmaps = cast(c_int, pages + n);
+        l.merged = .{ .layout = layout, .pages = pages, .n = n };
+        return true;
+    }
+
+    fn lightmapPixels(l: *Loader, i: usize, image: *light_pages.Tile) void {
+        const size = LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3;
+        // The second lightmap of the hack lies past the lump: what
+        // follows it in the file, and zeros past the file's end.
+        var src: [size]u8 = @splat(0);
+        const data = l.lightmap_data;
+        const from = @min(i * size, data.len);
+        const avail = data[from..][0..@min(size, data.len - from)];
+        @memcpy(src[0..avail.len], avail);
+        for (image, 0..) |*to, j| {
+            const px = src[j * 3 ..][0..3];
+            if (l.settings.lightmapMode == 2) {
+                // color code by intensity as development tool (FIXME: check range)
+                var intensity = 0.33 * cast(f32, px[0]) + 0.685 * cast(f32, px[1]) + 0.063 * cast(f32, px[2]);
+                if (255 < intensity) intensity = 1.0 else intensity /= 255.0;
+                if (l.max_intensity < intensity) l.max_intensity = intensity;
+                const rgb = hsvToRgb(intensity, 1.0, 0.5);
+                for (0..3) |k| to[k] = cast(u8, rgb[k] * 255);
+            } else {
+                const color = l.colorShift(.{ px[0], px[1], px[2], 0 });
+                to[0..3].* = color[0..3].*;
+            }
+            to[3] = 255;
         }
     }
 
@@ -565,11 +609,59 @@ const Loader = struct {
         return findShader(&n, lm);
     }
 
+    /// Where a surface's lightmap is on its page; null: on none
+    const OnPage = struct {
+        layout: light_pages.Layout,
+        number: usize,
+
+        fn place(at: ?OnPage, st: [2]f32) [2]f32 {
+            return if (at) |a| a.layout.place(a.number, st) else st;
+        }
+    };
+
+    const Lit = struct { shader: ?*anyopaque, at: ?OnPage };
+
+    /// The shader of a surface with a lightmap, and where that is
+    fn litShader(l: *Loader, ds: bsp.Surface, verts: bsp.Table(DrawVert)) Lit {
+        const lm = ds.lightmap_num;
+        const m = l.merged orelse return .{ .shader = l.shader(ds.shader_num, lm), .at = null };
+        if (lm < 0) return .{ .shader = l.shader(ds.shader_num, lm), .at = null };
+        const number = cast(usize, lm);
+        // (as R_FindShader takes one the map doesn't have)
+        if (m.n <= number) return .{ .shader = l.shader(ds.shader_num, LIGHTMAP_BY_VERTEX), .at = null };
+
+        const fits = inRange(ds.first_vert, ds.num_verts, verts.len()) and for (0..cast(usize, ds.num_verts)) |k| {
+            if (!light_pages.within(verts.get(cast(usize, ds.first_vert) + k).lightmap)) break false;
+        } else true;
+        if (fits) {
+            const found = l.shader(ds.shader_num, cast(i32, number / m.layout.room()));
+            if (canMove(@ptrCast(@alignCast(found.?)))) return .{ .shader = found, .at = .{ .layout = m.layout, .number = number } };
+        }
+        const own = m.pages + number;
+        if (c.tr.lightmaps[own] == null) l.ownLightmap(number, own);
+        return .{ .shader = l.shader(ds.shader_num, cast(i32, own)), .at = null };
+    }
+
+    /// Whether the shader has the lightmap's coordinates for the lightmap
+    /// alone, and doesn't change them
+    fn canMove(found: *const c.shader_t) bool {
+        for (found.stages) |stage| {
+            if (stage == null) break;
+            for (&stage.*.bundle) |*b| {
+                const coordinates = b.tcGen == c.TCGEN_LIGHTMAP;
+                const lightmap = b.isLightmap != 0;
+                if (coordinates != lightmap or (lightmap and 0 < b.numTexMods)) return false;
+            }
+        }
+        return true;
+    }
+
     fn face(l: *Loader, i: usize, ds: bsp.Surface, verts: bsp.Table(DrawVert), indexes: bsp.Table(i32), surf: *Surface) void {
         // get fog volume
         surf.fogIndex = l.fogIndex(ds);
         // get shader value
-        surf.shader = l.shader(ds.shader_num, ds.lightmap_num);
+        const lit = l.litShader(ds, verts);
+        surf.shader = lit.shader;
 
         var num_points = ds.num_verts;
         var clamped = false;
@@ -598,7 +690,7 @@ const Loader = struct {
             const v = verts.get(first_vert + k);
             points[k][0..3].* = v.xyz;
             points[k][3..5].* = v.st;
-            points[k][5..7].* = v.lightmap;
+            points[k][5..7].* = OnPage.place(lit.at, v.lightmap);
             @as(*[4]u8, @ptrCast(&points[k][7])).* = l.colorShift(v.color);
         }
 
@@ -633,7 +725,8 @@ const Loader = struct {
         // get fog volume
         surf.fogIndex = l.fogIndex(ds);
         // get shader value
-        surf.shader = l.shader(ds.shader_num, ds.lightmap_num);
+        const lit = l.litShader(ds, verts);
+        surf.shader = lit.shader;
 
         // we may have a nodraw surface, because they might still need to
         // be around for movement clipping
@@ -657,6 +750,7 @@ const Loader = struct {
         for (0..cast(usize, num_points)) |k| {
             var v = verts.get(first_vert + k);
             v.color = l.colorShift(v.color);
+            v.lightmap = OnPage.place(lit.at, v.lightmap);
             points[k] = v;
         }
 

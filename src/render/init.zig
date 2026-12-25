@@ -72,6 +72,7 @@ pub const cvars = [_]Cvar{
     .{ .name = "r_singleShader", .default = "0", .flags = cheat | latch },
     .{ .name = "r_lodCurveError", .default = "800", .flags = archive },
     .{ .name = "r_curveDetail", .default = "1", .flags = archive | latch },
+    .{ .name = "r_mergeLightmaps", .default = "1", .flags = archive | latch },
     .{ .name = "r_lodbias", .default = "0", .flags = archive },
     .{ .name = "r_flares", .default = "0", .flags = archive },
     .{ .name = "r_znear", .default = "4", .flags = cheat, .range = .{ 0.001, 200 } },

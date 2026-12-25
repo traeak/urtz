@@ -1072,6 +1072,7 @@ extern	cvar_t	*r_subdivisions;
 extern	cvar_t	*r_lodCurveError;
 // how much finer curves are than r_subdivisions and r_lodCurveError say, which
 // the game's menus set themselves: 1 to 8
+extern	cvar_t	*r_mergeLightmaps;				// the map's lightmaps on a few large pages
 extern	cvar_t	*r_curveDetail;
 static ID_INLINE float R_CurveDetail( void ) {
 	const float d = r_curveDetail->value;

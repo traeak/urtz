@@ -101,12 +101,8 @@ const shipped_formats: c.SDL_GPUShaderFormat = c.SDL_GPU_SHADERFORMAT_SPIRV | c.
 /// The one the device chose (set in init).
 var shader_format: c.SDL_GPUShaderFormat = c.SDL_GPU_SHADERFORMAT_SPIRV;
 
-const Vertex = extern struct {
-    pos: [3]f32,
-    color: [4]u8,
-    st0: [2]f32,
-    st1: [2]f32,
-};
+const vertex = @import("vertex.zig");
+const Vertex = vertex.Vertex;
 
 const VsUniforms = extern struct {
     proj: [16]f32,
@@ -160,6 +156,8 @@ const Tex = struct {
     mag_filter: i32 = 0x2601,
     aniso: i32 = 0,
     clamp: bool = false,
+    /// sampler()'s for these, once it was needed
+    known: ?*c.SDL_GPUSampler = null,
 };
 
 // ---- device state -----------------------------------------------------------
@@ -918,6 +916,11 @@ fn mipLevels(w: u32, h: u32) u32 {
     return n;
 }
 
+fn samplerOf(t: *Tex) ?*c.SDL_GPUSampler {
+    if (t.known == null) t.known = sampler(t);
+    return t.known;
+}
+
 fn sampler(t: *const Tex) ?*c.SDL_GPUSampler {
     // GL filter enums -> (min linear, mip mode, uses mips)
     const min = t.min_filter;
@@ -1311,7 +1314,7 @@ fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
 }
 
 fn binding(tex: i32) c.SDL_GPUTextureSamplerBinding {
-    if (textures.getPtr(tex)) |t| return .{ .texture = t.tex, .sampler = sampler(t) };
+    if (textures.getPtr(tex)) |t| return .{ .texture = t.tex, .sampler = samplerOf(t) };
     const wt: Tex = .{ .tex = white.?, .w = 1, .h = 1, .levels = 1 };
     return .{ .texture = white, .sampler = sampler(&wt) };
 }
@@ -1450,16 +1453,14 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
     const first: u32 = indices.len;
 
     const out = vertices.add(cast(u32, d.numVertexes)) orelse return;
-    const xyz: [*]const u8 = @ptrCast(d.xyz);
-    const xyz_stride: usize = cast(usize, d.xyzStride);
-    const const_color = [4]u8{ floatToByte(d.color[0]), floatToByte(d.color[1]), floatToByte(d.color[2]), floatToByte(d.color[3]) };
-    for (out, 0..) |*v, i| {
-        const p: *align(1) const [3]f32 = @ptrCast(xyz + i * xyz_stride);
-        v.pos = p.*;
-        v.color = if (d.colors) |cols| .{ cols[i * 4], cols[i * 4 + 1], cols[i * 4 + 2], cols[i * 4 + 3] } else const_color;
-        v.st0 = texcoord(d.st[0], d.stStride[0], i);
-        v.st1 = texcoord(d.st[1], d.stStride[1], i);
-    }
+    vertex.fill(out, .{
+        .xyz = @ptrCast(d.xyz),
+        .xyz_stride = cast(usize, d.xyzStride),
+        .colors = @ptrCast(d.colors),
+        .color = .{ floatToByte(d.color[0]), floatToByte(d.color[1]), floatToByte(d.color[2]), floatToByte(d.color[3]) },
+        .st = .{ @ptrCast(d.st[0]), @ptrCast(d.st[1]) },
+        .st_stride = .{ cast(usize, d.stStride[0]), cast(usize, d.stStride[1]) },
+    });
     if (!indices.append(d.indexes[0..cast(usize, d.numIndexes)])) return;
     if (d.shadow != 0) {
         shadow_cmds.append(gpa, .{
@@ -2622,13 +2623,6 @@ fn probeRect(pt: c.gpuDepthTest_t) ?c.SDL_Rect {
     return .{ .x = p[0], .y = p[1], .w = 1, .h = 1 };
 }
 
-fn texcoord(st: [*c]const f32, stride: c_int, i: usize) [2]f32 {
-    if (st == null) return .{ 0, 0 };
-    const base: [*]const u8 = @ptrCast(st);
-    const p: *align(1) const [2]f32 = @ptrCast(base + i * cast(usize, stride));
-    return p.*;
-}
-
 /// What the window shows: gamma, contrast and all.  As glReadPixels has it:
 /// rows bottom-up, RGB rows padded to 4 bytes.
 export fn UrtGpu_ReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, components: c_int, out: [*]u8) void {
@@ -2705,6 +2699,7 @@ export fn UrtGpu_ImageLevel(texnum: c_int, mipmapped: c_int, level: c_int, rgb_o
         gop.value_ptr.w = uw;
         gop.value_ptr.h = uh;
         gop.value_ptr.levels = levels;
+        gop.value_ptr.known = null;
         uploadTexture(t, 0, uw, uh, rgba, rgb_only != 0);
         return;
     }
@@ -2724,11 +2719,13 @@ export fn UrtGpu_ImageFilter(texnum: c_int, min_filter: c_int, mag_filter: c_int
     t.min_filter = min_filter;
     t.mag_filter = mag_filter;
     if (0 < aniso) t.aniso = aniso;
+    t.known = null;
 }
 
 export fn UrtGpu_ImageWrap(texnum: c_int, clamp: c_int) void {
     const t = textures.getPtr(texnum) orelse return;
     t.clamp = clamp != 0;
+    t.known = null;
 }
 
 export fn UrtGpu_DeleteAllImages() void {

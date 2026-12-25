@@ -711,6 +711,14 @@ pub fn build(b: *std.Build) void {
     const upload_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/upload_list.zig"), .target = target, .optimize = optimize });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = upload_test_mod })).step);
 
+    // The vertexes the GPU gets (src/render/vertex.zig).
+    const vertex_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/vertex.zig"), .target = target, .optimize = optimize });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = vertex_test_mod })).step);
+
+    // The map's lightmaps on large pages (src/render/light_pages.zig).
+    const light_pages_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/light_pages.zig"), .target = target, .optimize = optimize });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = light_pages_test_mod })).step);
+
     // Arcs with smooth edges, for the hints (src/render/arc.zig).
     const arc_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/arc.zig"), .target = target, .optimize = optimize });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = arc_test_mod })).step);

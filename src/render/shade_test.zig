@@ -608,6 +608,47 @@ test "what ends a batch early" {
     _ = try both(b);
 }
 
+test "four at a time as one at a time" {
+    const calc = @import("shade_calc.zig");
+    var prng: std.Random.DefaultPrng = .init(9);
+    const r = prng.random();
+    const extremes = [_]f32{ std.math.nan(f32), std.math.inf(f32), -std.math.inf(f32), 1e30, -1e30, 3e9, -3e9, 2147483648, 1e-40, 0 };
+    for (0..5000) |i| {
+        setup(r);
+        newShader(r, 1, 1);
+        _ = fill(r, true);
+        const n = 4 + pick(r, 9);
+        // (whatever the numbers: the C compiler has no say here)
+        if (i & 1 != 0) for (0..3) |_| {
+            const x = extremes[pick(r, extremes.len)];
+            const k = pick(r, 3);
+            switch (pick(r, 5)) {
+                0 => entity.directedLight[k] = x,
+                1 => entity.ambientLight[k] = x,
+                2 => entity.lightDir[k] = x,
+                3 => tess.normal[pick(r, n)][k] = x,
+                else => tess.xyz[pick(r, n)][k] = x,
+            }
+        };
+        c.backEnd.currentEntity = &entity;
+        tess.numVertexes = cast(c_int, n);
+        var st: [16][2]f32 = undefined;
+        calc.diffuseColor();
+        calc.environmentTexCoords(st[0..n]);
+        const all = tess.svars.colors[0..16].*;
+        tess.numVertexes = 1;
+        for (0..n) |k| {
+            tess.normal[0] = tess.normal[k];
+            tess.xyz[0] = tess.xyz[k];
+            var one_st: [1][2]f32 = undefined;
+            calc.diffuseColor();
+            calc.environmentTexCoords(&one_st);
+            try std.testing.expectEqual(tess.svars.colors[0], all[k]);
+            for (one_st[0], st[k]) |a, b| try std.testing.expect(a == b or (std.math.isNan(a) and std.math.isNan(b)));
+        }
+    }
+}
+
 test "numbers that don't fit" {
     var prng: std.Random.DefaultPrng = .init(6);
     const r = prng.random();
