@@ -489,3 +489,40 @@ the open item; runtime gentity-state scan is the chosen route).
   func200716 among them; it consumes death state -> part velocities).
   Death-cam drift starts at (-10.75,-4.75,-2.75) — same magnitude
   class as the part ejection vectors, likely the same source.
+
+## The frame today (post-slide_accel, five-decimal metric) — 4 value diffs, one cause
+
+mandolin/ctf is 0 missing / 0 extra / 0 order / **4 value-diff**, and all four come
+from ONE frame's velocity.  The other two pairs are downstream: the sentry LOS
+casts (#16624/#16625) trace toward the player's origin truncated to integers, so a
+0.18-unit position error moves the target from -262.944 to -263.124 and changes
+their -262/-263 endpoints — an echo, not a separate bug.
+
+Read off the move trace (f=1.0000, so end-start is v·dt):
+
+```text
+oracle v = (128.884, 236.134,  9.915)   |v| = 269.2
+port   v = (127.501, 232.537,  9.997)   |v| = 265.4
+our stages this think: friction -> (98.0, 148.6, -146.8), wishdir = (0.40, 0.92),
+wishspeed = 220, accel = p.friction + 0.05 = 4.05, ground normal (-0.077, 0, 0.997)
+```
+
+Solving the accelerate step backwards from the oracle's velocity, the vector it
+added measures **≈48.0**.  Ours was clamped: `accelspeed = min(4.05·0.05·220 = 44.55,
+wishspeed - dot(v, wishdir) = 220 - 175.9 = 44.1) = 44.1`.  So the oracle's add
+exceeds both the unclamped 4.05 value *and* our clamp — which means one of
+`wishspeed` or `dot(v, wishdir)` is different on this frame, not the multiplier
+(and note the multiplier cannot be read from this frame at all while the clamp
+binds: any value ≥ 4.5 saturates identically).  With wishspeed = 220 held fixed,
+`dot` would have to be ~172 instead of 175.9, i.e. a wishdir rotated ~6 deg.
+
+Tested and rejected since:
+
+- `PM_SWAP_CLIP_ACCEL` (clip before accelerate) — byte-identical, and destructive
+  elsewhere (documented above).
+- Building the wish vector from the flat forward/right, skipping the projection of
+  both basis vectors into the ground plane: mandolin/ctf goes 4 -> 19 value diffs
+  plus a missing trap and an ordering divergence, and *nothing else changes* — so
+  the projection is real and needed here (the frame's ground normal is tilted
+  (-0.077, 0, 0.997)), it just is not quite the oracle's.
+- A different `accel` constant — see the plateau note above.
