@@ -394,7 +394,29 @@ parm stepping 2,4,6,8,10,12 and takes a 12-byte copy of the origin as its argume
 a 505-instruction state machine with three append sites and no trap calls, i.e. a real
 porting task now rather than an unknown mechanism — and the events it queues (93, 99, 86, 39)
 are *not* the ids the two drains emitted (52 and 88), so entries carry more per-entry data
-than the queued event id, which the drain reads out of the entry struct at `*(e+112)`.  Following the stores that *do* write those ids: `pc 0x9fc9a` in
+than the queued event id, which the drain reads out of the entry struct at `*(e+112)`.
+
+Lifting the site that produced all six func54475 pushes (byte offset `0x27473`; the trace
+reports `0x27474`, so **the pc+1 convention applies to `OP_CALL` too** — another apparent
+"no such instruction" trap), with `c = arg0`:
+
+```text
+*( *(c + 240) ) |= 16                             // a flag set through a pointer field
+if (*(c + 48) == 0) goto skip
+func29913(93, *(c + 48), **(c))                   // event 93, parm, and a deref
+skip:
+```
+
+The pushed parm is `*(c+48)` and the guard is that same field being nonzero, which is
+*exactly* the 2, 4, 6, 8, 10, 12 sequence observed in the args: a counter stepped by two, so
+`*(c+48)` is a running step/stride counter and event 93 is emitted once per increment.  The
+other two sites in the same function sit at `0x274bc` and `0x2757f`.
+
+What `c+48` and `c+240` are cannot be resolved in this checkout: the port has no `gclient_t`
+mirror (only ad-hoc notes like `gclient_t+464`, `+4136`), and `code/game/g_local.h` is
+absent, so the field names are unavailable in both directions.  The port therefore cannot
+yet decide *when* to push; what it now knows precisely is that the emission is one call with
+`(event 93, counter, deref)`, gated on that counter, next to a flag-set through `c+240`.  Following the stores that *do* write those ids: `pc 0x9fc9a` in
 **func220026** does `*(obj+184) = func60317(x)` five times (five entities, at spawn), and
 `func60317` is a six-instruction getter, i.e. the id is **read from a configuration
 table**, not a literal; `func277125` writes 88 into the entity built at spawn.  So the
