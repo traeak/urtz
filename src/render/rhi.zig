@@ -102,13 +102,27 @@ fn setClipPlane(plane: [*c]const f64) callconv(.c) void {
     c.UrtGpu_SetClipPlane(plane);
 }
 
-fn clear(bits: c_int, color: [*c]const f32) callconv(.c) void {
-    count(c.RHI_CALL_CLEAR);
+fn cleared(bits: c_int) c_int {
     var what: c_int = 0;
     if (bits & c.GL_COLOR_BUFFER_BIT != 0) what |= c.GPU_CLEAR_COLOR;
     if (bits & c.GL_DEPTH_BUFFER_BIT != 0) what |= c.GPU_CLEAR_DEPTH;
     if (bits & c.GL_STENCIL_BUFFER_BIT != 0) what |= c.GPU_CLEAR_STENCIL;
+    return what;
+}
+
+fn clear(bits: c_int, color: [*c]const f32) callconv(.c) void {
+    count(c.RHI_CALL_CLEAR);
+    const what = cleared(bits);
     if (what != 0) c.UrtGpu_Clear(what, color);
+}
+
+fn prepareClear(bits: c_int) callconv(.c) void {
+    const what = cleared(bits);
+    if (what != 0) c.UrtGpu_PrepareClear(what);
+}
+
+fn prepareEffects(which: c_int) callconv(.c) void {
+    c.UrtGpu_PrepareEffects(which);
 }
 
 fn readPixels(x: c_int, y: c_int, w: c_int, h: c_int, components: c_int, out: [*c]u8) callconv(.c) void {
@@ -118,10 +132,9 @@ fn readPixels(x: c_int, y: c_int, w: c_int, h: c_int, components: c_int, out: [*
 
 // ---- drawing ---------------------------------------------------------------
 
-fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
-    count(c.RHI_CALL_DRAW);
-    draws[d.*.source] +%= 1;
-    const bits = d.*.stateBits;
+/// What a pipeline is made of, and nothing else yet
+fn stateOf(d: *const c.rhiDraw_t) c.gpuDraw_t {
+    const bits = d.stateBits;
 
     var g = std.mem.zeroes(c.gpuDraw_t);
     if (bits & (c.GLS_SRCBLEND_BITS | c.GLS_DSTBLEND_BITS) != 0) {
@@ -139,16 +152,24 @@ fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
         c.GLS_ATEST_GE_80 => c.GPU_ATEST_GE_80,
         else => c.GPU_ATEST_NONE,
     };
-    g.lineList = @intFromBool(d.*.primitive == c.RHI_PRIM_LINES);
-    g.stencil = switch (d.*.stencil) {
+    g.lineList = @intFromBool(d.primitive == c.RHI_PRIM_LINES);
+    g.stencil = switch (d.stencil) {
         c.RHI_STENCIL_INCR => c.GPU_STENCIL_INCR,
         c.RHI_STENCIL_DECR => c.GPU_STENCIL_DECR,
         c.RHI_STENCIL_NONZERO => c.GPU_STENCIL_NONZERO,
         else => c.GPU_STENCIL_OFF,
     };
-    g.cull = cull(d.*.cullType);
-    g.polygonOffset = @intFromBool(d.*.polygonOffset != 0);
+    g.cull = cull(d.cullType);
+    g.polygonOffset = @intFromBool(d.polygonOffset != 0);
+    g.soft = d.soft;
+    return g;
+}
 
+fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
+    count(c.RHI_CALL_DRAW);
+    draws[d.*.source] +%= 1;
+
+    var g = stateOf(d);
     g.numVertexes = d.*.numVertexes;
     g.numIndexes = d.*.numIndexes;
     g.indexes = d.*.indexes;
@@ -158,7 +179,6 @@ fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
     g.colors = d.*.colors;
     g.color = d.*.color;
     g.light = d.*.light;
-    g.soft = d.*.soft;
     g.shine = d.*.shine;
     g.map = @intFromBool(d.*.map != 0);
     g.shadow = d.*.shadow;
@@ -173,6 +193,10 @@ fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
         g.texEnv = texEnv(d.*.texEnv1);
     }
     c.UrtGpu_Draw(&g);
+}
+
+fn prepare(d: [*c]const c.rhiDraw_t) callconv(.c) void {
+    c.UrtGpu_Prepare(&stateOf(d));
 }
 
 fn testDepth(num: c_int, points: [*c]const c.rhiDepthTest_t, visible: [*c]c.qboolean) callconv(.c) void {
@@ -275,6 +299,9 @@ pub export fn RHI_InitGPU() void {
         .Clear = &clear,
         .ReadPixels = &readPixels,
         .Draw = &draw,
+        .Prepare = &prepare,
+        .PrepareClear = &prepareClear,
+        .PrepareEffects = &prepareEffects,
         .TestDepth = &testDepth,
         .EnterSmall = &enterSmall,
         .Enlarge = &enlarge,

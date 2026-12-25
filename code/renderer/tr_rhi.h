@@ -125,6 +125,13 @@ typedef struct {
 
 	/* ---- drawing ---- */
 	void	(*Draw)( const rhiDraw_t *d );
+	/* while a map loads: makes what will be needed to draw like this, of which only the state
+	   counts (stateBits, cullType, polygonOffset, primitive, stencil, and soft: whether it
+	   fades), to Clear, and for the effects that are on (GPU_EFFECT_*).  What wasn't prepared is
+	   made when it is first used, which takes a moment then */
+	void	(*Prepare)( const rhiDraw_t *d );
+	void	(*PrepareClear)( int bits );
+	void	(*PrepareEffects)( int effects );
 	/* For each point (window x, y, as in ReadPixels, and window depth):
 	   is what has been drawn there at that depth or further away?  Waits
 	   for the GPU, so ask for all points of a view in one call. */

@@ -9,6 +9,7 @@ const c = @import("renderer_c");
 const arcs = @import("arc.zig");
 const glow = @import("glow.zig");
 const soft = @import("soft.zig");
+const states = @import("states.zig");
 
 pub export var backEndData: [c.SMP_FRAMES][*c]c.backEndData_t = @splat(null);
 pub export var backEnd: c.backEndState_t = std.mem.zeroes(c.backEndState_t);
@@ -103,10 +104,7 @@ fn beginView() void {
     c.rhi.SetProjection.?(&view.projectionMatrix);
     c.rhi.SetViewport.?(view.viewportX, view.viewportY, view.viewportWidth, view.viewportHeight);
 
-    var bits: c_int = c.GL_DEPTH_BUFFER_BIT;
-    if (c.r_shadows.*.integer == 2) bits |= c.GL_STENCIL_BUFFER_BIT;
-    if (c.r_fastsky.*.integer != 0 and !no_world) bits |= c.GL_COLOR_BUFFER_BIT;
-    c.rhi.Clear.?(bits, &[4]f32{ 0, 0, 0, 1 });
+    c.rhi.Clear.?(states.viewClears(!no_world), &[4]f32{ 0, 0, 0, 1 });
 
     // a teleport is on its way: a flicker
     backEnd.isHyperspace = @intFromBool(backEnd.refdef.rdflags & c.RDF_HYPERSPACE != 0);

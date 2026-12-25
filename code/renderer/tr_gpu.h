@@ -112,6 +112,14 @@ void	UrtGpu_SetClipPlane( const double *plane );	/* NULL disables */
 void	UrtGpu_Clear( int bits, const float *color );
 void	UrtGpu_ReadPixels( int x, int y, int w, int h, int components, unsigned char *out );
 void	UrtGpu_Draw( const gpuDraw_t *d );
+/* what these and the effects need, made before it is used */
+enum {
+	GPU_EFFECT_FXAA = 1, GPU_EFFECT_SMAA = 2, GPU_EFFECT_SHARPEN = 4, GPU_EFFECT_BLOOM = 8, GPU_EFFECT_SHAFTS = 16,
+	GPU_EFFECT_OCCLUSION = 32, GPU_EFFECT_SHINE = 64, GPU_EFFECT_SHADOWS = 128, GPU_EFFECT_SOFT = 256
+};
+void	UrtGpu_Prepare( const gpuDraw_t *d );
+void	UrtGpu_PrepareClear( int bits );
+void	UrtGpu_PrepareEffects( int effects );
 int		UrtGpu_EnterSmall( void );
 void	UrtGpu_Enlarge( int x, int y, int w, int h );
 void	UrtGpu_Smooth( int mode, int x, int y, int w, int h );

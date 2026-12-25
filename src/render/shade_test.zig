@@ -9,6 +9,8 @@ const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
 const shade = @import("shade.zig");
+const prepare = @import("prepare.zig");
+const states = @import("states.zig");
 
 const testing = std.testing;
 const tess = &shade.tess;
@@ -17,6 +19,7 @@ const V = c.SHADER_MAX_VERTEXES;
 extern fn s_init() void;
 extern fn s_cvar(i: c_int, value: c_int) void;
 extern fn s_brightness(value: f32) void;
+extern fn s_more(i: c_int, value: f32) void;
 extern fn s_soft(value: f32) void;
 extern fn s_run(ref: c_int, shader: *c.shader_t, fog: c_int, iterator: c_int, verts: c_int, indexes: c_int, dlights: c_int) void;
 extern fn s_bench(ref: c_int, shader: *c.shader_t, fog: c_int, iterator: c_int, verts: c_int, indexes: c_int, dlights: c_int, times: c_int) void;
@@ -524,6 +527,175 @@ test "draws that say they have the same indexes do" {
     Same.repeated = 0;
     _ = one(0, fill(r, false));
     try testing.expectEqual(3, Same.repeated);
+}
+
+// ---- what is made while a map loads (prepare.zig) ---------------------------
+
+const Prepared = struct {
+    const State = struct { bits: c_ulong, cull: c_int, offset: bool, fades: bool };
+    var drawn: [300]State = undefined;
+    var drawn_count: usize = 0;
+    var made: [300]State = undefined;
+    var made_count: usize = 0;
+    var clears: [4]c_int = undefined;
+    var clear_count: usize = 0;
+    var effects: c_int = 0;
+
+    fn stateOf(d: *const c.rhiDraw_t) State {
+        return .{ .bits = d.stateBits, .cull = d.cullType, .offset = d.polygonOffset != 0, .fades = 0 < d.soft };
+    }
+    fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
+        drawn[drawn_count] = stateOf(d);
+        drawn_count += 1;
+    }
+    fn prepareDraw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
+        made[made_count] = stateOf(d);
+        made_count += 1;
+    }
+    fn prepareClear(bits: c_int) callconv(.c) void {
+        clears[clear_count] = bits;
+        clear_count += 1;
+    }
+    fn prepareEffects(which: c_int) callconv(.c) void {
+        effects = which;
+    }
+    fn run() void {
+        c.rhi.Prepare = &prepareDraw;
+        c.rhi.PrepareClear = &prepareClear;
+        c.rhi.PrepareEffects = &prepareEffects;
+        made_count = 0;
+        clear_count = 0;
+        effects = 0;
+        c.R_PrepareDraws();
+    }
+    fn has(s: State) bool {
+        for (made[0..made_count]) |m| if (std.meta.eql(m, s)) return true;
+        return false;
+    }
+};
+
+test "how a shader is drawn was prepared" {
+    _ = prepare;
+    var prng: std.Random.DefaultPrng = .init(13);
+    const r = prng.random();
+    const old = c.rhi.Draw;
+    defer c.rhi.Draw = old;
+    defer s_cvar(@backingInt(Cvar.dlight_mode), 0);
+    defer c.tr.numShaders = 0;
+    var lit: usize = 0;
+    var fogged: usize = 0;
+    var faded: usize = 0;
+    var flat: usize = 0;
+    for (0..6000) |i| {
+        setup(r);
+        newShader(r, 1 + pick(r, 4), 0);
+        for (0..7) |k| s_cvar(cast(c_int, k), 0); // nothing for debugging
+        s_cvar(@backingInt(Cvar.dlight_mode), cast(c_int, i / 3 % 2));
+        s_brightness(1);
+        for (&dlights) |*d| {
+            d.additive = 0; // the game's are few
+            d.transformed = tess.xyz[0][0..3].*;
+        }
+        // without what stops it in the middle
+        for (stages[0..4]) |*s| {
+            s.rgbGen = c.CGEN_IDENTITY;
+            s.alphaGen = c.AGEN_IDENTITY;
+            for (&s.bundle) |*bundle| bundle.numTexMods = 0;
+        }
+        entity.e.renderfx = 0; // no RF_SWAPCULL
+        c.tr.worldEntity.e.renderfx = 0;
+        const own = r.boolean();
+        shader.lightmapIndex = if (own) c.LIGHTMAP_2D else cast(c_int, pick(r, 4)) - 3;
+        const on_screen = own and r.boolean();
+        for (&images) |*im| im.mipmap = @intFromBool(!on_screen);
+        c.backEnd.projection2D = @intFromBool(on_screen);
+        // smoke, now and then
+        const smoke = own and !on_screen and shader.cullType == c.CT_TWO_SIDED and shader.polygonOffset == 0;
+        s_soft(if (smoke) 1 else 0);
+        if (smoke) {
+            c.backEnd.currentEntity = &entity;
+            entity.e.reType = c.RT_SPRITE;
+            entity.e.radius = 100;
+        }
+        var b = fill(r, false);
+        b.iterator = cast(c_int, i % 3);
+        b.fog = if (on_screen) 0 else cast(c_int, pick(r, 4));
+        b.dlights = if (on_screen) 0 else -1;
+        c.rhi.Draw = &Prepared.draw;
+        Prepared.drawn_count = 0;
+        _ = one(0, b);
+        c.tr.shaders[0] = &shader;
+        c.tr.numShaders = 1;
+        Prepared.run();
+        for (Prepared.drawn[0..Prepared.drawn_count]) |drawn| {
+            var s = drawn;
+            if (s.bits == states.light(false)) s.fades = false; // gpu.zig's softMode
+            if (!Prepared.has(s)) {
+                std.debug.print("{any}\nisn't among {any}\n", .{ s, Prepared.made[0..Prepared.made_count] });
+                return error.NotPrepared;
+            }
+            if (s.fades) faded += 1;
+            if (s.bits & c.GLS_DEPTHFUNC_EQUAL != 0 and s.bits & c.GLS_DSTBLEND_BITS == c.GLS_DSTBLEND_ONE) lit += 1;
+        }
+        if (b.fog != 0) fogged += 1;
+        if (on_screen) flat += 1;
+        // and not much more: each stage and the fog twice, and a light
+        try testing.expect(Prepared.made_count <= 5 * 2 + 1);
+    }
+    for ([_]usize{ lit, fogged, faded, flat }) |n| try testing.expect(500 < n);
+}
+
+test "what is prepared for the views: the effects that are on, and what is cleared" {
+    var prng: std.Random.DefaultPrng = .init(14);
+    const r = prng.random();
+    setup(r);
+    newShader(r, 1, 0);
+    c.tr.shaders[0] = &shader;
+    c.tr.numShaders = 1;
+    defer c.tr.numShaders = 0;
+    s_soft(0);
+    c.tr.sunSeen = .{ 0, 0, 1 };
+    shader.shine = .{ 0.5, 0 };
+    const more = enum(c_int) { edge_aa, sharpen, bloom, sun_shafts, ssao, ssao_radius, player_shadows, shine, shadows, fastsky };
+    defer for (0..10) |i| s_more(cast(c_int, i), 0);
+    Prepared.run();
+    try testing.expectEqual(0, Prepared.effects);
+    try testing.expectEqualSlices(c_int, &.{ c.GL_DEPTH_BUFFER_BIT, c.GL_DEPTH_BUFFER_BIT }, Prepared.clears[0..Prepared.clear_count]);
+
+    s_more(@backingInt(more.ssao_radius), 48);
+    for ([_]struct { more, f32, c_int }{
+        .{ .edge_aa, 1, c.GPU_EFFECT_FXAA },           .{ .edge_aa, 2, c.GPU_EFFECT_SMAA },
+        .{ .sharpen, 0.5, c.GPU_EFFECT_SHARPEN },      .{ .bloom, 1, c.GPU_EFFECT_BLOOM },
+        .{ .sun_shafts, 1, c.GPU_EFFECT_SHAFTS },      .{ .ssao, 1, c.GPU_EFFECT_OCCLUSION },
+        .{ .player_shadows, 1, c.GPU_EFFECT_SHADOWS }, .{ .shine, 1, c.GPU_EFFECT_SHINE },
+    }) |x| {
+        s_more(@backingInt(x[0]), x[1]);
+        Prepared.run();
+        try testing.expectEqual(x[2], Prepared.effects);
+        s_more(@backingInt(x[0]), 0);
+    }
+    s_soft(1);
+    Prepared.run();
+    try testing.expectEqual(c.GPU_EFFECT_SOFT, Prepared.effects);
+    s_soft(0);
+
+    // no sun, and nothing shiny
+    c.tr.sunSeen = @splat(0);
+    shader.shine = @splat(0);
+    s_more(@backingInt(more.sun_shafts), 1);
+    s_more(@backingInt(more.shine), 1);
+    s_more(@backingInt(more.shadows), 2);
+    s_more(@backingInt(more.fastsky), 1);
+    Prepared.run();
+    try testing.expectEqual(0, Prepared.effects);
+    const both_clear = c.GL_DEPTH_BUFFER_BIT | c.GL_STENCIL_BUFFER_BIT;
+    try testing.expectEqualSlices(c_int, &.{ both_clear | c.GL_COLOR_BUFFER_BIT, both_clear }, Prepared.clears[0..Prepared.clear_count]);
+
+    // and without a map, as in the menu
+    c.tr.world = null;
+    defer c.tr.world = &world;
+    Prepared.run();
+    try testing.expectEqual(0, Prepared.clear_count + Prepared.made_count);
 }
 
 // ---- lights for each pixel (r_dlightMode 1), which the C doesn't have -------

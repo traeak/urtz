@@ -451,6 +451,52 @@ fn finish(comptime S: type, l: List) void {
     S.execute(&backend.backEndData[0].*.commands.cmds);
 }
 
+test "what is prepared is what is drawn and cleared with" {
+    _ = ready(Z);
+    var prng = std.Random.DefaultPrng.init(5);
+    const r = prng.random();
+    const Lines = struct {
+        fn start(mirror: bool) void {
+            u_start(0);
+            tr.defaultImage = &images[0];
+            c.backEnd.viewParms.isMirror = @intFromBool(mirror);
+        }
+        /// the last line that starts like this
+        fn last(what: []const u8) []const u8 {
+            const log = logged();
+            const at = std.mem.findLast(u8, log, what).?;
+            return log[at..][0..std.mem.findScalar(u8, log[at..], '\n').?];
+        }
+    };
+    var kept: [300]u8 = undefined;
+    for (0..2000) |_| {
+        var d = newDraw(r);
+        d.texEnv1 = c.GL_MODULATE;
+        d.stateBits = src_blends[pick(r, src_blends.len)] | dst_blends[pick(r, dst_blends.len)] | (d.stateBits & ~@as(c_ulong, 0xff));
+        if (chance(r, 3)) d.stateBits &= ~@as(c_ulong, 0xff);
+        const mirror = r.boolean();
+        Lines.start(mirror);
+        rhi.rhi.Draw.?(&d);
+        const drawn = Lines.last("state ");
+        @memcpy(kept[0..drawn.len], drawn);
+        const n = drawn.len;
+        Lines.start(mirror);
+        rhi.rhi.Prepare.?(&d);
+        try testing.expectEqualStrings(kept[0..n], Lines.last("state "));
+
+        const bits: c_int = cast(c_int, r.int(u16));
+        Lines.start(false);
+        rhi.rhi.Clear.?(bits, &[4]f32{ 0, 0, 0, 0 });
+        const cleared = std.mem.find(u8, logged(), "clear ") != null;
+        const what = if (cleared) try std.fmt.parseInt(c_int, std.mem.sliceTo(Lines.last("clear ")["clear ".len..], ' '), 10) else 0;
+        Lines.start(false);
+        rhi.rhi.PrepareClear.?(bits);
+        const prepared = std.mem.find(u8, logged(), "clear state ") != null;
+        try testing.expectEqual(cleared, prepared);
+        if (prepared) try testing.expectEqual(what, try std.fmt.parseInt(c_int, Lines.last("clear state ")["clear state ".len..], 10));
+    }
+}
+
 test "a 2D picture has nothing of the view before it" {
     inline for (.{ C, Z }) |S| {
         var prng = std.Random.DefaultPrng.init(1);

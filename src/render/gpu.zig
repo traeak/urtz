@@ -1540,12 +1540,7 @@ export fn UrtGpu_Clear(bits: c_int, color: ?[*]const f32) void {
     const out = vertices.add(3) orelse return;
     for (out, tri) |*v, p| v.* = .{ .pos = .{ p[0], p[1], 0 }, .color = .{ 0, 0, 0, 0 }, .st0 = .{ 0, 0 }, .st1 = .{ 0, 0 } };
     if (!indices.append(&.{ 0, 1, 2 })) return;
-    const key: Key = .{
-        .clear = true,
-        .clear_color = bits & c.GPU_CLEAR_COLOR != 0,
-        .clear_depth = bits & c.GPU_CLEAR_DEPTH != 0,
-        .clear_stencil = bits & c.GPU_CLEAR_STENCIL != 0,
-    };
+    const key = clearKey(bits);
     var view = currentViewport();
     view.v.min_depth = 0; // clears ignore glDepthRange
     view.v.max_depth = 1;
@@ -1560,6 +1555,15 @@ export fn UrtGpu_Clear(bits: c_int, color: ?[*]const f32) void {
     cmd.vertex_offset = cast(i32, base);
     cmd.clear_color = if (color) |col| .{ col[0], col[1], col[2], col[3] } else .{ 0, 0, 0, 1 };
     cmds.append(gpa, cmd) catch return;
+}
+
+fn clearKey(bits: c_int) Key {
+    return .{
+        .clear = true,
+        .clear_color = bits & c.GPU_CLEAR_COLOR != 0,
+        .clear_depth = bits & c.GPU_CLEAR_DEPTH != 0,
+        .clear_stencil = bits & c.GPU_CLEAR_STENCIL != 0,
+    };
 }
 
 fn floatToByte(f: f32) u8 {
@@ -1580,6 +1584,26 @@ fn softMode(d: *const c.gpuDraw_t) SoftMode {
         },
         c.GPU_BF_DST_COLOR => if (d.dstBlend == c.GPU_BF_ZERO) .to_white else .none,
         else => .none,
+    };
+}
+
+fn drawKey(d: *const c.gpuDraw_t, fades: SoftMode) Key {
+    return .{
+        .src = @intCast(d.srcBlend),
+        .dst = @intCast(d.dstBlend),
+        .blend = d.blend != 0,
+        .depth_test = d.depthTest != 0,
+        .depth_write = d.depthWrite != 0,
+        .depth_equal = d.depthEqual != 0,
+        .line = d.lineMode != 0,
+        .line_list = d.lineList != 0,
+        .stencil = @intCast(d.stencil),
+        .cull = @intCast(d.cull),
+        .polygon_offset = d.polygonOffset != 0,
+        // (not where it is blended: the alpha is no longer the texture's)
+        .alpha_coverage = alpha_to_coverage and d.blend == 0 and
+            (d.alphaTest == c.GPU_ATEST_LT_80 or d.alphaTest == c.GPU_ATEST_GE_80),
+        .soft = fades != .none,
     };
 }
 
@@ -1629,23 +1653,7 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
     }
 
     const fades = if (soft.ready and 0 < d.soft) softMode(d) else .none;
-    const key: Key = .{
-        .src = @intCast(d.srcBlend),
-        .dst = @intCast(d.dstBlend),
-        .blend = d.blend != 0,
-        .depth_test = d.depthTest != 0,
-        .depth_write = d.depthWrite != 0,
-        .depth_equal = d.depthEqual != 0,
-        .line = d.lineMode != 0,
-        .line_list = d.lineList != 0,
-        .stencil = @intCast(d.stencil),
-        .cull = @intCast(d.cull),
-        .polygon_offset = d.polygonOffset != 0,
-        // (not where it is blended: the alpha is no longer the texture's)
-        .alpha_coverage = alpha_to_coverage and d.blend == 0 and
-            (d.alphaTest == c.GPU_ATEST_LT_80 or d.alphaTest == c.GPU_ATEST_GE_80),
-        .soft = fades != .none,
-    };
+    const key = drawKey(d, fades);
     const view_index = viewIndex() orelse return;
     var cmd: Cmd = undefined;
     cmd.clear = false;
@@ -1668,6 +1676,40 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
         cmd.fs.texel = texelOf(dims.scene);
     }
     cmds.append(gpa, cmd) catch return;
+}
+
+// ---- made before it is used ---------------------------------------------------
+
+export fn UrtGpu_Prepare(d: *const c.gpuDraw_t) void {
+    if (device == null) return;
+    const fades = if (0 < d.soft) softMode(d) else .none;
+    if (0 < d.soft and fades == .none) return; // drawn as without
+    _ = pipeline(drawKey(d, fades));
+}
+
+export fn UrtGpu_PrepareClear(bits: c_int) void {
+    if (device != null) _ = pipeline(clearKey(bits));
+}
+
+/// Between frames, when the window's targets are in use
+export fn UrtGpu_PrepareEffects(effects: c_int) void {
+    if (device == null or in_small) return;
+    // what is made is as large as the targets that a view of the world is
+    // drawn into
+    swapTargets();
+    if (effects & c.GPU_EFFECT_FXAA != 0) _ = haveSmooth(1);
+    if (effects & c.GPU_EFFECT_SMAA != 0) _ = haveSmooth(2);
+    if (effects & c.GPU_EFFECT_BLOOM != 0) _ = haveBloom();
+    if (effects & c.GPU_EFFECT_SHAFTS != 0) _ = haveShafts();
+    const depths = c.GPU_EFFECT_OCCLUSION | c.GPU_EFFECT_SHINE | c.GPU_EFFECT_SHADOWS | c.GPU_EFFECT_SOFT;
+    if (effects & depths != 0 and haveDepths()) {
+        if (effects & c.GPU_EFFECT_OCCLUSION != 0) _ = haveAllDepths() and haveOcclusion();
+        if (effects & c.GPU_EFFECT_SHINE != 0) _ = haveAllDepths() and haveShine();
+        if (effects & (c.GPU_EFFECT_SHADOWS | c.GPU_EFFECT_SOFT) != 0 and haveSoft() and effects & c.GPU_EFFECT_SHADOWS != 0) _ = haveShadows();
+    }
+    swapTargets();
+    // once the view has been enlarged
+    if (effects & c.GPU_EFFECT_SHARPEN != 0) _ = haveSharpener();
 }
 
 // ---- smoother edges in what has been drawn (FXAA, SMAA) ----------------------
@@ -1746,15 +1788,9 @@ fn smoothPass(cb: *c.SDL_GPUCommandBuffer, pipe: ?*c.SDL_GPUGraphicsPipeline, ta
     c.SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 }
 
-/// r_edgeAA: smooths the edges in this part of what has been drawn (GL window
-/// coordinates), before the 2D pictures, which would get blurred.  `mode`: 1
-/// for FXAA, SMAA otherwise
-export fn UrtGpu_Smooth(mode: c_int, x: c_int, y: c_int, w: c_int, h: c_int) void {
-    const dev = device orelse return;
+/// Makes what this way takes, once; false if that doesn't work
+fn haveSmooth(mode: c_int) bool {
     const quick = mode == 1;
-    const r = dims.rect(.{ .x = x, .y = y, .w = w, .h = h });
-    const part = clampRect(r.x, r.y, r.w, r.h);
-    if (part.w <= 0 or part.h <= 0) return;
     const state = if (quick) &fxaa.state else &smaa.state;
     if (state.* == .none) {
         const made = if (quick) createFxaa() else createSmaa();
@@ -1764,7 +1800,19 @@ export fn UrtGpu_Smooth(mode: c_int, x: c_int, y: c_int, w: c_int, h: c_int) voi
         }
         state.* = if (made) .ready else .failed;
     }
-    if (state.* == .failed) return;
+    return state.* == .ready;
+}
+
+/// r_edgeAA: smooths the edges in this part of what has been drawn (GL window
+/// coordinates), before the 2D pictures, which would get blurred.  `mode`: 1
+/// for FXAA, SMAA otherwise
+export fn UrtGpu_Smooth(mode: c_int, x: c_int, y: c_int, w: c_int, h: c_int) void {
+    const dev = device orelse return;
+    const quick = mode == 1;
+    const r = dims.rect(.{ .x = x, .y = y, .w = w, .h = h });
+    const part = clampRect(r.x, r.y, r.w, r.h);
+    if (part.w <= 0 or part.h <= 0) return;
+    if (!haveSmooth(mode)) return;
     flush();
     if (scene_fresh) return; // nothing there yet
 
@@ -1816,6 +1864,15 @@ fn replaceScene(cb: *c.SDL_GPUCommandBuffer, pipe: ?*c.SDL_GPUGraphicsPipeline, 
     std.mem.swap(?*c.SDL_GPUTexture, &scene, &smoothed);
 }
 
+fn haveSharpener() bool {
+    if (sharpener.state == .none) {
+        const made = createSharpener();
+        if (!made) eng.print("GPU renderer: r_sharpen doesn't work here: {s}\n", .{sdlError()});
+        sharpener.state = if (made) .ready else .failed;
+    }
+    return sharpener.state == .ready;
+}
+
 /// r_sharpen: sharpens this part of what has been drawn (GL window coordinates)
 /// by `amount`, 0 to 1, before the 2D pictures
 export fn UrtGpu_Sharpen(x: c_int, y: c_int, w: c_int, h: c_int, amount: f32) void {
@@ -1823,12 +1880,7 @@ export fn UrtGpu_Sharpen(x: c_int, y: c_int, w: c_int, h: c_int, amount: f32) vo
     const r = dims.rect(.{ .x = x, .y = y, .w = w, .h = h });
     const part = clampRect(r.x, r.y, r.w, r.h);
     if (part.w <= 0 or part.h <= 0) return;
-    if (sharpener.state == .none) {
-        const made = createSharpener();
-        if (!made) eng.print("GPU renderer: r_sharpen doesn't work here: {s}\n", .{sdlError()});
-        sharpener.state = if (made) .ready else .failed;
-    }
-    if (sharpener.state == .failed) return;
+    if (!haveSharpener()) return;
     flush();
     if (scene_fresh) return; // nothing there yet
 
@@ -1879,14 +1931,7 @@ fn texelOf(size: [2]u32) [2]f32 {
     return .{ 1 / cast(f32, size[0]), 1 / cast(f32, size[1]) };
 }
 
-/// r_bloom: adds a glow of `strength` around what is brighter than
-/// `threshold` (0 to 1) in this part of what has been drawn (GL window
-/// coordinates), before the 2D pictures, which don't glow
-export fn UrtGpu_Bloom(x: c_int, y: c_int, w: c_int, h: c_int, strength: f32, threshold: f32) void {
-    const dev = device orelse return;
-    const r = dims.rect(.{ .x = x, .y = y, .w = w, .h = h });
-    const part = clampRect(r.x, r.y, r.w, r.h);
-    if (part.w <= 0 or part.h <= 0) return;
+fn haveBloom() bool {
     if (bloom.state == .none) {
         const made = createBloom();
         if (!made) {
@@ -1895,7 +1940,18 @@ export fn UrtGpu_Bloom(x: c_int, y: c_int, w: c_int, h: c_int, strength: f32, th
         }
         bloom.state = if (made) .ready else .failed;
     }
-    if (bloom.state == .failed) return;
+    return bloom.state == .ready;
+}
+
+/// r_bloom: adds a glow of `strength` around what is brighter than
+/// `threshold` (0 to 1) in this part of what has been drawn (GL window
+/// coordinates), before the 2D pictures, which don't glow
+export fn UrtGpu_Bloom(x: c_int, y: c_int, w: c_int, h: c_int, strength: f32, threshold: f32) void {
+    const dev = device orelse return;
+    const r = dims.rect(.{ .x = x, .y = y, .w = w, .h = h });
+    const part = clampRect(r.x, r.y, r.w, r.h);
+    if (part.w <= 0 or part.h <= 0) return;
+    if (!haveBloom()) return;
     flush();
     if (scene_fresh) return; // nothing there yet
 
@@ -1970,6 +2026,18 @@ fn createShafts() bool {
     return true;
 }
 
+fn haveShafts() bool {
+    if (shafts.state == .none) {
+        const made = createShafts();
+        if (!made) {
+            eng.print("GPU renderer: r_sunShafts doesn't work here: {s}\n", .{sdlError()});
+            releaseShafts();
+        }
+        shafts.state = if (made) .ready else .failed;
+    }
+    return shafts.state == .ready;
+}
+
 fn releaseShafts() void {
     for ([_]?*c.SDL_GPUTexture{ shafts.sky_ms, shafts.sky } ++ shafts.light ++ shafts.shown) |t| {
         if (t) |x| c.SDL_ReleaseGPUTexture(device, x);
@@ -2042,16 +2110,8 @@ export fn UrtGpu_Shafts(x: c_int, y: c_int, w: c_int, h: c_int, sun_seen: ?*cons
     const part = clampRect(r.x, r.y, r.w, r.h);
     if (part.w <= 0 or part.h <= 0 or !(0 < slope[0]) or !(0 < slope[1])) return;
     const near = if (sun_seen) |sun| (if (0 < sun[2]) nearSun(r, sun, slope) else null) else null;
-    if (shafts.state == .none) {
-        if (near == null) return;
-        const made = createShafts();
-        if (!made) {
-            eng.print("GPU renderer: r_sunShafts doesn't work here: {s}\n", .{sdlError()});
-            releaseShafts();
-        }
-        shafts.state = if (made) .ready else .failed;
-    }
-    if (shafts.state == .failed) return;
+    if (shafts.state == .none and near == null) return;
+    if (!haveShafts()) return;
     flush();
     if (scene_fresh) return; // nothing there yet
     const step_or_none, const now = shaft_ease.next(shafts.last, .{

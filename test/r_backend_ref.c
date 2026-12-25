@@ -283,8 +283,17 @@ void UrtGpu_SetClipPlane( const double *p ) {
 }
 void UrtGpu_Clear( int bits, const float *c ) { logf_( "clear %d %a %a %a %a\n", bits, c[0], c[1], c[2], c[3] ); }
 void UrtGpu_ReadPixels( int x, int y, int w, int h, int components, unsigned char *out ) { logf_( "read %d %d %d %d %d\n", x, y, w, h, components ); out[0] = 1; }
+/* only what a pipeline is made of */
+static void prepared( const char *what, const gpuDraw_t *d ) {
+	logf_( "%s blend %d %d %d depth %d %d %d line %d %d stencil %d cull %d offset %d alpha %d fades %d\n", what, d->blend, d->srcBlend, d->dstBlend, d->depthTest, d->depthWrite,
+		d->depthEqual, d->lineMode, d->lineList, d->stencil, d->cull, d->polygonOffset, d->alphaTest, d->soft > 0 );
+}
+void UrtGpu_Prepare( const gpuDraw_t *d ) { prepared( "state", d ); }
+void UrtGpu_PrepareClear( int bits ) { logf_( "clear state %d\n", bits ); }
+void UrtGpu_PrepareEffects( int effects ) { logf_( "effects %d\n", effects ); }
 void UrtGpu_Draw( const gpuDraw_t *d ) {
 	int i;
+	prepared( "state", d );
 	logf_( "draw blend %d %d %d depth %d %d %d line %d %d stencil %d cull %d offset %d env %d alpha %d\n", d->blend, d->srcBlend, d->dstBlend, d->depthTest, d->depthWrite,
 		d->depthEqual, d->lineMode, d->lineList, d->stencil, d->cull, d->polygonOffset, d->texEnv, d->alphaTest );
 	logf_( " %d verts %d %x colors %x color %x %d indexes %x\n", d->numVertexes, d->xyzStride, hash( d->xyz, d->numVertexes > 0 ? d->numVertexes * d->xyzStride : 0 ),

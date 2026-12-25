@@ -46,6 +46,11 @@ rhiApi_t		rhi;
 static cvar_t cvars[10];
 cvar_t *r_lightmap = &cvars[0], *r_vertexLight = &cvars[1], *r_uiFullScreen = &cvars[2], *r_dlightBacks = &cvars[3],
 	*r_showtris = &cvars[4], *r_shownormals = &cvars[5], *r_debugSort = &cvars[6], *r_dlightMode = &cvars[7], *r_dlightBrightness = &cvars[8], *r_softSmoke = &cvars[9];
+/* prepare.zig's */
+static cvar_t more[10];
+cvar_t *r_edgeAA = &more[0], *r_sharpen = &more[1], *r_bloom = &more[2], *r_sunShafts = &more[3], *r_ssao = &more[4], *r_ssaoRadius = &more[5],
+	*r_playerShadows = &more[6], *r_shine = &more[7], *r_shadows = &more[8], *r_fastsky = &more[9];
+void s_more( int i, float value ) { more[i].value = value; more[i].integer = value; }
 void s_cvar( int i, int value ) { cvars[i].integer = value; }
 void s_soft( float value ) { r_softSmoke->value = value; }
 static model_t models[2];

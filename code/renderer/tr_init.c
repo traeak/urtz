@@ -1081,6 +1081,7 @@ void RE_EndRegistration( void ) {
 	}
 	UrtGpu_KeepAlpha( keep );
 	R_FindSun();
+	R_PrepareDraws();
 }
 
 

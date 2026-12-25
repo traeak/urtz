@@ -387,6 +387,7 @@ fn endRegistration() callconv(.c) void {
     c.R_SyncRenderThread();
     c.UrtGpu_KeepAlpha(@intFromBool(needsAlpha()));
     c.R_FindSun();
+    c.R_PrepareDraws();
 }
 
 /// Whether a shader blends with the alpha of what was drawn before it

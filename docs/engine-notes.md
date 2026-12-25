@@ -2066,6 +2066,26 @@ except `r_ext_texture_filter_anisotropic`, `r_ext_max_anisotropy` and
 * Gone with OpenGL: `r_measureOverdraw`, stereo, drawing to the front
   buffer, the GL call log.
 
+### Pipelines are made while the map loads
+
+A GPU pipeline takes some milliseconds to make, and each way to draw (blending,
+culling, depth test, ...) and each effect needs its own. They were made when
+first used: with all effects on, the first frame of a map took 260 to 350 ms,
+and single later frames 16 to 20 ms. `R_PrepareDraws` (`src/render/prepare.zig`)
+goes through the map's shaders and the effects that are on at the end of
+loading (`RE_EndRegistration`), and makes them there.
+
+* It is a forecast: what it misses is still made when used, and a few are made
+  that a map never needs.
+* The rules it shares with the drawing are in `src/render/states.zig` (shaders
+  and views) and in `stateOf` (`rhi.zig`) and `drawKey` (`gpu.zig`); change
+  them there, not in one of the two.
+* The effects' textures are as large as the targets of the 3D view
+  (`r_supersample`), so `UrtGpu_PrepareEffects` swaps those in; the sharpener
+  works at the window's size.
+* It comes after `UrtGpu_KeepAlpha`, which throws the pipelines away, and after
+  `R_FindSun`. An effect turned on during play is made when first used.
+
 ## Network timing
 
 * `cl_timeSync 1` (client, default 0 = legacy): optional jitter smoother for

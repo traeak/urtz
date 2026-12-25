@@ -9,6 +9,7 @@ const cast = @import("cast").cast;
 const c = @import("renderer_c");
 const calc = @import("shade_calc.zig");
 const soft = @import("soft.zig");
+const states = @import("states.zig");
 
 /// The batch, the C's too
 pub export var tess: c.shaderCommands_t = std.mem.zeroes(c.shaderCommands_t);
@@ -26,15 +27,10 @@ fn newIndexes() c_uint {
 }
 
 fn initDraw(polygon_offset: c.qboolean) void {
-    var cull: c_int = cast(c_int, tess.shader.*.cullType);
-    if (c.backEnd.currentEntity.*.e.renderfx & c.RF_SWAPCULL != 0 and cull < c.CT_TWO_SIDED) {
-        cull = if (cull == c.CT_FRONT_SIDED) c.CT_BACK_SIDED else c.CT_FRONT_SIDED;
-    }
-    // 2D is never culled
-    if (c.backEnd.projection2D != 0) cull = c.CT_TWO_SIDED;
+    const swapped = c.backEnd.currentEntity.*.e.renderfx & c.RF_SWAPCULL != 0;
 
     base = std.mem.zeroes(c.rhiDraw_t);
-    base.cullType = cull;
+    base.cullType = states.cull(tess.shader, c.backEnd.projection2D != 0, swapped);
     base.polygonOffset = polygon_offset;
     base.numVertexes = tess.numVertexes;
     base.numIndexes = tess.numIndexes;
@@ -324,9 +320,7 @@ fn drawDlights() void {
         d.sameIndexes = newIndexes();
         d.colors = &colors[0];
         setTexture(&d, 0, c.tr.dlightImage, &st[0], @sizeOf([2]f32));
-        // only where the surface itself was drawn: alpha tested ones have holes
-        const source: c_ulong = if (dl.additive != 0) c.GLS_SRCBLEND_ONE else c.GLS_SRCBLEND_DST_COLOR;
-        d.stateBits = source | c.GLS_DSTBLEND_ONE | c.GLS_DEPTHFUNC_EQUAL;
+        d.stateBits = states.light(dl.additive != 0);
         draw(&d);
         c.backEnd.pc.c_totalIndexes +%= d.numIndexes;
         c.backEnd.pc.c_dlightIndexes +%= d.numIndexes;
@@ -392,9 +386,7 @@ fn drawPixelDlights() void {
         d.color = color ++ [1]f32{1 / cast(f32, times)};
         d.light = dl.transformed ++ [1]f32{1 / reach};
         setTexture(&d, 0, c.tr.whiteImage, &no_coords, 0);
-        // only where the surface itself was drawn: alpha tested ones have holes
-        d.stateBits = c.GLS_DSTBLEND_ONE | c.GLS_DEPTHFUNC_EQUAL;
-        d.stateBits |= if (dl.additive != 0) c.GLS_SRCBLEND_ONE else c.GLS_SRCBLEND_DST_COLOR;
+        d.stateBits = states.light(dl.additive != 0);
         for (0..cast(usize, times)) |_| draw(&d);
         c.backEnd.pc.c_totalIndexes +%= d.numIndexes * times;
         c.backEnd.pc.c_dlightIndexes +%= d.numIndexes * times;
@@ -410,14 +402,13 @@ fn drawFog() void {
     d.source = c.RHI_SRC_FOG;
     d.colors = &tess.svars.colors[0];
     setTexture(&d, 0, c.tr.fogImage, &tess.svars.texcoords[0][0], @sizeOf([2]f32));
-    d.stateBits = c.GLS_SRCBLEND_SRC_ALPHA | c.GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA;
-    if (tess.shader.*.fogPass == c.FP_EQUAL) d.stateBits |= c.GLS_DEPTHFUNC_EQUAL;
+    d.stateBits = states.fog(tess.shader);
     draw(&d);
 }
 
 fn drawLightsAndFog(not_lit: c_int) void {
     const shader = tess.shader;
-    if (tess.dlightBits != 0 and shader.*.sort <= c.SS_OPAQUE and shader.*.surfaceFlags & not_lit == 0) {
+    if (tess.dlightBits != 0 and states.takesLights(shader, not_lit)) {
         if (c.r_dlightMode.*.integer != 0) drawPixelDlights() else drawDlights();
     }
     if (tess.fogNum != 0 and shader.*.fogPass != 0) drawFog();
@@ -429,7 +420,7 @@ export fn RB_StageIteratorGeneric() void {
     calc.deform();
     initDraw(tess.shader.*.polygonOffset);
     drawStages();
-    drawLightsAndFog(c.SURF_NODLIGHT | c.SURF_SKY);
+    drawLightsAndFog(states.generic_not_lit);
 }
 
 /// One texture, lit by the entity's light
