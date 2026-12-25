@@ -174,6 +174,9 @@ pub const Engine = struct {
     link_es: u8 = 0,
     link_es_lo: i32 = 400,
     link_es_hi: i32 = 420,
+    /// How many words of the linked entity to dump (QVMREC_LINKES third field).
+    /// 128 covers a whole sharedEntity_t (516 bytes) plus the gentity head.
+    link_es_words: usize = 20,
     dump_trace_n: usize = 0,
     /// Inclusive trace window for `dumpPmoveStruct` (see `hTrace`).
     dump_from: usize = 1,
@@ -715,7 +718,7 @@ pub const Engine = struct {
             // readings) so the native port can replicate corpse/item states.
             const base: usize = @intCast(args[1]);
             var w: usize = 0;
-            while (w < 20) : (w += 1) {
+            while (w < self.link_es_words) : (w += 1) {
                 const v = self.peekInt(call, @intCast(base + w * 4));
                 const u: u32 = @bitCast(@as(i32, @truncate(v)));
                 const fv: f32 = @bitCast(u);

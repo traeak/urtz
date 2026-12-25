@@ -38,13 +38,20 @@ python3 tools/qvm_pc.py 0xc9594            # pc -> funcN   (pc is a *byte offset
 QVMREC_CALL=<funcIndex> ... 2>/tmp/call.log     # CALL <fn> from pc=<hex> ps=<hex> +4:.. +8:..
 ```
 
-The `ps+4 … ps+32` window is the caller's frame: the callee's `OP_ARG` slots are written
-at `ps + offset`, so this window names the *pointers and values* a traced function is
-handed.  Knowing who called is not enough when the discriminator is an argument — that
-window is what produced both the `eType = id + 19` calibration and the discovery that a
-function believed to run twice in the run actually runs every frame.
+**Do not read the `ps+4 … ps+32` window as the callee's arguments.**  It is printed at
+`OP_CALL` using the *caller's* `ps`, and `OP_ENTER` moves `ps`, so which words a callee
+sees through `OP_ARG n` is not established by this window.  It shows the caller's frame —
+useful for identifying a function by what the caller has live (that is how the
+`eType = id + 19` calibration and the "runs every frame" finding were made, both of which
+hold), but it is not the argument list.  An earlier sentence here asserted the opposite
+and the claim it supported (the drainer's argument being `g_entities`) is retracted.
 
-Calibrate an unknown convention by tracing a function whose arguments you already know.
+To read a callee's actual state, use `QVMREC_WPC=<pc>`: at every `OP_STORE4` executing at
+that pc it prints `ps`, the store address and value, `ps+60 … ps+168` as both hex and
+float, and a globals window.  Point it at a store that only executes on the path of
+interest — e.g. the `*(e+128) = 0` store inside the drainer at `pc 0x6dd82` fires only on
+the four real drains, not on the ~120 frames where its guard returns.  Note it starts at
+`ps+60`, so the `OP_ARG` slots are outside what it prints.
 
 ## 3. Watchpoint: who writes this address
 
@@ -73,7 +80,13 @@ addr -> lit[addr-DS]                 if 0 <= addr-DS <  LITLEN
 addr -> dat[addr-DS-LITLEN]          if LITLEN <= addr-DS < LITLEN+DATALEN
 ```
 
-Verified against cgame: it resolves `wallslide` sound paths.  Measured sizes:
+**Unverified, use with care.**  `DS` below is *probably wrong for addressing*: the
+interpreter's own globals sit at `0x18cb8` and its `x0..x3` at `0x5234`, i.e. the data
+segment in this VM is not based where `(CODELEN+15)&~15` puts it, while `g_entities` at
+34 M is comfortably bss.  What was actually checked is that the file→bytes mapping finds
+the expected strings (scanning that byte range turns up cgame's `wallslide` paths), which
+proves the file layout but *not* that an `OP_CONST` resolves to them.  Confirm against a
+constant whose string you already know before trusting a resolution.  Sizes for reference:
 
 | module | CODELEN | DATALEN | LITLEN | DS |
 |---|---|---|---|---|
@@ -86,9 +99,28 @@ is a bss address, never a string.
 
 ## 5. Measured facts (qagame, ut4_firingrange ffa run)
 
-* `g_entities` = **0x2083168**, player at **index 0**.  `trap_LinkEntity`'s argument is
-  the gentity, and `+0/+4/+8` read back as `number / eType / eFlags` (player link dumps
-  `0, 1, 64`), consistent with `gentity_t` beginning with its `entityState_t`.
+* `trap_LinkEntity`'s argument, for the player (`link ent 0`), begins with
+  `number/eType/eFlags = 0/1/64` at `+0/+4/+8` ✓.  The rest of the record was pinned by
+  dumping 130 words of it (`QVMREC_LINKES=0,0,130`) and reading what is actually nonzero:
+
+  | gentity offset | value seen | field |
+  |---|---|---|
+  | `+24` | 376.0 | `s.pos.trBase.x` |
+  | `+436..+444` | -20, -20, -24 | `r.mins` |
+  | `+448..+456` | 20, 20, 32 | `r.maxs` |
+  | `+460` | `0x02000000` | `r.contents` = CONTENTS_BODY |
+  | `+488..+496` | 376, 696, 33 | `r.currentOrigin` |
+  | `+512` | `0x3ff` = 1023 | `r.ownerNum` = ENTITYNUM_NONE |
+
+  Those are exactly the port's own mirror at `208 + {228, 240, 252, 280, 304}` — so the
+  port's `SharedEntity` layout is confirmed against the running QVM, and `entityState_t`
+  is 208 bytes (`s.origin` at +92, `origin2` +104, `angles2` +128, `otherEntityNum` +140,
+  `event` +180; `r.sv_flags` +424, `r.single_client` +428, `r.absmin` +464, `r.absmax` +476).
+* **`r.absmin`/`r.absmax` are zero for the player**, all 41 links, even though the player
+  is linked every frame with real mins/maxs/contents.  Do not assume they are maintained.
+* The `g_entities` base and 880-byte stride from the old `break_probe` hack remain
+  **unverified**, and so is the claim, made earlier in this document, that the drainer's
+  argument is that address — see the next bullet.
 * The **880-byte stride used by the old `break_probe` hack is unverified**: addresses the
   game writes (e.g. `0x2092630`) are not whole multiples of 880 past that base.  Do not
   index `g_entities` with it.

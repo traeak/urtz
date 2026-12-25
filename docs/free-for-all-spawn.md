@@ -341,24 +341,34 @@ positions), the immediate unlink (the event is consumed once), and the recycled 
 It also says what the port must do on those two frames: link a temp entity carrying
 `13 + event` at the truncated origin.
 
-Reading func152219 itself changes the shape of the problem again.  It is a drainer of a
-**per-entity entry array**, called from two places (`pc 0x6fc66` in func154089 and
-`pc 0x70c81` in func156173) — and it runs **every frame**, not just the two interesting
-ones; on ordinary frames its guard returns immediately:
+Reading func152219 itself changes the shape of the problem again.  It is called from two
+places (`pc 0x6fc66` in func154089 and `pc 0x70c81` in func156173) — and it runs
+**every frame**, not just the two interesting ones; on ordinary frames its guard returns
+immediately.  Lifting it against the port's own struct mirror (offsets confirmed empirically,
+see [`docs/qvm-forensics.md`](qvm-forensics.md)), with `e` = its first argument:
 
 ```text
-if (*(ent+108) >= *(ent+464)) return                   // guard: nothing pending
-slot  = *(ent+464) & 1
-entry = *(ent+112) + 4*slot                            // the pending entry, from a table
-local32 = *(ent+128);  *(ent+128) = 0                  // bookkeeping, consumed
-te = func277695(ent+20, entry)                         // origin field ent+20, + entry
-func30550(ent, te, 1)                                  // chain it
+if (*(e+464) >= *(e+108)) return          // r.absmin.x >= s.origin2.y — both 0 normally
+slot  = *(e+464) & 1
+entry = *( *(e+112) + 4*slot )            // *(s.origin2.z) treated as an array base
+val   = *(e+128);  *(e+128) = 0           // s.angles2.x, consumed
+te    = func277695(e+20, entry)           // s.pos.trDuration-ish address + entry
+func30550(e, te, 1)
+...
+*(e+128) = val                            // restored at the tail
+te[+140] = *(e+140)                       // s.otherEntityNum copied
+te[+424] |= 2048                          // r.sv_flags
+te[+428] = *(e+140)                       // r.single_client = e->s.otherEntityNum
 ```
 
-The spawner takes the **origin as a gentity field (`ent+20`)** and the payload as a
-pointer into an array allocated at `*(ent+112)` — so the effect id travels in that table,
-not in a gentity field.  That is why watching all of `g_entities` for stores of 52/88
-found nothing relevant.  Following the stores that *do* write those ids: `pc 0x9fc9a` in
+The tail is unambiguous and informative: it flags the spawned entity with
+`sv_flags |= 2048` and sets `single_client`, i.e. a **single-client-visible temp entity**.
+But the head does not survive contact with the layout: reading `origin2.z` as an array
+base, or `pos.trDuration` as an origin, is nonsense.  So either the argument is not the
+player's gentity, or the field arithmetic is being done on a *different* struct than the
+one these offsets belong to — which is exactly what the earlier section of this document
+got wrong before it is corrected.  Pinning the argument's real type is the next step:
+`QVMREC_WPC=0x6dd82` dumps the frame at the one store that only executes on a real drain.  Following the stores that *do* write those ids: `pc 0x9fc9a` in
 **func220026** does `*(obj+184) = func60317(x)` five times (five entities, at spawn), and
 `func60317` is a six-instruction getter, i.e. the id is **read from a configuration
 table**, not a literal; `func277125` writes 88 into the entity built at spawn.  So the

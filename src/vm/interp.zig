@@ -402,10 +402,13 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                             std.debug.print("call r0={d} ips={d}\n", .{ r0, u(ips[cast(usize, r0)]) });
                         }
                         if (trace_call_instr == u(r0)) {
-                            // The caller's OP_ARG slots are written at ps+offset, so a
-                            // window around ps names the pointers/values a traced
-                            // function is handed.  Printed raw; calibrate against a
-                            // function whose arguments are already known.
+                            // NOTE: this window is the *caller's* frame, printed at
+                            // OP_CALL with the caller's ps.  OP_ENTER moves ps, so these
+                            // words are not what the callee sees through OP_ARG: they
+                            // identify a function by what its caller has live, which is
+                            // useful, but they are not an argument list.  For callee
+                            // state use QVMREC_WPC on a store that only executes on the
+                            // path of interest.
                             std.debug.print("CALL {d} from pc={x} ps={x}", .{ r0, pc, @as(u32, @bitCast(ps)) });
                             var ka: i32 = 4;
                             while (ka <= 32) : (ka += 4) {

@@ -306,6 +306,7 @@ pub fn main(init: std.process.Init) !void {
         var it = std.mem.tokenizeScalar(u8, le, ',');
         if (it.next()) |lo| eng.link_es_lo = std.fmt.parseInt(i32, lo, 0) catch eng.link_es_lo;
         if (it.next()) |hi| eng.link_es_hi = std.fmt.parseInt(i32, hi, 0) catch eng.link_es_hi;
+        if (it.next()) |n| eng.link_es_words = std.fmt.parseInt(usize, n, 0) catch eng.link_es_words;
     }
     if (init.environ_map.get("QVMREC_WATCH")) |v| {
         // QVMREC_WATCH=<addr>[,<len>]  (hex/dec, default len 4)
