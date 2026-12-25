@@ -1288,8 +1288,17 @@ pub fn walkMove(
     if (trace) |tf| {
         var impact: f32 = 0;
         // Riding a wall on the ground: the unit-ahead sweep comes between the
-        // ground probe (the caller's) and the committing slide.
-        if (wall) wallRideProbeURT(state, tf, wishdir);
+        // ground probe (the caller's) and the committing slide.  It reaches
+        // along the view direction alone -- NOT the wish vector.  On
+        // firingrange think 42 the cmd is forward 127 / right 40 at a 42 deg
+        // yaw: the mixed wish vector points at 24.5 deg, the oracle's sweep
+        // ends at 41.8 deg, i.e. the forward vector by itself.
+        if (wall) {
+            var flat_fwd = forward_in;
+            flat_fwd[2] = 0;
+            _ = normalize(&flat_fwd);
+            wallRideProbeURT(state, tf, flat_fwd);
+        }
         // URT's walk step-up is the same `PM_StepSlideMove` decision layer
         // (`func60091`) the air path uses, NOT the GPL `PM_StepSlideMove`
         // with its down-then-up probe at the unraised origin.  The oracle's
