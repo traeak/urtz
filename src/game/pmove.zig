@@ -826,8 +826,15 @@ pub fn wallRideProbeURT(state: *State, tf: TraceFn, wishdir: Vec3) void {
     const hs: Vec3 = .{ o[0], o[1], o[2] + URT_HEAD_OFFSET };
     const ahead = add(hs, scale(wishdir, 1.0));
     var tr = TraceResult{};
+    // The two raised traces are NOT the same call: the first passes the client
+    // number, the second passes ENTITYNUM_WORLD (1022) -- lines 18458 and 18460
+    // of the firingrange oracle, same start, same end, same hull, different
+    // passentity.  It reads as a retry that must not be satisfied by the world
+    // itself; here both come back identical (`f=0.0007, ent=1022`), so the
+    // second result would supersede the first only when the first hit the
+    // world.  The standing-height trace goes back to the client number.
     tf(&tr, hs, state.mins, state.maxs, ahead, state.client_num, URT_TRIGGER_MASK);
-    tf(&tr, hs, state.mins, state.maxs, ahead, state.client_num, URT_TRIGGER_MASK);
+    tf(&tr, hs, state.mins, state.maxs, ahead, ENTITYNUM_WORLD, URT_TRIGGER_MASK);
     const flat = add(o, scale(wishdir, 1.0));
     tf(&tr, o, state.mins, state.maxs, flat, state.client_num, state.tracemask);
 }
@@ -1452,6 +1459,9 @@ pub const CONTENTS_WATER: i32 = 32;
 pub const MASK_WATER: i32 = CONTENTS_WATER | CONTENTS_LAVA | CONTENTS_SLIME;
 /// `ENTITYNUM_NONE` (q_shared.h).
 pub const ENTITYNUM_NONE: i32 = 1023;
+/// q_shared.h — the world entity slot.  Used as a passentity value by the
+/// grounded wall-ride probes (`wallRideProbeURT`); see the note there.
+pub const ENTITYNUM_WORLD: i32 = 1022;
 
 /// `pointcontents` callback — returns the contents bitmask at a world point.
 pub const PointContentsFn = *const fn (point: Vec3, pass_entity: i32) i32;
