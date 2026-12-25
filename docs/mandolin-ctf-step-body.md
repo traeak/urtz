@@ -526,3 +526,45 @@ Tested and rejected since:
   the projection is real and needed here (the frame's ground normal is tilted
   (-0.077, 0, 0.997)), it just is not quite the oracle's.
 - A different `accel` constant — see the plateau note above.
+
+## Death camera: the velocity is smoothed toward a ~30 target, and we think too long
+
+Attributing the oracle's camera traces (mandolin `dmg`, contents 65537, player hull
+`-15,-15,-24 / 15,15,45`) and dividing each move delta by the 0.05 step gives the camera's
+velocity per think directly:
+
+```text
+ think   |v|      increment   ratio
+    0    12.000                    ← starts at exactly 12
+    1    17.475      5.474
+    2    21.255      3.780         0.69
+    3    23.879      2.624         0.69
+    4    26.025      2.146         0.82
+    5    27.548      1.524         0.71
+    6    28.804      1.255         0.82
+    7    29.693      0.890         0.71
+```
+
+The increments shrink by ≈ 0.7 each think, i.e. **exponential smoothing toward a target of
+about 30 units/s with a per-think factor ≈ 0.3** (`v += 0.3·(T − v)`), starting from exactly
+**12**.  Solving for the implied target per step under that model gives |T| = 30.0–31.8 with a
+direction that drifts slowly (T_x −26.9 → −28.2), which is also what the 55° direction swing
+looks like: the target vector itself rotates, so a constant-target fit is close but not exact.
+Either way the port's current law — extending a carried vector, i.e. linear growth — is the
+wrong *form*, which is why it never saturated.
+
+Two things to fix, and the second is not the velocity law at all:
+
+* **Trace count.**  The oracle emits 74 `mask=0 clip=65537` camera traces plus one
+  `mask=1022 clip=65537`; the port emits 90 of the former and none of the latter.  The
+  per-think pattern is confirmed identical (down-probe 0.25, move, down-probe 0.25 at the
+  new position), so 90 vs 75 means **the port runs the camera phase for roughly five to six
+  thinks too many** — a stop/settle condition, independent of the velocity law.
+* **The one `mask=1022` trace** — a camera-family hull-24/65537 trace that passes
+  `ENTITYNUM_WORLD`, emitted exactly once.  The port never passes the world on a camera
+  trace, and the wall-ride probe already shows the game using exactly this pair (probe
+  against the entity, then against the world), so the camera very likely does the same on
+  one specific frame.
+
+Also still open on the shape ledger: `-15,-15,-24 / 15,15,45 / mask=0 clip=33619969` is
+oracle 39, port 38 — one missing, unrelated to the camera (that family is the torso checks).
