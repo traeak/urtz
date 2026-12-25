@@ -476,8 +476,11 @@ the open item; runtime gentity-state scan is the chosen route).
   "freeze/velocity -80.25" readings were the phantom build).
 - Residual 125 traps decompose as: ragdoll per-frame probes
   (box±15 mask=1023 part traces with the death-ejection directions,
-  box±5 mask=410 diagonal 45° + 30-down ground probes, box24 mask=0
-  clip=100663297 upcast with start=1), conditional part relinks
+  box±5 mask=410 cast 60·forward(death yaw) + 30-down ground probes, box24
+  mask=0 clip=100663297 upcast with start=1), conditional part relinks
+  (the "diagonal 45°" this line used to state is ut4_mandolin's SPAWN yaw, not a
+  constant: firingrange and abbey cast +x, austria casts −y — see 81745f9; the
+  fitted value made three maps wrong and mandolin blind to the difference)
   (410 every death frame; 407-409 only when a part moves/collides),
   the death-cam quarter-quantized slope drift, and 1 value-diff.
   G_IN_PVS totals match exactly (2632 both sides) — only intra-frame
