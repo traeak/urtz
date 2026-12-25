@@ -1082,6 +1082,10 @@ const Client = struct {
     // body24 probe runs from the fixed trunc(death spot) every frame,
     // never following the sliding camera).
     death_spot: [3]f32 = .{ 0, 0, 0 },
+    /// Body yaw recorded with `death_spot`.  The torso's 60-unit probe cast
+    /// (±5 hull, contents 100663297) runs along this direction, not along a
+    /// fixed diagonal; see `deathRagdollPhase`.
+    death_yaw: f32 = 0,
     /// Dead-think counter for the corpse-slide body (see pmoveCycle).
     dead_think_ct: u8 = 0,
     idle_body_done: bool = false,
@@ -1703,7 +1707,7 @@ fn mrsentryThink(idx: usize) void {
 /// The part integrator (func224921 transplanted): flying limbs sweep a
 /// ±15 box at mask 65537 (pass ENTITYNUM_NONE), relink when they move;
 /// per-frame part gravity is a flat v.z -= 4.  410 (torso) is static and
-/// instead runs its probe trio (diagonal + 30-down + the 4-up box24
+/// instead runs its probe trio (yaw-aligned 60-unit cast + 30-down + the 4-up box24
 /// startsolid cast at mask 100663297) with an unconditional relink.
 fn deathRagdollPhase(cn: usize) void {
     if (!dead_clients[cn] or !clients[cn].spawned) return;
@@ -1753,7 +1757,22 @@ fn deathRagdollPhase(cn: usize) void {
     if (corpse_flight[cn][3].moving) {
         corpse_flight[cn][3].moving = false;
         var tr1: TraceT = undefined;
-        const diag = [3]f32{ o410i[0] + 42.4264, o410i[1] + 42.4264, o410i[2] };
+        // The 60-unit cast runs along the body's yaw, NOT a fixed diagonal.
+        // The old code hard-coded mandolin's 42.4264,42.4264 -- the delta of a
+        // 45 deg yaw -- which is why the other three maps disagreed with the
+        // oracle here while mandolin matched it.  The oracle's ±5 / contents
+        // 100663297 cast per map, start → delta:
+        //
+        //   ut4_firingrange  (376,696,23)    → (+60.000,   0.000, 0)   yaw   0
+        //   ut4_abbey        (-2000,976,-7)  → (+60.000,   0.000, 0)   yaw   0
+        //   ut4_austria      (-1256,-616,-299)→(  0.000, -60.000, 0)   yaw 270
+        //   ut4_mandolin     (-856,-384,-311)→(+42.426, +42.426, 0)   yaw  45
+        //
+        // i.e. 60 · (cos yaw, sin yaw, 0) with the yaw the client carries at
+        // death -- which in this scenario is the spawn yaw, because the `dmg`
+        // cmd never turns.
+        const yaw_rad = clients[cn].death_yaw * (std.math.pi / 180.0);
+        const diag = [3]f32{ o410i[0] + 60.0 * @cos(yaw_rad), o410i[1] + 60.0 * @sin(yaw_rad), o410i[2] };
         trapTrace(&tr1, o410i, m5, x5, diag, g_entities[corpse_parts[cn][3]].s.number, 100663297);
         // The 30-unit drop origin sits two-thirds of the way along the
         // diagonal cast (from death_spot toward its impact), not the
@@ -2581,6 +2600,10 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             {
                 const od = clients[cn].state.origin;
                 clients[cn].death_spot = .{ @trunc(od[0]), @trunc(od[1]), @trunc(od[2]) };
+                // The torso probe's cast direction belongs to the body, so it
+                // is recorded here next to its origin rather than re-derived
+                // from the viewangles long after the death camera took over.
+                clients[cn].death_yaw = clients[cn].viewangles[1];
             }
             death_eject_frames[cn] = 2; // re-eject once the new mask has
             // produced a fresh groundTrace plane (end of the f36 think)
