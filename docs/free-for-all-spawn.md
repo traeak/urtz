@@ -337,10 +337,29 @@ positions), the immediate unlink (the event is consumed once), and the recycled 
 It also says what the port must do on those two frames: link a temp entity carrying
 `13 + event` at the truncated origin.
 
+Reading func152219 itself changes the shape of the problem again.  It is a drainer,
+not a test:
+
+```text
+slot = *(ent+464) & 1            entry = *( *(ent+112) + 4*slot )
+flags = ((*(ent+464) & 3) << 8) | 8
+event = *(ent+128)               *(ent+128) = 0        // consumed
+te = func277695(ent+20, entry, event)                  // spawns + links it
+func30550(ent, te, 1)                                   // then chains it on
+```
+
+So the **event number is data carried on the player entity** (`ent+128`), and reaching
+it consumes it; the think does not decide "did I jump against a wall" at all, it only
+flushes whatever was queued.  That is why the gate in func154089 looked geometric
+(a copy of the origin goes to func54475) and why no pmove flag predicts it: the port is
+not missing a predicate on the frame, it is missing the *producer* that writes 58 at
+think 44 and 94 at think 52 into the player's pending-event field.  Finding that writer
+is the remaining work, and it is now a search for one store rather than a guess at a
+condition — `ent+128` is the field to watch.
+
 Two consequences worth writing down.  First, the two jumps emit *different* events
-(58 and 94), so this is not one behaviour seen twice; the missing link at think 52 and
-the one at think 44 are different client-visible one-shots, and the gate at
-func154089 is a per-effect test, not a "did I jump against a wall" latch.  Second, the
+(58 and 94), so this is not one behaviour seen twice: two different client-visible
+one-shots were queued, consistent with a queue drained by one code path.  Second, the
 event *numbers* are as far as this checkout can go: `code/` is the engine/base tree
 (its `entityEvent_t` ends at `EV_TAUNT_PATROL = 82`, and it has one `urt` mention and no
 `g_local.h`), so URT's own event names — what the client does for 58 and 94 — are not
