@@ -685,7 +685,7 @@ pub const Engine = struct {
         // Both the QVM oracle and the native module run through this same
         // handler, so these lines are directly comparable -- without them
         // the value diff sees a bare G_TRACE with no movement data at all.
-        self.rec.line("    trace ({d:.2},{d:.2},{d:.2})->({d:.2},{d:.2},{d:.2}) mins=({d:.1},{d:.1},{d:.1}) maxs=({d:.1},{d:.1},{d:.1}) mask={d} clip={d} | f={d:.4} end=({d:.2},{d:.2},{d:.2}) norm=({d:.2},{d:.2},{d:.2}) ent={d} allsolid={d} start={d}", .{
+        self.rec.line("    trace ({d:.5},{d:.5},{d:.5})->({d:.5},{d:.5},{d:.5}) mins=({d:.1},{d:.1},{d:.1}) maxs=({d:.1},{d:.1},{d:.1}) mask={d} clip={d} | f={d:.6} end=({d:.5},{d:.5},{d:.5}) norm=({d:.5},{d:.5},{d:.5}) ent={d} allsolid={d} start={d}", .{
             start[0],                     start[1],                     start[2],
             end[0],                       end[1],                       end[2],
             mins[0],                      mins[1],                      mins[2],

@@ -143,6 +143,80 @@ fn parseCalls(alloc: std.mem.Allocator, text: []const u8) ![]const Call {
 
 /// Compare two annotation lists, ignoring the per-call sequence numbers
 /// the recorder embeds in some of them (they differ between runs).
+/// Spacing of the representable float32 values at `x`'s magnitude.
+fn f32Ulp(x: f32) f32 {
+    const ax = @abs(x);
+    if (ax == 0 or !std.math.isFinite(ax)) return std.math.floatEps(f32);
+    const e = @floor(@log2(ax));
+    return std.math.pow(f32, 2.0, e - 23.0);
+}
+
+const testing = std.testing;
+
+fn isDigit(c: u8) bool {
+    return c >= '0' and c <= '9';
+}
+
+fn isNumChar(c: u8) bool {
+    return c == '-' or c == '.' or isDigit(c);
+}
+
+/// Number-by-number comparison of two annotations, where a numeric field that
+/// differs by at most two float32 ulp (at that field's own magnitude) counts as
+/// equal and everything else must match byte for byte.
+///
+/// This exists because the annotation is printed with five decimals and the
+/// coordinates are thousands of units out: one ulp at y = 1409 is 9.8e-5, so
+/// "-893.29560,1409.36790" against "...36800" is a single bit of float32, not a
+/// physics difference.  Without this the strict metric counted 254 such
+/// last-bit pairs on ut4_abbey ffa and buried the handful of real ones; with it
+/// the near misses are counted separately and nothing is hidden.
+fn traceAnnClose(a: []const u8, b: []const u8) bool {
+    var i: usize = 0;
+    var j: usize = 0;
+    while (i < a.len and j < b.len) {
+        const ca = a[i];
+        const cb = b[j];
+        const numeric = isNumChar;
+        // A '-' only starts a number when a digit follows: the `->` between the
+        // trace's start and end would otherwise be read as the number "-",
+        // parseFloat would fail, and every pair on the line would count as a
+        // real difference (which is exactly what the first version of this did).
+        const is_num = isDigit(ca) or (ca == '-' and i + 1 < a.len and isDigit(a[i + 1]));
+        const is_num_b = isDigit(cb) or (cb == '-' and j + 1 < b.len and isDigit(b[j + 1]));
+        if (is_num and is_num_b) {
+            var si = i;
+            while (si < a.len and numeric(a[si])) si += 1;
+            var sj = j;
+            while (sj < b.len and numeric(b[sj])) sj += 1;
+            const fa = std.fmt.parseFloat(f32, a[i..si]) catch return false;
+            const fb = std.fmt.parseFloat(f32, b[j..sj]) catch return false;
+            if (fa == fb) {
+                i = si;
+                j = sj;
+                continue;
+            }
+            const tol = 2.0 * @max(f32Ulp(fa), f32Ulp(fb));
+            if (@abs(fa - fb) > tol) return false;
+            i = si;
+            j = sj;
+            continue;
+        }
+        if (ca != cb) return false;
+        i += 1;
+        j += 1;
+    }
+    return i == a.len and j == b.len;
+}
+
+/// True when the annotation pair is a trace line on both sides -- the only
+/// annotations the ulp comparison is allowed to excuse.
+fn bothTrace(a: []const u8, b: []const u8) bool {
+    const ta = std.mem.trim(u8, a, " \t\r\n");
+    const tb = std.mem.trim(u8, b, " \t\r\n");
+    return std.mem.startsWith(u8, ta, "trace ") and std.mem.startsWith(u8, tb, "trace ");
+}
+
 fn annDiff(a: []const []const u8, b: []const []const u8) ?[2][]const u8 {
     const n = @min(a.len, b.len);
     for (0..n) |i| {
@@ -162,11 +236,12 @@ fn valueDiff(
     ocalls: []const Call,
     ncalls: []const Call,
     max_show: usize,
-) struct { checked: usize, bad: usize, stopped: bool } {
+) struct { checked: usize, bad: usize, near: usize, stopped: bool } {
     var oi: usize = 0;
     var ni: usize = 0;
     var checked: usize = 0;
     var bad: usize = 0;
+    var near: usize = 0;
     var shown: usize = 0;
     var stopped = false;
     while (oi < ocalls.len and ni < ncalls.len) {
@@ -186,16 +261,23 @@ fn valueDiff(
         }
         checked += 1;
         if (annDiff(oc.ann, nc.ann)) |d| {
-            bad += 1;
-            if (shown < max_show) {
-                shown += 1;
-                std.debug.print("  #{d} {s}\n      oracle: {s}\n      native: {s}\n", .{ checked, oc.name, d[0], d[1] });
+            if (bothTrace(d[0], d[1]) and traceAnnClose(
+                std.mem.trim(u8, d[0], " \t\r\n"),
+                std.mem.trim(u8, d[1], " \t\r\n"),
+            )) {
+                near += 1;
+            } else {
+                bad += 1;
+                if (shown < max_show) {
+                    shown += 1;
+                    std.debug.print("  #{d} {s}\n      oracle: {s}\n      native: {s}\n", .{ checked, oc.name, d[0], d[1] });
+                }
             }
         }
         oi += 1;
         ni += 1;
     }
-    return .{ .checked = checked, .bad = bad, .stopped = stopped };
+    return .{ .checked = checked, .bad = bad, .near = near, .stopped = stopped };
 }
 
 /// Pull the player's spawn body origin out of an oracle trace.
@@ -608,6 +690,11 @@ pub fn main(init: std.process.Init) !void {
     }
 
     std.debug.print("\nqvmdiff: {d} missing, {d} extra, {d} order, {d} value-diff\n", .{ missing, extra, if (div != null) @as(usize, 1) else 0, vd.bad });
+    // Reported apart rather than folded into the count above: these are trace
+    // fields that differ by at most two float32 ulp at their own magnitude, so
+    // at coordinates of a few thousand units they are one or two bits, not
+    // behaviour.  The value-diff number stays the strict one.
+    if (vd.near > 0) std.debug.print("qvmdiff: {d} value-diffs within 2 f32 ulp (not counted)\n", .{vd.near});
 }
 
 fn joinSeq(a: std.mem.Allocator, seq: []const []const u8) []const u8 {
@@ -617,4 +704,46 @@ fn joinSeq(a: std.mem.Allocator, seq: []const []const u8) []const u8 {
         buf.appendSlice(a, s) catch {};
     }
     return buf.toOwnedSlice(a) catch "";
+}
+
+/// Copy `base` with an equal-length substring swapped in (the fields are fixed
+/// width in the annotation, so the line stays aligned).
+fn annVariant(base: []const u8, needle: []const u8, with: []const u8) ![]u8 {
+    const std_alloc = std.heap.page_allocator;
+    const s = try std_alloc.alloc(u8, base.len);
+    errdefer std_alloc.free(s);
+    @memcpy(s, base);
+    const n = std.mem.replace(u8, s, needle, with, s);
+    try testing.expect(n >= 1); // the coordinate appears in both the arrow end and end=
+    return s;
+}
+
+const base_trace_ann = "trace (-898.83930,1413.55110,-7.87500)->(-893.29560,1409.36790,-7.87500)" ++
+    " mins=(-15.0,-15.0,-24.0) maxs=(15.0,15.0,45.0) mask=0 clip=33619969 | f=1.000000" ++
+    " end=(-893.29560,1409.36790,-7.87500) norm=(0.00000,0.00000,1.00000) ent=1023 allsolid=0 start=0";
+
+test "traceAnnClose excuses float32 ulp noise but not real divergence" {
+    const alloc = std.heap.page_allocator;
+
+    // One ulp at y = 1409 is 1.22e-4: that is a bit of float32, not behaviour.
+    const one_ulp = try annVariant(base_trace_ann, "1409.36790", "1409.36800");
+    defer alloc.free(one_ulp);
+    try testing.expect(traceAnnClose(base_trace_ann, one_ulp));
+
+    // 0.0088 is the size of the ut4_mandolin trajectory step this line of work
+    // is about: that must still count as a difference.
+    const real = try annVariant(base_trace_ann, "1409.36790", "1409.37670");
+    defer alloc.free(real);
+    try testing.expect(!traceAnnClose(base_trace_ann, real));
+
+    // Entity numbers are not floats; one apart is a different entity.
+    const other_ent = try annVariant(base_trace_ann, "ent=1023", "ent=1022");
+    defer alloc.free(other_ent);
+    try testing.expect(!traceAnnClose(base_trace_ann, other_ent));
+
+    // The `->` between start and end is text.  Reading its '-' as the number
+    // "-" made parseFloat fail and every trace on the line look different,
+    // which is how the first version reported zero near misses on a run that
+    // was almost entirely ulp noise.
+    try testing.expect(traceAnnClose(base_trace_ann, base_trace_ann));
 }

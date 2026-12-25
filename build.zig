@@ -530,6 +530,11 @@ pub fn build(b: *std.Build) void {
     });
     const qvmdiff_exe = b.addExecutable(.{ .name = "qvmdiff", .root_module = qvmdiff_mod });
     qvmdiff_step.dependOn(&b.addInstallArtifact(qvmdiff_exe, .{}).step);
+
+    // The differ's own comparison rules.  The ulp tolerance in particular is
+    // easy to get wrong silently: a misparsed '-' made every pair look real,
+    // and the counts simply stayed at their old values instead of failing.
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = qvmdiff_mod })).step);
     // pmove against hand-built worlds (src/game/worldtrace.zig); the
     // recorder's stubs give it Com_Error, Com_Printf and a hunk.
     const worldtrace_test_mod = zmod(b, .{

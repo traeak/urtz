@@ -12,8 +12,8 @@ read -r MAPS <<< "${MAPS[*]}"
 ORACLE_DIR=${ORACLE_DIR:-/tmp/oracles}
 mkdir -p "$ORACLE_DIR"
 
-printf '%-24s %s\n' "scenario" "missing/extra/order/value"
-printf '%-24s %s\n' "--------" "-------------------------"
+printf '%-24s %s\n' "scenario" "missing/extra/order/value   (+ ulp-noise count)"
+printf '%-24s %s\n' "--------" "-------------------------   -----------------"
 for m in $MAPS; do
   for sc in boot shot live move ffa ctf dmg; do
     o="$ORACLE_DIR/${m}_${sc}.jsonl"
@@ -23,7 +23,10 @@ for m in $MAPS; do
     fi
     # qvmdiff reports on stderr, so capture 2>&1, not 2>/dev/null.
     out=$(URTMAP="maps/ut4_$m.bsp" ./zig-out/bin/qvmdiff "$o" "/tmp/native_${m}_${sc}.jsonl" "ut4_$m" "$sc" 2>&1)
-    line=$(printf '%s\n' "$out" | grep '^qvmdiff:' | tail -1 | sed 's/^qvmdiff: //')
-    [ -n "$line" ] && printf '%-24s %s\n' "$m/$sc" "$line"
+    line=$(printf '%s\n' "$out" | grep 'missing,' | tail -1 | sed 's/^qvmdiff: //')
+    # Trace fields that differ by at most two float32 ulp at their own magnitude.
+    # Printed alongside, never merged in: a run can be clean and still have these.
+    near=$(printf '%s\n' "$out" | grep 'within 2 f32 ulp' | sed 's/^qvmdiff: //;s/ (not counted)//')
+    [ -n "$line" ] && printf '%-24s %s   %s\n' "$m/$sc" "$line" "$near"
   done
 done

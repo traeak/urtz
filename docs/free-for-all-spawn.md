@@ -5,7 +5,9 @@ Status: PORTED.  mandolin, abbey and austria `ffa` are 0 missing / 0 extra /
 firingrange is 2 missing / 0 extra / 1 order, down from 11 / 0 / 1 once bit 11
 got its writer and the grounded wall sweep was ported; what is left is a
 relink-schedule question and a sub-centimetre origin step, both written up in
-“Closed since, and what is actually left” at the end.  Everything below was read
+“Closed since, and what is actually left” at the end.  Value-diff counts below
+are at the FIVE-decimal metric described in “The metric” — the last section —
+not the two-decimal one the earlier drafts of this file used.  Everything below was read
 off the recorded QVM, not guessed; each rule names the trap sequence that proves
 it — except where that section says so, where the reading was later retracted.
 
@@ -283,7 +285,7 @@ in the four maps' ffa runs — the other maps' jump thinks have 0–2 blocked tr
 these have 7.  `PMF_URT_WALL` is set at 44 but **clear at 52**, so the game's test
 is geometric, not that flag.  Mechanism unknown; no other scenario is affected.
 
-### Residual 2 — mandolin: a one-time 0.009-unit origin step (128 value diffs)
+### Residual 2 — mandolin: a one-time 0.009-unit origin step (128 value diffs at either metric)
 
 `ps.origin` and `ps.velocity` agree through think 41; from think 42 on the origin
 picks up a fixed offset along the direction of travel and then freezes.  The
@@ -346,6 +348,46 @@ Three explanations were tested and are dead, do not re-try them:
 The widened trace-argument print answers the question that used to be open: the
 differing value is written during think 42 itself, by the move — not carried in
 from think 41.
+
+## The metric: five decimals, with ulp noise counted separately
+
+Until now the recorder printed trace arguments with two decimals and `qvmdiff`
+compares annotations as *text*, so "0 value-diff" only ever meant "agree within
+0.01" — which is why the ut4_mandolin offset (0.0088) hid behind a clean-looking
+velocity column for so long.  `qvm_engine.zig:688` now prints five decimals and
+six for `f`, and the differ classifies a trace field that differs by at most two
+float32 ulp **at its own magnitude** as noise, reporting it on a separate line
+instead of folding it in.
+
+The ulp part matters: coordinates here are thousands of units out, and one ulp at
+y = 1409 is 1.22e-4.  Re-recording all 28 oracles at the new width showed that
+most of ut4_abbey's newly visible differences were exactly that — 158 of its 255
+are one or two bits of float32, 97 are not.
+
+| scenario | at 0.01 | at 1e-5 (real) | ulp noise |
+|---|---|---|---|
+| boot, shot | 0 | 0 | 0 |
+| live (all four maps) | 0 | **0** | 0 |
+| move (firingrange, mandolin) | 0 | **0** | 2 each |
+| move (abbey, austria) | 0 | 0 | 0 |
+| ctf firingrange / abbey / austria | 1 / 0 / 1 | 0 / 0 / 1 | 3 / 2 / 0 |
+| ctf mandolin | 2 | 2 | 0 |
+| ffa firingrange | 2 miss, 1 order, 2 | 2 miss, 1 order, 3 | 5 |
+| ffa mandolin | 128 | 128 | 2 |
+| ffa abbey | 5 | 97 | 158 |
+| ffa austria | 20 | 124 | 0 |
+| dmg firingrange / mandolin | 3 / 2 | **22 / 16** | 0 / 2 |
+| dmg abbey / austria | 0 / 3 | 1 / 3 | 0 / 5 |
+
+Two things to read off that table.  Good news: `live` and `move` — the walking,
+wall-hugging scenarios — are now shown to agree to within two float32 ulp of the
+reference at five decimals, which is a much stronger statement than the 0/0/0/0
+they used to get.  Bad news: the `dmg` death-camera runs were substantially
+looser than the old metric revealed (firingrange 3 → 22, mandolin 2 → 16).
+
+Any cached oracle predating this change must be re-recorded (`REGEN=1
+tools/sweep.sh`); comparing a five-decimal native run against a two-decimal
+oracle shows every trace as different.
 
 ## Reproducing
 
