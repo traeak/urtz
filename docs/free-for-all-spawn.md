@@ -1,11 +1,14 @@
 # free for all — how the game spawns a player that never joined a team
 
 Status: PORTED.  mandolin, abbey and austria `ffa` are 0 missing / 0 extra /
-0 order — trap-for-trap agreement with the oracle across all sixty frames.
+0 order — trap-for-trap agreement with the oracle across all sixty frames, and
+after `5482fbc` their remaining value diffs are at float32 ulp size (austria 2,
+mandolin 108 at ~1e-5, abbey 96 at ~1 ulp) rather than trajectory differences.
 firingrange is 2 missing / 0 extra / 1 order, down from 11 / 0 / 1 once bit 11
-got its writer and the grounded wall sweep was ported; what is left is a
-relink-schedule question and a sub-centimetre origin step, both written up in
-“Closed since, and what is actually left” at the end.  Value-diff counts below
+got its writer and the grounded wall sweep was ported; what is left there is the
+temp-body relink schedule of thinks 44 and 52.  The sub-centimetre origin step
+that dominated the other three maps is closed (`5482fbc`).  Written up at the
+end of this file.  Value-diff counts below
 are at the FIVE-decimal metric described in “The metric” — the last section —
 not the two-decimal one the earlier drafts of this file used.  Everything below was read
 off the recorded QVM, not guessed; each rule names the trap sequence that proves
@@ -285,7 +288,23 @@ in the four maps' ffa runs — the other maps' jump thinks have 0–2 blocked tr
 these have 7.  `PMF_URT_WALL` is set at 44 but **clear at 52**, so the game's test
 is geometric, not that flag.  Mechanism unknown; no other scenario is affected.
 
-### Residual 2 — mandolin: a one-time 0.009-unit origin step (128 value diffs at either metric)
+### Residual 2 — CLOSED: the origin step was the fitted `slide_accel`
+
+The cause was `slide_accel_override = 10` in `qagame_native.zig`, an adjustment
+justified by "landing frames on mandolin/ctf accelerate noticeably more than plain
+pm_frict allows" — fitted while the metric could not see below 0.01.  Think 42 of
+ut4_mandolin ffa is a landing frame and answers it arithmetically: post-friction
+v = (34.4000, -177.0000, 0.2000), wishdir = (0.4148, -0.9098), wishspeed = 220,
+and the oracle's `f=1.0000` move trace gives its velocity as
+(52.8800, -217.5380, 0.0000), so what it added measures **44.54 = the unclamped
+4.05 · 0.05 · 220**.  Ours at 10 is clamped to `220 - dot(v, wishdir) = 44.70`.
+That 0.16 per frame was the whole residual.  Disabling the override cut austria ffa
+from 124 real value diffs to 2 and mandolin's playerState error from 0.0088 to
+0.00001 (~0.1 ulp), at a cost of two diffs on mandolin/ctf — the one scenario the
+fit was tuned for.  See `5482fbc`.
+
+What follows is kept as the record of how it was chased, including the parts that
+turned out to be dead ends.
 
 `ps.origin` and `ps.velocity` agree through think 41; from think 42 on the origin
 picks up a fixed offset along the direction of travel and then freezes.  The
@@ -373,11 +392,15 @@ are one or two bits of float32, 97 are not.
 | ctf firingrange / abbey / austria | 1 / 0 / 1 | 0 / 0 / 1 | 3 / 2 / 0 |
 | ctf mandolin | 2 | 2 | 0 |
 | ffa firingrange | 2 miss, 1 order, 2 | 2 miss, 1 order, 3 | 5 |
-| ffa mandolin | 128 | 128 | 2 |
-| ffa abbey | 5 | 97 | 158 |
-| ffa austria | 20 | 124 | 0 |
+| ffa mandolin | 128 | 108 (all ~1e-5) | 18 |
+| ffa abbey | 5 | 96 (~1 ulp) | 157 |
+| ffa austria | 20 | **2** | 20 |
 | dmg firingrange / mandolin | 3 / 2 | **22 / 16** | 0 / 2 |
 | dmg abbey / austria | 0 / 3 | 1 / 3 | 0 / 5 |
+
+(The ffa column above is measured before `5482fbc`; that commit is what took
+austria from 124 to 2 and mandolin's playerState error from 0.0088 to 0.00001,
+and it is described under “Residual 2 — closed”.)
 
 Two things to read off that table.  Good news: `live` and `move` — the walking,
 wall-hugging scenarios — are now shown to agree to within two float32 ulp of the
@@ -389,7 +412,7 @@ Any cached oracle predating this change must be re-recorded (`REGEN=1
 tools/sweep.sh`); comparing a five-decimal native run against a two-decimal
 oracle shows every trace as different.
 
-### Residual 2b — it is one bug, and think 42 is where it starts
+### Residual 2b — how a single bug wore three map-sized costumes
 
 Measuring every map's per-think `ps` at six decimals:
 

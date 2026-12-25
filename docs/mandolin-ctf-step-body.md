@@ -304,6 +304,19 @@ move is unaffected (its landing frame is accel-insensitive).
 Shipped with slide_accel = 10 (the q3 pm_accelerate constant, on the
 plateau): mandolin/ctf value diffs 4 -> 2, zero regressions anywhere.
 
+REMOVED AGAIN in 5482fbc — that fit does not survive the five-decimal metric.
+Think 42 of ut4_mandolin ffa measures the oracle's added vector as 44.54, which
+is the UNCLAMPED `4.05 * 0.05 * 220`, while accel = 10 clamps to
+`wishspeed - dot(v, wishdir) = 44.70`.  Disabling the override took austria ffa
+from 124 real value diffs to 2 and mandolin ffa's playerState error from 0.0088
+to 0.00001; mandolin/ctf went the other way, 2 -> 4.  Note what the evidence
+above actually established: because every value >= 4.5 saturates the same clamp,
+that frame only ever proved "the add is at least 44.6", never "accel is 10" — a
+plateau cannot identify a constant.  The open question on this frame is therefore
+narrower than an acceleration value: our `wishspeed` or `dot(v, wishdir)` is a
+little low there (or the friction feeding it is), not the multiplier.
+See docs/free-for-all-spawn.md, “Residual 2 — CLOSED”.
+
 WHAT REMAINS (2 diffs): landing-frame vz 10.0 vs oracle 9.75 and
 origin z off by 0.012 — a settle/snap difference at the commit-slide
 endpoint, not velocity magnitude.  A clip-before-accelerate reordering
