@@ -46,12 +46,18 @@ useful for identifying a function by what the caller has live (that is how the
 hold), but it is not the argument list.  An earlier sentence here asserted the opposite
 and the claim it supported (the drainer's argument being `g_entities`) is retracted.
 
-To read a callee's actual state, use `QVMREC_WPC=<pc>`: at every `OP_STORE4` executing at
-that pc it prints `ps`, the store address and value, `ps+60 … ps+168` as both hex and
-float, and a globals window.  Point it at a store that only executes on the path of
-interest — e.g. the `*(e+128) = 0` store inside the drainer at `pc 0x6dd82` fires only on
-the four real drains, not on the ~120 frames where its guard returns.  Note it starts at
-`ps+60`, so the `OP_ARG` slots are outside what it prints.
+**`QVMREC_WPC` wants the store's offset plus one.**  The interpreter advances `pc` before
+executing an opcode, so inside the handler `pc` is the *next* instruction's offset.  A
+store at `0x6dd82` is caught by `QVMREC_WPC=0x6dd83`, and testing `0x6dd82` reports zero
+executions — which reads exactly like "this code never runs".  Three runs were spent on
+that before it was caught; cross-check by pointing it at a store you know executes.
+
+To read a callee's actual state, `QVMREC_WPC` prints `ps`, the store address and value,
+`ps+60 … ps+168` as both hex and float, and a globals window.  Point it at a store on the
+path of interest; note it starts at `ps+60`, so low `OP_ARG` slots are outside it, though
+the arg *values* are copied into locals early and show up there.  This is what identified
+the drainer's argument (below): two hits, `ps+60 = 6fc66` (the caller's return pc) and
+`ps+68 = 18ca0`.
 
 ## 3. Watchpoint: who writes this address
 
@@ -119,8 +125,20 @@ is a bss address, never a string.
 * **`r.absmin`/`r.absmax` are zero for the player**, all 41 links, even though the player
   is linked every frame with real mins/maxs/contents.  Do not assume they are maintained.
 * The `g_entities` base and 880-byte stride from the old `break_probe` hack remain
-  **unverified**, and so is the claim, made earlier in this document, that the drainer's
-  argument is that address — see the next bullet.
+  **unverified**.
+* **func152219's first argument is the global struct at `0x18ca0`, not a gentity.**  Two
+  `QVMREC_WPC=0x6dda5` hits (the store right after its spawner call) show `ps+68 = 18ca0`,
+  in the same window as the interpreter's own globals at `0x18cb8`.  Every offset read of
+  that function as a gentity was therefore nonsense, which is how it looked: `origin2.z`
+  as an array base, `pos.trDuration` as an origin.  Within the struct, `+108` (`0x18d08`)
+  holds **40** — rewritten every frame by pcs `0x7f1bc`, `0x2662a`, `0x2671f`, `0x2258f` —
+  and `+464` (`0x18e70`) is **never written at all**.
+* Consequence, and the reason the search moves: if both guard operands are constant then
+  the guard is constant, yet the spawner is reached only twice in the run.  So the gate is
+  *not* in func152219 — it is the **spawner's own early-out**, on data carried by the
+  entry array `*(e+112) + 4*slot`.  func152219 is an unconditional per-frame iterator; the
+  two links are selected inside func277695, where the `eType` writes at `0xc8e5f` / `0xc94ed`
+  live behind its checks.  Next step is to lift func277695's head, not func152219's.
 * The **880-byte stride used by the old `break_probe` hack is unverified**: addresses the
   game writes (e.g. `0x2092630`) are not whole multiples of 880 past that base.  Do not
   index `g_entities` with it.

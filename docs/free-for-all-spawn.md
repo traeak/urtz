@@ -367,8 +367,12 @@ But the head does not survive contact with the layout: reading `origin2.z` as an
 base, or `pos.trDuration` as an origin, is nonsense.  So either the argument is not the
 player's gentity, or the field arithmetic is being done on a *different* struct than the
 one these offsets belong to — which is exactly what the earlier section of this document
-got wrong before it is corrected.  Pinning the argument's real type is the next step:
-`QVMREC_WPC=0x6dd82` dumps the frame at the one store that only executes on a real drain.  Following the stores that *do* write those ids: `pc 0x9fc9a` in
+got wrong before it is corrected.  The argument's real type is now pinned: it is a **global struct at `0x18ca0`**, not a
+gentity (`QVMREC_WPC=0x6dda5` → `ps+68 = 18ca0`; note the pc is the store offset **plus
+one**).  With that, both guard operands are constant — `+108` is rewritten to 40 every
+frame and `+464` is never written — so the per-frame function is an unconditional iterator
+and the two-frame selectivity lives in the **spawner's own early-out** on the entry array
+at `*(e+112) + 4*slot`.  The next step is func277695's head, not func152219's.  Following the stores that *do* write those ids: `pc 0x9fc9a` in
 **func220026** does `*(obj+184) = func60317(x)` five times (five entities, at spawn), and
 `func60317` is a six-instruction getter, i.e. the id is **read from a configuration
 table**, not a literal; `func277125` writes 88 into the entity built at spawn.  So the
