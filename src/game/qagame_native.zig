@@ -1266,7 +1266,7 @@ pub var slide_friction_override: f32 = 0;
 /// the q3 `pm_accelerate` constant 10 -- the value a trailing
 /// PM_Accelerate(wishdir, wishspeed, pm_accelerate) after the first
 /// slide would pass (ioq3 PM_StepSlideMove's `both` tail).
-pub var slide_accel_override: f32 = 10;
+pub var slide_accel_override: f32 = 0;
 
 pub fn setStepDebug(on: bool) void {
     pmove.step_debug = on;

@@ -1285,11 +1285,20 @@ pub fn walkMove(
     // it at (40.25,46.50).  Its gain along wishdir is 44.3 against our 54.8
     // when this branch took `p.accelerate` = 5.0 -- a ratio of 0.808, which is
     // 4.05/5.0 to three digits, and 4.05 is the `p.friction + 0.05` every
-    // ordinary ground frame here already uses.  Substituting that expression
+    // ordinary ground frame here already used.  Substituting that expression
     // predicts an end point of (40.3,46.6).
-    // The branch still has to precede the `PMF_URT_SLIDE` test: that flag is
-    // armed by the jump and never cleared, so falling through would pick
-    // `slide_accel` (10) and restore the double-rate overshoot.
+    //
+    // UPDATE: the `PMF_URT_SLIDE -> slide_accel` leg below is now disabled at
+    // the source (`slide_accel_override = 0` in qagame_native.zig), because
+    // think 42 of ut4_mandolin ffa measured it directly: the oracle's added
+    // vector there is 44.54 long, which is exactly the UNCLAMPED
+    // `4.05 * 0.05 * 220`, while our 10 clamps to `wishspeed - currentspeed =
+    // 44.70`.  A grounded frame does not accelerate at the slide rate at all,
+    // so the `wall` test and this leg now both resolve to `p.friction + 0.05`;
+    // the wall flag still matters for the probe sweep in `walkMove`, which is
+    // where it earns its keep.  Both legs are kept because the override is a
+    // knob, not a constant -- if it is ever raised again, this is the ordering
+    // it needs.
     const accel = if (slick or knockback) p.air_accelerate else if (state.waterlevel > 0) p.accelerate else if (wall) p.friction + 0.05 else if (state.pm_flags & PMF_URT_SLIDE != 0 and p.slide_accel > 0) p.slide_accel else p.friction + 0.05;
     accelerate(state, wishdir, wishspeed, accel, frametime);
 
