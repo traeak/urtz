@@ -568,3 +568,35 @@ Two things to fix, and the second is not the velocity law at all:
 
 Also still open on the shape ledger: `-15,-15,-24 / 15,15,45 / mask=0 clip=33619969` is
 oracle 39, port 38 — one missing, unrelated to the camera (that family is the torso checks).
+
+### What the measurement does and does not pin
+
+The camera's **move** trace is issued from exactly one place: `pc 0x29916`, in **func57714**,
+which issues 27 traces in the mandolin `dmg` run — the same count as the camera's 27 move
+traces, one per think.  func57714 is 498 instructions and **calls nothing**, so the whole
+velocity update is self-contained arithmetic plus the trace: it is liftable op by op
+without following a call graph, which was the blocker named in the summary.
+
+Fitting the exponential model `v += k·(T − v)` is **window sensitive**, and that is the
+honest status:
+
+| window | k | implied T | max per-think error |
+|---|---|---|---|
+| initial ramp (thinks 0–7) | ≈0.30 | \|T\| ≈ 30.0–31.8, direction drifting | magnitude matches within ~0.4 |
+| steady stretch (thinks 16–26, all f=1.0) | ≈0.08 | (-10.14, -30.95, -5.31), \|T\| = 32.9 | **0.154 units/s** over 10 thinks |
+| a different window on the same data | 0.595 | \|T\| = 28.9 | residual spread 21.8 — a bad fit |
+
+So the *form* is right in the sense that the velocity relaxes toward a fixed target vector of
+magnitude ≈ 33 from a start of exactly 12 — but **k is not one constant across the run**, which
+means something in the real update is piecewise (collision response, a phase change after the
+`f=0.2509` block at think 12, or a target that is itself recomputed).  Cross-map confirmation
+is not available: firingrange, abbey and austria `dmg` produce only 3–4 camera move traces each,
+far too few to fit.  Nothing was implemented from this, deliberately: fitting k per window and
+calling it a law is exactly the plateau mistake recorded in `free-for-all-spawn.md`.
+
+Solid, non-fit facts to build on: the camera starts at speed exactly **12**; it saturates near
+**28–29** with an almost constant step magnitude (\|d\| ≈ 1.41–1.44 per think, i.e. 28–29 units/s)
+while its **direction rotates** about 3.5°/think decaying to ~1.9°/think; the port instead
+extends a carried vector, grows linearly, drives start-solid and then repeats the identical
+blocked trace (four consecutive `f=0.0000` at the tail of its run), and emits 42 move traces
+where the oracle emits 27.
