@@ -1720,6 +1720,7 @@ fn deathRagdollPhase(cn: usize) void {
     while (pi <= 2) : (pi += 1) {
         const cp = &corpse_flight[cn][pi];
         if (!cp.moving) continue;
+        var dropped = false;
         var tr: TraceT = undefined;
         const end = [3]f32{ cp.o[0] + cp.v[0] * 0.05, cp.o[1] + cp.v[1] * 0.05, cp.o[2] + cp.v[2] * 0.05 };
         trapTrace(&tr, cp.o, m15, x15, end, 1023, 65537);
@@ -1746,30 +1747,34 @@ fn deathRagdollPhase(cn: usize) void {
             trapLinkEntity(&g_entities[corpse_parts[cn][pi]]);
             _ = trapPointContents(cp.o, -1);
         } else {
-            // func224698 hit path on a VERTICAL plane: clip to the impact plane
-            // and CONTINUE -- a limb that hits a wall keeps falling.  ut4_abbey
-            // sweep #2 (f=0.1508, normal (x,y,0)) is followed by that part's
-            // next-think sweep at the clipped velocity (-17.5, 13.67, 19.09),
-            // and ut4_austria #6 (f=0.8404, normal z 0) likewise.  Stopping on
-            // these costs 4 and 5 sweeps respectively -- the mirror image of the
-            // over-run the clip-and-continue default caused on the other maps.
-            // A full stop (fraction 0 / startsolid) rests and emits the settling
-            // contents read (pass entity -1).
-            if (tr.fraction <= 0.0 or tr.startsolid != 0 or tr.allsolid != 0) {
-                cp.v = .{ 0, 0, 0 };
-                cp.moving = false;
-                cp.o = tr.endpos;
-                trapLinkEntity(&g_entities[corpse_parts[cn][pi]]);
-                _ = trapPointContents(cp.o, -1);
-            } else {
-                const nrm = tr.plane.normal;
-                const d = cp.v[0] * nrm[0] + cp.v[1] * nrm[1] + cp.v[2] * nrm[2];
-                cp.v = .{ cp.v[0] - nrm[0] * d * 1.001, cp.v[1] - nrm[1] * d * 1.001, cp.v[2] - nrm[2] * d * 1.001 };
-                cp.o = tr.endpos;
-                trapLinkEntity(&g_entities[corpse_parts[cn][pi]]);
-            }
+            // A VERTICAL contact DROPS the part: its horizontal velocity is
+            // wiped and it begins a plain free fall, staying alive until a
+            // non-vertical surface rests it.  Two maps show the transition
+            // independently, and both pin the value at -20:
+            //
+            //   ut4_abbey     part B think 36 hits a wall (f=0.1508, normal z 0)
+            //                 at v=(-116.04, 90.66, 126.59); its next sweep is
+            //                 v=(0,0,-20), then (0,0,-60), (0,0,-100), and it
+            //                 rests on the floor at f=0.2614.
+            //   ut4_austria   wall hit at f=0.8404 with v=(76.19, 97.51, 39.15);
+            //                 next sweep (0,0,-20), then -60, -100, -140, then
+            //                 rests at f=0.7213.
+            //
+            // Neither neighbouring rule reproduces that sequence: clipping to the
+            // impact plane and continuing (what this branch did) keeps the
+            // lateral 90.66 and over-runs by 3 and 1 sweeps; resting outright
+            // stops the part and under-runs by 4 and 5.
+            //
+            // The velocity is assigned AFTER this think's gravity (see
+            // `dropped` below), because the oracle's next sweep reads exactly
+            // -20; assigning it here would be decremented by the -40 at the end
+            // of the loop and the part would fall a whole step too fast.
+            cp.o = tr.endpos;
+            dropped = true;
+            trapLinkEntity(&g_entities[corpse_parts[cn][pi]]);
         }
         if (cp.moving) cp.v[2] -= 40; // full gravity (oracle limb z-steps: 220,180,140…)
+        if (dropped) cp.v = .{ 0, 0, -20 };
     }
     // 410 torso: on the FIRST death frame only, the diagonal 60-unit cast
     // at ±5 / contents 100663297 plus the 30-unit drop from its MIDPOINT;
