@@ -1,0 +1,229 @@
+# free for all — how the game spawns a player that never joined a team
+
+Status: PORTED.  mandolin, abbey and austria `ffa` are 0 missing / 0 extra /
+0 order — trap-for-trap agreement with the oracle across all sixty frames.
+firingrange keeps one structural item: the ground frame after a wall slide
+never runs URT's raised-hull stuck sweep, because the flag that asks for it
+(`pm_flags` bit 11) has no writer in the port.  See “Open”.
+Everything below was read off the recorded QVM, not guessed; each rule names
+the trap sequence that proves it.
+
+## Why nothing showed this before
+
+`boot` is init + connect + begin + **ten** frames.  A live player's first
+think is 1100 ms of `PM_FREEZE` after the spawn, and a frozen think emits one
+trap: `G_GET_USERCMD`.  Ten frames is inside the freeze (it covers thinks
+0..21), so the `boot` oracle emits no collision traps either.  The native
+module could therefore be a permanent spectator and still diff green.
+
+The tell, once `ffa` existed — a live free-for-all player in the real engine,
+`vm_game 2`, `g_gametype 0`, nobody typing `team`:
+
+```text
+0:00 ClientConnect: 0
+0:00 ClientUserinfoChanged: 0 n\Toonces\t\0\r\2...      <- team 0 = free
+0:01 ClientSpawn: 0                                     <- spawned anyway
+0:01 ClientBegin: 0
+```
+
+`live` and `move` do exercise a live player, but they join red with a client
+command, which is a different code path.  Recorded in `tools/qvmrec` and
+`tools/qvmdiff` as scenario `ffa`: gametype 0, no `team` command,
+`GAME_CLIENT_USERINFO_CHANGED` between connect and begin (as `SV_DirectConnect`
+does), 60 frames, and `pinSpawn` **before** `CLIENT_BEGIN` because free for all
+spawns inside that call.
+
+```sh
+./zig-out/bin/qvmrec extracted/pk3/vm/qagame.qvm /tmp/oracles/abbey_ffa.jsonl ffa ut4_abbey
+URTMAP=maps/ut4_abbey.bsp ./zig-out/bin/qvmdiff /tmp/oracles/abbey_ffa.jsonl /tmp/native.jsonl ut4_abbey ffa
+```
+
+Always set `URTMAP` (see the gotcha in `docs/mandolin-ctf-step-body.md`), and
+run from the repo root: without the map the native parses no entities at all
+and every trap after init shows up as missing.
+
+## Team numbering
+
+The `t` field of `cs[CS_PLAYERS + cn]`, and field 0 of the `session0` cvar,
+carry the team as a single digit:
+
+| digit | team | evidence |
+|---|---|---|
+| `0` | free | `ffa` connect and userinfo change, all four maps |
+| `1` | red | `move`, after `team red` (CLIENT_BEGIN writes `t\1`) |
+| `2` | blue | `move`, by symmetry with the join path |
+| `3` | spectator | `boot` connect; `move` connect too |
+
+`move` is the interesting one: its userinfo already says `\team\red` and the
+oracle still writes `\t\3` at connect.  The team is *not* taken from the
+userinfo; it is assigned by the mode, then by the join command.  In code:
+`Client.team_cs`, `teamCode()`, assigned in `GAME_CLIENT_CONNECT`.
+
+## Mode-conditional writes found in GAME_INIT / G_ClientConnect
+
+| write | gt 8 bomb | gt 7 CTF | gt 0 free for all |
+|---|---|---|---|
+| `cs[5] = "-1"` (per-round bomb timer) | yes | yes | **no** |
+| `cs[1001] = ""` | yes | no | no |
+| `g_redTeamList` / `g_blueTeamList` at connect | yes | yes | **neither** |
+| `session0 = "<t>,0,0,60000,..."` | `3` | `3` | `0` |
+
+`cs[5] = "0"` is written by every mode; only the `-1` rewrite is conditional.
+Gating `cs[5]` on `gametype_num == 8` was tried first and broke `ctf` (one
+missing + one order + one value on all four maps) — the rule is `!= 0`.
+
+## Spawn candidates
+
+Per-mode, read off the `G_ENTITIES_IN_BOX` count in `GAME_CLIENT_BEGIN`
+(the sweep, plus one clearance query and two trailing clear-checks):
+
+| map | oracle sweep | dm | start | ut_spawn | what free for all uses |
+|---|---|---|---|---|---|
+| firingrange | 16 | 16 | 0 | 0 | deathmatch |
+| abbey | 17 | 17 | 0 | 31, all unmasked | deathmatch |
+| austria | 13 | 13 | 0 | 96, masked | deathmatch |
+| mandolin | 13 | 0 | 13 | 160, masked | **info_player_start** |
+
+So: free for all sweeps `info_player_deathmatch`, falls back to
+`info_player_start`, and **never consults `info_ut_spawn`** — not even abbey's
+31 points that carry no `g_gametype` spawnarg at all.  Before this the unmasked
+ut_spawns were admitted for every gametype and abbey's sweep came out 34 wide
+instead of 20.
+
+Body allocation is free-list-first: `info_ut_bombsite` is freed (`unlink`) in
+any mode that cannot plant a bomb, its slot goes back to the pool, and the
+round-start body reuses it — which is why the abbey oracle links a body with no
+`G_LOCATE_GAME_DATA` before it.  See `allocBody()`; `addTempBody()` goes through
+it.
+
+## Spawn orientation
+
+`info_player_deathmatch` and `info_player_start` carry an `angle` spawnarg that
+aims the player, exactly like `info_ut_spawn`.  Dropping it puts the wishdir
+that many degrees off, and it looks like a physics bug rather than a data bug
+because only `sin(yaw)` moves:
+
+```text
+map          angle    oracle heading - native heading
+mandolin      270            -90.00
+austria       180           -180.00
+abbey         315            -44.76
+firingrange     0              0.00     <- the only map that hid this
+```
+
+The body sits 9 units above the spawn origin (firingrange 376,696,24 → 33;
+austria 770,1536,-304 → -295), and the URT player hull is `-15,-15,-24` /
+`15,15,45`, not QUAKE 3's 32×32×56.
+
+## Two rules that look like timing but are not
+
+**A land delay is not a freeze.** The frozen-think shortcut tested
+`pm_time > 0`.  `pm_time` is also parked on landing (`PMF_TIME_LAND`, 250 ms)
+and on a waterjump, with `pm_type` left `PM_NORMAL` — so each landing silenced
+four thinks instead of running them: 1-trap thinks at 42..45 on firingrange,
+mandolin and abbey, where the oracle ran the full movement cycle.  Gate on
+`pm_type == PM_FREEZE`.
+
+**The cmd-view lag belongs to the settle, not the gametype.** `ps.viewangles`
+either tracks the cmd of the current think or of the previous one:
+
+```text
+two pmove passes in the spawn settle  -> view = current cmd   (no lag)
+one pmove pass                        -> view = previous cmd   (1 frame late)
+```
+
+It was written as `if (isCtf())`, which is a proxy that happens to hold for the
+team modes.  Free for all settles on two passes, so it inherited the lag and
+moved exactly one cmd step (1° on the test sweep) behind — small, lateral only
+(`x` matches to the printed precision), and it compounds: 0.01 at think 23,
+2.3 units by think 42, which then changes how many step/slide probes the frame
+needs and looks like a probe-count bug.  Now `Client.view_tracks_cmd`, set by
+`spawnCompletionFrom` on the branch that actually runs.  `isCtf()` remains the
+gate for the *round-start block*, which really is mode-specific.
+
+The round-start `ccprint "4" "<n>" "<name>"` carries the same team digit as the
+player configstring, so free for all says `0`, not the red/blue default `1`.
+
+## Scoreboard
+
+| ffa | before | after |
+|---|---|---|
+| mandolin | 32 missing, 1 order, 103 val | 0 / 0 / 0 order, 128 val |
+| abbey | 35 missing, 1 order, 109 val | 0 / 0 / 0 order, 5 val |
+| austria | 7 missing, 1 order, 54 val | 0 / 0 / 0 order, 20 val |
+| firingrange | 87 missing, 1 order, 152 val | 11 missing, 1 order, 8 val |
+
+The twenty pre-existing scenarios are unchanged (boot/live/move green on all
+four maps; ctf/dmg at their known 1-order / 2–3-value residuals).  `ffa` is in
+`tools/sweep.sh`'s scenario list, so all of the above is now guarded.
+
+## Open — the ground frame after a wall slide skips the stuck sweep
+
+First divergence on firingrange is think 42.  Think 41 — the frame that hits
+the wall — is **byte-identical on all fifteen traces**, and the bodies are at
+the same point at the start of 42:
+
+```text
+oracle  (505.87,721.95,23.13) -> (506.62,722.62,61.13)  clip=65537   x2  raised hull
+oracle  (505.87,721.95,23.13) -> (506.62,722.62,23.13)  clip=33619969
+oracle  (505.87,721.95,23.13) -> (507.89,724.29,23.13)              the frame's move
+native  (505.87,721.95,23.13) -> (510.87,725.64,23.13)              no raised-hull probes
+```
+
+Per-frame playerState (`QVMREC_PROBE=1` on qvmrec, `NATIVE_PROBE=1` on
+qvmdiff, scenario `ffa`) shows what goes with those three probes.  Aligned by
+frame, `O` = oracle, `N` = native:
+
+```text
+ f   origin                velocity              flags          pm_time
+ 40  O (505.87,719.53,29.63)  (-0.25, 44.00,-250.0)  0x1820   0     <- hits wall
+     N (505.87,719.53,29.63)  (-0.25, 44.00,-250.0)  0x1022   0
+ 41  O (505.87,721.95,23.13)  (-0.25, 48.25,   0.25)  0x1820   250   <- lands
+     N (505.87,721.95,23.13)  (-0.25, 48.25,   0.25)  0x1020   200
+ 42  O (505.87,724.29,23.13)  ( 40.25, 46.50,   0.00)  0x1020   200   groundent 1022
+     N (505.87,725.64,23.13)  ( 99.75, 73.75,   0.00)  0x1020   150   groundent 1022
+```
+
+Three facts, in order of usefulness:
+
+1. **Bit 11 (0x800).** The oracle sets it on the frame whose slide clips a
+   horizontal wall and clears it two frames later.  We never set it at all —
+   `pmove.zig:867` records `last_wall_normal` and *documents* bit 11
+   (`func57714` at `0x29a19`) but has no writer, and nothing reads it as a
+   flag.  We also keep `PMF_JUMP_HELD` (0x2) on that frame where the oracle has
+   already dropped it.
+2. **The stuck sweep runs on the ground.** At think 42 `groundentity = 1022`:
+   the oracle is walking, and it still sweeps the raised hull into the wall it
+   clipped last frame.  Our `probes`/`can_wall_jump` arguments are passed only
+   from the **air** branch (`src/game/pmove.zig:2078`); a walking frame goes to
+   `walkMove` and probes nothing.  That is the missing three traces.
+3. **The velocity gap is downstream of 2, not a friction constant.** The oracle
+   goes (-0.25,48.25) → (40.25,46.50): `y` barely moves, i.e. friction roughly
+   cancels the wishdir push.  We go → (99.75,73.75): `y` gains 25, i.e. we
+   accelerate along the wishdir with no opposing term at all.  `slide_friction`
+   is not the missing knob — `slide_friction_override` stays 0 and the
+   `slide_accel_override = 10` story in `docs/mandolin-ctf-step-body.md` (3.72
+   fits the ctf landing but breaks mandolin/move) was chasing a symptom of this.
+
+So the item is: set bit 11 when a slide clips a horizontal wall, let the
+*ground* move run `stuckCheckURT` while it is set, and clear it on the oracle's
+schedule.  The sweep's effect on velocity is what should account for the
+(40.25,46.50) versus (99.75,73.75) split — measure it with the probes rather
+than fitting a friction value.
+
+Constraint: `live` and `move` hug walls and land on all four maps and are green
+ today; they must stay at zero.  Related: the first-frame tumble probe
+`func224698` in `docs/mandolin-ctf-step-body.md`, whose fix is a box5/mask158
+cast60+drop30 probe rather than a box15 ring — do not re-try the five failed
+approaches listed there.
+
+The rest of the residual on the other three maps is float32 last-digit noise on
+trace endpoints (`-3.88` vs `-3.87`, `f=0.5990` vs `0.5991`) — mandolin carries
+the most of it (128) purely because its run travels the farthest.
+
+```sh
+# the two timelines, side by side
+QVMREC_PROBE=1  ./zig-out/bin/qvmrec  extracted/pk3/vm/qagame.qvm /tmp/o.jsonl ffa ut4_firingrange
+URTMAP=maps/ut4_firingrange.bsp NATIVE_PROBE=1 \
+  ./zig-out/bin/qvmdiff /tmp/oracles/firingrange_ffa.jsonl /tmp/n.jsonl ut4_firingrange ffa
+```

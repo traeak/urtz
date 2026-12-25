@@ -405,6 +405,16 @@ pub fn main(init: std.process.Init) !void {
             eng.setUsercmd(0, cmd);
             _ = callNative(&rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             _ = callNative(&rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            // Mirror of qvmrec's `ffaprobe`, read straight off the port's own
+            // playerState, so the two timelines can be read side by side.
+            if (init.environ_map.get("NATIVE_PROBE") != null) {
+                const st = native.probeState(0);
+                std.debug.print("nprobe f={d} o=({d:.3},{d:.3},{d:.3}) v=({d:.3},{d:.3},{d:.3}) fl=0x{x} pt={d} ptype={d} ge={d}\n", .{
+                    f, st.origin[0], st.origin[1], st.origin[2],
+                    st.velocity[0], st.velocity[1], st.velocity[2],
+                    st.pm_flags, st.pm_time, st.pm_type, st.ground_entity,
+                });
+            }
         }
         _ = callNative(&rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
     } else if (std.mem.eql(u8, scenario, "ctf")) {

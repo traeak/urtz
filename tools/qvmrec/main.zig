@@ -518,6 +518,29 @@ pub fn main(init: std.process.Init) !void {
             eng.setUsercmd(0, cmd);
             ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            if (init.environ_map.get("QVMREC_PROBE") != null) {
+                // Client 0's playerState each frame: origin, velocity, and the
+                // flag/timer state the ground move branches on.  The trace log
+                // shows where the body ended up but not how fast it was going,
+                // and the `ffa` landing frames disagree in exactly that
+                // (docs/free-for-all-spawn.md, "Open").  ps offsets: pm_type@4,
+                // pm_flags@12, pm_time@16, origin@20, velocity@32, groundent@68.
+                const client = eng.readGlobalInt(34091368 + 520);
+                const cbase: usize = if (client > 0) @intCast(client) else 0;
+                std.debug.print("ffaprobe f={d} o=({d:.3},{d:.3},{d:.3}) v=({d:.3},{d:.3},{d:.3}) fl=0x{x} pt={d} ptype={d} ge={d}\n", .{
+                    f,
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 20))),
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 24))),
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 28))),
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 32))),
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 36))),
+                    @as(f32, @bitCast(eng.readGlobalInt(cbase + 40))),
+                    eng.readGlobalInt(cbase + 12),
+                    eng.readGlobalInt(cbase + 16),
+                    eng.readGlobalInt(cbase + 4),
+                    eng.readGlobalInt(cbase + 68),
+                });
+            }
         }
         _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
     } else if (std.mem.eql(u8, scenario, "ctf")) {
