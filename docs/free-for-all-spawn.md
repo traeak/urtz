@@ -285,15 +285,51 @@ is geometric, not that flag.  Mechanism unknown; no other scenario is affected.
 
 ### Residual 2 — mandolin: a one-time 0.009-unit origin step (128 value diffs)
 
-`ps.origin` and `ps.velocity` are bit-exact through think 41; from think 42 on the
-velocity stays bit-exact while the origin picks up a fixed offset along the
-direction of travel and then freezes:
+`ps.origin` and `ps.velocity` agree through think 41; from think 42 on the origin
+picks up a fixed offset along the direction of travel and then freezes.  The
+`Δv = 0` row below must be read with the quantization caveat further down — it is
+not evidence that the physics matched:
 
 ```text
 think    41      42       43      44      45      46
 Δorigin  0.00000 0.00570  0.00880 0.00880 0.00900 0.00880   (we are AHEAD, anti-parallel to Δo)
-Δv       0.00000 0.00000  0.00000 0.00000 0.00000 0.00000   (all six decimals)
+Δv       0.00000 0.00000  0.00000 0.00000 0.00000 0.00000   (six decimals, but see below)
 ```
+
+Velocity being untouched while the origin moves looked like `slideMove`'s
+`if (state.pm_time != 0) state.velocity = primal_velocity` masking a clip-path
+difference — and partly it is, but the stronger reason is that **`ps.velocity` is
+quantized**: every value in the mandolin run is a multiple of 0.25 (43.0,
+-221.25, 0.25, 52.75, -217.75, 61.25, -214.5, 74.25), so comparing ps velocities
+can never resolve anything below a quarter unit.  Reading the *move* velocity off
+the trace endpoints instead (think 42, `f=1.0000`, so `end - start` is exactly
+`v * dt`) gives the real numbers:
+
+```text
+                         move velocity                 |v|      vs primal 224.048
+oracle   ( 52.8800, -217.5380, 0.0000)   223.873        -0.078 %
+port     ( 52.9324, -217.6520, 0.0040)   223.996        -0.023 %
+ps.velocity, both sides   ( 52.75, -217.75, 0.0)  ← quantized, identical
+```
+
+So on the first grounded think after a landing the two sides run at speeds that
+differ by 0.05 %, which the ps stream cannot show.  The direction agrees to
+0.005 deg, so this is a magnitude question in the ground-clip path: the oracle
+lets the ground clip keep its magnitude loss, the port restores most of it with
+the "don't decrease velocity going up/down a slope" renormalize.
+
+That specific knob was tested: skipping the renormalize leaves the mandolin
+value-diff count unchanged (130 against 130 at matched precision), so it is not
+the whole story — but the test is weak while the metric only sees 0.25 units.
+The next attempt should compare the *trace endpoints* directly, not the diff
+count.
+
+To do that: `src/game/qvm_engine.zig:688` formats every trace line at two
+decimals for both the recorder and the differ; raising those `{d:.2}` to `{d:.5}`
+and re-recording exposes `v * dt` at full precision (that is where the numbers
+above come from).  It must be done on both sides at once and the oracles
+re-recorded, since the checked-in comparison, and every count in this file, is at
+two decimals.
 
 Three explanations were tested and are dead, do not re-try them:
 
@@ -307,13 +343,9 @@ Three explanations were tested and are dead, do not re-try them:
    think subtracted its own 50 ms).  Fixed by `27fd02a` and pm_time now matches
    exactly — but the origin offset is unchanged, so it is a separate cause.
 
-Velocity being untouched while the origin moves is explained by `slideMove`'s
-`if (state.pm_time != 0) state.velocity = primal_velocity`, which masks any
-clip-path difference on exactly these frames; the origin is the only visible
-trace of it.  Next diagnostic, if anyone picks it up: widen the recorder's *trace
-argument* print to six decimals and re-record — the next think's trace start
-points then reveal whether the differing value was written during think 41 or
-think 42, which the two-decimal logs cannot say.
+The widened trace-argument print answers the question that used to be open: the
+differing value is written during think 42 itself, by the move — not carried in
+from think 41.
 
 ## Reproducing
 
