@@ -328,7 +328,11 @@ ET_EVENTS     // any of the EV_* events can be added freestanding
               // by setting eType to ET_EVENTS + eventNum
 ```
 
-`ET_EVENTS` is 13, so those are **event 58 and event 94** — and `func277695` is
+`ET_EVENTS` is 13 in this header, which would make them events 58 and 94.  The spawner's
+own arguments settle it: calibrating the spawner calls shows `eType = arg + 19` (52 → 71
+and 88 → 107), so **URT's `ET_EVENTS` is 19, not this header's 13**, and the events are
+**52 and 88**.  Another sign this checkout's public headers trail the shipped QVM.  And
+`func277695` is
 therefore Q3's `G_TempEntity(vec3_t origin, int event)`: allocate, `eType = ET_EVENTS +
 event`, copy a position, leave solid/contents/model zero, link.  Everything about it
 that looked strange is now explained — the near-empty state (a freestanding event has
@@ -355,11 +359,23 @@ flushes whatever was queued.  That is why the gate in func154089 looked geometri
 not missing a predicate on the frame, it is missing the *producer* that writes 58 at
 think 44 and 94 at think 52 into the player's pending-event field.  Finding that writer
 is the remaining work, and it is now a search for one store rather than a guess at a
-condition — `ent+128` is the field to watch.
+condition.
 
-Two consequences worth writing down.  First, the two jumps emit *different* events
-(58 and 94), so this is not one behaviour seen twice: two different client-visible
-one-shots were queued, consistent with a queue drained by one code path.  Second, the
+Measured layout for that search, from the interpreter (`OP_CONST 34091368` in
+func174399, plus the recorder's link dumps): `g_entities` is at **0x2083168**, each
+`gentity_t` is **880 bytes**, 880 of them, and the player is **index 0**.  The pointer
+`trap_LinkEntity` receives is the gentity itself (word +0 = number, +4 = eType,
++8 = eFlags).  func174399 creates both temp entities at spawn and touches `g_entities[0]`
+directly; it contains no string literals at all, only bss and struct accesses, so it
+cannot be named from its own text.  Note the drainer's base is *not* a gentity: a watch
+over all 880 entities' fields for stores of 52/88/71/107 turns up only the spawner's own
+eType writes (pc 0xc8e5f, 0xc94ed).
+
+Two consequences.  First, this is not two unrelated effects: there are **four spawner
+calls in the whole ffa run** — two at spawn and one at each of thinks 44 and 52 — and
+all four carry the *same two* argument values, 52 and 88.  So the port's missing links
+are the **re-emission of the two temp entities created at spawn**, re-positioned to the
+player's truncated origin, not two novel effects.  Second, the
 event *numbers* are as far as this checkout can go: `code/` is the engine/base tree
 (its `entityEvent_t` ends at `EV_TAUNT_PATROL = 82`, and it has one `urt` mention and no
 `g_local.h`), so URT's own event names — what the client does for 58 and 94 — are not

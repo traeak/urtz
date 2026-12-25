@@ -402,7 +402,17 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                             std.debug.print("call r0={d} ips={d}\n", .{ r0, u(ips[cast(usize, r0)]) });
                         }
                         if (trace_call_instr == u(r0)) {
-                            std.debug.print("CALL {d} from pc={x}\n", .{ r0, pc });
+                            // The caller's OP_ARG slots are written at ps+offset, so a
+                            // window around ps names the pointers/values a traced
+                            // function is handed.  Printed raw; calibrate against a
+                            // function whose arguments are already known.
+                            std.debug.print("CALL {d} from pc={x} ps={x}", .{ r0, pc, @as(u32, @bitCast(ps)) });
+                            var ka: i32 = 4;
+                            while (ka <= 32) : (ka += 4) {
+                                const w: u32 = @bitCast(ld32(image, mask, ps +% ka));
+                                std.debug.print(" +{d}:{x}", .{ ka, w });
+                            }
+                            std.debug.print("\n", .{});
                         }
                         if (break_probe and u(r0) == 243645) {
                             const ep = ld32(image, mask, ps +% 0);
