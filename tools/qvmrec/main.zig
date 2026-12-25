@@ -527,7 +527,7 @@ pub fn main(init: std.process.Init) !void {
                 // pm_flags@12, pm_time@16, origin@20, velocity@32, groundent@68.
                 const client = eng.readGlobalInt(34091368 + 520);
                 const cbase: usize = if (client > 0) @intCast(client) else 0;
-                std.debug.print("ffaprobe f={d} o=({d:.3},{d:.3},{d:.3}) v=({d:.3},{d:.3},{d:.3}) fl=0x{x} pt={d} ptype={d} ge={d}\n", .{
+                std.debug.print("ffaprobe f={d} o=({d:.6},{d:.6},{d:.6}) v=({d:.6},{d:.6},{d:.6}) fl=0x{x} pt={d} ptype={d} ge={d}\n", .{
                     f,
                     @as(f32, @bitCast(eng.readGlobalInt(cbase + 20))),
                     @as(f32, @bitCast(eng.readGlobalInt(cbase + 24))),

@@ -330,6 +330,17 @@ pub const JUMP_VELOCITY: f32 = 270.0;
 /// maps' ctf scenarios, and keeps it while the arc runs; the ground
 /// friction on the frames after such a jump lands follows
 /// `Params.slide_friction`, not pm_frict.
+/// pm_flags bit 12 — armed by a jump and left set for the rest of the run.
+///
+/// NAME CAVEAT, applies to both bits below: code/game/bg_public.h:147-161
+/// documents 2048 as `PMF_GRAPPLE_PULL` and 4096 as `PMF_FOLLOW`, which is what
+/// a reader looks up first, and it is no help -- URT's pmove sets these bits
+/// while a player slides/rides a wall, and the oracle even shows 0x2000
+/// (= `PMF_SCOREBOARD`) on a frame where a player is mid-jump on ut4_mandolin.
+/// URT's bg_pmove.c is not in this tree (only the QVM and the engine sources
+/// are), so these two names are behavioural -- they describe what the recorded
+/// oracle does on the frames in question -- and are NOT a claim that URT calls
+/// them slide/wall flags in its source.
 pub const PMF_URT_SLIDE: i32 = 0x1000;
 /// URT pm_flags bit 11.  The oracle sets it on any frame whose slide clips a
 /// horizontal wall (`func57714` writes 0x800 at code offset 0x29a19) and keeps
@@ -2132,6 +2143,21 @@ pub fn pmoveSingle(ctx: Context) void {
         .normal => {},
     }
 
+    // Drop the interference timers BEFORE the ground trace, as `PM_DropTimers`
+    // sits at the head of the reference's frame (bg_pmove is not in this tree,
+    // but the recorded pm_time sequence pins the order): the oracle shows
+    // pm_time 250 on the landing think itself, then 200, 150, 100, 50, 0 on the
+    // five thinks after it (ut4_mandolin ffa f41..f46).  With the drop at the
+    // tail -- as this function had it -- the landing think sets 250 and
+    // immediately subtracts its own 50, so every frame of the run carries 200
+    // where the oracle carries 250.  Origin/velocity are unaffected on frames
+    // where `pm_time != 0` replaces velocity with primal_velocity, which is why
+    // the offset hid behind bit-exact velocities for so long.
+    //
+    // Placed after the mode switch so the spectator and noclip branches keep
+    // their single drop rather than dropping twice.
+    dropTimers(st, pml.msec);
+
     // set watertype and waterlevel
     setWaterLevel(st, ctx.pointcontents);
     if (dead_gravity_slide and
@@ -2200,7 +2226,6 @@ pub fn pmoveSingle(ctx: Context) void {
         if (ctx.params.spawn_shape or !st.been_grounded) longDownTraceURT(st, ctx.trace);
     }
     setWaterLevel(st, ctx.pointcontents);
-    dropTimers(st, pml.msec);
 
     // cosmetic: footstep cycle + water enter/leave events
     footsteps(st, &pml, ctx.cmd.*);

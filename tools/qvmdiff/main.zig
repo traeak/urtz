@@ -409,7 +409,7 @@ pub fn main(init: std.process.Init) !void {
             // playerState, so the two timelines can be read side by side.
             if (init.environ_map.get("NATIVE_PROBE") != null) {
                 const st = native.probeState(0);
-                std.debug.print("nprobe f={d} o=({d:.3},{d:.3},{d:.3}) v=({d:.3},{d:.3},{d:.3}) fl=0x{x} pt={d} ptype={d} ge={d}\n", .{
+                std.debug.print("nprobe f={d} o=({d:.6},{d:.6},{d:.6}) v=({d:.6},{d:.6},{d:.6}) fl=0x{x} pt={d} ptype={d} ge={d}\n", .{
                     f,              st.origin[0],   st.origin[1],     st.origin[2],
                     st.velocity[0], st.velocity[1], st.velocity[2],   st.pm_flags,
                     st.pm_time,     st.pm_type,     st.ground_entity,
