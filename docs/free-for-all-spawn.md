@@ -316,16 +316,37 @@ origin), not the pmove flag.  The remaining unknown is what the spawned entity
 *is*: the model index it writes and the gate's exact sense still need reading, and
 the second jump's link is unexplained by any state the port currently tracks.
 
-Dumping the linked entity's memory (`QVMREC_LINKES=118,119`) narrows it further.  The
-word at +0 is 118 (its own number) and +4 is 71 in **both** the spawn-time and the
-think-44 link, and the only other non-zero field across the first 20 words is the
-whole-unit triple: (376, 696, 23) at spawn versus **(505, 729, 35)** at think 44 and
-(496, 760, 79) at think 52 — the player's own origin, truncated.  So it is not a
-modelled or visual effect: nothing renderer-relevant is set.  Naming the remaining
-two words is blocked by this tree rather than by the measurement — they are offsets
-into `gentity_t`, and `code/game/g_local.h` is absent — so either infer the layout by
-reading func277695's `+536`/`+540` writes against this dump, or run the engine with
-the QVM and look at what the entity becomes in the snapshot the client receives.
+Dumping the linked entity's memory (`QVMREC_LINKES=118,119`) identifies it outright.
+The first int is `r.s.number` (118 and 119 respectively — the recorder already reads
+that word to print the link line), and the second is `r.s.eType`.  The player's own
+link dumps `eType = 1` = `ET_PLAYER`, so the field is eType and the mapping is right;
+the temp entities carry **eType 71 and 107**, which is over the top of the 13-entry
+`entityType_t` unless you read the header's own note:
+
+```c
+ET_EVENTS     // any of the EV_* events can be added freestanding
+              // by setting eType to ET_EVENTS + eventNum
+```
+
+`ET_EVENTS` is 13, so those are **event 58 and event 94** — and `func277695` is
+therefore Q3's `G_TempEntity(vec3_t origin, int event)`: allocate, `eType = ET_EVENTS +
+event`, copy a position, leave solid/contents/model zero, link.  Everything about it
+that looked strange is now explained — the near-empty state (a freestanding event has
+no state to carry), the whole-unit position (`G_TempEntity` callers snap their
+positions), the immediate unlink (the event is consumed once), and the recycled slot.
+It also says what the port must do on those two frames: link a temp entity carrying
+`13 + event` at the truncated origin.
+
+Two consequences worth writing down.  First, the two jumps emit *different* events
+(58 and 94), so this is not one behaviour seen twice; the missing link at think 52 and
+the one at think 44 are different client-visible one-shots, and the gate at
+func154089 is a per-effect test, not a "did I jump against a wall" latch.  Second, the
+event *numbers* are as far as this checkout can go: `code/` is the engine/base tree
+(its `entityEvent_t` ends at `EV_TAUNT_PATROL = 82`, and it has one `urt` mention and no
+`g_local.h`), so URT's own event names — what the client does for 58 and 94 — are not
+obtainable here.  Getting them needs URT's `bg_public.h`, or running the engine with
+the QVM and reading the eType the client is handed (see the death-camera note in
+`docs/mandolin-ctf-step-body.md` for that setup).
 
 ### Naming a trap's author
 
