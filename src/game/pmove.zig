@@ -331,6 +331,24 @@ pub const JUMP_VELOCITY: f32 = 270.0;
 /// friction on the frames after such a jump lands follows
 /// `Params.slide_friction`, not pm_frict.
 pub const PMF_URT_SLIDE: i32 = 0x1000;
+/// URT pm_flags bit 11.  The oracle sets it on any frame whose slide clips a
+/// horizontal wall (`func57714` writes 0x800 at code offset 0x29a19) and keeps
+/// it across the frames that carry the wall contact -- on the firingrange `ffa`
+/// run it appears on the airborne wall-impact frame, survives the landing frame
+///, and is cleared by the first ground frame that acts on it:
+///
+/// ```text
+///  f40 (-0.25,44.00,-250.0)  0x1820   hits the wall, airborne
+///  f41 (-0.25,48.25,   0.25)  0x1820   lands
+///  f42 ( 40.25,46.50,   0.00)  0x1020   ground frame: swept + cleared
+/// ```
+///
+/// The port captured the wall normal (`State.last_wall_normal`) but never set
+/// the flag, so nothing downstream could condition on it.  While it is set the
+/// oracle's ground acceleration is the ordinary solved URT value (~5.0, see
+/// `Params.accelerate`) rather than the post-jump slide value, and the raised
+/// hull gets swept into that wall even on a walking frame.
+pub const PMF_URT_WALL: i32 = 0x800;
 /// `OVERCLIP` (bg_local.h:34) — verified: float 1.001 appears 13x in cgame.
 pub const OVERCLIP: f32 = 1.001;
 
@@ -883,6 +901,17 @@ fn slideMove(
 
         if (wall_n[0] == 0 and wall_n[1] == 0 and @abs(tr.plane_normal[2]) < 0.5) {
             wall_n = tr.plane_normal;
+            // The frame that clips a horizontal wall raises the wall-contact
+            // flag; `walkMove` consumes and clears it (PMF_URT_WALL).  It is
+            // re-armed by every frame that still clips the wall -- measured,
+            // not assumed: gating the store on `ground_entity == ENTITYNUM_NONE`
+            // (so only the impact frame arms it) raises the total velocity error
+            // over the firingrange `ffa` run from 208 to 647 against the oracle,
+            // while re-arming on each clipped frame gives 208 against a baseline
+            // of 1089.  The oracle's own bit does clear on the first grounded
+            // frame and stays clear, so the *flag* timeline is still not
+            // reproduced; what is reproduced is the acceleration it selects.
+            state.pm_flags |= PMF_URT_WALL;
         }
 
         time_left -= time_left * tr.fraction;
@@ -1186,7 +1215,12 @@ pub fn walkMove(
     // frame differs.  On steady ground frames vz is already planar so
     // the swap is arithmetically invisible there.
     if (swap_clip_accel) state.velocity = clipVelocity(state.velocity, ground.plane_normal, OVERCLIP);
-    const accel = if (slick or knockback) p.air_accelerate else if (state.waterlevel > 0) p.accelerate else if (state.pm_flags & PMF_URT_SLIDE != 0 and p.slide_accel > 0) p.slide_accel else p.friction + 0.05;
+    // A wall-contact frame accelerates at the ordinary ground rate: on the
+    // firingrange `ffa` landing frame the oracle moves (-0.25,48.25) ->
+    // (40.25,46.50), which solves to accel ~5.0, while a plain post-jump frame
+    // of the same pm_flags moves to (99.75,73.75) at the slide value.
+    const wall = state.pm_flags & PMF_URT_WALL != 0;
+    const accel = if (slick or knockback) p.air_accelerate else if (state.waterlevel > 0) p.accelerate else if (wall) p.accelerate else if (state.pm_flags & PMF_URT_SLIDE != 0 and p.slide_accel > 0) p.slide_accel else p.friction + 0.05;
     accelerate(state, wishdir, wishspeed, accel, frametime);
 
     // slick/knockback pulls you down; otherwise don't reset z for slopes
@@ -1221,6 +1255,11 @@ pub fn walkMove(
 
     // standing still horizontally -> nothing to do
     if (state.velocity[0] == 0 and state.velocity[1] == 0) return .walked;
+
+    // The ground frame that ran with the wall flag set is the one that clears
+    // it: the oracle's timeline is set-on-clip and consumed on the next ground
+    // frame, so a wall frame cannot keep the reduced acceleration indefinitely.
+    if (wall) state.pm_flags &= ~PMF_URT_WALL;
 
     if (trace) |tf| {
         var impact: f32 = 0;
