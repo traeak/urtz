@@ -1726,13 +1726,35 @@ fn deathRagdollPhase(cn: usize) void {
         if (tr.fraction >= 1.0) {
             cp.o = tr.endpos;
             trapLinkEntity(&g_entities[corpse_parts[cn][pi]]);
+        } else if (@abs(tr.plane.normal[2]) > 0.0) {
+            // A part comes to rest where it touches anything that is not a
+            // vertical wall, whatever the fraction or the tilt.  The oracle's
+            // last sweep per part, across all four maps:
+            //
+            //   ut4_firingrange  f=0.1804 / 0.1719 on (0,0,1)
+            //   ut4_mandolin     f=0.790175 on (-0.205,-0.089,0.975) and
+            //                    f=0.732379 on (0.422,-0.659,0.622)  <- slopes
+            //   ut4_abbey        f=0.2614 and 0.4414 on (0,0,1)
+            //   ut4_austria      f=0.7213 and 0.4414 on (0,0,1)
+            //
+            // each followed by LINK + the settling contents read and no further
+            // sweep.  Resting on the *first* contact of any kind was also wrong:
+            // see the vertical case below, which the oracle does continue past.
+            cp.v = .{ 0, 0, 0 };
+            cp.moving = false;
+            cp.o = tr.endpos;
+            trapLinkEntity(&g_entities[corpse_parts[cn][pi]]);
+            _ = trapPointContents(cp.o, -1);
         } else {
-            // func224698 hit path: clip velocity to the impact plane and
-            // CONTINUE (slide/fall), rather than stopping on first contact.
-            // A grazing wall hit leaves the limb falling (mand floor hits rest
-            // anyway once the clipped velocity collapses).  On a full stop
-            // (fraction 0 / startsolid) the part comes to rest and emits the
-            // settling contents read (pass entity -1).
+            // func224698 hit path on a VERTICAL plane: clip to the impact plane
+            // and CONTINUE -- a limb that hits a wall keeps falling.  ut4_abbey
+            // sweep #2 (f=0.1508, normal (x,y,0)) is followed by that part's
+            // next-think sweep at the clipped velocity (-17.5, 13.67, 19.09),
+            // and ut4_austria #6 (f=0.8404, normal z 0) likewise.  Stopping on
+            // these costs 4 and 5 sweeps respectively -- the mirror image of the
+            // over-run the clip-and-continue default caused on the other maps.
+            // A full stop (fraction 0 / startsolid) rests and emits the settling
+            // contents read (pass entity -1).
             if (tr.fraction <= 0.0 or tr.startsolid != 0 or tr.allsolid != 0) {
                 cp.v = .{ 0, 0, 0 };
                 cp.moving = false;
