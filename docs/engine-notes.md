@@ -2084,6 +2084,15 @@ tests compare with the C.
 * The colours are cut to whole steps of 1/255 as before; now and then one is a
   step off, where the last bit of the sum differs.
 
+### Dynamic lights on walls in several leaves
+
+A wall in several leaves of the map only got the dynamic lights of the leaf that
+was looked at first (`addSurface` in `src/render/world.zig`, and the C). What
+was left in `dlightBits` from the frame before mostly hid that. Fixed here and
+in the C reference (`tr_world.c`): the lights of all its leaves count, and are
+cleared at each frame's first view; not at each view, as a mirror's view is
+drawn after the front end has done the main one.
+
 ### Pipelines are made while the map loads
 
 A GPU pipeline takes some milliseconds to make, and each way to draw (blending,

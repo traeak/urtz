@@ -434,6 +434,41 @@ test "every number of lights reaches the map, all 32 too" {
     }
 }
 
+test "a wall in two rooms has the lights of both, and none of the last frame" {
+    var prng = std.Random.DefaultPrng.init(9);
+    plain(prng.random());
+    // two leaves, on either side of x = 0, that share a floor
+    const nodes = map.nodes[0..3];
+    nodes[1] = nodes[0];
+    nodes[2] = nodes[0];
+    nodes[0].contents = c.CONTENTS_NODE;
+    map.planes[0] = std.mem.zeroes(c.cplane_t);
+    map.planes[0].normal = .{ 1, 0, 0 };
+    nodes[0].plane = &map.planes[0];
+    nodes[0].children = .{ &nodes[1], &nodes[2] };
+    for (nodes[1..]) |*n| n.parent = &nodes[0];
+    map.world.numnodes = 3;
+    tr.refdef.num_dlights = 2;
+    for (map.dlights[0..2]) |*l| l.radius = 50;
+    map.dlights[0].origin = .{ 200, 0, 10 };
+    map.dlights[1].origin = .{ -200, 0, 10 };
+    const bits = &map.faces[0].dlightBits[cast(usize, tr.smpFrame)];
+    bits.* = 0b100;
+    tr.frameCount += 1;
+    tr.viewCount += 1;
+    _ = try both(.world);
+    try testing.expectEqual(0b11, bits.*);
+    // a second view of the frame keeps them, the next frame doesn't
+    tr.refdef.num_dlights = 0;
+    tr.viewCount += 1;
+    _ = try both(.world);
+    try testing.expectEqual(0b11, bits.*);
+    tr.frameCount += 1;
+    tr.viewCount += 1;
+    _ = try both(.world);
+    try testing.expectEqual(0, bits.*);
+}
+
 test "a moving part has every light near it, where it has moved to" {
     var prng = std.Random.DefaultPrng.init(2);
     const r = prng.random();

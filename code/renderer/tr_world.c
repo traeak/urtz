@@ -164,6 +164,15 @@ static qboolean	R_CullSurface( surfaceType_t *surface, shader_t *shader ) {
 // R_DlightBmodel has put the lights
 #define	DLIGHT_ORIGIN( dl )	( tr.currentEntityNum != ENTITYNUM_WORLD ? (dl)->transformed : (dl)->origin )
 
+// a surface of the world can be in several leaves, each with lights of its own
+static void R_SetDlights( int *bits, int dlightBits ) {
+	if ( tr.currentEntityNum == ENTITYNUM_WORLD ) {
+		*bits |= dlightBits;
+	} else {
+		*bits = dlightBits;
+	}
+}
+
 static int R_DlightFace( srfSurfaceFace_t *face, int dlightBits ) {
 	float		d;
 	int			i;
@@ -185,7 +194,7 @@ static int R_DlightFace( srfSurfaceFace_t *face, int dlightBits ) {
 		tr.pc.c_dlightSurfacesCulled++;
 	}
 
-	face->dlightBits[ tr.smpFrame ] = dlightBits;
+	R_SetDlights( &face->dlightBits[ tr.smpFrame ], dlightBits );
 	return dlightBits;
 }
 
@@ -215,14 +224,14 @@ static int R_DlightGrid( srfGridMesh_t *grid, int dlightBits ) {
 		tr.pc.c_dlightSurfacesCulled++;
 	}
 
-	grid->dlightBits[ tr.smpFrame ] = dlightBits;
+	R_SetDlights( &grid->dlightBits[ tr.smpFrame ], dlightBits );
 	return dlightBits;
 }
 
 
 static int R_DlightTrisurf( srfTriangles_t *surf, int dlightBits ) {
 	// FIXME: more dlight culling to trisurfs...
-	surf->dlightBits[ tr.smpFrame ] = dlightBits;
+	R_SetDlights( &surf->dlightBits[ tr.smpFrame ], dlightBits );
 	return dlightBits;
 #if 0
 	int			i;
@@ -287,9 +296,28 @@ static int R_DlightSurface( msurface_t *surf, int dlightBits ) {
 R_AddWorldSurface
 ======================
 */
+static int dlightFrame = -1, dlightView;	// the first view of this frame
+
 static void R_AddWorldSurface( msurface_t *surf, int dlightBits ) {
+	qboolean ofWorld = tr.currentEntityNum == ENTITYNUM_WORLD;
+
 	if ( surf->viewCount == tr.viewCount ) {
-		return;		// already in this view
+		// already in this view; the lights of this leaf reach it too
+		if ( dlightBits && ofWorld ) {
+			R_DlightSurface( surf, dlightBits );
+		}
+		return;
+	}
+
+	// not the lights of the last frame
+	if ( ofWorld && surf->viewCount < dlightView ) {
+		if ( *surf->data == SF_FACE ) {
+			( (srfSurfaceFace_t *)surf->data )->dlightBits[ tr.smpFrame ] = 0;
+		} else if ( *surf->data == SF_GRID ) {
+			( (srfGridMesh_t *)surf->data )->dlightBits[ tr.smpFrame ] = 0;
+		} else if ( *surf->data == SF_TRIANGLES ) {
+			( (srfTriangles_t *)surf->data )->dlightBits[ tr.smpFrame ] = 0;
+		}
 	}
 
 	surf->viewCount = tr.viewCount;
@@ -665,6 +693,11 @@ void R_AddWorldSurfaces (void) {
 
 	tr.currentEntityNum = ENTITYNUM_WORLD;
 	tr.shiftedEntityNum = tr.currentEntityNum << QSORT_ENTITYNUM_SHIFT;
+
+	if ( tr.frameCount != dlightFrame ) {
+		dlightFrame = tr.frameCount;
+		dlightView = tr.viewCount;
+	}
 
 	// determine which leaves are in the PVS / areamask
 	R_MarkLeaves ();

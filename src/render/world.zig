@@ -94,13 +94,30 @@ fn surfaceDlights(surf: *const c.msurface_t, bits: c_int) c_int {
     }
     if (left == 0 and surf.data.* != c.SF_TRIANGLES) c.tr.pc.c_dlightSurfacesCulled += 1;
     if (left != 0) c.tr.pc.c_dlightSurfaces += 1;
-    to.* = @bitCast(left);
-    return to.*;
+    const reach: c_int = @bitCast(left);
+    // (a surface of the world can be in several leaves, each with lights of
+    // its own)
+    to.* = if (local) reach else to.* | reach;
+    return reach;
 }
 
+/// The first view of this frame.  The lights of an earlier view of it stay,
+/// as it is drawn later
+var first_view: c_int = 0;
+var frame: c_int = -1;
+
 fn addSurface(surf: *c.msurface_t, dlight_bits: c_int) void {
+    const of_world = c.tr.currentEntityNum == c.ENTITYNUM_WORLD;
     // once for each view: a surface can be in several leaves
-    if (surf.viewCount == c.tr.viewCount) return;
+    if (surf.viewCount == c.tr.viewCount) {
+        // the lights of this one reach it too
+        if (dlight_bits != 0 and of_world) _ = surfaceDlights(surf, dlight_bits);
+        return;
+    }
+    // not the lights of the last frame
+    if (of_world and surf.viewCount < first_view) if (light.surfaceLights(surf.data)) |to| {
+        if (to.* != 0) to.* = 0;
+    };
     surf.viewCount = c.tr.viewCount;
     if (isCulled(surf.data, surf.shader)) return;
     const lit = dlight_bits != 0 and surfaceDlights(surf, dlight_bits) != 0;
@@ -226,6 +243,10 @@ pub export fn R_AddWorldSurfaces() void {
     if (c.r_drawworld.*.integer == 0 or tr.refdef.rdflags & c.RDF_NOWORLDMODEL != 0) return;
     tr.currentEntityNum = c.ENTITYNUM_WORLD;
     tr.shiftedEntityNum = tr.currentEntityNum << c.QSORT_ENTITYNUM_SHIFT;
+    if (tr.frameCount != frame) {
+        frame = tr.frameCount;
+        first_view = tr.viewCount;
+    }
     markLeaves();
 
     // the bounds of what is seen, for the far plane
