@@ -572,7 +572,7 @@ pub const Engine = struct {
         const default = self.str(trapNum("G_CVAR_REGISTER"), args[3]);
         const flags: i32 = @truncate(args[4]);
         self.rec.line("    cvar: {s} = \"{s}\" flags={d}", .{ name, default, flags });
-        if (self.cvar_glob_watch.len != 0 and std.mem.eql(u8, name, self.cvar_glob_watch)) {
+        if (self.cvar_glob_watch.len != 0 and (std.mem.eql(u8, self.cvar_glob_watch, "*") or std.mem.eql(u8, name, self.cvar_glob_watch))) {
             std.debug.print("CVARGLOB {s} handle@{x}\n", .{ name, @as(u32, @bitCast(@as(i32, @truncate(args[1])))) });
         }
         const idx = self.findCvar(name) orelse blk: {
@@ -620,7 +620,7 @@ pub const Engine = struct {
         const call = trapNum("G_CVAR_VARIABLE_INTEGER_VALUE");
         const name = self.str(call, args[1]);
         self.rec.line("    readint: {s}", .{name});
-        if (self.cvar_glob_watch.len != 0 and std.mem.eql(u8, name, self.cvar_glob_watch)) {
+        if (self.cvar_glob_watch.len != 0 and (std.mem.eql(u8, self.cvar_glob_watch, "*") or std.mem.eql(u8, name, self.cvar_glob_watch))) {
             if (read_pc_hook) |pc| std.debug.print("CVARACC readint {s} pc={x}\n", .{ name, pc() });
         }
         if (self.findCvar(name)) |idx| return self.cvars[idx].integer;

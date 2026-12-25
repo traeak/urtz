@@ -744,3 +744,50 @@ form was settled by **running it**, in one build, after a whole turn of arithmet
 Next step is still the op-by-op lift of **func57714**, which owns this velocity: it will give the
 relaxation factor and the drive magnitude as *facts*, and the shape-delta collapse above says
 that once those are exact, the value diffs and the three missing traps should follow.
+
+### func57714 is not a camera routine — it is pmove
+
+Reading its 24 distinct constants and the globals it touches corrects the framing of the last
+two sections.  Its literal constants are only **0.5, 1.0, 1.001 and 0.999** — no 12, no 30, no
+0.3, no 6 — and the 1.001/0.999 pair is an asymmetric plane-normal scaling:
+
+```c
+if (nz >= 0.0) nz *= 1.001;      // 0x29517..0x29538
+else           nz *= 0.999;      // 0x2953f..0x29550
+```
+
+which is where the port's own `n[2] * 1.001` came from.  Everything else it uses arrives through
+**globals in bg_pmove's own state block** (0x2166c30…0x2166cb0), whose values, read by
+watchpoint, identify the block outright:
+
+| global | written by | value seen | meaning |
+|---|---|---|---|
+| `0x2166ca0` | pc 0x26448 (func46773 = pmove) | 0x3ff… stack addresses | pointer to the live pmove state |
+| `0x2166c38` | pc 0x26865 | 0.0500 (and 0.0660, 0.0340) | **frametime** |
+| `0x2166c34` | pc 0x26acf | 1.0000, 0.9817, 0.9528 | a per-think scale |
+| `0x2166c9c` | pc 0x26d7a | 1, 2, 3 | iteration counter |
+| `0x2166c80` | **pc 0x29d0e, inside func57714, once** | 25.7302 | a computed speed |
+
+Combined with a 344-byte frame (pml_t plus locals), the ground trace, the 0.25 probes and the
+four-plane slide loop with `+184/+196/+224` trace arguments, func57714 is **the URT pmove routine
+itself** — the same function our port models as `pmoveSingle`.  So:
+
+* the "27 traces = 27 camera thinks" count match was right about *which* function issues them,
+  but wrong to imply a camera-specific routine: the camera's glide is ordinary pmove with
+  `pm_type == PM_DEAD`, exactly as the port implements it;
+* the relaxation factor and drive magnitude are therefore **not literals in this function** —
+  they are computed from pml state (frametime 0.05 is confirmed a global), so finding them means
+  lifting the slide path inside it, not scanning for a constant;
+* and the earlier `(accel, wishspeed)` pairs I fitted are properties of that slide code, which is
+  why no single pair survived a change of window.
+
+`0x2166c80` is the one promising lead: a speed written exactly once, from inside this routine, at
+**25.73** — between the oracle's saturated 28.8-29.7 and the 30 I kept fitting, and plausibly the
+slide's terminal speed computed from the slope rather than a literal.  Worth chasing next: watch
+it and read the plane it was derived from.
+
+### Tooling: `QVMREC_CVARGLOB=*`
+
+The cvar→global-address dump used to require knowing the cvar name.  It now accepts `*` to map
+all 131 registered cvars at once, which is how the globals above were excluded as cvar caches
+(no cvar handle lies within 512 bytes of any of them) rather than assumed.
