@@ -200,32 +200,39 @@ Three facts, in order of usefulness:
 3. **The velocity gap is downstream of 2, not a friction constant.** The oracle
    goes (-0.25,48.25) → (40.25,46.50): `y` barely moves, i.e. friction roughly
    cancels the wishdir push.  We go → (99.75,73.75): `y` gains 25, i.e. we
-   accelerate along the wishdir with no opposing term at all.  `slide_friction`
-   is not the missing knob — `slide_friction_override` stays 0 and the
-   `slide_accel_override = 10` story in `docs/mandolin-ctf-step-body.md` (3.72
-   fits the ctf landing but breaks mandolin/move) was chasing a symptom of this.
+   accelerate along the wishdir with no opposing term at all.
 
 So the item is: set bit 11 when a slide clips a horizontal wall, let the
 *ground* move run the raised-hull sweep while it is set, and clear it on the
 oracle's schedule.
 
-Which bytecode site the sweep belongs to is pinned, because the harness prints
-the calling pc for every trap (`QVMREC_PC=1`):
+Which bytecode site the sweep belongs to is **not** settled, and the obvious
+route to it fails.  `QVMREC_PC=1` prints a pc per trap, and the sites around
+think 42 read as `func161842` (0x027832) and `func137586` (returning at
+0x219e4, a trap wrapper's `OP_LEAVE`).  But `func161842`'s `OP_CONST` operands,
+resolved against the correct segment bases (data at file offset 885748,
+`dataLen` 33364, literals above that), are `'characterfile'`, `'skill'`,
+`'aifile'`, `'team'`, `'sex'`, `'color'`, `'gear'`, `'rate'`, `'snaps'`,
+`'%1.2f'` — botlib's `Ai_SetupClient`, which has nothing to do with a player
+hull sweep.  The printed pc is the interpreter's own position around the
+syscall, not a usable call site: **give the harness a VM call stack before
+chasing this gate through the disassembly.**
 
-```text
-think 42, the two probes at z+38 and the frame's move   func161842 (0x027832)
-        probe pc 0x27a1c; the trace wrapper itself returns at 0x219e4
-the thin/ground probes and the bit-11 store             func169705 (0x0296e9)
-        bit 11 written at pc 0x29a19 (the site the pmove.zig comment calls
-        func57714)
-```
+What is settled, and does not depend on the disassembly:
 
-So the ground-frame sweep is **not** `stuckCheckURT`: that one mirrors
-`func169705` and returns unless `-512 < vz < 0`, and the oracle's vz is ~0 on
-this frame.  It is a probe suite in `func161842` — the same function that
-issues this frame's move trace — which is also why our move trace matches in
-value but not in position within the frame: we run the move without the
-sweep that precedes it.
+* The probe suite exists in the port and is reachable — `move` on firingrange is
+  green (0/0/0) and its wall frames emit the same raised-hull probes.  Think 42
+  is a gate that does not open, not a missing implementation.
+* Neither condition the port keys on can be the oracle's: `probes`/`can_wall_jump`
+  come only from the air branch (`src/game/pmove.zig:2078`), and
+  `stuckCheckURT` returns unless `-512 < vz < 0` — on this frame the oracle is
+  walking (`groundentity 1022`) with vz ~ 0.
+* `pm_flags` bit 11 is the state the oracle carries across those frames and the
+  port never sets (store site documented at `pmove.zig:867`, pc `0x29a19`).
+
+So the item is: find what the oracle really keys the ground-frame sweep on —
+with the call stack available — then set bit 11 where it sets it and let the
+ground move sweep while it is set.
 
 Constraint: `live` and `move` hug walls and land on all four maps and are green
  today; they must stay at zero.  Related: the first-frame tumble probe
