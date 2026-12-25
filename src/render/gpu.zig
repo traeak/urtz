@@ -11,8 +11,9 @@
 //! the records in a single render pass
 //! into an offscreen scene texture.  flush() runs at end of frame (then the
 //! scene is blitted to the swapchain) and before a readback (screenshots).
-//! With r_supersample the scene has more pixels than the window; everything
-//! that comes in counts in the window's (supersample.zig).
+//! With r_supersample the scene has more pixels than the window, or the views of
+//! the world are drawn into a smaller one of their own (UrtGpu_EnterSmall);
+//! everything that comes in counts in the window's pixels (supersample.zig).
 //!
 //! Conventions: matrices come in OpenGL form; the vertex shader remaps clip
 //! z, SDL handles the Vulkan y flip.  Viewports come in GL window coords
@@ -68,6 +69,7 @@ const shader_smaa_weights = ShaderCode.of("smaa_weights.frag", "fsMain");
 const shader_smaa_blend = ShaderCode.of("smaa_blend.frag", "fsMain");
 const shader_fxaa = ShaderCode.of("fxaa.frag", "fsMain");
 const shader_sharpen = ShaderCode.of("sharpen.frag", "fsMain");
+const shader_enlarge = ShaderCode.of("enlarge.frag", "fsMain");
 const shader_bloom_down = ShaderCode.of("bloom_down.frag", "fsMain");
 const shader_bloom_up = ShaderCode.of("bloom_up.frag", "fsMain");
 const shader_shafts_sky = ShaderCode.of("shafts_sky.frag", "fsMain");
@@ -186,12 +188,39 @@ const scene_usage = c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE
 /// UrtGpu_TestDepth's target, made on first use
 var probe_tex: ?*c.SDL_GPUTexture = null;
 var probe_ms: ?*c.SDL_GPUTexture = null;
-/// The window's pixels, and with r_supersample the more there are of the scene
+/// The window's pixels, and the scene's, which differ with r_supersample
 var dims: Size = .{ .win = .{ 1, 1 }, .scene = .{ 1, 1 } };
 /// For UrtGpu_ReadPixels, made on first use: the picture as the window has it
 var shot: ?*c.SDL_GPUTexture = null;
 var shot_pipe: ?*c.SDL_GPUGraphicsPipeline = null;
 var scene_fresh = true;
+
+/// r_supersample below 1: views of the world are drawn into smaller targets,
+/// with all that is done to them, then enlarged onto the window's, where the 2D
+/// pictures come on top.  What is above is that of the targets in use; this is
+/// the others'
+const Targets = struct {
+    scene: ?*c.SDL_GPUTexture = null,
+    scene_ms: ?*c.SDL_GPUTexture = null,
+    depth: ?*c.SDL_GPUTexture = null,
+    probe_tex: ?*c.SDL_GPUTexture = null,
+    probe_ms: ?*c.SDL_GPUTexture = null,
+    smoothed: ?*c.SDL_GPUTexture = null,
+    dims: Size,
+    fresh: bool = true,
+};
+var aside: ?Targets = null;
+/// Whether the small ones are in use
+var in_small = false;
+var enlarger: ?*c.SDL_GPUGraphicsPipeline = null;
+/// enlarge.slang's
+const EnlargeUniforms = extern struct {
+    from: [4]f32,
+    to: [2]f32,
+    ratio: [2]f32,
+    texel: [2]f32,
+    unused: [2]f32 = @splat(0),
+};
 
 /// For r_edgeAA, made on first use: takes the scene's place once its edges
 /// are smoothed
@@ -240,7 +269,8 @@ const Bloom = struct {
     /// How large copy `i` is
     fn size(i: usize) [2]u32 {
         const s: u5 = @intCast(i + 1);
-        return .{ @max(dims.win[0] >> s, 1), @max(dims.win[1] >> s, 1) };
+        const m = dims.mask();
+        return .{ @max(m[0] >> s, 1), @max(m[1] >> s, 1) };
     }
 };
 var bloom: Bloom = .{};
@@ -283,7 +313,8 @@ const Shafts = struct {
     state: Made = .none,
 
     fn size() [2]u32 {
-        return .{ @max(dims.win[0] >> 2, 1), @max(dims.win[1] >> 2, 1) };
+        const m = dims.mask();
+        return .{ @max(m[0] >> 2, 1), @max(m[1] >> 2, 1) };
     }
 };
 var shafts: Shafts = .{};
@@ -335,7 +366,8 @@ const Occlusion = struct {
     state: Made = .none,
 
     fn size() [2]u32 {
-        return .{ (dims.win[0] + 1) / 2, (dims.win[1] + 1) / 2 };
+        const m = dims.mask();
+        return .{ (m[0] + 1) / 2, (m[1] + 1) / 2 };
     }
 };
 var occlusion: Occlusion = .{};
@@ -522,6 +554,10 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
     var ph: c_int = 0;
     _ = c.SDL_GetWindowSizeInPixels(win, &pw, &ph);
     dims = .of(cast(u32, @max(pw, 1)), cast(u32, @max(ph, 1)), supersample, longest_target);
+    if (dims.smaller()) {
+        aside = .{ .dims = dims };
+        dims.scene = dims.win;
+    }
     var have_targets = createTargets();
     if (!have_targets and !dims.same()) {
         // the setting is kept: it must not stop the game from starting
@@ -559,7 +595,9 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
     for (&ident, 0..) |*v, i| v.* = cast(u8, i);
     setGamma(&ident, &ident, &ident);
 
+    createSmall();
     if (!dims.same()) eng.print("GPU renderer: drawing at {d}x{d}, r_supersample\n", .{ dims.scene[0], dims.scene[1] });
+    if (aside) |*a| eng.print("GPU renderer: drawing the world at {d}x{d}, r_supersample\n", .{ a.dims.scene[0], a.dims.scene[1] });
     eng.print("GPU renderer: {s}, {d}x{d}, depth {s}, {d} sample{s}\n", .{
         driverName(),                                                                         dims.win[0],           dims.win[1],
         if (depth_format == c.SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT) "D24S8" else "D32FS8", sampleNumber(samples), if (samples == c.SDL_GPU_SAMPLECOUNT_1) "" else "s",
@@ -570,6 +608,9 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
 pub fn shutdown() void {
     const dev = device orelse return;
     _ = c.SDL_WaitForGPUIdle(dev);
+    useSmall(false);
+    releaseSmall();
+    aside = null;
     releaseImages();
     var sit = samplers.valueIterator();
     while (sit.next()) |s| c.SDL_ReleaseGPUSampler(dev, s.*);
@@ -631,6 +672,107 @@ fn releaseTargets() void {
     }
 }
 
+/// The small targets, and what brings them onto the window's.  Without room for
+/// them the setting is kept, and the world drawn as large as the window
+fn createSmall() void {
+    if (aside == null) return;
+    swapTargets();
+    const made = createTargets();
+    swapTargets();
+    if (made) {
+        if (createShader(shader_enlarge, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1)) |frag| {
+            defer c.SDL_ReleaseGPUShader(device, frag);
+            enlarger = createFullPipeline(frag, scene_format, samples, .replace);
+        }
+        if (enlarger != null) return;
+    }
+    eng.print("GPU renderer: r_supersample below 1 doesn't work here: {s}\n", .{sdlError()});
+    releaseSmall();
+    aside = null;
+}
+
+fn releaseSmall() void {
+    if (enlarger) |p| c.SDL_ReleaseGPUGraphicsPipeline(device, p);
+    enlarger = null;
+    const a = if (aside) |*x| x else return;
+    for ([_]?*c.SDL_GPUTexture{ a.scene, a.scene_ms, a.depth, a.probe_tex, a.probe_ms, a.smoothed }) |t| {
+        if (t) |x| c.SDL_ReleaseGPUTexture(device, x);
+    }
+    aside = .{ .dims = a.dims };
+}
+
+fn swapTargets() void {
+    const a = if (aside) |*x| x else return;
+    const Texture = ?*c.SDL_GPUTexture;
+    std.mem.swap(Texture, &scene, &a.scene);
+    std.mem.swap(Texture, &scene_ms, &a.scene_ms);
+    std.mem.swap(Texture, &depth, &a.depth);
+    std.mem.swap(Texture, &probe_tex, &a.probe_tex);
+    std.mem.swap(Texture, &probe_ms, &a.probe_ms);
+    std.mem.swap(Texture, &smoothed, &a.smoothed);
+    std.mem.swap(Size, &dims, &a.dims);
+    std.mem.swap(bool, &scene_fresh, &a.fresh);
+}
+
+/// Goes on in the small targets, or in the window's
+fn useSmall(small: bool) void {
+    if (aside == null or in_small == small) return;
+    flush();
+    swapTargets();
+    in_small = small;
+    // what was drawn small isn't needed again: the next view starts from black,
+    // which is less to read than what was there
+    if (!small) aside.?.fresh = true;
+    cur_view = null; // where things are has changed
+}
+
+/// A view of the world begins: with r_supersample below 1 it is drawn small,
+/// until UrtGpu_Enlarge.  Whether it is
+export fn UrtGpu_EnterSmall() c_int {
+    if (device == null or aside == null) return 0;
+    useSmall(true);
+    return 1;
+}
+
+/// The view that was drawn small, in this part of the window (GL window
+/// coordinates), as large as it's seen; what is drawn next is so too
+export fn UrtGpu_Enlarge(x: c_int, y: c_int, w: c_int, h: c_int) void {
+    const dev = device orelse return;
+    if (!in_small) return;
+    flush();
+    const from = scene;
+    const from_size = dims.scene;
+    const from_view = dims.rect(.{ .x = x, .y = y, .w = w, .h = h });
+    const nothing = scene_fresh;
+    useSmall(false);
+    const view = dims.rect(.{ .x = x, .y = y, .w = w, .h = h });
+    const part = clampRect(view.x, view.y, view.w, view.h);
+    if (nothing or part.w <= 0 or part.h <= 0 or from_view.w <= 0 or from_view.h <= 0) return;
+
+    const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
+    var target = std.mem.zeroes(c.SDL_GPUColorTargetInfo);
+    target.texture = scene;
+    // (the 3D pictures among the 2D ones clear the depths themselves)
+    target.load_op = if (scene_fresh) c.SDL_GPU_LOADOP_CLEAR else c.SDL_GPU_LOADOP_LOAD;
+    target.clear_color = .{ .r = 0, .g = 0, .b = 0, .a = 1 };
+    target.store_op = c.SDL_GPU_STOREOP_STORE;
+    if (samples != c.SDL_GPU_SAMPLECOUNT_1) {
+        target.texture = scene_ms;
+        target.resolve_texture = scene;
+        target.store_op = c.SDL_GPU_STOREOP_RESOLVE_AND_STORE;
+    }
+    scene_fresh = false;
+    const corner = [2]i32{ from_view.x + from_view.w, from_view.y + from_view.h };
+    c.SDL_PushGPUFragmentUniformData(cb, 0, &EnlargeUniforms{
+        .from = .{ cast(f32, from_view.x), cast(f32, from_view.y), cast(f32, corner[0]), cast(f32, corner[1]) },
+        .to = .{ cast(f32, view.x), cast(f32, view.y) },
+        .ratio = .{ cast(f32, from_view.w) / cast(f32, view.w), cast(f32, from_view.h) / cast(f32, view.h) },
+        .texel = texelOf(from_size),
+    }, @sizeOf(EnlargeUniforms));
+    smoothPass(cb, enlarger, &target, part, &.{.{ .texture = from, .sampler = present_sampler }});
+    _ = c.SDL_SubmitGPUCommandBuffer(cb);
+}
+
 /// Whether what is drawn next uses the alpha of what was drawn before it: ten
 /// bits a colour leave two for that, too few, so that it takes eight of each.
 /// What is in the scene is lost if that changes.
@@ -639,10 +781,12 @@ export fn UrtGpu_KeepAlpha(keep: c_int) void {
     const format: c.SDL_GPUTextureFormat = if (keep != 0) image_format else sceneFormat(dev);
     if (format == scene_format) return;
     eng.print("GPU renderer: {s} bits a colour for this map\n", .{if (keep != 0) "8" else "10"});
+    useSmall(false);
     flush();
     _ = c.SDL_WaitForGPUIdle(dev);
     releasePasses();
     releaseTargets();
+    releaseSmall();
     const before = scene_format;
     scene_format = format;
     if (!createTargets()) {
@@ -651,6 +795,7 @@ export fn UrtGpu_KeepAlpha(keep: c_int) void {
         scene_format = before;
         if (!createTargets()) eng.print("GPU renderer: no targets: {s}\n", .{sdlError()});
     }
+    createSmall();
     scene_fresh = true;
 }
 
@@ -679,6 +824,7 @@ fn releasePasses() void {
 /// Finish the frame: replay what was recorded, then present.
 pub fn endFrame() void {
     const dev = device orelse return;
+    useSmall(false);
     // the scene and the present go out in one submission
     const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
     encode(cb, null, null);
@@ -1988,7 +2134,7 @@ fn lightShafts(cb: *c.SDL_GPUCommandBuffer, u: *ShaftUniforms, sun: *const [3]f3
 // ---- less light where surfaces meet (ambient occlusion) ----------------------
 
 fn createDepths() bool {
-    depths_pass.buffer = createTexture(depth_format, dims.win[0], dims.win[1], 1, c.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET) orelse return false;
+    depths_pass.buffer = createTexture(depth_format, dims.mask()[0], dims.mask()[1], 1, c.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET) orelse return false;
     const z = createShader(shader_occlusion_z, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1) orelse return false;
     defer c.SDL_ReleaseGPUShader(device, z);
     for (&depths_pass.draw, 0..) |*p, cull| p.* = createPipeline(.{ .cull = @intCast(cull), .depth_test = true, .depth_write = true }, .{
@@ -2023,7 +2169,7 @@ fn haveDepths() bool {
 /// The same for the map's depth
 fn haveSoft() bool {
     if (soft.state == .none) {
-        soft.depths = createTexture(depths_format, dims.win[0], dims.win[1], 1, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
+        soft.depths = createTexture(depths_format, dims.mask()[0], dims.mask()[1], 1, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
         if (soft.depths == null) eng.print("GPU renderer: r_softSmoke doesn't work here: {s}\n", .{sdlError()});
         soft.state = if (soft.depths != null) .ready else .failed;
     }
@@ -2105,8 +2251,8 @@ fn drawAgain(cb: *c.SDL_GPUCommandBuffer, pass: *c.SDL_GPURenderPass, first: usi
     const pipes = if (what == .shine) &shine.draw else &depths_pass.draw;
 
     const scale = [2]f32{
-        cast(f32, dims.win[0]) / cast(f32, dims.scene[0]),
-        cast(f32, dims.win[1]) / cast(f32, dims.scene[1]),
+        cast(f32, dims.mask()[0]) / cast(f32, dims.scene[0]),
+        cast(f32, dims.mask()[1]) / cast(f32, dims.scene[1]),
     };
     var cull: ?u2 = null;
     var view: ?u32 = null;
@@ -2186,7 +2332,7 @@ fn shinyFrom(first: usize) bool {
 }
 
 fn haveAllDepths() bool {
-    if (all_depths == null) all_depths = createTexture(depths_format, dims.win[0], dims.win[1], 1, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    if (all_depths == null) all_depths = createTexture(depths_format, dims.mask()[0], dims.mask()[1], 1, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
     return all_depths != null;
 }
 
@@ -2196,7 +2342,7 @@ fn createShine() bool {
     const mask_format = c.SDL_GPU_TEXTUREFORMAT_R8G8_UNORM;
     const seen_format = c.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
     const levels: u32 = @min(7, std.math.log2_int(u32, @max(half[0], half[1])) + 1);
-    shine.mask = createTexture(mask_format, dims.win[0], dims.win[1], 1, usage) orelse return false;
+    shine.mask = createTexture(mask_format, dims.mask()[0], dims.mask()[1], 1, usage) orelse return false;
     shine.colors = createTexture(scene_format, half[0], half[1], levels, usage) orelse return false;
     shine.seen = createTexture(seen_format, half[0], half[1], 1, usage) orelse return false;
     var info = std.mem.zeroes(c.SDL_GPUSamplerCreateInfo);
@@ -2275,7 +2421,7 @@ fn reflectIn(cb: *c.SDL_GPUCommandBuffer, r: anytype, part: c.SDL_Rect, strength
         .range = .{ proj[10], proj[14] },
         .radius = 3000, // how far away what is reflected can be
         .strength = strength,
-        .depth_texel = texelOf(dims.win),
+        .depth_texel = texelOf(dims.mask()),
         .texel = half_texel,
     };
     var target = std.mem.zeroes(c.SDL_GPUColorTargetInfo);
@@ -2320,7 +2466,7 @@ fn createShadows() bool {
     shadows.nearest = createTexture(depths_format, size, size, 1, usage) orelse return false;
     shadows.first = createTexture(depths_format, size, size, 1, usage) orelse return false;
     shadows.buffer = createTexture(depth_format, size, size, 1, c.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET) orelse return false;
-    shadows.mask = createTexture(occlusion_light_format, dims.win[0], dims.win[1], 1, usage) orelse return false;
+    shadows.mask = createTexture(occlusion_light_format, dims.mask()[0], dims.mask()[1], 1, usage) orelse return false;
 
     const nearest = createShader(shader_shadow_near, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0) orelse return false;
     defer c.SDL_ReleaseGPUShader(device, nearest);
@@ -2429,12 +2575,13 @@ fn shadeMap(cb: *c.SDL_GPUCommandBuffer, r: anytype, part: c.SDL_Rect) void {
             .{ .texture = shadows.first, .sampler = ramp_sampler },
         };
         c.SDL_BindGPUFragmentSamplers(pass, 0, &binds, 3);
-        const win = [2]i32{ cast(i32, dims.win[0]), cast(i32, dims.win[1]) };
+        const size_of_mask = [2]i32{ cast(i32, dims.mask()[0]), cast(i32, dims.mask()[1]) };
         for (shadow_list[0..shadow_count], 0..) |*s, i| {
-            const x0 = std.math.clamp(s.x, 0, win[0]);
-            const x1 = std.math.clamp(s.x + s.w, 0, win[0]);
-            const y0 = std.math.clamp(win[1] - (s.y + s.h), 0, win[1]);
-            const y1 = std.math.clamp(win[1] - s.y, 0, win[1]);
+            const seen = dims.maskRect(.{ .x = s.x, .y = s.y, .w = s.w, .h = s.h });
+            const x0 = std.math.clamp(seen.x, 0, size_of_mask[0]);
+            const x1 = std.math.clamp(seen.x + seen.w, 0, size_of_mask[0]);
+            const y0 = std.math.clamp(seen.y, 0, size_of_mask[1]);
+            const y1 = std.math.clamp(seen.y + seen.h, 0, size_of_mask[1]);
             if (x1 <= x0 or y1 <= y0) continue;
             c.SDL_SetGPUScissor(pass, &.{ .x = x0, .y = y0, .w = x1 - x0, .h = y1 - y0 });
             const at = Shadows.corner(i);
@@ -2449,7 +2596,7 @@ fn shadeMap(cb: *c.SDL_GPUCommandBuffer, r: anytype, part: c.SDL_Rect) void {
                 .down = s.down,
                 .away = s.away,
                 .range = .{ proj[10], proj[14] },
-                .texel = texelOf(dims.win),
+                .texel = texelOf(dims.mask()),
                 .tile = .{ cast(f32, at[0]) / size, cast(f32, at[1]) / size },
                 .extent = s.extent,
                 .depth = s.depth,
@@ -2500,7 +2647,7 @@ fn darken(cb: *c.SDL_GPUCommandBuffer, r: anytype, part: c.SDL_Rect, strength: f
         .range = .{ proj[10], proj[14] },
         .radius = radius,
         .strength = strength,
-        .depth_texel = texelOf(dims.win),
+        .depth_texel = texelOf(dims.mask()),
         .texel = half_texel,
     };
     const full_texel = u.depth_texel;
@@ -2628,6 +2775,7 @@ fn probeRect(pt: c.gpuDepthTest_t) ?c.SDL_Rect {
 export fn UrtGpu_ReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, components: c_int, out: [*]u8) void {
     const dev = device orelse return;
     if (w <= 0 or h <= 0) return;
+    useSmall(false);
     if (shot == null) shot = createTexture(image_format, dims.win[0], dims.win[1], 1, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
     if (shot_pipe == null) shot_pipe = createFullPipeline(sh_present_frag, image_format, c.SDL_GPU_SAMPLECOUNT_1, .replace);
     const from = shot orelse return;

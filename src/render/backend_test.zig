@@ -607,6 +607,62 @@ test "a view is smoothed, then sharpened, then glows, before what is above it" {
     };
 }
 
+extern fn s_draws_small(on: c_int) void;
+
+test "a view drawn small is enlarged once it is smoothed and glows, then sharpened" {
+    s_draws_small(1);
+    defer s_draws_small(0);
+    const Case = struct { next: enum { nothing, picture, model, same, other }, says: []const u8 };
+    for ([_]Case{
+        .{ .next = .nothing, .says = "smooth 1 3 4 500 400|bloom 3 4 500 400 0.5 0.25|enlarge 3 4 500 400|sharpen 3 4 500 400 0.5|" },
+        .{ .next = .picture, .says = "smooth 1 3 4 500 400|bloom 3 4 500 400 0.5 0.25|enlarge 3 4 500 400|sharpen 3 4 500 400 0.5|" },
+        // before a model in the HUD
+        .{ .next = .model, .says = "smooth 1 3 4 500 400|bloom 3 4 500 400 0.5 0.25|enlarge 3 4 500 400|sharpen 3 4 500 400 0.5|" },
+        // the first was what a portal shows
+        .{ .next = .same, .says = "small|smooth 1 3 4 500 400|bloom 3 4 500 400 0.5 0.25|enlarge 3 4 500 400|sharpen 3 4 500 400 0.5|" },
+        // two pictures of the world
+        .{ .next = .other, .says = "smooth 1 3 4 500 400|bloom 3 4 500 400 0.5 0.25|enlarge 3 4 500 400|sharpen 3 4 500 400 0.5|" ++
+            "small|smooth 1 9 4 500 400|bloom 9 4 500 400 0.5 0.25|enlarge 9 4 500 400|sharpen 9 4 500 400 0.5|" },
+    }) |t| {
+        errdefer std.debug.print("{s}\n", .{@tagName(t.next)});
+        var prng = std.Random.DefaultPrng.init(1);
+        const r = prng.random();
+        var l = ready(Z);
+        set(.sharpen, 0.5);
+        set(.edge_aa, 1);
+        set(.bloom, 0.5);
+        set(.bloom_threshold, 0.25);
+        for (0..2) |i| {
+            if (i == 1 and (t.next == .nothing or t.next == .picture)) break;
+            l.view(r);
+            const cmd: *align(1) c.drawSurfsCommand_t = @ptrCast(l.p - @sizeOf(c.drawSurfsCommand_t));
+            cmd.numDrawSurfs = 0;
+            cmd.refdef.rdflags = if (i == 1 and t.next == .model) c.RDF_NOWORLDMODEL else 0;
+            cmd.viewParms.viewportX = if (i == 1 and t.next == .other) 9 else 3;
+            cmd.viewParms.viewportY = 4;
+            cmd.viewParms.viewportWidth = 500;
+            cmd.viewParms.viewportHeight = 400;
+        }
+        if (t.next == .picture) l.pic(r, 3);
+        l.add(c.swapBuffersCommand_t, .{ .commandId = c.RC_SWAP_BUFFERS });
+        finish(Z, l);
+
+        // what was asked for of these, in order
+        var said: std.ArrayList(u8) = .empty;
+        defer said.deinit(testing.allocator);
+        var lines = std.mem.splitScalar(u8, logged(), '\n');
+        while (lines.next()) |line| for ([_][]const u8{ "small", "smooth ", "bloom ", "enlarge ", "sharpen " }) |what| {
+            if (!std.mem.startsWith(u8, line, what)) continue;
+            try said.appendSlice(testing.allocator, line);
+            try said.append(testing.allocator, '|');
+        };
+        try testing.expect(std.mem.startsWith(u8, said.items, "small|"));
+        try testing.expectEqualStrings(t.says, said.items["small|".len..]);
+        // the viewport is that of the small targets
+        try testing.expect(std.mem.find(u8, logged(), "\nsmall\n").? < std.mem.find(u8, logged(), "\nviewport 3 4 500 400").?);
+    }
+}
+
 /// A surface of the shader that makes test/r_backend_ref.c say there is a sky
 fn skySurface(cmd: *align(1) c.drawSurfsCommand_t) void {
     draw_surfs[0] = .{ .sort = cast(c_uint, c.ENTITYNUM_WORLD) << 8 | 3 << 4, .surface = &surfaces[2] };

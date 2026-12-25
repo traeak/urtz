@@ -129,6 +129,10 @@ typedef struct {
 	   for the GPU, so ask for all points of a view in one call. */
 	void	(*TestDepth)( int count, const rhiDepthTest_t *points, qboolean *visible );
 
+	/* r_supersample below 1: a view of the world is drawn with fewer pixels from here on, if
+	   that returns qtrue, until Enlarge puts this part of the window there at its full size */
+	qboolean	(*EnterSmall)( void );
+	void	(*Enlarge)( int x, int y, int w, int h );
 	/* smooths the edges in this part of what has been drawn (r_edgeAA, its mode); what is
 	   drawn later isn't changed */
 	void	(*Smooth)( int mode, int x, int y, int w, int h );

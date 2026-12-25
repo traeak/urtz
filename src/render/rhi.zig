@@ -195,6 +195,14 @@ fn smooth(mode: c_int, x: c_int, y: c_int, w: c_int, h: c_int) callconv(.c) void
     c.UrtGpu_Smooth(mode, x, y, w, h);
 }
 
+fn enterSmall() callconv(.c) c.qboolean {
+    return @intFromBool(c.UrtGpu_EnterSmall() != 0);
+}
+
+fn enlarge(x: c_int, y: c_int, w: c_int, h: c_int) callconv(.c) void {
+    c.UrtGpu_Enlarge(x, y, w, h);
+}
+
 fn sharpen(x: c_int, y: c_int, w: c_int, h: c_int, amount: f32) callconv(.c) void {
     count(c.RHI_CALL_SHARPEN);
     c.UrtGpu_Sharpen(x, y, w, h, amount);
@@ -267,6 +275,8 @@ pub export fn RHI_InitGPU() void {
         .ReadPixels = &readPixels,
         .Draw = &draw,
         .TestDepth = &testDepth,
+        .EnterSmall = &enterSmall,
+        .Enlarge = &enlarge,
         .Smooth = &smooth,
         .Sharpen = &sharpen,
         .Bloom = &bloom,

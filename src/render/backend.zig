@@ -44,6 +44,8 @@ var unfinished: ?struct {
     slope: [2]f32 = undefined,
     /// null in a view that isn't of the world as it is
     camera: ?c.gpuCamera_t = null,
+    /// drawn with fewer pixels than the window has (r_supersample)
+    small: bool = false,
 } = null;
 
 /// r_edgeAA, r_sharpen, r_bloom and r_sunShafts: once the world is drawn, and before what is
@@ -54,12 +56,21 @@ fn finishView() void {
     const v = last.at;
     const mode = c.r_edgeAA.*.integer;
     if (mode != 0) c.rhi.Smooth.?(mode, v[0], v[1], v[2], v[3]);
-    const amount = c.r_sharpen.*.value;
-    if (0 < amount) c.rhi.Sharpen.?(v[0], v[1], v[2], v[3], amount);
+    if (!last.small) sharpenView(v);
     const strength = c.r_bloom.*.value;
     if (0 < strength) c.rhi.Bloom.?(v[0], v[1], v[2], v[3], strength, c.r_bloomThreshold.*.value);
     const light = c.r_sunShafts.*.value;
     if (0 < light) if (last.camera) |*camera| c.rhi.Shafts.?(v[0], v[1], v[2], v[3], if (last.sun) |*sun| sun else null, &last.slope, camera, light);
+    if (!last.small) return;
+    // the glow and the light are soft anyway; what is sharper has to be as fine
+    // as the window
+    c.rhi.Enlarge.?(v[0], v[1], v[2], v[3]);
+    sharpenView(v);
+}
+
+fn sharpenView(v: [4]c_int) void {
+    const amount = c.r_sharpen.*.value;
+    if (0 < amount) c.rhi.Sharpen.?(v[0], v[1], v[2], v[3], amount);
 }
 
 /// For r_sunShafts: the view that was just drawn, and where the sun is in it,
@@ -83,7 +94,12 @@ fn beginView() void {
     const view = &backEnd.viewParms;
     const no_world = backEnd.refdef.rdflags & c.RDF_NOWORLDMODEL != 0;
     backEnd.projection2D = c.qfalse;
-    if (no_world) finishView() else unfinished = .{ .at = .{ view.viewportX, view.viewportY, view.viewportWidth, view.viewportHeight } };
+    if (no_world) finishView() else {
+        const place = [4]c_int{ view.viewportX, view.viewportY, view.viewportWidth, view.viewportHeight };
+        // (one that is seen through a portal has the same place)
+        if (unfinished) |*before| if (before.small and !std.mem.eql(c_int, &before.at, &place)) finishView();
+        unfinished = .{ .at = place, .small = c.rhi.EnterSmall.?() != 0 };
+    }
     c.rhi.SetProjection.?(&view.projectionMatrix);
     c.rhi.SetViewport.?(view.viewportX, view.viewportY, view.viewportWidth, view.viewportHeight);
 

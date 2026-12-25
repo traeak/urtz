@@ -111,6 +111,8 @@ void	UrtGpu_SetClipPlane( const double *plane );	/* NULL disables */
 void	UrtGpu_Clear( int bits, const float *color );
 void	UrtGpu_ReadPixels( int x, int y, int w, int h, int components, unsigned char *out );
 void	UrtGpu_Draw( const gpuDraw_t *d );
+int		UrtGpu_EnterSmall( void );
+void	UrtGpu_Enlarge( int x, int y, int w, int h );
 void	UrtGpu_Smooth( int mode, int x, int y, int w, int h );
 void	UrtGpu_Sharpen( int x, int y, int w, int h, float amount );
 void	UrtGpu_Bloom( int x, int y, int w, int h, float strength, float threshold );

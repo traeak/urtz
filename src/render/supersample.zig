@@ -1,7 +1,7 @@
-//! Supersampling (r_supersample): the scene is drawn with more pixels than the
-//! window has and averaged down when it is shown or read.  The renderer and
-//! the game count in the window's pixels; this is where those are in the
-//! scene.
+//! r_supersample: the scene is drawn with more pixels than the window has and
+//! averaged down when it is shown or read, or the views of the world with fewer
+//! and enlarged.  The renderer and the game count in the window's pixels; this
+//! is where those are in what is drawn.
 const std = @import("std");
 const cast = @import("cast").cast;
 
@@ -12,13 +12,32 @@ pub const Size = struct {
     scene: [2]u32,
 
     /// `factor`: the scene's pixels for one of the window, in each
-    /// direction: 1 to 2, as averaging down reads two by two pixels.  No side
-    /// gets longer than `longest`.
+    /// direction: up to 2, as averaging down reads two by two pixels, and from
+    /// a quarter on.  No side gets longer than `longest`.
     pub fn of(w: u32, h: u32, factor: f32, longest: u32) Size {
         const win = [2]u32{ @max(w, 1), @max(h, 1) };
         const most = cast(f32, longest) / cast(f32, @max(win[0], win[1]));
-        const f = if (1 < factor) @max(@min(factor, 2, most), 1) else 1;
-        return .{ .win = win, .scene = .{ cast(u32, @round(cast(f32, win[0]) * f)), cast(u32, @round(cast(f32, win[1]) * f)) } };
+        const f = if (1 < factor) @max(@min(factor, 2, most), 1) else if (0 < factor) @max(factor, 0.25) else 1;
+        return .{ .win = win, .scene = .{
+            @max(cast(u32, @round(cast(f32, win[0]) * f)), 1),
+            @max(cast(u32, @round(cast(f32, win[1]) * f)), 1),
+        } };
+    }
+
+    /// Whether there are fewer pixels than the window has
+    pub fn smaller(s: Size) bool {
+        return s.scene[0] < s.win[0] or s.scene[1] < s.win[1];
+    }
+
+    /// The size of what the effects work with, such as depths: more pixels
+    /// than the window's wouldn't be seen, and more than the scene's aren't there
+    pub fn mask(s: Size) [2]u32 {
+        return .{ @min(s.win[0], s.scene[0]), @min(s.win[1], s.scene[1]) };
+    }
+
+    /// A rectangle of the window as GL counts, in a mask, from the top left
+    pub fn maskRect(s: Size, r: Rect) Rect {
+        return (Size{ .win = s.win, .scene = s.mask() }).rect(r);
     }
 
     pub fn same(s: Size) bool {
@@ -68,7 +87,12 @@ test "the scene's size" {
     try expectEqual([2]u32{ 6880, 2880 }, size(3440, 1440, 2));
     try expectEqual([2]u32{ 1025, 578 }, size(683, 385, 1.5)); // 1024.5 and 577.5 rounded
     // out of range, and what isn't a number
-    for ([_]f32{ 0, -3, 0.5, std.math.nan(f32), -std.math.inf(f32) }) |f| try expectEqual([2]u32{ 800, 600 }, size(800, 600, f));
+    for ([_]f32{ 0, -3, std.math.nan(f32), -std.math.inf(f32) }) |f| try expectEqual([2]u32{ 800, 600 }, size(800, 600, f));
+    // smaller
+    try expectEqual([2]u32{ 1720, 720 }, size(3440, 1440, 0.5));
+    try expectEqual([2]u32{ 2305, 965 }, size(3440, 1440, 0.67)); // 2304.8 and 964.8
+    try expectEqual([2]u32{ 200, 150 }, size(800, 600, 0.01));
+    try expectEqual([2]u32{ 1, 1 }, size(1, 1, 0.25));
     for ([_]f32{ 2.5, 100, std.math.inf(f32) }) |f| try expectEqual([2]u32{ 1600, 1200 }, size(800, 600, f));
     // no longer than what the device can have, and never smaller than the window
     try expectEqual([2]u32{ 16384, 8192 }, size(10240, 5120, 2));
@@ -88,13 +112,25 @@ test "without supersampling, nothing but the direction of the rows changes" {
     try expectEqual([2]i32{ 799, 0 }, s.pixel(799, 599).?);
 }
 
+test "what the effects work with" {
+    const bigger = Size.of(800, 600, 1.5, 16384);
+    const small = Size.of(800, 600, 0.5, 16384);
+    try std.testing.expect(!bigger.smaller() and small.smaller() and !Size.of(800, 600, 1, 16384).smaller());
+    try expectEqual([2]u32{ 800, 600 }, bigger.mask());
+    try expectEqual([2]u32{ 400, 300 }, small.mask());
+    const r: Rect = .{ .x = 10, .y = 20, .w = 30, .h = 40 };
+    try expectEqual(Rect{ .x = 10, .y = 540, .w = 30, .h = 40 }, bigger.maskRect(r));
+    try expectEqual(Rect{ .x = 5, .y = 270, .w = 15, .h = 20 }, small.maskRect(r));
+    try expectEqual(small.rect(r), small.maskRect(r));
+}
+
 test "rectangles and pixels, at random sizes" {
     var prng = std.Random.DefaultPrng.init(7);
     const r = prng.random();
     for (0..20000) |_| {
         const w = r.intRangeAtMost(u32, 1, 4000);
         const h = r.intRangeAtMost(u32, 1, 3000);
-        const s = Size.of(w, h, 1 + r.float(f32), 16384);
+        const s = Size.of(w, h, 0.25 + 1.75 * r.float(f32), 16384);
         const iw = cast(i32, w);
         const ih = cast(i32, h);
         // the whole window is the whole scene

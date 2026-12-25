@@ -1983,6 +1983,13 @@ except `r_ext_texture_filter_anisotropic`, `r_ext_max_anisotropy` and
   copies from (`src/render/upload_list.zig`), not into lists of their own
   first. That memory may be uncached: write it from its start on, and never
   read it back. `src/render/vertex.zig` makes the vertices, 16 bytes at a time.
+* `r_supersample` below 1 draws the views of the world into smaller targets of
+  their own, with all their effects, then enlarges them onto the window's
+  (`src/render/shaders/enlarge.slang`, Catmull-Rom without its overshoot), where
+  the 2D pictures and the models among them are drawn. `gpu.zig` swaps the two
+  sets of targets (`useSmall`); everything that comes in still counts in the
+  window's pixels. What the effects keep, such as depths, is as large as the
+  smaller of window and scene (`Size.mask`).
 * `r_mergeLightmaps` (on by default): the map's lightmaps are put together on a
   few large pages (`src/render/light_pages.zig`), so that surfaces that differ
   only in their lightmap are drawn at once: 14 to 21% fewer draws in timed demos

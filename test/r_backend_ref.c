@@ -294,6 +294,16 @@ void UrtGpu_Draw( const gpuDraw_t *d ) {
 		logf_( " texture %d stride %d %x\n", d->tex[i], d->stStride[i], d->st[i] && d->numVertexes > 0 ? hash( d->st[i], ( d->numVertexes - 1 ) * d->stStride[i] + 8 ) : 1 );
 	}
 }
+/* r_supersample below 1 */
+static int draws_small;
+void s_draws_small( int on ) { draws_small = on; }
+int UrtGpu_EnterSmall( void ) {
+	if ( draws_small ) {
+		logf_( "small\n" );
+	}
+	return draws_small;
+}
+void UrtGpu_Enlarge( int x, int y, int w, int h ) { logf_( "enlarge %d %d %d %d\n", x, y, w, h ); }
 void UrtGpu_Smooth( int mode, int x, int y, int w, int h ) { logf_( "smooth %d %d %d %d %d\n", mode, x, y, w, h ); }
 void UrtGpu_Sharpen( int x, int y, int w, int h, float amount ) { logf_( "sharpen %d %d %d %d %g\n", x, y, w, h, amount ); }
 void UrtGpu_Bloom( int x, int y, int w, int h, float strength, float threshold ) { logf_( "bloom %d %d %d %d %g %g\n", x, y, w, h, strength, threshold ); }
