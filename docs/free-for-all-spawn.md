@@ -370,7 +370,11 @@ one these offsets belong to — which is exactly what the earlier section of thi
 got wrong before it is corrected.  The argument's real type is now pinned: it is a **global struct at `0x18ca0`**, not a
 gentity (`QVMREC_WPC=0x6dda5` → `ps+68 = 18ca0`; note the pc is the store offset **plus
 one**).  With that, both guard operands are constant — `+108` is rewritten to 40 every
-frame and `+464` is never written — so the per-frame function is an unconditional iterator
+frame and `+464` — a count walked `0 → 12` by **func30550**, the enqueue func152219 itself calls, and
+  the port has no counterpart for — is written after all (an earlier "never written" here came
+  from a `head`-truncated grep, and is withdrawn).  Every store in func152219's body executes
+  exactly twice, so the guard does gate it.  The open question is now precise: **twelve
+  enqueues, two drains**
 and the two-frame selectivity lives in the **spawner's own early-out** on the entry array
 at `*(e+112) + 4*slot`.  The next step is func277695's head, not func152219's.  Following the stores that *do* write those ids: `pc 0x9fc9a` in
 **func220026** does `*(obj+184) = func60317(x)` five times (five entities, at spawn), and

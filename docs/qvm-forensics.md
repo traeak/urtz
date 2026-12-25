@@ -133,12 +133,27 @@ is a bss address, never a string.
   as an array base, `pos.trDuration` as an origin.  Within the struct, `+108` (`0x18d08`)
   holds **40** — rewritten every frame by pcs `0x7f1bc`, `0x2662a`, `0x2671f`, `0x2258f` —
   and `+464` (`0x18e70`) is **never written at all**.
-* Consequence, and the reason the search moves: if both guard operands are constant then
-  the guard is constant, yet the spawner is reached only twice in the run.  So the gate is
-  *not* in func152219 — it is the **spawner's own early-out**, on data carried by the
-  entry array `*(e+112) + 4*slot`.  func152219 is an unconditional per-frame iterator; the
-  two links are selected inside func277695, where the `eType` writes at `0xc8e5f` / `0xc94ed`
-  live behind its checks.  Next step is to lift func277695's head, not func152219's.
+* **The struct at `0x18ca0` is a fixed-capacity pending-effect queue.**  `+464` (`0x18e70`)
+  is a count, walked `0 → 12` in this run by `pc 0x16559`, which is **func30550** — the very
+  call func152219 makes after a drain, and the enqueue the port has no equivalent of.
+  `+108` (`0x18d08`) holds 40 and is rewritten every frame: a capacity.  `+112` is the entry
+  array base, indexed `4 * (*(e+464) & 1)`.
+* func152219's body — every one of its six `store4`s, probed with `QVMREC_WPC` at offset+1 —
+  executes **exactly twice**, so the guard does gate it, and the earlier claim that "both
+  guard operands are constant so the gate must be elsewhere" is withdrawn.  func277695's head
+  was then read and is straight-line: allocate via func277165, `*(ent+4) = arg + 19` (the
+  `eType = event + 19` calibration, seen in the source rather than inferred), four gentity
+  writes at `+536/+540/+568/+572`, a 12-byte vec3 copy truncated component-wise with
+  `CVFI/CVIF`, then the origin setter and link.  No branch in it, so no gate there either.
+* Still open, and now sharply bounded: **12 enqueues, 2 drains.**  Whatever admits an entry
+  to the drain is the actual missing rule, and it is a property of the queue's state, not of
+  pmove — which is why no `pm_flags` correlate.  Counting executions at offset+1 is the way
+  to bisect any of this.
+
+* **Grep hygiene, learned the hard way twice:** "no writes" from `grep ... | head -12` is not
+  a result.  The claim that `+464` was never written came from a `head` that cut the matches
+  for that address after showing eleven lines for the other one.  Count before concluding:
+  `grep -c`, not `grep | head`.
 * The **880-byte stride used by the old `break_probe` hack is unverified**: addresses the
   game writes (e.g. `0x2092630`) are not whole multiples of 880 past that base.  Do not
   index `g_entities` with it.
