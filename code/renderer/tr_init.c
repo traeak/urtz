@@ -62,6 +62,7 @@ cvar_t	*r_dynamiclight;
 cvar_t	*r_dlightBacks;
 cvar_t	*r_dlightMode;		// only src/render/shade.zig has the lights for each pixel
 cvar_t	*r_modelLight;
+cvar_t	*r_mapOnCard;
 cvar_t	*r_dlightBrightness;
 cvar_t	*r_edgeAA;
 cvar_t	*r_sharpen;
@@ -818,6 +819,7 @@ void R_Register( void )
 	r_dlightBacks = ri.Cvar_Get( "r_dlightBacks", "1", CVAR_ARCHIVE );
 	r_dlightMode = ri.Cvar_Get( "r_dlightMode", "1", CVAR_ARCHIVE );
 	r_modelLight = ri.Cvar_Get( "r_modelLight", "1", CVAR_ARCHIVE );
+	r_mapOnCard = ri.Cvar_Get( "r_mapOnCard", "1", CVAR_ARCHIVE | CVAR_LATCH );
 	r_dlightBrightness = ri.Cvar_Get( "r_dlightBrightness", "2", CVAR_ARCHIVE );
 	r_edgeAA = ri.Cvar_Get( "r_edgeAA", "0", CVAR_ARCHIVE );
 	r_sharpen = ri.Cvar_Get( "r_sharpen", "0", CVAR_ARCHIVE );

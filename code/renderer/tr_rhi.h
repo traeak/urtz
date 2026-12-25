@@ -103,6 +103,10 @@ typedef struct {
 	/* != 0: not to be seen, but in the light's picture of a player's shadow (Shadows): 1 + 2 * its
 	   number for the player, 2 + 2 * its number for the map near them */
 	int				shadow;
+
+	/* the vertexes are StoreMap's, from storedFirst on, and not the arrays above */
+	qboolean		stored;
+	int				storedFirst;
 } rhiDraw_t;
 
 typedef struct {
@@ -130,6 +134,9 @@ typedef struct {
 
 	/* ---- drawing ---- */
 	void	(*Draw)( const rhiDraw_t *d );
+	/* the vertexes of the map that never change (r_mapOnCard): kept until the next, or until
+	   DeleteAllImages; count 0: only drops what there is.  qfalse without memory */
+	qboolean	(*StoreMap)( int count, const void *vertexes );	/* vertex.zig's Vertex */
 	/* while a map loads: makes what will be needed to draw like this, of which only the state
 	   counts (stateBits, cullType, polygonOffset, primitive, stencil, and soft: whether it
 	   fades), to Clear, and for the effects that are on (GPU_EFFECT_*).  What wasn't prepared is

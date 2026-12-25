@@ -9,6 +9,7 @@ const cast = @import("cast").cast;
 const c = @import("renderer_c");
 const calc = @import("shade_calc.zig");
 const soft = @import("soft.zig");
+const still = @import("still.zig");
 const states = @import("states.zig");
 
 /// The batch, the C's too
@@ -87,6 +88,7 @@ export fn RB_BeginSurface(shader: *c.shader_t, fogNum: c_int) void {
 
     tess.shaderTime = c.backEnd.refdef.floatTime - state.timeOffset;
     if (state.clampTime != 0 and state.clampTime <= tess.shaderTime) tess.shaderTime = state.clampTime;
+    still.begin();
 }
 
 // ---- the stages ------------------------------------------------------------
@@ -230,6 +232,25 @@ fn setModelLight(d: *c.rhiDraw_t, light: *const c.gpuModelLight_t) void {
     d.colors = null;
     d.normals = &tess.normal[0];
     d.modelLight = light;
+}
+
+/// The same from the vertexes that the card has (still.zig)
+fn drawStored() void {
+    for (tess.xstages[0..c.MAX_SHADER_STAGES], 0..) |p, i| {
+        if (p == null) break;
+        const stage: *const c.shaderStage_t = p;
+        var d = base;
+        d.stateBits = stage.stateBits;
+        d.source = c.RHI_SRC_STAGE;
+        d.image[0] = animatedImage(&stage.bundle[0]);
+        if (stage.bundle[1].image[0] != null) {
+            d.source = c.RHI_SRC_MULTITEX;
+            d.image[1] = animatedImage(&stage.bundle[1]);
+            d.texEnv1 = tess.shader.*.multitextureEnv;
+        }
+        still.from(&d, i);
+        draw(&d);
+    }
 }
 
 fn drawStages() void {
@@ -446,6 +467,7 @@ fn drawLightsAndFog(not_lit: c_int) void {
 export fn RB_StageIteratorGeneric() void {
     calc.deform();
     initDraw(tess.shader.*.polygonOffset);
+    if (still.on) return drawStored();
     drawStages();
     drawLightsAndFog(states.generic_not_lit);
 }
@@ -482,6 +504,7 @@ export fn RB_StageIteratorLightmappedMultitexture() void {
     setTexture(&d, 0, animatedImage(&stage.*.bundle[0]), &tess.texCoords[0][0], @sizeOf([2][2]f32));
     setTexture(&d, 1, animatedImage(&stage.*.bundle[1]), &tess.texCoords[0][1], @sizeOf([2][2]f32));
     d.texEnv1 = if (c.r_lightmap.*.integer != 0) c.GL_REPLACE else c.GL_MODULATE;
+    if (still.on) still.from(&d, 0);
     draw(&d);
     drawLightsAndFog(0);
 }
@@ -541,7 +564,7 @@ export fn RB_EndSurface() void {
 
     const pc = &c.backEnd.pc;
     pc.c_shaders +%= 1;
-    pc.c_vertexes +%= tess.numVertexes;
+    pc.c_vertexes +%= still.count();
     pc.c_indexes +%= tess.numIndexes;
     pc.c_totalIndexes +%= tess.numIndexes *% tess.numPasses;
 

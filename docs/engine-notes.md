@@ -2084,6 +2084,36 @@ tests compare with the C.
 * The colours are cut to whole steps of 1/255 as before; now and then one is a
   step off, where the last bit of the sum differs.
 
+### The map stays on the graphics card
+
+What never changes of a map was copied for each frame, twice: into the batch
+(`tess`), then into the frame's upload memory. With `r_mapOnCard` 1 (the
+default; it is read when a map is loaded) `src/render/still.zig` puts it into a
+buffer once, and those batches have indexes only. That is 2 to 9% more frames a
+second (640x360, effects off, five demos; processor cycles 1 to 6% fewer).
+Where the graphics card is the limit it hardly shows: half a percent at
+3440x1440 with 8 samples and all effects.
+
+* The vertexes are there as a stage sees them (colour and coordinates), so no
+  shader or pipeline is different. A map shader's surfaces are one run; if its
+  stages see them differently, the run is there once for each (`stillCopy`).
+* Shaders whose vertexes change with time, the view or the entity are left out
+  (`lookOf`): waves, environment maps, moving textures, `deformVertexes`. So
+  are batches in fog, surfaces a dynamic light reaches, and plants that sway.
+  A batch is either all from the card or all from `tess`; `still.takes` ends
+  it where that changes.
+* All of a curve's points are there; the indexes pick the rows and columns that
+  are used at this distance. With `r_curveDetail 4` most maps take 2 to 5 MB,
+  ut4_prague_v2 14. The console says how much when a map is loaded.
+* `isOffscreen` (`main.zig`) reads a mirror's vertexes from the batch and so
+  calls `still.never`, which holds for one surface (a batch begun again may be
+  the card's). `player_shadows.zig` reads them too, but has a shader of its own
+  that no surface of the map has.
+* In `gpu.zig` each pass that goes through the frame's commands binds one buffer
+  or the other (`Drawer`).
+* The test (`render-still-test`) draws random maps both ways and compares the
+  triangles.
+
 ### Dynamic lights on walls in several leaves
 
 A wall in several leaves of the map only got the dynamic lights of the leaf that

@@ -10,6 +10,7 @@
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
+const still = @import("still.zig");
 
 const Vec3 = [3]f32;
 const Matrix = [16]f32;
@@ -421,6 +422,7 @@ fn isOffscreen(surf: *const DrawSurf) bool {
     var dlighted: c_int = undefined;
     R_DecomposeSort(surf.sort, &entity_num, &shader, &fog_num, &dlighted);
     c.RB_BeginSurface(shader, fog_num);
+    still.never(); // its vertexes are looked at here
     c.rb_surfaceTable[at(surf.surface.*)].?(surf.surface);
     const tess = &c.tess;
 

@@ -8,6 +8,7 @@ const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
 const states = @import("states.zig");
+const still = @import("still.zig");
 
 /// Once everything the map needs is loaded, and after UrtGpu_KeepAlpha, with
 /// which what was made is lost
@@ -17,6 +18,9 @@ export fn R_PrepareDraws() void {
     for ([_]bool{ true, false }) |world| c.rhi.PrepareClear.?(states.viewClears(world));
     c.rhi.PrepareEffects.?(effects(shaders));
     for (shaders) |shader| prepare(shader);
+    // and what never changes of the map goes there
+    const world = c.tr.world;
+    if (world.*.surfaces != null) still.store(world.*.surfaces[0..cast(usize, world.*.numsurfaces)]);
 }
 
 /// Those that are on, as GPU_EFFECT_*

@@ -35,6 +35,8 @@ pub const GridMesh = extern struct {
     height: c_int,
     widthLodError: ?[*]f32,
     heightLodError: ?[*]f32,
+    /// 1 + where its vertexes are on the graphics card, or 0 (still.zig)
+    still: c_int,
     verts: [1]DrawVert,
 
     pub fn vertsSlice(g: *GridMesh) []DrawVert {

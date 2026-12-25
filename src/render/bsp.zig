@@ -66,6 +66,8 @@ pub const SurfaceFace = extern struct {
     numPoints: c_int,
     numIndices: c_int,
     ofsIndices: c_int,
+    /// 1 + where its vertexes are on the graphics card, or 0 (still.zig)
+    still: c_int,
     points: [1][VERTEXSIZE]f32,
 };
 
@@ -79,6 +81,8 @@ pub const Triangles = extern struct {
     indexes: ?[*]c_int,
     numVerts: c_int,
     verts: ?[*]DrawVert,
+    /// 1 + where its vertexes are on the graphics card, or 0 (still.zig)
+    still: c_int,
 };
 
 pub const Flare = extern struct { surfaceType: c_int, origin: vec3, normal: vec3, color: vec3 };

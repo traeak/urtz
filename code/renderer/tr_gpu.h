@@ -77,6 +77,8 @@ typedef struct {
 	unsigned char	map;
 	float			shine[2];		/* as rhiDraw_t's */
 	int				shadow;			/* as rhiDraw_t's */
+	unsigned char	stored;			/* as rhiDraw_t's */
+	int				storedFirst;
 } gpuDraw_t;
 
 /* r_playerShadows: one player's, for UrtGpu_Shadows */
@@ -122,6 +124,7 @@ void	UrtGpu_SetClipPlane( const double *plane );	/* NULL disables */
 void	UrtGpu_Clear( int bits, const float *color );
 void	UrtGpu_ReadPixels( int x, int y, int w, int h, int components, unsigned char *out );
 void	UrtGpu_Draw( const gpuDraw_t *d );
+int		UrtGpu_StoreMap( int count, const void *vertexes );
 /* what these and the effects need, made before it is used */
 enum {
 	GPU_EFFECT_FXAA = 1, GPU_EFFECT_SMAA = 2, GPU_EFFECT_SHARPEN = 4, GPU_EFFECT_BLOOM = 8, GPU_EFFECT_SHAFTS = 16,

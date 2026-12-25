@@ -288,6 +288,7 @@ static void prepared( const char *what, const gpuDraw_t *d ) {
 	logf_( "%s blend %d %d %d depth %d %d %d line %d %d stencil %d cull %d offset %d alpha %d fades %d\n", what, d->blend, d->srcBlend, d->dstBlend, d->depthTest, d->depthWrite,
 		d->depthEqual, d->lineMode, d->lineList, d->stencil, d->cull, d->polygonOffset, d->alphaTest, d->soft > 0 );
 }
+int UrtGpu_StoreMap( int count, const void *vertexes ) { logf_( "store %d %x\n", count, vertexes ? hash( vertexes, count * 32 ) : 0 ); return count != 3; }
 void UrtGpu_Prepare( const gpuDraw_t *d ) { prepared( "state", d ); }
 void UrtGpu_PrepareClear( int bits ) { logf_( "clear state %d\n", bits ); }
 void UrtGpu_PrepareEffects( int effects ) { logf_( "effects %d\n", effects ); }
@@ -298,6 +299,7 @@ void UrtGpu_Draw( const gpuDraw_t *d ) {
 		d->depthEqual, d->lineMode, d->lineList, d->stencil, d->cull, d->polygonOffset, d->texEnv, d->alphaTest );
 	logf_( " %d verts %d %x colors %x color %x %d indexes %x\n", d->numVertexes, d->xyzStride, hash( d->xyz, d->numVertexes > 0 ? d->numVertexes * d->xyzStride : 0 ),
 		d->colors ? hash( d->colors, d->numVertexes * 4 ) : 1, hash( d->color, 16 ), d->numIndexes, hash( d->indexes, d->numIndexes > 0 ? d->numIndexes * 4 : 0 ) );
+	if ( d->stored ) logf_( " stored from %d\n", d->storedFirst );
 	logf_( " same indexes %u normals %d light %x\n", d->sameIndexes, d->normals ? (int)d->normals[0] : -1, d->modelLight ? hash( d->modelLight, sizeof( *d->modelLight ) ) : 1 );
 	logf_( " light %x soft %g map %d shadow %d shine %g %g\n", hash( d->light, 16 ), d->soft, d->map, d->shadow, d->shine[0], d->shine[1] );
 	for ( i = 0; i < 2; i++ ) {

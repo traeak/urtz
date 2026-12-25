@@ -158,6 +158,10 @@ pub const Shader = extern struct {
     isPlant: c_int,
     /// r_shine: how strongly it reflects, how blurred
     shine: [2]f32,
+    /// its surfaces' vertexes on the graphics card (still.zig)
+    stillFirst: c_int,
+    stillVerts: c_int,
+    stillCopy: [MAX_SHADER_STAGES]u8,
 };
 
 // shaderSort_t

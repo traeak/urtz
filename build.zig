@@ -763,6 +763,24 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&r_surface_test_run.step);
     b.step("render-surface-test", "Test surfaces into the batch").dependOn(&r_surface_test_run.step);
 
+    // The map from the graphics card's memory (src/render/still.zig) vs. the
+    // same surfaces from the batch.  STILL_FUZZ=n does n random maps.
+    const still_test_mod = zmod(b, .{
+        .root_source_file = b.path("src/render/still_test.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "renderer_c", .module = renderer_c.createModule() }},
+    });
+    still_test_mod.addCSourceFiles(.{ .files = &.{
+        "test/r_still_stubs.c", "code/qcommon/q_shared.c", "code/qcommon/q_math.c",
+    }, .flags = &(c_flags ++ [_][]const u8{"-ffp-contract=off"}) });
+    for (common_defines ++ clientDefines(use_vorbis)) |d| if (d[0].len != 0) still_test_mod.addCMacro(d[0], d[1]);
+    still_test_mod.linkSystemLibrary("m", .{});
+    const still_test_run = b.addRunArtifact(b.addTest(.{ .root_module = still_test_mod }));
+    test_step.dependOn(&still_test_run.step);
+    b.step("render-still-test", "Test the map from the graphics card's memory").dependOn(&still_test_run.step);
+
     // The views of a frame (src/render/main.zig) vs. tr_main.c, which stays
     // in the tree as the reference (test/r_main_ref.c).  R_MAIN_FUZZ=n and
     // R_MAIN_BENCH=1 as with the shaders' above.

@@ -477,6 +477,25 @@ test "a model's normals and light are passed on" {
     }
 }
 
+test "the map's vertexes are passed on, and draws from them" {
+    _ = ready(Z);
+    var prng = std.Random.DefaultPrng.init(7);
+    var d = newDraw(prng.random());
+    d.texEnv1 = c.GL_MODULATE;
+    d.stateBits = 0;
+    rhi.rhi.Draw.?(&d);
+    try testing.expect(std.mem.find(u8, logged(), " stored") == null);
+    d.stored = c.qtrue;
+    d.storedFirst = 1234;
+    rhi.rhi.Draw.?(&d);
+    try testing.expect(std.mem.find(u8, logged(), " stored from 1234\n") != null);
+    const vertexes: [4 * 32]u8 = @splat(9);
+    try testing.expect(rhi.rhi.StoreMap.?(4, &vertexes) != 0);
+    try testing.expect(rhi.rhi.StoreMap.?(3, &vertexes) == 0);
+    try testing.expect(rhi.rhi.StoreMap.?(0, null) != 0);
+    try testing.expect(std.mem.find(u8, logged(), "store 4 ") != null);
+}
+
 test "what is prepared is what is drawn and cleared with" {
     _ = ready(Z);
     var prng = std.Random.DefaultPrng.init(5);

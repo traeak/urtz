@@ -143,6 +143,8 @@ const Cmd = struct {
     first_index: u32,
     num_indices: u32,
     vertex_offset: i32,
+    /// its vertexes are the map's (map_vbuf), not the frame's
+    stored: bool = false,
     /// the map or its doors
     map: bool,
     /// how strongly it reflects, and how blurred (r_shine)
@@ -438,7 +440,7 @@ var shadows: Shadows = .{};
 /// Those of the next UrtGpu_Occlude, and what is drawn for their pictures
 var shadow_list: [c.GPU_SHADOWS_MAX]c.gpuShadow_t = undefined;
 var shadow_count: usize = 0;
-const ShadowCmd = struct { shadow: u32, view: u32, first_index: u32, num_indices: u32, vertex_offset: i32 };
+const ShadowCmd = struct { shadow: u32, view: u32, first_index: u32, num_indices: u32, vertex_offset: i32, stored: bool };
 var shadow_cmds: std.ArrayListUnmanaged(ShadowCmd) = .empty;
 
 /// shadow_mask.slang's
@@ -472,6 +474,8 @@ var ramp_sampler: ?*c.SDL_GPUSampler = null;
 var ramp: ?*c.SDL_GPUTexture = null;
 
 var vbuf: ?*c.SDL_GPUBuffer = null;
+/// what never changes of the map (UrtGpu_StoreMap)
+var map_vbuf: ?*c.SDL_GPUBuffer = null;
 var vbuf_cap: u32 = 0;
 var ibuf: ?*c.SDL_GPUBuffer = null;
 var ibuf_cap: u32 = 0;
@@ -641,6 +645,7 @@ pub fn shutdown() void {
         if (t.*) |x| c.SDL_ReleaseGPUTexture(dev, x);
         t.* = null;
     }
+    releaseMap();
     if (vbuf) |b| c.SDL_ReleaseGPUBuffer(dev, b);
     if (ibuf) |b| c.SDL_ReleaseGPUBuffer(dev, b);
     vbuf = null;
@@ -1317,6 +1322,34 @@ fn ensureBuffer(buf: *?*c.SDL_GPUBuffer, cap: *u32, need: u32, usage: c.SDL_GPUB
     return buf.* != null;
 }
 
+/// What a pass draws from: the frame's vertexes and indexes, or the map's
+/// vertexes
+const Drawer = struct {
+    pass: *c.SDL_GPURenderPass,
+    stored: ?bool = null,
+
+    fn init(pass: *c.SDL_GPURenderPass) Drawer {
+        c.SDL_BindGPUIndexBuffer(pass, &.{ .buffer = ibuf, .offset = 0 }, c.SDL_GPU_INDEXELEMENTSIZE_32BIT);
+        return .{ .pass = pass };
+    }
+
+    /// `cmd`: a Cmd or a ShadowCmd
+    fn draw(d: *Drawer, cmd: anytype) void {
+        if (d.stored != cmd.stored) {
+            const buffer = if (cmd.stored) map_vbuf else vbuf;
+            if (buffer == null) return;
+            c.SDL_BindGPUVertexBuffers(d.pass, 0, &.{ .buffer = buffer, .offset = 0 }, 1);
+            d.stored = cmd.stored;
+        }
+        c.SDL_DrawGPUIndexedPrimitives(d.pass, cmd.num_indices, 1, cmd.first_index, cmd.vertex_offset, 0);
+    }
+};
+
+fn releaseMap() void {
+    if (map_vbuf) |b| c.SDL_ReleaseGPUBuffer(device, b);
+    map_vbuf = null;
+}
+
 /// Memory the GPU copies from, for UploadList
 const Transfer = struct {
     pub const Buffer = *c.SDL_GPUTransferBuffer;
@@ -1382,7 +1415,8 @@ fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
     indices.finish();
 
     const copy = c.SDL_BeginGPUCopyPass(cb);
-    c.SDL_UploadToGPUBuffer(copy, &.{ .transfer_buffer = vertices.buffer, .offset = 0 }, &.{ .buffer = vbuf, .offset = 0, .size = vbytes }, true);
+    // (none if all that is drawn is the map's)
+    if (vbytes != 0) c.SDL_UploadToGPUBuffer(copy, &.{ .transfer_buffer = vertices.buffer, .offset = 0 }, &.{ .buffer = vbuf, .offset = 0, .size = vbytes }, true);
     c.SDL_UploadToGPUBuffer(copy, &.{ .transfer_buffer = indices.buffer, .offset = 0 }, &.{ .buffer = ibuf, .offset = 0, .size = ibytes }, true);
     c.SDL_EndGPUCopyPass(copy);
 
@@ -1412,8 +1446,7 @@ fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
     scene_fresh = false;
 
     const pass = c.SDL_BeginGPURenderPass(cb, &color, 1, &ds) orelse return;
-    c.SDL_BindGPUVertexBuffers(pass, 0, &.{ .buffer = vbuf, .offset = 0 }, 1);
-    c.SDL_BindGPUIndexBuffer(pass, &.{ .buffer = ibuf, .offset = 0 }, c.SDL_GPU_INDEXELEMENTSIZE_32BIT);
+    var drawer: Drawer = .init(pass);
     c.SDL_SetGPUStencilReference(pass, 0);
 
     // Set only what differs from the draw before: pushed uniforms last for
@@ -1457,7 +1490,7 @@ fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
             const is_soft = @as(Key, @bitCast(cmd.pipe_key)).soft;
             c.SDL_BindGPUFragmentSamplers(pass, 0, &binds, if (is_soft) 3 else 2);
         }
-        c.SDL_DrawGPUIndexedPrimitives(pass, cmd.num_indices, 1, cmd.first_index, cmd.vertex_offset, 0);
+        drawer.draw(cmd);
     }
     c.SDL_EndGPURenderPass(pass);
     if (wanted) |w| {
@@ -1553,6 +1586,7 @@ export fn UrtGpu_Clear(bits: c_int, color: ?[*]const f32) void {
     views.append(gpa, .{ .viewport = view.v, .scissor = view.s, .vs = undefined }) catch return;
     var cmd: Cmd = undefined;
     cmd.clear = true;
+    cmd.stored = false;
     cmd.pipe_key = @bitCast(key);
     cmd.view = view_index;
     cmd.first_index = first;
@@ -1646,19 +1680,22 @@ fn viewIndex() ?u32 {
 }
 
 export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
-    if (device == null or d.numIndexes <= 0 or d.numVertexes <= 0) return;
-    const base: u32 = vertices.len;
-
-    const out = vertices.add(cast(u32, d.numVertexes)) orelse return;
-    vertex.fill(out, .{
-        .xyz = @ptrCast(d.xyz),
-        .xyz_stride = cast(usize, d.xyzStride),
-        .colors = @ptrCast(d.colors),
-        .color = .{ floatToByte(d.color[0]), floatToByte(d.color[1]), floatToByte(d.color[2]), floatToByte(d.color[3]) },
-        .normals = @ptrCast(@alignCast(d.normals)),
-        .st = .{ @ptrCast(d.st[0]), @ptrCast(d.st[1]) },
-        .st_stride = .{ cast(usize, d.stStride[0]), cast(usize, d.stStride[1]) },
-    });
+    if (device == null or d.numIndexes <= 0) return;
+    const stored = d.stored != 0;
+    const base: i32 = if (stored) d.storedFirst else cast(i32, vertices.len);
+    if (!stored) {
+        if (d.numVertexes <= 0) return;
+        const out = vertices.add(cast(u32, d.numVertexes)) orelse return;
+        vertex.fill(out, .{
+            .xyz = @ptrCast(d.xyz),
+            .xyz_stride = cast(usize, d.xyzStride),
+            .colors = @ptrCast(d.colors),
+            .color = .{ floatToByte(d.color[0]), floatToByte(d.color[1]), floatToByte(d.color[2]), floatToByte(d.color[3]) },
+            .normals = @ptrCast(@alignCast(d.normals)),
+            .st = .{ @ptrCast(d.st[0]), @ptrCast(d.st[1]) },
+            .st_stride = .{ cast(usize, d.stStride[0]), cast(usize, d.stStride[1]) },
+        });
+    }
     // the stages of a shader have the same triangles
     if (d.sameIndexes == 0 or d.sameIndexes != known_indexes.number) {
         const at = indices.len;
@@ -1673,7 +1710,8 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
             .view = viewIndex() orelse return,
             .first_index = first,
             .num_indices = cast(u32, d.numIndexes),
-            .vertex_offset = cast(i32, base),
+            .vertex_offset = base,
+            .stored = stored,
         }) catch return;
         return;
     }
@@ -1687,7 +1725,8 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
     cmd.view = view_index;
     cmd.first_index = first;
     cmd.num_indices = cast(u32, d.numIndexes);
-    cmd.vertex_offset = cast(i32, base);
+    cmd.vertex_offset = base;
+    cmd.stored = stored;
     cmd.map = d.map != 0;
     cmd.shine = d.shine;
     cmd.tex = .{ d.tex[0], d.tex[1] };
@@ -1702,6 +1741,36 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
         cmd.fs.texel = texelOf(dims.scene);
     }
     cmds.append(gpa, cmd) catch return;
+}
+
+/// Puts vertexes on the card that stay there, in place of what there was; 0
+/// without memory for them
+export fn UrtGpu_StoreMap(count: c_int, vertexes: ?*const anyopaque) c_int {
+    const dev = device orelse return 0;
+    flush(); // which may still draw from what there was
+    releaseMap();
+    if (count <= 0) return 1;
+    const size: u32 = cast(u32, count) * @sizeOf(Vertex);
+
+    const from = Transfer.create(size) orelse return 0;
+    defer Transfer.release(from);
+    const map = Transfer.map(from) orelse return 0;
+    @memcpy(map[0..size], @as([*]const u8, @ptrCast(vertexes.?))[0..size]);
+    Transfer.unmap(from);
+
+    var info = std.mem.zeroes(c.SDL_GPUBufferCreateInfo);
+    info.usage = c.SDL_GPU_BUFFERUSAGE_VERTEX;
+    info.size = size;
+    map_vbuf = c.SDL_CreateGPUBuffer(dev, &info) orelse return 0;
+    const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse {
+        releaseMap();
+        return 0;
+    };
+    const copy = c.SDL_BeginGPUCopyPass(cb);
+    c.SDL_UploadToGPUBuffer(copy, &.{ .transfer_buffer = from, .offset = 0 }, &.{ .buffer = map_vbuf, .offset = 0, .size = size }, false);
+    c.SDL_EndGPUCopyPass(copy);
+    _ = c.SDL_SubmitGPUCommandBuffer(cb);
+    return 1;
 }
 
 // ---- made before it is used ---------------------------------------------------
@@ -2341,8 +2410,7 @@ fn drawDepths(cb: *c.SDL_GPUCommandBuffer, first: usize, into: ?*c.SDL_GPUTextur
 const Again = enum { all, map, shine };
 
 fn drawAgain(cb: *c.SDL_GPUCommandBuffer, pass: *c.SDL_GPURenderPass, first: usize, what: Again) void {
-    c.SDL_BindGPUVertexBuffers(pass, 0, &.{ .buffer = vbuf, .offset = 0 }, 1);
-    c.SDL_BindGPUIndexBuffer(pass, &.{ .buffer = ibuf, .offset = 0 }, c.SDL_GPU_INDEXELEMENTSIZE_32BIT);
+    var drawer: Drawer = .init(pass);
     const pipes = if (what == .shine) &shine.draw else &depths_pass.draw;
 
     const scale = [2]f32{
@@ -2383,7 +2451,7 @@ fn drawAgain(cb: *c.SDL_GPUCommandBuffer, pass: *c.SDL_GPURenderPass, first: usi
             tex = cmd.tex[0];
             c.SDL_BindGPUFragmentSamplers(pass, 0, &binding(cmd.tex[0]), 1);
         }
-        c.SDL_DrawGPUIndexedPrimitives(pass, cmd.num_indices, 1, cmd.first_index, cmd.vertex_offset, 0);
+        drawer.draw(cmd);
     }
 }
 
@@ -2635,8 +2703,7 @@ fn drawShadowPictures(cb: *c.SDL_GPUCommandBuffer) void {
         const pass = c.SDL_BeginGPURenderPass(cb, &color, 1, &ds) orelse return;
         defer c.SDL_EndGPURenderPass(pass);
         c.SDL_BindGPUGraphicsPipeline(pass, pipe);
-        c.SDL_BindGPUVertexBuffers(pass, 0, &.{ .buffer = vbuf, .offset = 0 }, 1);
-        c.SDL_BindGPUIndexBuffer(pass, &.{ .buffer = ibuf, .offset = 0 }, c.SDL_GPU_INDEXELEMENTSIZE_32BIT);
+        var drawer: Drawer = .init(pass);
         if (which == 1) c.SDL_BindGPUFragmentSamplers(pass, 0, &.{ .texture = shadows.nearest, .sampler = ramp_sampler }, 1);
         for (shadow_cmds.items) |*cmd| {
             const i = (cmd.shadow - 1) / 2;
@@ -2646,7 +2713,7 @@ fn drawShadowPictures(cb: *c.SDL_GPUCommandBuffer) void {
             c.SDL_SetGPUScissor(pass, &.{ .x = cast(c_int, at[0]), .y = cast(c_int, at[1]), .w = Shadows.tile, .h = Shadows.tile });
             const vs: VsUniforms = .{ .proj = lightProjection(&shadow_list[i]), .modelview = views.items[cmd.view].vs.modelview, .clip_plane = @splat(0), .flags = @splat(0) };
             c.SDL_PushGPUVertexUniformData(cb, 0, &vs, @sizeOf(VsUniforms));
-            c.SDL_DrawGPUIndexedPrimitives(pass, cmd.num_indices, 1, cmd.first_index, cmd.vertex_offset, 0);
+            drawer.draw(cmd);
         }
     }
 }
@@ -2975,4 +3042,5 @@ export fn UrtGpu_DeleteAllImages() void {
     if (device == null) return;
     flush();
     releaseImages();
+    releaseMap();
 }

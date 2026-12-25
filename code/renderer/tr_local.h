@@ -417,6 +417,9 @@ typedef struct shader_s {
 
 	int			isPlant;			// one that r_plantSway moves (src/render/sway.zig: the C doesn't have it)
 	float		shine[2];			// r_shine: how strongly it reflects, how blurred (src/render/shine_list.zig: the C doesn't have it)
+	// the map's surfaces that have it, on the graphics card (src/render/still.zig: the C doesn't have it)
+	int			stillFirst, stillVerts;
+	unsigned char	stillCopy[MAX_SHADER_STAGES];	// which of the copies of these vertexes each stage has
 } shader_t;
 
 typedef struct shaderState_s {
@@ -589,6 +592,7 @@ typedef struct srfGridMesh_s {
 	int				width, height;
 	float			*widthLodError;
 	float			*heightLodError;
+	int				still;			// where its vertexes are on the graphics card: 1 + a number, or 0 (src/render/still.zig: the C doesn't have it)
 	drawVert_t		verts[1];		// variable sized
 } srfGridMesh_t;
 
@@ -606,6 +610,7 @@ typedef struct {
 	int			numPoints;
 	int			numIndices;
 	int			ofsIndices;
+	int				still;			// where its vertexes are on the graphics card: 1 + a number, or 0 (src/render/still.zig: the C doesn't have it)
 	float		points[1][VERTEXSIZE];	// variable sized
 										// there is a variable length list of indices here also
 } srfSurfaceFace_t;
@@ -629,6 +634,7 @@ typedef struct {
 
 	int				numVerts;
 	drawVert_t		*verts;
+	int				still;			// where its vertexes are on the graphics card: 1 + a number, or 0 (src/render/still.zig: the C doesn't have it)
 } srfTriangles_t;
 
 
@@ -997,6 +1003,7 @@ extern cvar_t	*r_dynamiclight;		// dynamic lights enabled/disabled
 extern cvar_t	*r_dlightBacks;			// dlight non-facing surfaces for continuity
 extern cvar_t	*r_dlightMode;			// 0: dynamic lights for each vertex, 1: for each pixel
 extern cvar_t	*r_modelLight;			// the light on models is worked out by 0: the processor, 1: the GPU
+extern cvar_t	*r_mapOnCard;			// what never changes of the map stays on the graphics card
 extern cvar_t	*r_dlightBrightness;	// of r_dlightMode 1; 1 is about as bright as 0's
 extern cvar_t	*r_edgeAA;				// smooths the edges in the finished view: 1 FXAA, 2 SMAA
 extern cvar_t	*r_sharpen;				// sharpens the finished view, 0 to 1

@@ -12,6 +12,7 @@
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
+const still = @import("still.zig");
 const sway = @import("sway.zig");
 
 const tess = &c.tess;
@@ -78,6 +79,11 @@ inline fn normalizedFast(v: Vec3) Vec3 {
 
 /// Draws the batch and begins it again if there is no room for so much more
 export fn RB_CheckOverflow(verts: c_int, indexes: c_int) void {
+    if (still.on and verts != 0) {
+        // what comes has vertexes of its own
+        c.RB_EndSurface();
+        c.RB_BeginSurface(tess.shader, tess.fogNum);
+    }
     if (tess.numVertexes +% verts < c.SHADER_MAX_VERTEXES and tess.numIndexes +% indexes < c.SHADER_MAX_INDEXES) return;
 
     c.RB_EndSurface();
@@ -102,7 +108,11 @@ fn addQuadIndexes(first: c_int, comptime order: [6]u8) void {
 
 /// Copies indexes into the batch, for vertexes that will follow those there
 inline fn addIndexes(from: anytype) void {
-    const first: c_uint = cast(c_uint, tess.numVertexes);
+    addIndexesFrom(cast(c_uint, tess.numVertexes), from);
+}
+
+/// The same for vertexes that are elsewhere, from `first` on
+inline fn addIndexesFrom(first: c_uint, from: anytype) void {
     for (tess.indexes[at(tess.numIndexes)..][0..from.len], from) |*to, index| to.* = first +% @as(c_uint, @bitCast(index));
     tess.numIndexes += cast(c_int, from.len);
 }
@@ -165,8 +175,10 @@ inline fn putDrawVert(i: usize, v: *const c.drawVert_t, needs_normal: bool) void
 }
 
 fn triangles(srf: *const c.srfTriangles_t) void {
-    RB_CheckOverflow(srf.numVerts, srf.numIndexes);
     const dlight_bits = srf.dlightBits[at(c.backEnd.smpFrame)];
+    if (still.takes(srf.still, dlight_bits, srf.numVerts, srf.numIndexes))
+        return addIndexesFrom(still.first(srf.still), srf.indexes[0..many(srf.numIndexes)]);
+    RB_CheckOverflow(srf.numVerts, srf.numIndexes);
     tess.dlightBits |= dlight_bits;
 
     addIndexes(srf.indexes[0..many(srf.numIndexes)]);
@@ -180,12 +192,14 @@ fn triangles(srf: *const c.srfTriangles_t) void {
 }
 
 fn face(surf: *const c.srfSurfaceFace_t) void {
-    RB_CheckOverflow(surf.numPoints, surf.numIndices);
-    const dlight_bits = surf.dlightBits[at(c.backEnd.smpFrame)];
-    tess.dlightBits |= dlight_bits;
-
     const bytes: [*]const u8 = @ptrCast(surf);
     const indexes: [*]const c_uint = @ptrCast(@alignCast(bytes + at(surf.ofsIndices)));
+    const dlight_bits = surf.dlightBits[at(c.backEnd.smpFrame)];
+    if (still.takes(surf.still, dlight_bits, surf.numPoints, surf.numIndices))
+        return addIndexesFrom(still.first(surf.still), indexes[0..many(surf.numIndices)]);
+    RB_CheckOverflow(surf.numPoints, surf.numIndices);
+    tess.dlightBits |= dlight_bits;
+
     addIndexes(indexes[0..many(surf.numIndices)]);
 
     const n = many(surf.numPoints);
@@ -319,6 +333,23 @@ fn grid(cv: *const c.srfGridMesh_t) void {
     const lines = usedLines(&height_table, cv.height, cv.heightLodError, allowed);
     const verts: [*]const c.drawVert_t = @ptrCast(&cv.verts);
     const w = columns.len;
+
+    if (still.takes(cv.still, dlight_bits, cast(c_int, w * lines.len), cast(c_int, (w - 1) * (lines.len - 1) * 6))) {
+        const first = still.first(cv.still);
+        const width: c_uint = cast(c_uint, cv.width);
+        var to = at(tess.numIndexes);
+        for (lines[0 .. lines.len - 1], lines[1..]) |line, next| {
+            const upper = first + line * width;
+            const lower = first + next * width;
+            // (in the same order as below)
+            for (columns[0 .. w - 1], columns[1..]) |left, right| {
+                tess.indexes[to..][0..6].* = .{ upper + left, lower + left, upper + right, upper + right, lower + left, lower + right };
+                to += 6;
+            }
+        }
+        tess.numIndexes = cast(c_int, to);
+        return;
+    }
 
     var used: usize = 0;
     while (used < lines.len - 1) {
