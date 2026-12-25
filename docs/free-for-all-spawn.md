@@ -206,29 +206,61 @@ So the item is: set bit 11 when a slide clips a horizontal wall, let the
 *ground* move run the raised-hull sweep while it is set, and clear it on the
 oracle's schedule.
 
-Which bytecode site the sweep belongs to is **not** settled, and the obvious
-route to it fails.  `QVMREC_PC=1` prints a pc per trap, and the sites around
-think 42 read as `func161842` (0x027832) and `func137586` (returning at
-0x219e4, a trap wrapper's `OP_LEAVE`).  But `func161842`'s `OP_CONST` operands,
-resolved against the correct segment bases (data at file offset 885748,
-`dataLen` 33364, literals above that), are `'characterfile'`, `'skill'`,
-`'aifile'`, `'team'`, `'sex'`, `'color'`, `'gear'`, `'rate'`, `'snaps'`,
-`'%1.2f'` — botlib's `Ai_SetupClient`, which has nothing to do with a player
-hull sweep.  The printed pc is the interpreter's own position around the
-syscall, not a usable call site: **give the harness a VM call stack before
-chasing this gate through the disassembly.**
+Which bytecode site the sweep belongs to **is** pinned, but only after the pc
+convention was settled: the interpreter's pc is a **byte offset** into the code
+segment, not an instruction index.  Read as an index, `pc=27a1c` lands in
+botlib's `Ai_SetupClient` (its `OP_CONST` operands resolve to `'characterfile'`,
+`'skill'`, `'aifile'`, `'sex'`, `'gear'`, `'%1.2f'`) — a dead end that looks
+plausible.  Read as an offset, and cross-checked against the two sites the port
+already cites, it is consistent:
 
-What is settled, and does not depend on the disassembly:
+```text
+$ python3 tools/qvm_pc.py 27a1c 219e4 1f04d 29a19
+pc 0x27a1c  as-offset -> func54981   as-index -> func161842   <- botlib, wrong
+pc 0x219e4  as-offset -> func46773   as-index -> func137586
+pc 0x1f04d  as-offset -> func42838   as-index -> func127018   <- the stuck check
+pc 0x29a19  as-offset -> func57714   as-index -> func169705   <- bit-11 store
+```
+
+`func42838` and the `0x29a19` bit-11 store inside `func57714` are exactly the
+names `src/game/pmove.zig` already documents, so the offset reading is the right
+one and `tools/qvm_pc.py` now carries it (`--tally` sorts a whole `QVMREC_PC`
+log by site).
+
+The ground-frame probes at think 42 come from **func54981**, which also issues
+that frame's move trace — i.e. the raised-hull sweep and the move are the same
+routine (its trace args are `ps+20` origin, `ps+184`/`ps+196` mins/maxs — the
+URT variable hull — and `ps+140` content mask).  Its gate is visible at the head
+of the function and is a set of `ps->pm_flags` bit tests plus
+`trace.fraction >= 1.0f` comparisons:
+
+```text
++0x275a5  if (pm_flags & 0xC)  return            # JUMP_HELD | TIME_WATERJUMP
++0x275c3  if (pm_flags & 0x20) return            # TIME_LAND
++0x2760e  if (!(pm_flags & 0x10)) ...            # TIME_?
++0x27928  if (fraction >= 1.0f) goto skip        # nothing was blocked
++0x2793e  if (!(local & 8)) goto skip
++0x27a1b  CALL   <- the probe seen in the oracle trace
+```
+
+So the next move is narrow and testable: decide which of those bits the oracle's
+think-42 state satisfies (the probes fire with `pm_flags = 0x1020` arriving,
+`groundentity 1022`, vz ~ 0), and reproduce the corresponding condition in the
+port's ground branch — where today `probes`/`can_wall_jump` are passed only from
+the air branch (`src/game/pmove.zig:2078`) and `stuckCheckURT` additionally
+refuses unless `-512 < vz < 0`.
+
+What is settled independently of the disassembly:
 
 * The probe suite exists in the port and is reachable — `move` on firingrange is
   green (0/0/0) and its wall frames emit the same raised-hull probes.  Think 42
-  is a gate that does not open, not a missing implementation.
-* Neither condition the port keys on can be the oracle's: `probes`/`can_wall_jump`
-  come only from the air branch (`src/game/pmove.zig:2078`), and
-  `stuckCheckURT` returns unless `-512 < vz < 0` — on this frame the oracle is
-  walking (`groundentity 1022`) with vz ~ 0.
+  is a gate that does not open, not a missing implementation.  Neither condition
+  the port keys on can be the oracle's: `probes`/`can_wall_jump` come only from
+  the air branch, and `stuckCheckURT` (`func42838`) needs `-512 < vz < 0`, while
+  on this frame the oracle is walking with vz ~ 0.
 * `pm_flags` bit 11 is the state the oracle carries across those frames and the
-  port never sets (store site documented at `pmove.zig:867`, pc `0x29a19`).
+  port never sets (store site at `func57714` + `0x29a19`, documented at
+  `pmove.zig:867`).
 
 So the item is: find what the oracle really keys the ground-frame sweep on —
 with the call stack available — then set bit 11 where it sets it and let the
