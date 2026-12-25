@@ -5,8 +5,8 @@ Status: PORTED.  mandolin, abbey and austria `ffa` are 0 missing / 0 extra /
 after `5482fbc` their remaining value diffs are at float32 ulp size (austria 2,
 mandolin 108 at ~1e-5, abbey 96 at ~1 ulp) rather than trajectory differences.
 firingrange is 2 missing / 0 extra / 1 order, down from 11 / 0 / 1 once bit 11
-got its writer and the grounded wall sweep was ported; what is left there is the
-temp-body relink schedule of thinks 44 and 52.  The sub-centimetre origin step
+got its writer and the grounded wall sweep was ported; what is left there is a temp entity the game spawns on the two wall-jump thinks
+(44 and 52), which the port never spawns.  The sub-centimetre origin step
 that dominated the other three maps is closed (`5482fbc`).  Written up at the
 end of this file.  Value-diff counts below
 are at the FIVE-decimal metric described in “The metric” — the last section —
@@ -275,18 +275,64 @@ misreading: the branches listed as `return` are block skips (func+23, +50, +168,
 …), so none of them is the probe gate.  The gate was found from the traces, not
 from that listing.
 
-### Residual 1 — firingrange: the temp-body relink schedule (2 traps, 1 order)
+### Residual 1 — firingrange: a temp entity spawned on two jump thinks (2 traps, 1 order)
+
+This is **not a relink**.  Attributing the traps to bytecode (see "naming a trap's
+author" below) shows the oracle calls a temp-entity spawner:
 
 ```text
 oracle:  link 118, 119 @spawn → unlink both @7 → link 118 @44 → unlink @50 → link 119 @52 → unlink @58
 port:    link 118, 119 @spawn → unlink both @7 → ................................ link 118 @52 → unlink @58
 ```
 
-Thinks 44 and 52 are the only two jump thinks (upmove at `f % 8 == 4`) taken while
-wedged against the wall at `x = 505.87`, and they are the only body links anywhere
-in the four maps' ffa runs — the other maps' jump thinks have 0–2 blocked traces,
-these have 7.  `PMF_URT_WALL` is set at 44 but **clear at 52**, so the game's test
-is geometric, not that flag.  Mechanism unknown; no other scenario is affected.
+The link at think 44 and the one at 52 are both issued from **func277695**, a
+spawner: it allocates through func277165, writes a model index into `+536`, a value
+into `+540`, copies the global at `0x215f194` into `+568`, sets `+572 = 1`, copies a
+12-byte vec3 in, **truncates each component to an integer** (`CVFI`/`CVIF` — which
+is why the spawned origins are whole numbers), calls the origin setter
+(func278138) and then `trap_LinkEntity`.  Because it recycles the free-list slots
+freed at think 7, it *looked* like a relink of entities 118 and 119 — and because
+the slot was already located, no `G_LOCATE_GAME_DATA` precedes it, which is what
+made it look like a bare relink in the first place.
+
+Its caller is **func152219**, invoked from **func154089** — the same function that
+issues the ordinary per-frame player relink the port already models (that one comes
+from pc 0x6fe77 in func154089, the spawner's link from 0xc9594 in func277695).  The
+argument is `ent+520`.  The gate leading to it, in func154089 around offsets
+0x6fb5b–0x6fc65, tests in order:
+
+* a call to func54475 with a 12-byte copy of `ps+20` (the origin) — a position test;
+* global `0x2161084 & 1`;
+* global `0x2082f24 != 10`, which skips the whole block when equal;
+* `ent+104 & 16`, plus two more bit tests before the call.
+
+Correlating with the traces: thinks 44 and 52 are the only jumps (upmove at
+`f % 8 == 4`) taken while wedged against the wall at `x = 505.87` (7 blocked traces;
+the other maps' jump thinks have 0–2), and `PMF_URT_WALL` is set at 44 but **clear
+at 52** — so the game's own test is geometric (consistent with func54475 taking the
+origin), not the pmove flag.  The remaining unknown is what the spawned entity
+*is*: the model index it writes and the gate's exact sense still need reading, and
+the second jump's link is unexplained by any state the port currently tracks.
+
+### Naming a trap's author
+
+`QVMREC_PC=1` writes `TRAP <num> pc=<hex>` for every trap and `QVMREC_CALL=<index>`
+writes `CALL <index> from pc=<hex>`, but **both live in the interpreter**
+(`src/vm/interp.zig:381`), so they are silent under the default build, which runs
+the QVM through the JIT.  Build the recorder without it:
+
+```sh
+zig build qvmrec -Dqvm-jit=false
+QVMREC_PC=1    ./zig-out/bin/qvmrec extracted/pk3/vm/qagame.qvm /tmp/o.jsonl ffa ut4_firingrange 2>/tmp/pc.log
+QVMREC_CALL=277695 ./zig-out/bin/qvmrec ... 2>/tmp/call.log   # who calls a given function
+python3 tools/qvm_pc.py 0xc9594                              # pc -> funcN
+```
+
+Two cautions learned using it: the pc log also contains libc traps (`TRAP 106`,
+`TRAP_SQRT`) that the oracle's jsonl does not record, so it does **not** align with
+the oracle by line number or by its raw counter — match on a local signature of
+trap numbers, or use `QVMREC_CALL` to avoid needing alignment at all.  And rebuild
+with the JIT afterwards: `-Dqvm-jit=false` is ~an order of magnitude slower.
 
 ### Residual 2 — CLOSED: the origin step was the fitted `slide_accel`
 
