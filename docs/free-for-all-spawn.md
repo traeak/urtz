@@ -389,6 +389,26 @@ Any cached oracle predating this change must be re-recorded (`REGEN=1
 tools/sweep.sh`); comparing a five-decimal native run against a two-decimal
 oracle shows every trace as different.
 
+### Residual 2b — it is one bug, and think 42 is where it starts
+
+Measuring every map's per-think `ps` at six decimals:
+
+| map | first Δorigin | size there | worst Δorigin | worst Δv |
+|---|---|---|---|---|
+| abbey | think 27 | 0.00002 | 0.00030 (~2.5 ulp) | 0.00000 |
+| mandolin | think 42 | 0.00570 | 0.0874 | 0.00000 (quantized) |
+| austria | think 42 | 0.00049 | 0.0572 | 0.75000 (think 58) |
+
+Think 42 is the first grounded think after the jump-36 landing on both mandolin
+and austria, which is where the 0.05 % speed difference of Residual 2 first shows
+up — so this is ONE bug with per-map amplification, not three map-specific ones.
+Austria is the loudest (it grows into a real 0.75 velocity difference 16 thinks
+later); abbey barely moves (2.5 ulp, so most of its "real" count of 97 is the
+cutoff being at 2) and is effectively clean.
+
+The two-decimal metric put abbey at 5 and austria at 20 value diffs, both of
+which under-described what is actually happening on those maps.
+
 ## Reproducing
 
 ```sh
