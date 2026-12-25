@@ -2,11 +2,12 @@
 
 Status: PORTED.  mandolin, abbey and austria `ffa` are 0 missing / 0 extra /
 0 order — trap-for-trap agreement with the oracle across all sixty frames.
-firingrange keeps one structural item: the ground frame after a wall slide
-never runs URT's raised-hull stuck sweep, because the flag that asks for it
-(`pm_flags` bit 11) has no writer in the port.  See “Open”.
-Everything below was read off the recorded QVM, not guessed; each rule names
-the trap sequence that proves it.
+firingrange is 2 missing / 0 extra / 1 order, down from 11 / 0 / 1 once bit 11
+got its writer and the grounded wall sweep was ported; what is left is a
+relink-schedule question and a sub-centimetre origin step, both written up in
+“Closed since, and what is actually left” at the end.  Everything below was read
+off the recorded QVM, not guessed; each rule names the trap sequence that proves
+it — except where that section says so, where the reading was later retracted.
 
 ## Why nothing showed this before
 
@@ -243,42 +244,82 @@ of the function and is a set of `ps->pm_flags` bit tests plus
 +0x27a1b  CALL   <- the probe seen in the oracle trace
 ```
 
-So the next move is narrow and testable: decide which of those bits the oracle's
-think-42 state satisfies (the probes fire with `pm_flags = 0x1020` arriving,
-`groundentity 1022`, vz ~ 0), and reproduce the corresponding condition in the
-port's ground branch — where today `probes`/`can_wall_jump` are passed only from
-the air branch (`src/game/pmove.zig:2078`) and `stuckCheckURT` additionally
-refuses unless `-512 < vz < 0`.
+## Closed since, and what is actually left
 
-What is settled independently of the disassembly:
+The ground-frame sweep is ported and firingrange's structural residue is down to
+two traps.  Three things did it, all measured (see `git log` for `afc6c1e`,
+`f91b5ad`, `1d7d7d1`, `5a23235`, `27fd02a`):
 
-* The probe suite exists in the port and is reachable — `move` on firingrange is
-  green (0/0/0) and its wall frames emit the same raised-hull probes.  Think 42
-  is a gate that does not open, not a missing implementation.  Neither condition
-  the port keys on can be the oracle's: `probes`/`can_wall_jump` come only from
-  the air branch, and `stuckCheckURT` (`func42838`) needs `-512 < vz < 0`, while
-  on this frame the oracle is walking with vz ~ 0.
-* `pm_flags` bit 11 is the state the oracle carries across those frames and the
-  port never sets (store site at `func57714` + `0x29a19`, documented at
-  `pmove.zig:867`).
+* pm_flags bit 11 finally has a writer (`PMF_URT_WALL`, set when the slide clips
+  a horizontal plane) and the frame that carries it accelerates with the ordinary
+  ground expression `p.friction + 0.05` — not `slide_accel` (10, which the
+  never-cleared `PMF_URT_SLIDE` would otherwise pick) and not `Params.accelerate`
+  (5.0).  With that, every frame of firingrange/ffa matches the oracle's velocity
+  exactly: sum of |Δv| over the run 0.0.
+* The sweep is `wallRideProbeURT`: two head-height traces (`origin[2] +
+  URT_HEAD_OFFSET`, full player hull, `clip=65537`) then one at standing height
+  on the solid mask, reaching exactly 1.0 unit along the **forward** vector — not
+  the wish vector (at `forward 127 / right 40` and a 42 deg cmd yaw the wish
+  vector points 17 deg off).  The two raised traces differ from each other: the
+  first passes the client number, the second `ENTITYNUM_WORLD` (1022).
+* It runs at the head of `walkMove`, ahead of `checkJump`, because the oracle
+  issues it on the jump think too.
 
-So the item is: find what the oracle really keys the ground-frame sweep on —
-with the call stack available — then set bit 11 where it sets it and let the
-ground move sweep while it is set.
+The disassembly sketch above is **wrong** and kept only as a record of the
+misreading: the branches listed as `return` are block skips (func+23, +50, +168,
+…), so none of them is the probe gate.  The gate was found from the traces, not
+from that listing.
 
-Constraint: `live` and `move` hug walls and land on all four maps and are green
- today; they must stay at zero.  Related: the first-frame tumble probe
-`func224698` in `docs/mandolin-ctf-step-body.md`, whose fix is a box5/mask158
-cast60+drop30 probe rather than a box15 ring — do not re-try the five failed
-approaches listed there.
+### Residual 1 — firingrange: the temp-body relink schedule (2 traps, 1 order)
 
-The rest of the residual on the other three maps is float32 last-digit noise on
-trace endpoints (`-3.88` vs `-3.87`, `f=0.5990` vs `0.5991`) — mandolin carries
-the most of it (128) purely because its run travels the farthest.
+```text
+oracle:  link 118, 119 @spawn → unlink both @7 → link 118 @44 → unlink @50 → link 119 @52 → unlink @58
+port:    link 118, 119 @spawn → unlink both @7 → ................................ link 118 @52 → unlink @58
+```
+
+Thinks 44 and 52 are the only two jump thinks (upmove at `f % 8 == 4`) taken while
+wedged against the wall at `x = 505.87`, and they are the only body links anywhere
+in the four maps' ffa runs — the other maps' jump thinks have 0–2 blocked traces,
+these have 7.  `PMF_URT_WALL` is set at 44 but **clear at 52**, so the game's test
+is geometric, not that flag.  Mechanism unknown; no other scenario is affected.
+
+### Residual 2 — mandolin: a one-time 0.009-unit origin step (128 value diffs)
+
+`ps.origin` and `ps.velocity` are bit-exact through think 41; from think 42 on the
+velocity stays bit-exact while the origin picks up a fixed offset along the
+direction of travel and then freezes:
+
+```text
+think    41      42       43      44      45      46
+Δorigin  0.00000 0.00570  0.00880 0.00880 0.00900 0.00880   (we are AHEAD, anti-parallel to Δo)
+Δv       0.00000 0.00000  0.00000 0.00000 0.00000 0.00000   (all six decimals)
+```
+
+Three explanations were tested and are dead, do not re-try them:
+
+1. *Engine clip end-position math* (`src/cm/boxtrace.zig`).  No: that think's move
+   trace is `f=1.0000`, so `endpos` is the requested end verbatim on both sides,
+   and `SURFACE_CLIP_EPSILON` is faithful (0.125, f64 as C evaluates it).
+2. *Committing the step-up path's origin.*  No: rejecting the step when it does not
+   end higher leaves the think-42 offset untouched and adds a fresh 0.00316 error
+   from think 23 plus a velocity change later.  Reverted.
+3. *pm_time phase* (the port dropped timers at the tail of the frame, so the landing
+   think subtracted its own 50 ms).  Fixed by `27fd02a` and pm_time now matches
+   exactly — but the origin offset is unchanged, so it is a separate cause.
+
+Velocity being untouched while the origin moves is explained by `slideMove`'s
+`if (state.pm_time != 0) state.velocity = primal_velocity`, which masks any
+clip-path difference on exactly these frames; the origin is the only visible
+trace of it.  Next diagnostic, if anyone picks it up: widen the recorder's *trace
+argument* print to six decimals and re-record — the next think's trace start
+points then reveal whether the differing value was written during think 41 or
+think 42, which the two-decimal logs cannot say.
+
+## Reproducing
 
 ```sh
-# the two timelines, side by side
-QVMREC_PROBE=1  ./zig-out/bin/qvmrec  extracted/pk3/vm/qagame.qvm /tmp/o.jsonl ffa ut4_firingrange
-URTMAP=maps/ut4_firingrange.bsp NATIVE_PROBE=1 \
-  ./zig-out/bin/qvmdiff /tmp/oracles/firingrange_ffa.jsonl /tmp/n.jsonl ut4_firingrange ffa
+# the two timelines, side by side (six decimals since 27fd02a)
+QVMREC_PROBE=1  ./zig-out/bin/qvmrec  extracted/pk3/vm/qagame.qvm /tmp/o.jsonl ffa ut4_mandolin
+URTMAP=maps/ut4_mandolin.bsp NATIVE_PROBE=1 \
+  ./zig-out/bin/qvmdiff /tmp/oracles/mandolin_ffa.jsonl /tmp/n.jsonl ut4_mandolin ffa
 ```
