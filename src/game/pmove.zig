@@ -808,6 +808,30 @@ pub fn thinProbeURT(state: *State, tf: TraceFn, dir: Vec3) void {
     }
 }
 
+/// `PM_URT_SLIDE`'s grounded wall-ride sweep.  A frame that rides a wall while
+/// on the ground probes the next unit along the wish direction before it
+/// commits the slide: twice at head height (`origin[2] + URT_HEAD_OFFSET`) with
+/// the full player hull on the trigger mask -- the oracle's `clip=65537` pair --
+/// then the same unit along the same direction at standing height on the solid
+/// mask (`clip=33619969`).  The fractions are not consumed by the port; the
+/// traces exist in the oracle's stream, and on firingrange/ffa they are the only
+/// frames where the two sides disagree at all (thinks 42..44, three traps each,
+/// with every airborne frame matching exactly).
+///
+/// This is NOT `thinProbeURT`: that one uses the thin 8-unit hull (`mins[2] =
+/// -4, maxs[2] = 4`) and a 4/8-unit reach.  The observed pair carries the full
+/// `-15,-15,-24 / 15,15,45` hull and a reach of exactly 1.0 unit.
+pub fn wallRideProbeURT(state: *State, tf: TraceFn, wishdir: Vec3) void {
+    const o = state.origin;
+    const hs: Vec3 = .{ o[0], o[1], o[2] + URT_HEAD_OFFSET };
+    const ahead = add(hs, scale(wishdir, 1.0));
+    var tr = TraceResult{};
+    tf(&tr, hs, state.mins, state.maxs, ahead, state.client_num, URT_TRIGGER_MASK);
+    tf(&tr, hs, state.mins, state.maxs, ahead, state.client_num, URT_TRIGGER_MASK);
+    const flat = add(o, scale(wishdir, 1.0));
+    tf(&tr, o, state.mins, state.maxs, flat, state.client_num, state.tracemask);
+}
+
 /// The airborne upper-body stuck-check (`func42838`, the only `trap_Trace`
 /// in that function, site `0x1f04c`).  Sweeps the *raised* hull
 /// (`mins[2]` forced to `10.0`, maxs unchanged at `45`) five units *into*
@@ -1263,6 +1287,9 @@ pub fn walkMove(
 
     if (trace) |tf| {
         var impact: f32 = 0;
+        // Riding a wall on the ground: the unit-ahead sweep comes between the
+        // ground probe (the caller's) and the committing slide.
+        if (wall) wallRideProbeURT(state, tf, wishdir);
         // URT's walk step-up is the same `PM_StepSlideMove` decision layer
         // (`func60091`) the air path uses, NOT the GPL `PM_StepSlideMove`
         // with its down-then-up probe at the unraised origin.  The oracle's
