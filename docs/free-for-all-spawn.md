@@ -341,16 +341,29 @@ positions), the immediate unlink (the event is consumed once), and the recycled 
 It also says what the port must do on those two frames: link a temp entity carrying
 `13 + event` at the truncated origin.
 
-Reading func152219 itself changes the shape of the problem again.  It is a drainer,
-not a test:
+Reading func152219 itself changes the shape of the problem again.  It is a drainer of a
+**per-entity entry array**, called from two places (`pc 0x6fc66` in func154089 and
+`pc 0x70c81` in func156173) — and it runs **every frame**, not just the two interesting
+ones; on ordinary frames its guard returns immediately:
 
 ```text
-slot = *(ent+464) & 1            entry = *( *(ent+112) + 4*slot )
-flags = ((*(ent+464) & 3) << 8) | 8
-event = *(ent+128)               *(ent+128) = 0        // consumed
-te = func277695(ent+20, entry, event)                  // spawns + links it
-func30550(ent, te, 1)                                   // then chains it on
+if (*(ent+108) >= *(ent+464)) return                   // guard: nothing pending
+slot  = *(ent+464) & 1
+entry = *(ent+112) + 4*slot                            // the pending entry, from a table
+local32 = *(ent+128);  *(ent+128) = 0                  // bookkeeping, consumed
+te = func277695(ent+20, entry)                         // origin field ent+20, + entry
+func30550(ent, te, 1)                                  // chain it
 ```
+
+The spawner takes the **origin as a gentity field (`ent+20`)** and the payload as a
+pointer into an array allocated at `*(ent+112)` — so the effect id travels in that table,
+not in a gentity field.  That is why watching all of `g_entities` for stores of 52/88
+found nothing relevant.  Following the stores that *do* write those ids: `pc 0x9fc9a` in
+**func220026** does `*(obj+184) = func60317(x)` five times (five entities, at spawn), and
+`func60317` is a six-instruction getter, i.e. the id is **read from a configuration
+table**, not a literal; `func277125` writes 88 into the entity built at spawn.  So the
+whole chain is table-driven, and the ids 52 and 88 are rows in a game-side table whose
+meaning (which client-visible effect each one is) still requires URT's own headers.
 
 So the **event number is data carried on the player entity** (`ent+128`), and reaching
 it consumes it; the think does not decide "did I jump against a wall" at all, it only
@@ -362,8 +375,11 @@ is the remaining work, and it is now a search for one store rather than a guess 
 condition.
 
 Measured layout for that search, from the interpreter (`OP_CONST 34091368` in
-func174399, plus the recorder's link dumps): `g_entities` is at **0x2083168**, each
-`gentity_t` is **880 bytes**, 880 of them, and the player is **index 0**.  The pointer
+func174399, plus the recorder's link dumps): `g_entities` is at **0x2083168** and the
+player is **index 0** — the drainer's argument is that address every frame.  (The
+880-byte stride used by the old `break_probe` hack is *not* confirmed: entity-ish
+addresses written by func220026, e.g. `0x2092630`, are not a whole number of 880s past
+the base, so treat that stride as unverified.)  The pointer
 `trap_LinkEntity` receives is the gentity itself (word +0 = number, +4 = eType,
 +8 = eFlags).  func174399 creates both temp entities at spawn and touches `g_entities[0]`
 directly; it contains no string literals at all, only bss and struct accesses, so it
