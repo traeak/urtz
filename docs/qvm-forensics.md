@@ -153,6 +153,9 @@ is a bss address, never a string.
 * **A `head -N` grep is not an absence result** (see the note on `+464` above); and hex
   offsets of *decimal* field numbers bite again here: `+104` is `0x68`, `+108` is `0x6C`,
   so watching `base+0x68` and concluding "the produced index never moves" was wrong.
+* **The pc+1 convention applies to `OP_CALL` as well as `OP_STORE4`.**  `QVMREC_CALL`
+  reported `pc=0x27474` for a call whose listing offset is `0x27473`; searching the listing
+  for the reported value finds nothing, which again reads like a nonexistent instruction.
 * **`QVMREC_CALL`'s window *is* the callee's argument list** — an earlier note here said
   otherwise and that was the mistake.  `OP_ARG n` writes at `caller_ps + n`, and the callee
   `OP_ENTER`s its frame size downward, so callee slot `60+n` lands exactly on `caller_ps+n`:
