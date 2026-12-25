@@ -206,10 +206,26 @@ Three facts, in order of usefulness:
    fits the ctf landing but breaks mandolin/move) was chasing a symptom of this.
 
 So the item is: set bit 11 when a slide clips a horizontal wall, let the
-*ground* move run `stuckCheckURT` while it is set, and clear it on the oracle's
-schedule.  The sweep's effect on velocity is what should account for the
-(40.25,46.50) versus (99.75,73.75) split — measure it with the probes rather
-than fitting a friction value.
+*ground* move run the raised-hull sweep while it is set, and clear it on the
+oracle's schedule.
+
+Which bytecode site the sweep belongs to is pinned, because the harness prints
+the calling pc for every trap (`QVMREC_PC=1`):
+
+```text
+think 42, the two probes at z+38 and the frame's move   func161842 (0x027832)
+        probe pc 0x27a1c; the trace wrapper itself returns at 0x219e4
+the thin/ground probes and the bit-11 store             func169705 (0x0296e9)
+        bit 11 written at pc 0x29a19 (the site the pmove.zig comment calls
+        func57714)
+```
+
+So the ground-frame sweep is **not** `stuckCheckURT`: that one mirrors
+`func169705` and returns unless `-512 < vz < 0`, and the oracle's vz is ~0 on
+this frame.  It is a probe suite in `func161842` — the same function that
+issues this frame's move trace — which is also why our move trace matches in
+value but not in position within the frame: we run the move without the
+sweep that precedes it.
 
 Constraint: `live` and `move` hug walls and land on all four maps and are green
  today; they must stay at zero.  Related: the first-frame tumble probe
