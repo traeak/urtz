@@ -286,8 +286,10 @@ port:    link 118, 119 @spawn → unlink both @7 → ...........................
 ```
 
 The link at think 44 and the one at 52 are both issued from **func277695**, a
-spawner: it allocates through func277165, writes a model index into `+536`, a value
-into `+540`, copies the global at `0x215f194` into `+568`, sets `+572 = 1`, copies a
+spawner: it allocates through func277165, writes small integers into the `gentity_t` fields
+`+536` and `+540` (not the entityState's modelindex — see the dump below; the names
+are unavailable, `code/game/g_local.h` is not in this tree), copies the global at
+`0x215f194` into `+568`, sets `+572 = 1`, copies a
 12-byte vec3 in, **truncates each component to an integer** (`CVFI`/`CVIF` — which
 is why the spawned origins are whole numbers), calls the origin setter
 (func278138) and then `trap_LinkEntity`.  Because it recycles the free-list slots
@@ -313,6 +315,17 @@ at 52** — so the game's own test is geometric (consistent with func54475 takin
 origin), not the pmove flag.  The remaining unknown is what the spawned entity
 *is*: the model index it writes and the gate's exact sense still need reading, and
 the second jump's link is unexplained by any state the port currently tracks.
+
+Dumping the linked entity's memory (`QVMREC_LINKES=118,119`) narrows it further.  The
+word at +0 is 118 (its own number) and +4 is 71 in **both** the spawn-time and the
+think-44 link, and the only other non-zero field across the first 20 words is the
+whole-unit triple: (376, 696, 23) at spawn versus **(505, 729, 35)** at think 44 and
+(496, 760, 79) at think 52 — the player's own origin, truncated.  So it is not a
+modelled or visual effect: nothing renderer-relevant is set.  Naming the remaining
+two words is blocked by this tree rather than by the measurement — they are offsets
+into `gentity_t`, and `code/game/g_local.h` is absent — so either infer the layout by
+reading func277695's `+536`/`+540` writes against this dump, or run the engine with
+the QVM and look at what the entity becomes in the snapshot the client receives.
 
 ### Naming a trap's author
 
