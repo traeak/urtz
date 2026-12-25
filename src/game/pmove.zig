@@ -2057,9 +2057,41 @@ pub fn pmoveSingle(ctx: Context) void {
                     } else {
                         // Clear of the surface (fraction > 0.05 — the SAME
                         // threshold that switches the mid waterlevel read
-                        // off at CT#43): the clipped gravity step
-                        // accumulates (oracle v.x += -2.41/think, growth
-                        // decaying via the glide's plane clips).
+                        // off at CT#43): the step accumulates.
+                        //
+                        // This is the port's weakest death-camera law and the
+                        // note here used to claim the growth "decays via the
+                        // glide's plane clips", which is false — measured
+                        // camera |v| per think on ut4_mandolin:
+                        //
+                        //   oracle  12.0 12.0 17.5 21.3 23.9 26.0 27.6 28.8
+                        //           29.7 ... settling at ~28.5-29.1 from think
+                        //           48 on; increments 5.5, 3.8, 2.6, 2.1 (ratio
+                        //           ~0.7 per think, i.e. a saturating speed)
+                        //   port    12.0 12.0 17.4 23.1 28.7 34.3 39.9 45.6
+                        //           ... growing linearly by ~5.6/think to 83 by
+                        //           think 59 (+32 % by think 45)
+                        //
+                        // Both agree exactly through think 41 (|v| = 12.0 on
+                        // every dead think, so the downslope pinning law is
+                        // right) and start apart at think 42-43.  The extra
+                        // speed is what drives the camera into geometry the
+                        // oracle glides past (18 trace-shape deltas on this
+                        // map's dmg run).
+                        //
+                        // Tested and rejected as the mechanism: clipping the
+                        // summed velocity back into this think's plane.  It is
+                        // arithmetically inert here — `t` is already in the
+                        // plane and `v` nearly so, so the clip removes nothing
+                        // — and on the one think where it does bite it lets the
+                        // camera leave the surface entirely (|v| = 1280), which
+                        // trades 18 shape deltas for 2 missing traps and 35
+                        // value diffs.  The oracle's saturation is a property of
+                        // how that velocity is rebuilt each think (its direction
+                        // also swings ~55 deg across the same window, x from
+                        // -21 to -17 while y goes -9.5 to -23.5, which a
+                        // carried-over-and-extended vector does not do), not of
+                        // a clip after the fact.
                         // The QVM dead think adds the clipped gravity
                         // step T3 TWICE per think (its pmove pump runs the
                         // gravity pass on the cmd stamp twice — the sync
@@ -2073,9 +2105,6 @@ pub fn pmoveSingle(ctx: Context) void {
                             st.velocity[1] + 2 * t[1],
                             st.velocity[2] + 2 * t[2],
                         };
-                        // Latch: once the camera leaves its bedded settle it
-                        // keeps accelerating down the ledge; func41848 never
-                        // re-pins to the 12 downslope clamp on a later touch.
                         st.cam_airborne = true;
                     }
                 }
