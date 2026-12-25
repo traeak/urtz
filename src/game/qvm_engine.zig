@@ -33,6 +33,13 @@ const zero_mat = [9]f32{ 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 /// Left null when there is no interpreter in the process -- notably the
 /// native side of qvmdiff, which links this shim without `interp` and has
 /// no provider for the interpreter's externs.
+/// Debug-only clock mirror: the driver installs this so the interpreter's watchpoint and
+/// call traces can stamp their lines with the current game clock.  A sink rather than a
+/// direct reference because qvm_engine must not pull src/vm/interp.zig into every binary
+/// that links it — qvmdiff has no definition for vm_debugLevel, which interp needs, so a
+/// link-time dependency here breaks that build.
+pub var clock_sink: ?*const fn (i64) void = null;
+
 pub var read_pc_hook: ?*const fn () callconv(.c) u32 = null;
 
 /// Set by qvmdiff's native side to mirror the real engine's link-side
@@ -1179,7 +1186,7 @@ pub const Engine = struct {
             // entities and their team strings (gentity_t+612) are visible.
             if (self.team_scan and args[2] == 36449) self.dumpTeamScan(num);
             return 0;
-        } else if (num == trapNum("G_ERROR")) return self.hError(args) else if (num == trapNum("G_MILLISECONDS")) return @intCast(self.clock_ms) else if (num == trapNum("G_CVAR_REGISTER")) return self.hCvarRegister(args) else if (num == trapNum("G_CVAR_UPDATE")) return self.hCvarUpdate(args) else if (num == trapNum("G_CVAR_SET")) return self.hCvarSet(args) else if (num == trapNum("G_CVAR_VARIABLE_INTEGER_VALUE")) return self.hCvarIntValue(args) else if (num == trapNum("G_CVAR_VARIABLE_STRING_BUFFER")) return self.hCvarStringBuffer(args) else if (num == trapNum("G_ARGC")) return @intCast(self.argc) else if (num == trapNum("G_ARGV")) {
+        } else if (num == trapNum("G_ERROR")) return self.hError(args) else if (num == trapNum("G_MILLISECONDS")) { if (clock_sink) |f| f(self.clock_ms); return @intCast(self.clock_ms); } else if (num == trapNum("G_CVAR_REGISTER")) return self.hCvarRegister(args) else if (num == trapNum("G_CVAR_UPDATE")) return self.hCvarUpdate(args) else if (num == trapNum("G_CVAR_SET")) return self.hCvarSet(args) else if (num == trapNum("G_CVAR_VARIABLE_INTEGER_VALUE")) return self.hCvarIntValue(args) else if (num == trapNum("G_CVAR_VARIABLE_STRING_BUFFER")) return self.hCvarStringBuffer(args) else if (num == trapNum("G_ARGC")) return @intCast(self.argc) else if (num == trapNum("G_ARGV")) {
             const n: usize = @intCast(@max(args[1], 0));
             const src: []const u8 = if (n < self.argc) std.mem.sliceTo(&self.argv[n], 0) else "";
             self.copyOut(num, args[2], args[3], src);

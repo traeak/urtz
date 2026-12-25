@@ -250,7 +250,7 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                         std.debug.print("WS {x} {x} {x}\n", .{ pc, r1, r0 });
                     }
                     if (watch_pc_dump == pc) {
-                        std.debug.print("WPD ps={x} addr={x} val={d:.5}", .{ ps, r1, @as(f32, @bitCast(r0)) });
+                        std.debug.print("WPD ms={d} ps={x} addr={x} val={d:.5}", .{ frame_ms, ps, r1, @as(f32, @bitCast(r0)) });
                         var xi: i32 = 0;
                         while (xi < 4) : (xi += 1) {
                             const xw = ld32(image, mask, 0x5234 +% xi * 4);
@@ -409,7 +409,7 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                             // useful, but they are not an argument list.  For callee
                             // state use QVMREC_WPC on a store that only executes on the
                             // path of interest.
-                            std.debug.print("CALL {d} from pc={x} ps={x}", .{ r0, pc, @as(u32, @bitCast(ps)) });
+                            std.debug.print("CALL {d} ms={d} from pc={x} ps={x}", .{ r0, frame_ms, pc, @as(u32, @bitCast(ps)) });
                             var ka: i32 = 4;
                             while (ka <= 32) : (ka += 4) {
                                 const w: u32 = @bitCast(ld32(image, mask, ps +% ka));

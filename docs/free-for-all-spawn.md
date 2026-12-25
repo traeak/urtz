@@ -396,6 +396,37 @@ porting task now rather than an unknown mechanism — and the events it queues (
 are *not* the ids the two drains emitted (52 and 88), so entries carry more per-entry data
 than the queued event id, which the drain reads out of the entry struct at `*(e+112)`.
 
+**Why two of twelve, settled.**  Stamping the clock (`interp.frame_ms`, now mirrored from the
+engine at every `G_MILLISECONDS`, and printed by `QVMREC_CALL`/`QVMREC_WPC`) puts pushes and
+drains in one ordered, frame-numbered stream:
+
+```text
+ms=1250  push 39   (func45887)                         single  → no drain
+ms=1400  push 99   (func39238)                         single  → no drain
+ms=2050  push 39   (func45887)                         single  → no drain
+ms=2200  push 99   (func39238)
+         push 93   (func54475)               two in one frame → DRAIN, ms=2200 = think 44
+ms=2250…2450  push 93 ×5                          one per frame → no drain
+ms=2600  push 99   (func39238)
+         push 86   (func42838)             two in one frame → DRAIN, ms=2600 = think 52
+```
+
+So the rule is **throughput, not a predicate**: the fast path (`func30550`, called twice per
+frame, 104 calls, incrementing the consumed index only when something is pending) absorbs one
+entry per frame, and only a *surplus* — a second effect queued in the same frame — survives to
+be emitted as a temp entity by the drainer.  Every single-push frame drains nothing; both
+two-push frames do, and those are thinks 44 and 52, the oracle's two missing links exactly.
+
+That also explains the wall-jump correlation that was pursued for so long without being it:
+the second push in both frames came from **func39238 pushing event 99**, which fires three
+times in the run (ms 1400, 2200, 2600) and coincided with another effect twice.  Think 28's
+version of that effect was alone in its frame, so nothing was linked — which is why "jump
+while wedged against the wall" tracked the links without causing them.
+
+What the port still needs is the *data* half, not the rule: entries carry an emitted event id
+that differs from the queued one (queued 39/86/93/99, emitted 52 and 88 on the two drains),
+and reading it needs the entry layout at `*(e+112)`.
+
 Lifting the site that produced all six func54475 pushes (byte offset `0x27473`; the trace
 reports `0x27474`, so **the pc+1 convention applies to `OP_CALL` too** — another apparent
 "no such instruction" trap), with `c = arg0`:

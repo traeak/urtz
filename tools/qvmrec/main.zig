@@ -51,6 +51,10 @@ const GAME_RUN_FRAME: c_int = 8;
 const GAME_CONSOLE_COMMAND: c_int = 9;
 
 /// vmMain entry names (gameExport_t) for the trace header lines.
+fn frameMsToInterp(ms: i64) void {
+    interp.frame_ms = ms;
+}
+
 fn callName(callnum: c_int) []const u8 {
     return switch (callnum) {
         GAME_INIT => "GAME_INIT",
@@ -263,6 +267,10 @@ pub fn main(init: std.process.Init) !void {
     if (init.environ_map.get("QVMREC_PC") != null) {
         harness.interp.trace_syscalls = true;
     }
+    // Mirror the game clock into the interpreter so watchpoint and call-trace lines can
+    // be attributed to a frame; goes through a sink because qvm_engine must not link
+    // interp.zig (see qvm_engine.clock_sink).
+    qvm_engine.clock_sink = &frameMsToInterp;
     // Hand the shim a way to name the issuing bytecode pc in its dumps.
     qvm_engine.read_pc_hook = &harness.interp.lastSyscallPc;
     // QVMREC_ARGPC=0x<hex> dumps the raw arg words and the vec3 each one
