@@ -3791,7 +3791,13 @@ pub export fn vmMain(
             // after the check, so a 1100ms freeze covers frames 0..21 and
             // movement starts on frame 22, exactly where the oracle's
             // first trace appears.
-            if (clients[cn].state.pm_time > 0) {
+            //
+            // The gate is pm_type, not pm_time: landing sets pm_time too
+            // (PMF_TIME_LAND, 250ms), and reading that as a freeze silenced
+            // four consecutive thinks after a jump -- thinks 42..45 on every
+            // `ffa` map -- where the oracle runs a full live think straight
+            // through the land delay.
+            if (clients[cn].state.pm_type == 4) { // PM_FREEZE
                 clients[cn].state.pm_time -= 50;
                 if (clients[cn].state.pm_time <= 0) {
                     clients[cn].state.pm_time = 0;
