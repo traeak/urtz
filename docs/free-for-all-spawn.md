@@ -399,6 +399,10 @@ obtainable here.  Getting them needs URT's `bg_public.h`, or running the engine 
 the QVM and reading the eType the client is handed (see the death-camera note in
 `docs/mandolin-ctf-step-body.md` for that setup).
 
+See also [`docs/qvm-forensics.md`](qvm-forensics.md): segment math for reading a QVM's
+own strings, the watchpoint's hex-vs-decimal trap, which offsets were measured versus
+assumed, and the dead ends already ruled out.
+
 ### Naming a trap's author
 
 `QVMREC_PC=1` writes `TRAP <num> pc=<hex>` for every trap and `QVMREC_CALL=<index>`
