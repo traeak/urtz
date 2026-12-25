@@ -76,6 +76,10 @@ pub var frame_ms: i64 = -1;
 /// When non-negative, every store4 executing at this pc dumps the enclosing
 /// frame's locals and the QVM globals window (mechanism RE aid).
 pub var watch_pc_dump: i32 = -1;
+/// Upper local-slot bound for QVMREC_WPC frame dumps.  Frames can be far larger than the
+/// 108-byte default window (the death camera's routine has a 344-byte frame), so the span is
+/// configurable; widening it only prints more, it never changes execution.
+pub var watch_dump_hi: i32 = 168;
 pub var watch_gib_probe: bool = false;
 pub var break_probe: bool = false;
 var brk_scan_done: bool = false;
@@ -259,12 +263,12 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                         std.debug.print(" locals:", .{});
                         std.debug.print(" INTS", .{});
                         var qi: i32 = 60;
-                        while (qi <= 168) : (qi += 4) {
+                        while (qi <= watch_dump_hi) : (qi += 4) {
                             const a = ps +% @as(i32, @intCast(qi));
                             std.debug.print(" {d}={x}", .{ qi, ld32(image, mask, a) });
                         }
                         var oi: i32 = 60;
-                        while (oi <= 168) : (oi += 4) {
+                        while (oi <= watch_dump_hi) : (oi += 4) {
                             const a = ps +% @as(i32, @intCast(oi));
                             std.debug.print(" {d}:{d:.4}", .{ oi, @as(f32, @bitCast(ld32(image, mask, a))) });
                         }

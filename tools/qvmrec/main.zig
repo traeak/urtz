@@ -322,6 +322,7 @@ pub fn main(init: std.process.Init) !void {
         harness.interp.watch_addr = std.fmt.parseInt(i32, wit.first(), 0) catch 0;
         harness.interp.watch_len = if (wit.next()) |l| std.fmt.parseInt(i32, l, 0) catch 4 else 4;
     }
+    if (init.environ_map.get("QVMREC_WPC_HI")) |v| interp.watch_dump_hi = std.fmt.parseInt(i32, v, 0) catch 168;
     if (init.environ_map.get("QVMREC_DBGCALLS")) |v| {
         harness.interp.dbg_calls = std.fmt.parseInt(u32, v, 10) catch 20;
     }
