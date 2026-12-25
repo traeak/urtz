@@ -707,6 +707,10 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&ease_test_run.step);
     b.step("render-shafts-test", "Test how sun shafts come and go").dependOn(&ease_test_run.step);
 
+    // The list a frame's geometry is written into (src/render/upload_list.zig).
+    const upload_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/upload_list.zig"), .target = target, .optimize = optimize });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = upload_test_mod })).step);
+
     // Arcs with smooth edges, for the hints (src/render/arc.zig).
     const arc_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/arc.zig"), .target = target, .optimize = optimize });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = arc_test_mod })).step);

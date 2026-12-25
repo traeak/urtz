@@ -1979,6 +1979,10 @@ except `r_ext_texture_filter_anisotropic`, `r_ext_max_anisotropy` and
   pass into an offscreen scene texture, which is presented through the
   engine's gamma ramps (`r_gamma`, overbright) in a shader, so gamma works on
   every platform and only affects the game window.
+* A frame's vertices and indexes are written straight into the memory the GPU
+  copies from (`src/render/upload_list.zig`), not into lists of their own
+  first. That memory may be uncached: write it from its start on, and never
+  read it back.
 * Shaders: one Slang source per pipeline in `src/render/shaders/*.slang`,
   compiled to SPIR-V (Vulkan), MSL (Metal) and DXIL (D3D12); the outputs
   are committed, so normal builds need no shader tools, and the backend
@@ -2018,6 +2022,10 @@ except `r_ext_texture_filter_anisotropic`, `r_ext_max_anisotropy` and
   1593, 1555 and 2624 fps; Vulkan with Mesa's driver (RADV) 1780, 1713 and
   3047; with AMD's (amdvlk) 1529, 1493 and 2162. `VK_DRIVER_FILES` chooses
   the driver when both are installed.
+* While `timedemo 1` plays a demo, a frame no longer has to take a whole
+  millisecond (Quake3e does the same), so that it measures the engine and not
+  the clock; older figures above 700 fps or so came out too low. Everywhere
+  else that limit stays.
 * Flares need to know whether something is in front of them. OpenGL read
   the depth buffer back one flare at a time; the GPU path draws one test
   pixel per flare at its depth and downloads those, once per view

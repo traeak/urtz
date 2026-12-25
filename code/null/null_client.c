@@ -44,6 +44,10 @@ qboolean CL_IsDownloading(void) {
     return qfalse;
 }
 
+qboolean CL_TimingDemo(void) {
+    return qfalse;
+}
+
 void CL_PacketEvent( netadr_t from, msg_t *msg ) {
 }
 

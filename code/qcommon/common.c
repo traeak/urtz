@@ -2782,7 +2782,9 @@ void Com_Frame( void ) {
 	}
 
 	// we may want to spin here if things are going too fast
-	if (!com_dedicated->integer && com_maxfps->integer > 0 && !com_timedemo->integer && !CL_IsDownloading()) {
+	if (!com_dedicated->integer && CL_TimingDemo()) {
+		minMsec = 0;	// as fast as it goes
+	} else if (!com_dedicated->integer && com_maxfps->integer > 0 && !com_timedemo->integer && !CL_IsDownloading()) {
 		minMsec = 1000 / com_maxfps->integer;
 	} else {
 		minMsec = 1;

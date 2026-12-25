@@ -6,8 +6,9 @@
 //! Frame model: SDL GPU cannot upload inside a render pass and keeps no
 //! state between passes, while the Q3 back end interleaves "build vertices"
 //! and "draw".  So every draw is *recorded*: its vertices and indexes are
-//! copied into per-frame arenas together with the state it needs.  flush()
-//! uploads the arenas once and replays the records in a single render pass
+//! written into the frame's upload memory (upload_list.zig), and the state it
+//! needs is kept.  flush() has the GPU copy that memory, once, and replays
+//! the records in a single render pass
 //! into an offscreen scene texture.  flush() runs at end of frame (then the
 //! scene is blitted to the swapchain) and before a readback (screenshots).
 //! With r_supersample the scene has more pixels than the window; everything
@@ -23,6 +24,7 @@ const shaft_ease = @import("shaft_ease.zig");
 const c = @import("c");
 const eng = @import("../platform/engine.zig");
 const Size = @import("supersample.zig").Size;
+const UploadList = @import("upload_list.zig").UploadList;
 
 const gpa = std.heap.c_allocator;
 
@@ -440,16 +442,15 @@ var vbuf: ?*c.SDL_GPUBuffer = null;
 var vbuf_cap: u32 = 0;
 var ibuf: ?*c.SDL_GPUBuffer = null;
 var ibuf_cap: u32 = 0;
-var tbuf: ?*c.SDL_GPUTransferBuffer = null;
-var tbuf_cap: u32 = 0;
 
 var white: ?*c.SDL_GPUTexture = null;
 var textures: std.AutoHashMapUnmanaged(i32, Tex) = .empty;
 var samplers: std.AutoHashMapUnmanaged(u32, *c.SDL_GPUSampler) = .empty;
 var pipelines: std.AutoHashMapUnmanaged(u32, *c.SDL_GPUGraphicsPipeline) = .empty;
 
-var vertices: std.ArrayListUnmanaged(Vertex) = .empty;
-var indices: std.ArrayListUnmanaged(u32) = .empty;
+/// (what most frames need)
+var vertices: UploadList(Vertex, Transfer, 1 << 16) = .{};
+var indices: UploadList(u32, Transfer, 1 << 18) = .{};
 var cmds: std.ArrayListUnmanaged(Cmd) = .empty;
 var views: std.ArrayListUnmanaged(View) = .empty;
 /// the entry of `views` for the current view state; null when that changed
@@ -596,15 +597,12 @@ pub fn shutdown() void {
     }
     if (vbuf) |b| c.SDL_ReleaseGPUBuffer(dev, b);
     if (ibuf) |b| c.SDL_ReleaseGPUBuffer(dev, b);
-    if (tbuf) |b| c.SDL_ReleaseGPUTransferBuffer(dev, b);
     vbuf = null;
     ibuf = null;
-    tbuf = null;
     vbuf_cap = 0;
     ibuf_cap = 0;
-    tbuf_cap = 0;
-    vertices.clearAndFree(gpa);
-    indices.clearAndFree(gpa);
+    vertices.deinit();
+    indices.deinit();
     cmds.clearAndFree(gpa);
     shadow_cmds.clearAndFree(gpa);
     shadow_count = 0;
@@ -1162,18 +1160,30 @@ fn ensureBuffer(buf: *?*c.SDL_GPUBuffer, cap: *u32, need: u32, usage: c.SDL_GPUB
     return buf.* != null;
 }
 
-fn ensureTransfer(need: u32) bool {
-    if (tbuf != null and need <= tbuf_cap) return true;
-    var size: u32 = @max(tbuf_cap * 2, 2 << 20);
-    while (size < need) size *= 2;
-    if (tbuf) |b| c.SDL_ReleaseGPUTransferBuffer(device, b);
-    var info = std.mem.zeroes(c.SDL_GPUTransferBufferCreateInfo);
-    info.usage = c.SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    info.size = size;
-    tbuf = c.SDL_CreateGPUTransferBuffer(device, &info);
-    tbuf_cap = if (tbuf != null) size else 0;
-    return tbuf != null;
-}
+/// Memory the GPU copies from, for UploadList
+const Transfer = struct {
+    pub const Buffer = *c.SDL_GPUTransferBuffer;
+
+    pub fn create(size: u32) ?Buffer {
+        var info = std.mem.zeroes(c.SDL_GPUTransferBufferCreateInfo);
+        info.usage = c.SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+        info.size = size;
+        return c.SDL_CreateGPUTransferBuffer(device, &info);
+    }
+
+    /// (cycles: the GPU may still be copying what was written last)
+    pub fn map(b: Buffer) ?[*]u8 {
+        return @ptrCast(c.SDL_MapGPUTransferBuffer(device, b, true) orelse return null);
+    }
+
+    pub fn unmap(b: Buffer) void {
+        c.SDL_UnmapGPUTransferBuffer(device, b);
+    }
+
+    pub fn release(b: Buffer) void {
+        c.SDL_ReleaseGPUTransferBuffer(device, b);
+    }
+};
 
 /// Replay everything recorded since the last flush into the scene texture,
 /// on a command buffer of its own.
@@ -1195,10 +1205,9 @@ fn replay(probe: ?*c.SDL_GPUTexture) void {
 const Wanted = struct { first: usize, all: bool, map: bool, shadows: bool, shine: bool, resolve: bool };
 
 fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wanted) void {
-    const dev = device orelse return;
     defer {
-        vertices.clearRetainingCapacity();
-        indices.clearRetainingCapacity();
+        vertices.clear();
+        indices.clear();
         cmds.clearRetainingCapacity();
         shadow_cmds.clearRetainingCapacity();
         views.clearRetainingCapacity();
@@ -1206,20 +1215,17 @@ fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
     }
     if (cmds.items.len == 0) return;
 
-    const vbytes: u32 = cast(u32, vertices.items.len * @sizeOf(Vertex));
-    const ibytes: u32 = cast(u32, indices.items.len * 4);
+    const vbytes = vertices.bytes();
+    const ibytes = indices.bytes();
     if (!ensureBuffer(&vbuf, &vbuf_cap, vbytes, c.SDL_GPU_BUFFERUSAGE_VERTEX) or
-        !ensureBuffer(&ibuf, &ibuf_cap, ibytes, c.SDL_GPU_BUFFERUSAGE_INDEX) or
-        !ensureTransfer(vbytes + ibytes)) return;
+        !ensureBuffer(&ibuf, &ibuf_cap, ibytes, c.SDL_GPU_BUFFERUSAGE_INDEX)) return;
 
-    const map: [*]u8 = @ptrCast(c.SDL_MapGPUTransferBuffer(dev, tbuf, true) orelse return);
-    @memcpy(map[0..vbytes], std.mem.sliceAsBytes(vertices.items));
-    @memcpy(map[vbytes .. vbytes + ibytes], std.mem.sliceAsBytes(indices.items));
-    c.SDL_UnmapGPUTransferBuffer(dev, tbuf);
+    vertices.finish();
+    indices.finish();
 
     const copy = c.SDL_BeginGPUCopyPass(cb);
-    c.SDL_UploadToGPUBuffer(copy, &.{ .transfer_buffer = tbuf, .offset = 0 }, &.{ .buffer = vbuf, .offset = 0, .size = vbytes }, true);
-    c.SDL_UploadToGPUBuffer(copy, &.{ .transfer_buffer = tbuf, .offset = vbytes }, &.{ .buffer = ibuf, .offset = 0, .size = ibytes }, true);
+    c.SDL_UploadToGPUBuffer(copy, &.{ .transfer_buffer = vertices.buffer, .offset = 0 }, &.{ .buffer = vbuf, .offset = 0, .size = vbytes }, true);
+    c.SDL_UploadToGPUBuffer(copy, &.{ .transfer_buffer = indices.buffer, .offset = 0 }, &.{ .buffer = ibuf, .offset = 0, .size = ibytes }, true);
     c.SDL_EndGPUCopyPass(copy);
 
     var color = std.mem.zeroes(c.SDL_GPUColorTargetInfo);
@@ -1375,11 +1381,12 @@ export fn UrtGpu_SetClipPlane(plane: ?[*]const f64) void {
 export fn UrtGpu_Clear(bits: c_int, color: ?[*]const f32) void {
     if (device == null) return;
     if (bits & c.GPU_CLEAR_DEPTH != 0) soft.ready = false; // another view
-    const base: u32 = cast(u32, vertices.items.len);
-    const first: u32 = cast(u32, indices.items.len);
+    const base: u32 = vertices.len;
+    const first: u32 = indices.len;
     const tri = [_][2]f32{ .{ -1, -1 }, .{ 3, -1 }, .{ -1, 3 } };
-    for (tri) |p| vertices.append(gpa, .{ .pos = .{ p[0], p[1], 0 }, .color = .{ 0, 0, 0, 0 }, .st0 = .{ 0, 0 }, .st1 = .{ 0, 0 } }) catch return;
-    indices.appendSlice(gpa, &.{ 0, 1, 2 }) catch return;
+    const out = vertices.add(3) orelse return;
+    for (out, tri) |*v, p| v.* = .{ .pos = .{ p[0], p[1], 0 }, .color = .{ 0, 0, 0, 0 }, .st0 = .{ 0, 0 }, .st1 = .{ 0, 0 } };
+    if (!indices.append(&.{ 0, 1, 2 })) return;
     const key: Key = .{
         .clear = true,
         .clear_color = bits & c.GPU_CLEAR_COLOR != 0,
@@ -1439,11 +1446,10 @@ fn viewIndex() ?u32 {
 
 export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
     if (device == null or d.numIndexes <= 0 or d.numVertexes <= 0) return;
-    const n: usize = cast(usize, d.numVertexes);
-    const base: u32 = cast(u32, vertices.items.len);
-    const first: u32 = cast(u32, indices.items.len);
+    const base: u32 = vertices.len;
+    const first: u32 = indices.len;
 
-    const out = vertices.addManyAsSlice(gpa, n) catch return;
+    const out = vertices.add(cast(u32, d.numVertexes)) orelse return;
     const xyz: [*]const u8 = @ptrCast(d.xyz);
     const xyz_stride: usize = cast(usize, d.xyzStride);
     const const_color = [4]u8{ floatToByte(d.color[0]), floatToByte(d.color[1]), floatToByte(d.color[2]), floatToByte(d.color[3]) };
@@ -1454,7 +1460,7 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
         v.st0 = texcoord(d.st[0], d.stStride[0], i);
         v.st1 = texcoord(d.st[1], d.stStride[1], i);
     }
-    indices.appendSlice(gpa, d.indexes[0..cast(usize, d.numIndexes)]) catch return;
+    if (!indices.append(d.indexes[0..cast(usize, d.numIndexes)])) return;
     if (d.shadow != 0) {
         shadow_cmds.append(gpa, .{
             .shadow = cast(u32, d.shadow),
@@ -2556,12 +2562,13 @@ export fn UrtGpu_TestDepth(count: c_int, points: [*]const c.gpuDepthTest_t, visi
     const key: Key = .{ .depth_test = true };
     for (points[0..n]) |pt| {
         const s = probeRect(pt) orelse continue;
-        const base: u32 = cast(u32, vertices.items.len);
-        const first: u32 = cast(u32, indices.items.len);
+        const base: u32 = vertices.len;
+        const first: u32 = indices.len;
         const z = pt.depth * 2 - 1; // the shader maps it back to 0..1
-        for ([_][2]f32{ .{ -1, -1 }, .{ 3, -1 }, .{ -1, 3 } }) |p|
-            vertices.append(gpa, .{ .pos = .{ p[0], p[1], z }, .color = .{ 255, 255, 255, 255 }, .st0 = .{ 0, 0 }, .st1 = .{ 0, 0 } }) catch return;
-        indices.appendSlice(gpa, &.{ 0, 1, 2 }) catch return;
+        const out = vertices.add(3) orelse return;
+        for (out, [_][2]f32{ .{ -1, -1 }, .{ 3, -1 }, .{ -1, 3 } }) |*v, p|
+            v.* = .{ .pos = .{ p[0], p[1], z }, .color = .{ 255, 255, 255, 255 }, .st0 = .{ 0, 0 }, .st1 = .{ 0, 0 } };
+        if (!indices.append(&.{ 0, 1, 2 })) return;
         const view: u32 = cast(u32, views.items.len);
         views.append(gpa, .{
             .viewport = .{ .x = 0, .y = 0, .w = cast(f32, dims.scene[0]), .h = cast(f32, dims.scene[1]), .min_depth = 0, .max_depth = 1 },

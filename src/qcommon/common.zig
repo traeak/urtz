@@ -954,8 +954,10 @@ export fn Com_FrameBody() void {
 
     const before_first_events = speedsTime();
 
-    // no more frames than com_maxfps
-    const least = if (com_dedicated.*.integer == 0 and 0 < maxfps.*.integer and timedemo.*.integer == 0 and c.CL_IsDownloading() == 0)
+    // no more frames than com_maxfps; as many as there can be to time a demo
+    const least = if (com_dedicated.*.integer == 0 and c.CL_TimingDemo() != 0)
+        0
+    else if (com_dedicated.*.integer == 0 and 0 < maxfps.*.integer and timedemo.*.integer == 0 and c.CL_IsDownloading() == 0)
         @divTrunc(1000, maxfps.*.integer)
     else
         1;

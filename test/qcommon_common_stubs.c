@@ -59,7 +59,7 @@ enum { H_OPS, H_FRAMES, H_INITDEAD, H_DEAD, H_QUIT, H_RECURSIVE, H_STORM, H_DROP
 	H_BADEVENT, H_LOOPCL, H_LOOPSV, H_SPEEDS, H_SPEEDS3, H_TRACE, H_KEYREAD, H_KEYBAD, H_KEYWRITTEN, H_KEYFAIL, H_LONGGAME, H_CONFIG, H_CONFIGFAIL, H_WRITECONFIG, H_WCUSAGE,
 	H_ALTIVEC, H_HITCH, H_DEDTOCL, H_CLTODED, H_VIEWLOG, H_ZALLOC, H_ZFREE, H_ZBAD, H_ZFULL, H_ZTRASH, H_ZTWICE, H_ZNOID, H_ZNULL, H_ZTAGS, H_ZTAG0, H_STATIC, H_COPY, H_HUNK,
 	H_HUNKFULL, H_HUNKBAD, H_TEMP, H_TEMPFULL, H_TEMPORDER, H_TEMPMAGIC, H_SWAPPED, H_MARK, H_HCLEAR, H_MEMINFO, H_MEMBLOCKS, H_HUNKMIN, H_HUNKHUGE, H_WEAK, H_ONE, H_SOME, H_NONE,
-	H_FULLLINE, H_KEYNAME, H_FILES, H_CVARS, H_EMPTYLINE, H_ERRORCMD, H_FREEZE, H_FREEZENAN, H_MSECWILD, H_TOUCH, H_ZHEAP, H_HUNKEXACT, H_TEMPEXACT, H_END, H_WAIT, NH };
+	H_FULLLINE, H_KEYNAME, H_FILES, H_CVARS, H_EMPTYLINE, H_ERRORCMD, H_FREEZE, H_FREEZENAN, H_MSECWILD, H_TOUCH, H_ZHEAP, H_HUNKEXACT, H_TEMPEXACT, H_END, H_WAIT, H_TIMING, NH };
 int cq_stats[160];
 static const char *snames[NH] = { "operations", "frames to their end", "start ended by Sys_Error", "Sys_Error", "quit", "recursive error", "errors one after the other", "drop", "disconnect",
 	"need CD", "need CD with a client", "fatal error", "error past 4095", "redirected print", "redirect flushed", "log opened", "log not opened", "log flushed", "log written",
@@ -71,7 +71,7 @@ static const char *snames[NH] = { "operations", "frames to their end", "start en
 	"viewlog changed", "zone block", "zone free", "zone bad size", "zone full", "zone block written past", "zone freed twice", "zone freed without id", "zone freed null", "zone tags freed",
 	"zone tag 0", "static string freed", "string copied", "hunk block", "hunk full", "hunk bad size", "temp block", "temp full", "temp freed out of order", "temp bad magic",
 	"hunk sides changed", "hunk marked", "hunk cleared", "meminfo", "meminfo with blocks", "hunk below the least", "hunk past the most", "weak random bytes", "one match", "more matches",
-	"no match", "line full", "key completed", "file completed", "cvar completed", "empty line", "error command", "freeze", "freeze nan", "msec past an int", "memory touched", "zone heap damaged", "hunk filled to the end", "temp to the end", "alive at the end, nothing lost", "wait for the next frame" };
+	"no match", "line full", "key completed", "file completed", "cvar completed", "empty line", "error command", "freeze", "freeze nan", "msec past an int", "memory touched", "zone heap damaged", "hunk filled to the end", "temp to the end", "alive at the end, nothing lost", "wait for the next frame", "times a demo" };
 #ifdef DEDICATED
 static const int ded_build = 1;
 #else
@@ -261,6 +261,12 @@ void CL_CDDialog(void) { HIT(H_NEEDCDCL); note("CL_CDDialog"); }
 void CL_StartHunkUsers(void) { note("CL_StartHunkUsers"); maybe(); }
 void CL_Frame(int msec) { notef("CL_Frame %d", msec); *A->time_frontend = rn(9); *A->time_backend = rn(9); maybe(); spot(2); }
 qboolean CL_IsDownloading(void) { return rn(8) == 0; }
+qboolean CL_TimingDemo(void) {
+	if (atoi(Cvar_VariableString("dedicated"))) bads("a dedicated server times a demo");
+	if (rn(8)) return qfalse;
+	HIT(H_TIMING); note("times a demo");
+	return qtrue;
+}
 /* (the clock goes on in Sys_GetEvent) */
 void Sys_Wait(int msec) {
 	notef("wait %d", msec); HIT(H_WAIT);

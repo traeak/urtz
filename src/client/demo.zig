@@ -203,6 +203,11 @@ fn gamestate(data: *[c.MAX_MSGLEN]u8) c.msg_t {
 
 // ---- playing ------------------------------------------------------------------
 
+/// Whether a demo is played as fast as it goes
+export fn CL_TimingDemo() c.qboolean {
+    return @intFromBool(c.clc.demoplaying != 0 and c.cl_timedemo != null and c.cl_timedemo.*.integer != 0);
+}
+
 /// The end of a demo, also of one that's broken.  It clears clc, and may
 /// start the next demo.
 fn demoCompleted() void {
