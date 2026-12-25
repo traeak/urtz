@@ -217,11 +217,33 @@ fn computeTexCoords(stage: *const c.shaderStage_t) [2]Coords {
     return where;
 }
 
+/// Whether the GPU can work out this stage's colours: the light on the entity
+/// and nothing else, and the place of a second texture free for the normals
+fn litOnGpu(stage: *const c.shaderStage_t) bool {
+    return c.r_modelLight.*.integer != 0 and stage.rgbGen == c.CGEN_LIGHTING_DIFFUSE and
+        (stage.alphaGen == c.AGEN_IDENTITY or stage.alphaGen == c.AGEN_SKIP) and
+        stage.bundle[1].image[0] == null and
+        (tess.fogNum == 0 or stage.adjustColorsForFog == c.ACFF_NONE);
+}
+
+fn setModelLight(d: *c.rhiDraw_t, light: *const c.gpuModelLight_t) void {
+    d.colors = null;
+    d.normals = &tess.normal[0];
+    d.modelLight = light;
+}
+
 fn drawStages() void {
+    var no_colors = false; // of the stage before: the GPU has made them
     for (tess.xstages[0..c.MAX_SHADER_STAGES]) |p| {
         if (p == null) break;
         const stage: *const c.shaderStage_t = p;
-        computeColors(stage);
+        const on_gpu = litOnGpu(stage);
+        if (!on_gpu) {
+            // which leaves the alpha as it was
+            if (no_colors and stage.rgbGen == c.CGEN_ONE_MINUS_VERTEX) calc.setAlpha(255);
+            computeColors(stage);
+        }
+        no_colors = on_gpu;
         const coords = computeTexCoords(stage);
 
         const first = &stage.bundle[0];
@@ -242,6 +264,11 @@ fn drawStages() void {
                 c.glConfig.hardwareType == c.GLHW_PERMEDIA2;
             const bare = first.vertexLightmap != 0 and vertex_light and c.r_lightmap.*.integer != 0;
             setTexture(&d, 0, if (bare) c.tr.whiteImage else animatedImage(first), coords[0].st, coords[0].stride);
+        }
+        var light: c.gpuModelLight_t = undefined;
+        if (on_gpu) {
+            light = calc.modelLight();
+            setModelLight(&d, &light);
         }
         draw(&d);
 
@@ -425,14 +452,19 @@ export fn RB_StageIteratorGeneric() void {
 
 /// One texture, lit by the entity's light
 export fn RB_StageIteratorVertexLitTexture() void {
-    calc.diffuseColor();
     initDraw(0);
 
     const stage = tess.xstages[0];
     var d = base;
     d.source = c.RHI_SRC_VERTEXLIT;
     d.stateBits = stage.*.stateBits;
-    d.colors = &tess.svars.colors[0];
+    const light = calc.modelLight();
+    if (c.r_modelLight.*.integer != 0) {
+        setModelLight(&d, &light);
+    } else {
+        calc.diffuseColor();
+        d.colors = &tess.svars.colors[0];
+    }
     setTexture(&d, 0, animatedImage(&stage.*.bundle[0]), &tess.texCoords[0][0], @sizeOf([2][2]f32));
     draw(&d);
     drawLightsAndFog(0);

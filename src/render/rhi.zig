@@ -178,6 +178,8 @@ fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
     g.xyzStride = d.*.xyzStride;
     g.colors = d.*.colors;
     g.color = d.*.color;
+    g.normals = d.*.normals;
+    g.modelLight = d.*.modelLight;
     g.light = d.*.light;
     g.shine = d.*.shine;
     g.map = @intFromBool(d.*.map != 0);

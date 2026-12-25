@@ -34,9 +34,27 @@ struct VSUniforms {
     column_major float4x4 proj;
     column_major float4x4 modelview;
     float4 clipPlane;           // eye space; GL keeps dot(plane, eye) >= 0
-    float4 flags;               // x: clip plane enabled
+    float4 flags;               // x: clip plane enabled, y: lit here, with
+    // a model's light, 0 to 255: what comes from everywhere, what comes from
+    // 'lightDir' (in the space of the vertexes), and the colour without it
+    float4 ambient;
+    float4 directed;
+    float4 lightDir;
+    float4 dark;
 };
 [[vk::binding(0, 1)]] ConstantBuffer<VSUniforms> vs : register(b0, space1);
+
+// The colour of a vertex by its normal, whole steps of 1 / 255 as from
+// shade_calc.zig's diffuseColor.  vertex.zig puts the normal's x and y into
+// the second texture's coordinates, and its z into the colour's red and green
+float3 modelLight(VSIn i) {
+    float2 bytes = round(i.color.rg * 255.0);
+    float3 normal = float3(i.st1, (bytes.x + bytes.y * 256.0 - 32768.0) / 16383.0);
+    float incoming = dot(normal, vs.lightDir.xyz);
+    if (incoming <= 0.0)
+        return vs.dark.rgb / 255.0;
+    return floor(clamp(vs.ambient.rgb + incoming * vs.directed.rgb, 0.0, 255.0)) / 255.0;
+}
 
 [shader("vertex")]
 VSOut vsMain(VSIn i) {
@@ -46,9 +64,10 @@ VSOut vsMain(VSIn i) {
 
     VSOut o;
     o.pos = p;
-    o.color = i.color;
+    bool lit = vs.flags.y > 0.5;
+    o.color = lit ? float4(modelLight(i), i.color.a) : i.color;
     o.st0 = i.st0;
-    o.st1 = i.st1;
+    o.st1 = lit ? float2(0.0) : i.st1;
     o.local = i.pos;
     o.clip = vs.flags.x > 0.5 ? dot(vs.clipPlane, eye) : 1.0;
     return o;

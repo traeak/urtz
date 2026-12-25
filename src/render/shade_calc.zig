@@ -469,6 +469,21 @@ pub fn specularAlpha() void {
     }
 }
 
+/// The light on the entity, for the GPU to do what diffuseColor does
+pub fn modelLight() c.gpuModelLight_t {
+    const ent = c.backEnd.currentEntity;
+    const a = ent.*.ambientLight;
+    const b = ent.*.directedLight;
+    const dir = ent.*.lightDir;
+    const dark: Color = @bitCast(ent.*.ambientLightInt);
+    return .{
+        .ambient = .{ a[0], a[1], a[2], 0 },
+        .directed = .{ b[0], b[1], b[2], 0 },
+        .dir = .{ dir[0], dir[1], dir[2], 0 },
+        .dark = .{ byteFloat(dark[0]), byteFloat(dark[1]), byteFloat(dark[2]), byteFloat(dark[3]) },
+    };
+}
+
 /// The light on the entity
 pub fn diffuseColor() void {
     const ent = c.backEnd.currentEntity;

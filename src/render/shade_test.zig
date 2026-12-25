@@ -698,6 +698,129 @@ test "what is prepared for the views: the effects that are on, and what is clear
     try testing.expectEqual(0, Prepared.clear_count + Prepared.made_count);
 }
 
+// ---- the light on models, by the GPU (r_modelLight) ------------------------
+
+const ModelLight = struct {
+    const Drawn = struct {
+        colors: [V][4]u8,
+        has_colors: bool,
+        normals: [*c]const f32,
+        light: c.gpuModelLight_t,
+        second: bool,
+        st: [*c]const f32,
+        bits: c_ulong,
+    };
+    var drawn: [2][40]Drawn = undefined;
+    var count: [2]usize = .{ 0, 0 };
+    var on: usize = 0;
+
+    fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
+        const to = &drawn[on][count[on]];
+        count[on] += 1;
+        const n = cast(usize, d.*.numVertexes);
+        to.has_colors = d.*.colors != null;
+        if (to.has_colors) @memcpy(std.mem.sliceAsBytes(to.colors[0..n]), d.*.colors[0 .. n * 4]);
+        to.normals = d.*.normals;
+        if (d.*.normals != null) to.light = d.*.modelLight.*;
+        to.second = d.*.image[1] != null;
+        to.st = d.*.st[0];
+        to.bits = d.*.stateBits;
+    }
+
+    /// As q3.slang's modelLight
+    fn color(light: *const c.gpuModelLight_t, n: [4]f32) [4]u8 {
+        const incoming = n[0] * light.dir[0] + n[1] * light.dir[1] + n[2] * light.dir[2];
+        var out: [4]u8 = .{ 0, 0, 0, 255 };
+        for (out[0..3], 0..) |*to, k| {
+            to.* = if (incoming <= 0) cast(u8, light.dark[k]) else cast(u8, @floor(std.math.clamp(light.ambient[k] + incoming * light.directed[k], 0, 255)));
+        }
+        return out;
+    }
+};
+
+test "the GPU gets what the light on a model is made of, and only where nothing else is in it" {
+    const M = ModelLight;
+    const switch_at = 10; // r_modelLight, in r_shade_ref.c
+    var prng: std.Random.DefaultPrng = .init(17);
+    const r = prng.random();
+    const old = c.rhi.Draw;
+    defer c.rhi.Draw = old;
+    defer s_cvar(switch_at, 0);
+    var by_gpu: usize = 0;
+    var by_cpu: usize = 0; // though it is the light on a model
+    var after: usize = 0; // what keeps the alpha of the stage before
+    for (0..8000) |i| {
+        setup(r);
+        const num_stages = 1 + pick(r, 4);
+        newShader(r, num_stages, 0);
+        for (0..8) |k| s_cvar(cast(c_int, k), 0);
+        for (stages[0..num_stages]) |*s| {
+            if (r.boolean()) s.rgbGen = c.CGEN_LIGHTING_DIFFUSE;
+            if (chance(r, 4) == 0) s.rgbGen = c.CGEN_ONE_MINUS_VERTEX;
+            if (r.boolean()) s.alphaGen = if (r.boolean()) c.AGEN_SKIP else c.AGEN_IDENTITY;
+            for (&s.bundle) |*bundle| {
+                bundle.numTexMods = 0;
+                if (bundle.tcGen == c.TCGEN_BAD) bundle.tcGen = c.TCGEN_TEXTURE;
+            }
+        }
+        const ent = c.backEnd.currentEntity;
+        for (0..3) |k| {
+            ent.*.ambientLight[k] = r.float(f32) * 255;
+            ent.*.directedLight[k] = r.float(f32) * 400;
+        }
+        const a = ent.*.ambientLight;
+        ent.*.ambientLightInt = @bitCast([4]u8{ @intFromFloat(a[0]), @intFromFloat(a[1]), @intFromFloat(a[2]), 255 });
+        ent.*.lightDir = direction(r);
+        var b = fill(r, false);
+        b.iterator = if (i % 3 == 0) 1 else 0;
+        if (b.iterator == 1) {
+            stages[0].rgbGen = c.CGEN_LIGHTING_DIFFUSE;
+            stages[0].alphaGen = c.AGEN_IDENTITY;
+        }
+        b.fog = cast(c_int, pick(r, 4));
+        const backend_before = c.backEnd;
+        tess_before = tess.*;
+        c.rhi.Draw = &M.draw;
+        for (0..2) |on| {
+            tess.* = tess_before;
+            c.backEnd = backend_before;
+            s_cvar(switch_at, cast(c_int, on));
+            M.on = on;
+            M.count[on] = 0;
+            _ = one(0, b);
+        }
+        try testing.expectEqual(M.count[0], M.count[1]);
+        const n = cast(usize, b.verts);
+        for (M.drawn[0][0..M.count[0]], M.drawn[1][0..M.count[1]], 0..) |*cpu, *gpu, k| {
+            try testing.expectEqual(null, @as(?*const f32, cpu.normals));
+            try testing.expectEqual(cpu.bits, gpu.bits);
+            try testing.expectEqual(cpu.st, gpu.st);
+            if (gpu.normals == null) {
+                try testing.expectEqualSlices([4]u8, cpu.colors[0..n], gpu.colors[0..n]);
+                if (k < num_stages and b.iterator == 0) {
+                    if (stages[k].rgbGen == c.CGEN_LIGHTING_DIFFUSE) by_cpu += 1;
+                    if (0 < k and stages[k].rgbGen == c.CGEN_ONE_MINUS_VERTEX and stages[k].alphaGen == c.AGEN_SKIP and
+                        M.drawn[1][k - 1].normals != null) after += 1;
+                }
+                continue;
+            }
+            by_gpu += 1;
+            try testing.expect(!gpu.has_colors and !gpu.second);
+            try testing.expectEqual(@as([*c]const f32, @ptrCast(&tess.normal)), gpu.normals);
+            for (cpu.colors[0..n], tess.normal[0..n]) |want, normal| {
+                const got = M.color(&gpu.light, normal);
+                // (a last bit in the sum is up to the compiler)
+                for (want, got) |x, y| if (1 < @max(x, y) - @min(x, y)) {
+                    std.debug.print("{any}, not {any}: {any} by {any}\n", .{ got, want, normal, gpu.light });
+                    return error.Different;
+                };
+                try testing.expectEqual(want[3], got[3]);
+            }
+        }
+    }
+    try testing.expect(1000 < by_gpu and 500 < by_cpu and 10 < after);
+}
+
 // ---- lights for each pixel (r_dlightMode 1), which the C doesn't have -------
 
 const Lit = struct {

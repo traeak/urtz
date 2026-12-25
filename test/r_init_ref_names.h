@@ -38,6 +38,7 @@
 #define r_dlightBacks ref_r_dlightBacks
 #define r_dlightMode ref_r_dlightMode
 #define r_dlightBrightness ref_r_dlightBrightness
+#define r_modelLight ref_r_modelLight
 #define r_edgeAA ref_r_edgeAA
 #define r_sharpen ref_r_sharpen
 #define r_bloom ref_r_bloom

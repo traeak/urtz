@@ -2066,6 +2066,24 @@ except `r_ext_texture_filter_anisotropic`, `r_ext_max_anisotropy` and
 * Gone with OpenGL: `r_measureOverdraw`, stereo, drawing to the front
   buffer, the GL call log.
 
+### The light on models
+
+`lightingDiffuse` (players, weapons and most other models) is worked out in the
+vertex shader (`modelLight` in `q3.slang`) since it took 6 to 8% of a frame's
+processor time; what is left of that is about a third. `r_modelLight 0` has the
+processor do it (`diffuseColor` in `shade_calc.zig`), which is also what the
+tests compare with the C.
+
+* The vertex stays 32 bytes: the normal's x and y take the place of the second
+  texture's coordinates, its z that of the colour's red and green
+  (`vertex.zig`). So stages with a second texture, with an alpha of their own or
+  with colours adjusted for fog are still done by the processor (`litOnGpu` in
+  `shade.zig`).
+* The light is in the vertex uniforms, with the entity's matrix. It is no part
+  of a pipeline's key.
+* The colours are cut to whole steps of 1/255 as before; now and then one is a
+  step off, where the last bit of the sum differs.
+
 ### Pipelines are made while the map loads
 
 A GPU pipeline takes some milliseconds to make, and each way to draw (blending,

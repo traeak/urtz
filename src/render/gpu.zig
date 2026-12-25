@@ -110,8 +110,11 @@ const VsUniforms = extern struct {
     proj: [16]f32,
     modelview: [16]f32,
     clip_plane: [4]f32,
+    /// whether there is a clip plane, whether `light` counts
     flags: [4]f32,
+    light: c.gpuModelLight_t = no_light,
 };
+const no_light = std.mem.zeroes(c.gpuModelLight_t);
 
 const FsUniforms = extern struct {
     /// texenv, alpha test, alpha to coverage, the light (1; 2: on both sides)
@@ -487,6 +490,8 @@ var cmds: std.ArrayListUnmanaged(Cmd) = .empty;
 var views: std.ArrayListUnmanaged(View) = .empty;
 /// the entry of `views` for the current view state; null when that changed
 var cur_view: ?u32 = null;
+/// the light it has; null without
+var cur_light: ?c.gpuModelLight_t = null;
 
 var cfg: c.gpuConfig_t = .{ .offsetFactor = -1, .offsetUnits = -2 };
 
@@ -1607,6 +1612,19 @@ fn drawKey(d: *const c.gpuDraw_t, fades: SoftMode) Key {
     };
 }
 
+/// The light of the next draw is part of its view: it changes with the entity,
+/// as the matrix does
+fn setLight(new: ?*const c.gpuModelLight_t) void {
+    if (new) |light| {
+        if (cur_light) |*old| if (std.mem.eql(u8, std.mem.asBytes(old), std.mem.asBytes(light))) return;
+        cur_light = light.*;
+    } else {
+        if (cur_light == null) return;
+        cur_light = null;
+    }
+    cur_view = null;
+}
+
 /// The current view state's entry in `views`; null without memory
 fn viewIndex() ?u32 {
     if (cur_view) |index| return index;
@@ -1615,7 +1633,13 @@ fn viewIndex() ?u32 {
     views.append(gpa, .{
         .viewport = view.v,
         .scissor = view.s,
-        .vs = .{ .proj = proj, .modelview = modelview, .clip_plane = clip_plane, .flags = .{ if (clip_on) 1 else 0, 0, 0, 0 } },
+        .vs = .{
+            .proj = proj,
+            .modelview = modelview,
+            .clip_plane = clip_plane,
+            .flags = .{ if (clip_on) 1 else 0, if (cur_light != null) 1 else 0, 0, 0 },
+            .light = cur_light orelse no_light,
+        },
     }) catch return null;
     cur_view = index;
     return index;
@@ -1631,6 +1655,7 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
         .xyz_stride = cast(usize, d.xyzStride),
         .colors = @ptrCast(d.colors),
         .color = .{ floatToByte(d.color[0]), floatToByte(d.color[1]), floatToByte(d.color[2]), floatToByte(d.color[3]) },
+        .normals = @ptrCast(@alignCast(d.normals)),
         .st = .{ @ptrCast(d.st[0]), @ptrCast(d.st[1]) },
         .st_stride = .{ cast(usize, d.stStride[0]), cast(usize, d.stStride[1]) },
     });
@@ -1641,6 +1666,7 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
         known_indexes = .{ .number = d.sameIndexes, .first = at };
     }
     const first = known_indexes.first;
+    setLight(if (d.normals != null) d.modelLight else null);
     if (d.shadow != 0) {
         shadow_cmds.append(gpa, .{
             .shadow = cast(u32, d.shadow),

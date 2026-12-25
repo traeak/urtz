@@ -15,6 +15,10 @@ pub const Arrays = struct {
     /// or one colour for all
     colors: ?[*]const [4]u8,
     color: [4]u8,
+    /// not null: the vertex shader lights them by these (q3.slang).  They take
+    /// the place of the colour, but for its alpha, and of the second texture's
+    /// coordinates, of which there are none then
+    normals: ?[*]const [4]f32 = null,
     /// null: 0, 0
     st: [2]?[*]const u8,
     st_stride: [2]usize,
@@ -31,6 +35,10 @@ inline fn pair(st: [*]const u8, stride: usize, i: usize) Two {
 /// Each vertex is written once, as a whole and in order, and none is read:
 /// `out` may be memory that isn't cached (upload_list.zig)
 pub fn fill(out: []Vertex, from: Arrays) void {
+    if (from.normals) |normals| {
+        if (from.st[0]) |st0| fillNormals(out, from, normals, true, st0) else fillNormals(out, from, normals, false, undefined);
+        return;
+    }
     // (what doesn't change from vertex to vertex is settled before the loop)
     if (from.colors) |colors| fillColored(out, from, true, colors) else fillColored(out, from, false, undefined);
 }
@@ -57,6 +65,31 @@ inline fn fillAll(out: []Vertex, from: Arrays, comptime colored: bool, colors: [
         halves[0] = .{ p[0], p[1], p[2], color };
         halves[1] = .{ a[0], a[1], b[0], b[1] };
     }
+}
+
+/// A normal's x and y as they are, and its z in 16 bits
+inline fn fillNormals(out: []Vertex, from: Arrays, normals: [*]const [4]f32, comptime has0: bool, st0: [*]const u8) void {
+    const xyz = from.xyz;
+    const stride = from.xyz_stride;
+    const none: Two = @splat(0);
+    for (out, 0..) |*v, i| {
+        const p: *align(1) const [3]u32 = @ptrCast(xyz + i * stride);
+        const n: [2]Two = @bitCast(normals[i]);
+        const a = if (has0) pair(st0, from.st_stride[0], i) else none;
+        const halves: *align(4) [2]Four = @ptrCast(v);
+        halves[0] = .{ p[0], p[1], p[2], normalZ(normals[i][2]) };
+        halves[1] = .{ a[0], a[1], n[0][0], n[0][1] };
+    }
+}
+
+const normal_z_scale = 16383.0;
+const normal_z_middle = 32768.0;
+
+/// As the colour: the low byte red, the high one green; and no transparency
+inline fn normalZ(z: f32) u32 {
+    // (nearly 1 long, but not all that a map has must be)
+    const whole: u32 = @intFromFloat(@max(@min(z, 2), -2) * normal_z_scale + (normal_z_middle + 0.5));
+    return std.mem.nativeToLittle(u32, 0xff000000 | whole);
 }
 
 comptime {
@@ -98,5 +131,49 @@ test "every vertex gets what its arrays have" {
             }
         }
         try std.testing.expectEqual(guard, all[n]);
+    }
+}
+
+test "a normal takes the place of the colour and of the second coordinates" {
+    var random = std.Random.DefaultPrng.init(4);
+    const r = random.random();
+    var normals: [64][4]f32 = undefined;
+    var xyz: [64][4]f32 = undefined;
+    var st: [64][2]f32 = undefined;
+    for (0..200) |round| {
+        for (&normals, &xyz, &st) |*n, *p, *s| {
+            for (n) |*x| x.* = r.float(f32) * 2.02 - 1.01;
+            for (p) |*x| x.* = r.float(f32) * 999;
+            for (s) |*x| x.* = r.float(f32) * 9;
+        }
+        normals[3][2] = 1;
+        normals[4][2] = -1;
+        normals[5][2] = 77; // isn't one, but nothing breaks
+        normals[6][2] = std.math.nan(f32);
+        var out: [64]Vertex = undefined;
+        const n = 10 + r.uintAtMost(usize, 50);
+        const guard: Vertex = .{ .pos = .{ 1, 2, 3 }, .color = .{ 4, 5, 6, 7 }, .st0 = .{ 8, 9 }, .st1 = .{ 10, 11 } };
+        out[n] = guard;
+        const has0 = round % 3 != 0;
+        fill(out[0..n], .{
+            .xyz = @ptrCast(&xyz),
+            .xyz_stride = 16,
+            .colors = null,
+            .color = .{ 1, 2, 3, 4 },
+            .normals = &normals,
+            .st = .{ if (has0) @ptrCast(&st) else null, null },
+            .st_stride = .{ 8, 0 },
+        });
+        for (out[0..n], 0..) |v, i| {
+            try std.testing.expectEqual(xyz[i][0..3].*, v.pos);
+            try std.testing.expectEqual(if (has0) st[i] else [2]f32{ 0, 0 }, v.st0);
+            try std.testing.expectEqual(normals[i][0..2].*, v.st1);
+            try std.testing.expectEqual(255, v.color[3]);
+            if (i == 5 or i == 6) continue;
+            // as in q3.slang
+            const z = (@as(f32, @floatFromInt(v.color[0])) + @as(f32, @floatFromInt(v.color[1])) * 256 - normal_z_middle) / normal_z_scale;
+            try std.testing.expectApproxEqAbs(normals[i][2], z, 0.00004);
+        }
+        try std.testing.expectEqual(guard, out[n]);
     }
 }

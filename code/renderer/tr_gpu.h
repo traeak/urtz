@@ -34,6 +34,14 @@ enum { GPU_STENCIL_OFF, GPU_STENCIL_INCR, GPU_STENCIL_DECR, GPU_STENCIL_NONZERO 
 /* clear bits */
 enum { GPU_CLEAR_COLOR = 1, GPU_CLEAR_DEPTH = 2, GPU_CLEAR_STENCIL = 4 };
 
+/* the light on a model, 0 to 255 */
+typedef struct {
+	float	ambient[4];		/* from everywhere */
+	float	directed[4];	/* from where it is strongest */
+	float	dir[4];			/* where that is, in the model's space */
+	float	dark[4];		/* the colour of what faces away from it */
+} gpuModelLight_t;
+
 typedef struct {
 	/* pipeline state */
 	unsigned char	blend;			/* 0 = off */
@@ -57,6 +65,8 @@ typedef struct {
 	int				xyzStride;
 	const unsigned char	*colors;	/* NULL: use color */
 	float			color[4];
+	const float		*normals;		/* as rhiDraw_t's */
+	const gpuModelLight_t	*modelLight;
 
 	int				tex[2];			/* texnum; tex[1] == 0 when single textured */
 	const float		*st[2];

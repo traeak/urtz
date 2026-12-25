@@ -77,6 +77,11 @@ typedef struct {
 	const byte		*colors;		/* 4 bytes per vertex, or NULL for 'color' */
 	float			color[4];
 
+	/* != NULL: 4 floats per vertex, and instead of 'colors' the light on a model, worked out from
+	   them on the GPU (r_modelLight).  Not with a second image or 'light' */
+	const float		*normals;
+	const gpuModelLight_t	*modelLight;
+
 	/* unit 0 always textured; unit 1 when image[1] != NULL */
 	struct image_s	*image[2];
 	const float		*st[2];			/* 2 floats per vertex */

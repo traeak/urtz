@@ -43,9 +43,9 @@ glconfig_t		glConfig;
 refimport_t		ri;
 rhiApi_t		rhi;
 
-static cvar_t cvars[10];
+static cvar_t cvars[11];
 cvar_t *r_lightmap = &cvars[0], *r_vertexLight = &cvars[1], *r_uiFullScreen = &cvars[2], *r_dlightBacks = &cvars[3],
-	*r_showtris = &cvars[4], *r_shownormals = &cvars[5], *r_debugSort = &cvars[6], *r_dlightMode = &cvars[7], *r_dlightBrightness = &cvars[8], *r_softSmoke = &cvars[9];
+	*r_showtris = &cvars[4], *r_shownormals = &cvars[5], *r_debugSort = &cvars[6], *r_dlightMode = &cvars[7], *r_dlightBrightness = &cvars[8], *r_softSmoke = &cvars[9], *r_modelLight = &cvars[10];
 /* prepare.zig's */
 static cvar_t more[10];
 cvar_t *r_edgeAA = &more[0], *r_sharpen = &more[1], *r_bloom = &more[2], *r_sunShafts = &more[3], *r_ssao = &more[4], *r_ssaoRadius = &more[5],

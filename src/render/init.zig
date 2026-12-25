@@ -82,6 +82,7 @@ pub const cvars = [_]Cvar{
     .{ .name = "r_dynamiclight", .default = "1", .flags = archive },
     .{ .name = "r_dlightBacks", .default = "1", .flags = archive },
     .{ .name = "r_dlightMode", .default = "1", .flags = archive },
+    .{ .name = "r_modelLight", .default = "1", .flags = archive },
     .{ .name = "r_dlightBrightness", .default = "2", .flags = archive },
     .{ .name = "r_edgeAA", .default = "0", .flags = archive },
     .{ .name = "r_sharpen", .default = "0", .flags = archive },

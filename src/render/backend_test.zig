@@ -451,6 +451,32 @@ fn finish(comptime S: type, l: List) void {
     S.execute(&backend.backEndData[0].*.commands.cmds);
 }
 
+test "a model's normals and light are passed on" {
+    _ = ready(Z);
+    var prng = std.Random.DefaultPrng.init(6);
+    var d = newDraw(prng.random());
+    d.texEnv1 = c.GL_MODULATE;
+    d.stateBits = 0;
+    rhi.rhi.Draw.?(&d);
+    try testing.expect(std.mem.find(u8, logged(), " normals -1 light 1\n") != null);
+    const normals = [4]f32{ 7, 0, 0, 0 };
+    var light = std.mem.zeroes(c.gpuModelLight_t);
+    var before: [80]u8 = undefined;
+    var len: usize = 0;
+    for ([_]f32{ 0, 5 }) |x| {
+        light.dark[3] = x;
+        d.normals = &normals;
+        d.modelLight = &light;
+        u_start(0);
+        tr.defaultImage = &images[0];
+        rhi.rhi.Draw.?(&d);
+        const line = std.mem.sliceTo(logged()[std.mem.find(u8, logged(), " normals 7 light ").?..], '\n');
+        try testing.expect(!std.mem.eql(u8, before[0..len], line));
+        len = line.len;
+        @memcpy(before[0..len], line);
+    }
+}
+
 test "what is prepared is what is drawn and cleared with" {
     _ = ready(Z);
     var prng = std.Random.DefaultPrng.init(5);
