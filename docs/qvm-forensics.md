@@ -150,6 +150,22 @@ is a bss address, never a string.
   pmove — which is why no `pm_flags` correlate.  Counting executions at offset+1 is the way
   to bisect any of this.
 
+* **A `head -N` grep is not an absence result** (see the note on `+464` above); and hex
+  offsets of *decimal* field numbers bite again here: `+104` is `0x68`, `+108` is `0x6C`,
+  so watching `base+0x68` and concluding "the produced index never moves" was wrong.
+* **`QVMREC_CALL`'s window *is* the callee's argument list** — an earlier note here said
+  otherwise and that was the mistake.  `OP_ARG n` writes at `caller_ps + n`, and the callee
+  `OP_ENTER`s its frame size downward, so callee slot `60+n` lands exactly on `caller_ps+n`:
+  the printed `+8/+12/+16` are arg0/arg1/arg2.  Verified two ways: the drainer's frame dump
+  (`ps+68/72/76`) matches the caller's `+8/+12/+16`, and the values decode as coherent args.
+  The same trick answers guard questions reading cannot — copy `arg0` out of the window and
+  dereference the guard's offsets at entry, which is how `produced > consumed` was found
+  while the operands looked "always equal" in a `head`-truncated histogram.
+* **Swallowed build errors look like stale measurements.**  `... | tail -1` hid a
+  `u32`/`i32` compile error; two measurement runs then used a binary from an hour earlier
+  and their output was internally consistent enough to be believable.  Check the binary's
+  mtime (and grep it for a string only the new code prints) before trusting a "measurement".
+
 * **Grep hygiene, learned the hard way twice:** "no writes" from `grep ... | head -12` is not
   a result.  The claim that `+464` was never written came from a `head` that cut the matches
   for that address after showing eleven lines for the other one.  Count before concluding:

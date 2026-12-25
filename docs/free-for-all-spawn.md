@@ -376,7 +376,25 @@ frame and `+464` — a count walked `0 → 12` by **func30550**, the enqueue fun
   exactly twice, so the guard does gate it.  The open question is now precise: **twelve
   enqueues, two drains**
 and the two-frame selectivity lives in the **spawner's own early-out** on the entry array
-at `*(e+112) + 4*slot`.  The next step is func277695's head, not func152219's.  Following the stores that *do* write those ids: `pc 0x9fc9a` in
+at `*(e+112) + 4*slot`.  The chain is now mapped end to end:
+
+| stage | who | what |
+|---|---|---|
+| produce | func29913 (called from func54475 ×6, func39238 ×3, func45887 ×2, func42838 ×1) | append an entry; 12 appends total |
+| queue | struct at `0x18ca0` | produced index `+108`, consumed index `+464`, capacity 40 at `+104`, entries at `+112` |
+| drain | func152219, from func154089 / func156173 | `if (consumed >= produced) return;` — ran exactly twice |
+| spawn | func277695 | `eType = id + 19`, gentity writes at `+536/+540/+568/+572`, origin truncated with `CVFI/CVIF`, `sv_flags |= 2048`, `single_client = e->s.otherEntityNum`, link |
+| consume | func30550 | advances the consumed index (12 advances) |
+
+The `produced > consumed` guard was confirmed by dereferencing the two offsets at function
+entry on all 100 entries: exactly two had `produced = consumed + 1`, `(11,12)` and `(4,5)` —
+the two links.  So the rule the port is missing is *emission*: reproduce what makes the four
+producer sites append, above all **func54475**, which appends event 93 six times with a
+parm stepping 2,4,6,8,10,12 and takes a 12-byte copy of the origin as its argument.  That is
+a 505-instruction state machine with three append sites and no trap calls, i.e. a real
+porting task now rather than an unknown mechanism — and the events it queues (93, 99, 86, 39)
+are *not* the ids the two drains emitted (52 and 88), so entries carry more per-entry data
+than the queued event id, which the drain reads out of the entry struct at `*(e+112)`.  Following the stores that *do* write those ids: `pc 0x9fc9a` in
 **func220026** does `*(obj+184) = func60317(x)` five times (five entities, at spawn), and
 `func60317` is a six-instruction getter, i.e. the id is **read from a configuration
 table**, not a literal; `func277125` writes 88 into the entity built at spawn.  So the
