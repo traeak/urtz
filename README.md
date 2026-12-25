@@ -75,6 +75,7 @@ engine adds: how clean the picture is, and what is added to it.
 | Edge Smoothing | `r_edgeAA` | FXAA or SMAA, for slower graphics cards |
 | Sharpening | `r_sharpen` | crisper textures and edges |
 | Anisotropic Filter | `r_ext_texture_filter_anisotropic` | sharper floors and walls at an angle |
+| Distant Textures | `r_simpleMipMaps` | "Smooth" (0) makes textures far away softer and calmer, "Sharp" (1) is the default |
 | Curve Detail | `r_curveDetail` | rounder arches, pipes and pillars |
 | Contrast | `r_contrast` | darker shadows and brighter lights, or softer ones |
 | Colors | `r_saturation` | paler or richer colors |

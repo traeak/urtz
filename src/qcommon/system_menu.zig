@@ -32,6 +32,7 @@ const quality = [_]Setting{
     .{ .label = "Edge Smoothing:", .cvar = "r_edgeAA", .list = "\"Off\" 0 \"FXAA\" 1 \"SMAA\" 2" },
     .{ .label = "Sharpening:", .cvar = "r_sharpen", .list = "\"Off\" 0 \"Low\" 0.35 \"Mid\" 0.65 \"High\" 1" },
     .{ .label = "Anisotropic Filter:", .cvar = "r_ext_texture_filter_anisotropic", .list = "\"Off\" 0 \"On\" 1 \"2x\" 2 \"4x\" 4 \"8x\" 8 \"16x\" 16" },
+    .{ .label = "Distant Textures:", .cvar = "r_simpleMipMaps", .list = "\"Sharp\" 1 \"Smooth\" 0" },
     .{ .label = "Curve Detail:", .cvar = "r_curveDetail", .list = "\"Normal\" 1 \"Fine\" 2 \"Finest\" 4" },
     .{ .label = "Contrast:", .cvar = "r_contrast", .list = "\"Low\" 0.75 \"Normal\" 1 \"High\" 1.25 \"Highest\" 1.5" },
     .{ .label = "Colors:", .cvar = "r_saturation", .list = "\"Pale\" 0.75 \"Normal\" 1 \"Rich\" 1.25 \"Vivid\" 1.5" },
