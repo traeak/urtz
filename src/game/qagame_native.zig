@@ -558,6 +558,29 @@ fn userinfoValue(ui: []const u8, key: []const u8) []const u8 {
     return "";
 }
 
+/// The team as the player configstring's `t` field spells it: `'0'` free,
+/// `'1'` red, `'2'` blue, `'3'` spectator.  Read off the oracle's cs[544] in
+/// the boot / move / ffa scenarios.
+fn teamCode(team: []const u8) u8 {
+    if (std.mem.eql(u8, team, "free")) return '0';
+    if (std.mem.eql(u8, team, "red")) return '1';
+    if (std.mem.eql(u8, team, "blue")) return '2';
+    return '3'; // spectator, and what an unknown team string means
+}
+
+/// `CS_PLAYERS + clientNum`: the player configstring, which the game keeps in
+/// step with the client's name and team.  The oracle writes it at connect, at
+/// every userinfo change, and again when the client joins a team.
+fn writePlayerConfigstring(cn: usize) void {
+    var buf: [256:0]u8 = undefined;
+    const s = std.fmt.bufPrint(&buf, "n\\{s}\\t\\{c}\\r\\2\\tl\\0\\f0\\\\f1\\\\f2\\\\a0\\0\\a1\\0\\a2\\0", .{
+        std.mem.sliceTo(&clients[cn].name, 0),
+        clients[cn].team_cs,
+    }) catch return;
+    buf[s.len] = 0;
+    trapSetConfigstring(544 + @as(c_int, @intCast(cn)), @ptrCast(&buf));
+}
+
 /// Parse a "x y z" spawn-var value into a vec3.
 fn parseVec3(s: []const u8) [3]f32 {
     var out = [3]f32{ 0, 0, 0 };
@@ -664,7 +687,11 @@ fn spawnEntities() void {
             trapCvarSet("g_enableBreath", "0");
             trapCvarSet("g_enablePrecip", "0");
             trapSetConfigstring(5, "0");
-            trapSetConfigstring(5, "-1");
+            // The -1 rewrite happens in bomb mode (8) and CTF (7) but not in
+            // free for all (0): gt-8 and gt-7 oracles write cs[5]="0" then
+            // cs[5]="-1", the `ffa` oracle stops at "0".  cs[5] holds the
+            // per-round bomb timer, which free for all never runs.
+            if (gametype_num != 0) trapSetConfigstring(5, "-1");
             trapSetConfigstring(2, "0 0 0");
             continue;
         }
@@ -1042,6 +1069,12 @@ const Client = struct {
     /// announcement fires from the spawn-completion tail, far from the
     /// `team` string the join command carried.
     team_digit: u8 = '1',
+    /// The team as the player configstring's `t` field spells it: `'0'` free,
+    /// `'1'` red, `'2'` blue, `'3'` spectator.  Read off the oracle's own
+    /// cs[544]: `\t\3` while the client has joined nothing, `\t\1` after it
+    /// joins red, and `\t\0` once a free-for-all server assigns it to `free`
+    /// (see the `ffa` scenario and `client_userinfo_changed`).
+    team_cs: u8 = '3',
     /// The `angle` spawnarg of the spawn point this client was placed at,
     /// in degrees.  Kept separately from `viewangles` because the frozen
     /// frames between the join and the spawn-completion each run
@@ -2077,12 +2110,12 @@ fn spawnCompletionFrom(cn: usize, already_swept: bool) void {
     const saved_pm = clients[cn].state.pm_type;
     const saved_pm_time = clients[cn].state.pm_time;
     clients[cn].state.pm_type = 0; // PM_NORMAL
-    // CTF settles the spawn over two pmove passes before it links: the
-    // abbey oracle runs the full 9-trace spawn shape twice, back to back
-    // with nothing but structural traps between the two SNAPVECTORs, then
-    // links once and starts the round-start block.  Bomb mode links after
-    // a single pass.
-    if (isCtf()) {
+    // CTF and free for all settle the spawn over two pmove passes before they
+    // link: the abbey oracle runs the full 9-trace spawn shape twice, back to
+    // back with nothing but structural traps between the two SNAPVECTORs, then
+    // links once and starts the round-start block.  Bomb mode links after a
+    // single pass.
+    if (isCtf() or gametype_num == 0) {
         pmovePassMsec(cn, true, 66);
         if (pmove.step_debug) std.debug.print("SETTLE1 cn={d} v=({d:.4},{d:.4},{d:.4}) o=({d:.4},{d:.4},{d:.4})\n", .{ cn, clients[cn].state.velocity[0], clients[cn].state.velocity[1], clients[cn].state.velocity[2], clients[cn].state.origin[0], clients[cn].state.origin[1], clients[cn].state.origin[2] });
         pmovePassMsec(cn, true, 34);
@@ -2111,8 +2144,8 @@ fn spawnCompletionFrom(cn: usize, already_swept: bool) void {
     _ = addTempBody();
     // In CTF the round-start announcement hangs off the end of this pmove
     // instead of riding inside the join, and needs one more temp body than
-    // bomb mode's single one.
-    if (isCtf()) ctfRoundStart(cn);
+    // bomb mode's single one.  Free for all ends up here by the same route.
+    if (isCtf() or gametype_num == 0) ctfRoundStart(cn);
 }
 
 /// The CTF round-start block: a second temp body, the `ccprint "4"`
@@ -2130,12 +2163,25 @@ fn ctfRoundStart(cn: usize) void {
         const b: usize = @intCast(clients[cn].spawn_body);
         g_entities[b].r.current_origin = clients[cn].state.origin;
         trapLinkEntity(&g_entities[b]);
+    } else {
+        // Free for all never ran the spectator CLIENT_BEGIN, so no body was
+        // reserved earlier: the `ffa` oracle allocates it at exactly this point
+        // (LOCATE 121 immediately followed by LINK ent 120).
+        const b: usize = @intCast(num_entities);
+        num_entities += 1;
+        locateGameData();
+        g_entities[b].s.number = @intCast(b);
+        g_entities[b].r.current_origin = clients[cn].state.origin;
+        trapLinkEntity(&g_entities[b]);
+        clients[cn].spawn_body = @intCast(b);
     }
     trapSendServerCommand(@intCast(cn), "scores 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ---");
     trapSetConfigstring(21, "0");
     trapSetConfigstring(24, "180000");
     trapSetConfigstring(1004, "0 0 0");
-    trapSendServerCommand(@intCast(cn), "scoress 0 0 0 0 0 0 0 0 0 0 0 0 ---");
+    // The repeat scores broadcast is a team-game thing; the free-for-all oracle
+    // closes the block on cs[1004].
+    if (gametype_num != 0) trapSendServerCommand(@intCast(cn), "scoress 0 0 0 0 0 0 0 0 0 0 0 0 ---");
 }
 
 /// True when `name` is one of the gameplay cvars G_LogServerSettings
@@ -2598,6 +2644,26 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
     return res;
 }
 
+/// Put a live player on a real spawn point: 9 units above the spawn origin --
+/// verified on both maps checked (firingrange 152,696,24 -> 33; mandolin
+/// -352,4024,208 -> 217), which lifts the body clear of the floor brush -- and
+/// aimed along the spawn point's `angle` spawnarg, the yaw the frame-1
+/// step-slide probe then points along.  With the old hardcoded (0,0,64) the
+/// player sat outside the map and every trace came back allsolid.
+fn placeAtSpawn(cn: usize) void {
+    if (chosenSpawn()) |sp| {
+        clients[cn].state.origin = .{ sp[0], sp[1], sp[2] + 9 };
+        clients[cn].spawn_origin = .{ sp[0], sp[1], sp[2] + 9 };
+        clients[cn].viewangles[1] = chosenSpawnAngle();
+        clients[cn].spawn_yaw = chosenSpawnAngle();
+        if (pmove.debug_dump) std.debug.print("SPAWN cn={d} angle={d:.2} sp2={d:.6} origin_z={d:.6}\n", .{ cn, chosenSpawnAngle(), sp[2], sp[2] + 9 });
+        // Seed the one-frame angle pipeline with the spawn yaw too, so the
+        // first lagged read still points where the player was aimed at spawn
+        // rather than at a default 0 deg.
+        clients[cn].prev_cmd_angles = clients[cn].viewangles;
+    }
+}
+
 /// Reproduce the oracle's live-spawn sequence emitted by a `team <red|blue>`
 /// client command: unlink the old spectator body, announce the join, update
 /// the player configstring + team lists, run the spawn-point selection box
@@ -2607,6 +2673,7 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
 fn spawnLivePlayer(cn: usize, team: []const u8) void {
     const is_red = std.mem.eql(u8, team, "red");
     const team_digit: u8 = if (is_red) '1' else '2';
+    clients[cn].team_cs = team_digit;
 
     // 1: unlink the old (spectator) body.
     trapUnlinkEntity(&g_entities[cn]);
@@ -3451,9 +3518,11 @@ pub export fn vmMain(
                 if (!ctf_blue_present) trapPrint("^3WARNING: No team_CTF_blueflag in map");
             }
             trapPrint("-----------------------------------\n");
-            // cs[1001] is written in gt 8 but absent from every CTF
-            // trace (0 occurrences across all four maps).  Skip it in CTF.
-            if (gametype_num != 7) trapSetConfigstring(1001, "");
+            // cs[1001] is written in gt 8 but absent from every CTF (gt 7)
+            // and free-for-all (gt 0) oracle trace (0 occurrences across all
+            // four maps), so it belongs to the bomb round lifecycle, like the
+            // cs[5] "-1" rewrite above.
+            if (gametype_num == 8) trapSetConfigstring(1001, "");
             _ = trapCvarIntegerValue("bot_enable");
             trapSetConfigstring(1000, "0");
             trapSetConfigstring(1007, "5");
@@ -3504,10 +3573,19 @@ pub export fn vmMain(
             var uibuf: [1024]u8 align(4) = std.mem.zeroes([1024]u8);
             // 0: read the connecting client's userinfo
             trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf), 1024);
+            // The team this client gets.  Free for all has no teams to join, so
+            // the client arrives as `free`; a team game keeps it a spectator
+            // until it joins one (the `move` oracle connects with
+            // `\team\red` in its userinfo and still gets `\t\3`).  Field 0 of
+            // session0 and the `t` field of cs[544] both carry this digit.
+            clients[cn].team_cs = if (gametype_num == 0) '0' else '3';
             // 1: clock read
             _ = trapMilliseconds();
             // 2..3: session cvars
-            trapCvarSet("session0", "3,0,0,60000,0,0,0,0,0");
+            var sess: [64:0]u8 = undefined;
+            const sl = std.fmt.bufPrint(&sess, "{c},0,0,60000,0,0,0,0,0", .{clients[cn].team_cs}) catch "3,0,0,60000,0,0,0,0,0";
+            sess[sl.len] = 0;
+            trapCvarSet("session0", @ptrCast(&sess));
             trapCvarSet("sessIgnore0", "");
             // 4..5: userinfo read + write-back
             trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf), 1024);
@@ -3521,13 +3599,16 @@ pub export fn vmMain(
             const pnl = @min(pname.len, 63);
             @memcpy(clients[cn].name[0..pnl], pname[0..pnl]);
             clients[cn].name[pnl] = 0;
-            var cs544_buf: [256:0]u8 = undefined;
-            const cs544_s = std.fmt.bufPrint(&cs544_buf, "n\\{s}\\t\\3\\r\\2\\tl\\0\\f0\\\\f1\\\\f2\\\\a0\\0\\a1\\0\\a2\\0", .{pname}) catch unreachable;
-            cs544_buf[cs544_s.len] = 0;
-            trapSetConfigstring(544, @ptrCast(&cs544_buf));
-            // 7..8: team-list cvars
-            trapCvarSet("g_redTeamList", "");
-            trapCvarSet("g_blueTeamList", "");
+            // Still unassigned, so the configstring says spectator (`\t\3`);
+            // a free-for-all server corrects it to `\t\0` on the userinfo
+            // change that follows this call.
+            writePlayerConfigstring(cn);
+            // 7..8: team-list cvars -- a free-for-all server has no teams to
+            // list, and the `ffa` oracle emits neither set.
+            if (gametype_num != 0) {
+                trapCvarSet("g_redTeamList", "");
+                trapCvarSet("g_blueTeamList", "");
+            }
             // 9: connect broadcast
             var conn_buf: [256:0]u8 = undefined;
             const conn_s = std.fmt.bufPrint(&conn_buf, "print \"{s}^7 connected\n\"", .{pname}) catch unreachable;
@@ -3543,6 +3624,25 @@ pub export fn vmMain(
         },
         @backingInt(GameCommand.client_begin) => {
             const cn: usize = @intCast(arg0);
+            // Free for all puts the client straight into the game: the
+            // userinfo change assigned it `free`, so CLIENT_BEGIN spawns the
+            // body instead of the spectator welcome block.  The oracle's
+            // `ffa` sequence is the spawn-point sweep, the userinfo read, and
+            // then exactly the tail a CTF join takes -- unlink the player's own
+            // slot, one clearance query, relink, the spawn-shape pmove -- with
+            // the PM_FREEZE that follows it covering thinks 0..21.
+            if (cn < MAX_CLIENTS and clients[cn].team_cs == '0' and !clients[cn].spawned) {
+                placeAtSpawn(cn);
+                clients[cn].state.mins = .{ -15, -15, -24 };
+                clients[cn].state.maxs = .{ 15, 15, 45 };
+                clients[cn].spawned = true;
+                spawnCompletionFrom(cn, false);
+                clients[cn].spawn_done = true;
+                clients[cn].spawn_freeze = 1;
+                clients[cn].state.pm_type = 4; // PM_FREEZE
+                clients[cn].state.pm_time = 1100;
+                return 0;
+            }
             if (cn < MAX_CLIENTS) {
                 clients[cn].state.origin = .{ 0, 0, 64 };
                 clients[cn].state.ground_entity = 1023;
@@ -3608,7 +3708,33 @@ pub export fn vmMain(
             trapSetConfigstring(1004, "0 0 0");
             return 0;
         },
-        @backingInt(GameCommand.client_userinfo_changed) => return 0,
+        @backingInt(GameCommand.client_userinfo_changed) => {
+            const cn: usize = @intCast(arg0);
+            if (cn >= MAX_CLIENTS) return 0;
+            // G_ClientUserinfoChanged: re-read the userinfo and keep the
+            // player configstring in step with name and team.  In free for all
+            // there is no team to join, so this is where the client gets `free`
+            // -- the real engine's games.log shows ClientSpawn between the
+            // ClientUserinfoChanged and the ClientBegin, and the `ffa` oracle
+            // writes cs[544] with `\t\0` here.  `boot` never issues this call,
+            // which is why no scenario recorded before `ffa` ever saw a live
+            // free-for-all player.
+            var uibuf: [1024]u8 align(4) = std.mem.zeroes([1024]u8);
+            trapGetUserinfo(@intCast(cn), @ptrCast(&uibuf), 1024);
+            const ui = std.mem.sliceTo(&uibuf, 0);
+            const name_raw = userinfoValue(ui, "name");
+            if (name_raw.len != 0) {
+                const nl = @min(name_raw.len, 63);
+                @memcpy(clients[cn].name[0..nl], name_raw[0..nl]);
+                clients[cn].name[nl] = 0;
+            }
+            // Only the free-for-all assignment is observed, so that is the only
+            // one applied: in a team game the client keeps whatever team it
+            // joined, and a userinfo change must not demote it to spectator.
+            if (gametype_num == 0) clients[cn].team_cs = '0';
+            writePlayerConfigstring(cn);
+            return 0;
+        },
         @backingInt(GameCommand.client_disconnect) => {
             const cn: usize = @intCast(arg0);
             if (cn < MAX_CLIENTS) clearClientState(cn);

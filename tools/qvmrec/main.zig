@@ -482,6 +482,44 @@ pub fn main(init: std.process.Init) !void {
             ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }
         _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    } else if (std.mem.eql(u8, scenario, "ffa")) {
+        // Free For All, exactly as a real client arrives: no `team` command
+        // ever comes, and the game still spawns a live body.  The real
+        // engine's games.log for the reference QVM says so in order --
+        // ClientConnect, ClientUserinfoChanged (userinfo `t\0`, i.e. free),
+        // ClientSpawn, ClientBegin -- so the spawn is driven by the userinfo
+        // change and CLIENT_BEGIN, not by a join command.  `boot` cannot see
+        // any of it: it stops at frame 10, inside the 1100 ms PM_FREEZE, and a
+        // frozen player emits no collision traps at all.  This runs past the
+        // freeze (QVMREC_FRAMES, default 60) with the same drive profile as
+        // `move`, so pmove, ground traces and the spawn selection are all
+        // exercised for a player that never joined a team.
+        const ui = "\\name\\Free\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
+        @memcpy(eng.userinfo[0][0..ui.len], ui);
+        eng.ui_len[0] = ui.len;
+        const gt = if (init.environ_map.get("QVMREC_GAMETYPE")) |v| v else "0";
+        eng.preSeed("g_gametype", gt);
+        std.debug.print("qvmrec: pre-seeded g_gametype={s} (Free For All)\n", .{gt});
+        ok = ok and call(vm, &rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
+        ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
+        // SV_DirectConnect runs SV_UserinfoChanged before the client enters
+        // the game; this is the call that makes URT spawn it.
+        ok = ok and call(vm, &rec, GAME_CLIENT_USERINFO_CHANGED, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        var f: c_int = 0;
+        const nframes: c_int = if (init.environ_map.get("QVMREC_FRAMES")) |v| @intCast(std.fmt.parseInt(i64, v, 10) catch 60) else 60;
+        while (ok and f < nframes) : (f += 1) {
+            eng.tick(50);
+            var cmd = qvm_engine.UserCmd{};
+            cmd.forwardmove = 127;
+            cmd.rightmove = 40;
+            cmd.angles = .{ 0, @intCast(f * 182), 0 }; // ~1 deg per frame
+            if (@rem(f, 8) == 4) cmd.upmove = 127;
+            eng.setUsercmd(0, cmd);
+            ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        }
+        _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
     } else if (std.mem.eql(u8, scenario, "ctf")) {
         // Capture the Flag.  In this QVM's numbering CTF is gametype 7, read
         // off the name table at data offset 29452 (slot 7 of the table that

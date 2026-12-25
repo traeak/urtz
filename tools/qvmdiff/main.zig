@@ -25,6 +25,7 @@ const GAME_INIT: c_int = 0;
 const GAME_SHUTDOWN: c_int = 1;
 const GAME_CLIENT_CONNECT: c_int = 2;
 const GAME_CLIENT_BEGIN: c_int = 3;
+const GAME_CLIENT_USERINFO_CHANGED: c_int = 4;
 const GAME_CLIENT_COMMAND: c_int = 6;
 const GAME_CLIENT_THINK: c_int = 7;
 const GAME_RUN_FRAME: c_int = 8;
@@ -52,6 +53,8 @@ fn callName(c: c_int) []const u8 {
         1 => "GAME_SHUTDOWN",
         2 => "GAME_CLIENT_CONNECT",
         3 => "GAME_CLIENT_BEGIN",
+        4 => "GAME_CLIENT_USERINFO_CHANGED",
+        6 => "GAME_CLIENT_COMMAND",
         7 => "GAME_CLIENT_THINK",
         8 => "GAME_RUN_FRAME",
         else => "GAME_UNKNOWN",
@@ -364,6 +367,35 @@ pub fn main(init: std.process.Init) !void {
         _ = callNative(&rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         var f: c_int = 0;
         while (f < 40) : (f += 1) {
+            eng.tick(50);
+            var cmd = qvm_engine.UserCmd{};
+            cmd.forwardmove = 127;
+            cmd.rightmove = 40;
+            cmd.angles = .{ 0, @intCast(f * 182), 0 }; // ~1 deg per frame
+            if (@rem(f, 8) == 4) cmd.upmove = 127;
+            eng.setUsercmd(0, cmd);
+            _ = callNative(&rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            _ = callNative(&rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        }
+        _ = callNative(&rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    } else if (std.mem.eql(u8, scenario, "ffa")) {
+        // Mirror qvmrec's 'ffa': a free-for-all client that never issues a
+        // `team` command and is spawned anyway, driven past the 1100 ms
+        // PM_FREEZE so the diff compares live pmove and not a frozen stand.
+        const ui = "\\name\\Free\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
+        @memcpy(eng.userinfo[0][0..ui.len], ui);
+        eng.ui_len[0] = ui.len;
+        eng.preSeed("g_gametype", "0");
+        _ = callNative(&rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
+        _ = callNative(&rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
+        _ = callNative(&rec, GAME_CLIENT_USERINFO_CHANGED, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        // Pinned before BEGIN, unlike the team-game scenarios: free for all
+        // spawns the body inside CLIENT_BEGIN, so the spawn point is chosen by
+        // the time that call returns.
+        pinSpawn(oracle_text);
+        _ = callNative(&rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        var f: c_int = 0;
+        while (f < 60) : (f += 1) {
             eng.tick(50);
             var cmd = qvm_engine.UserCmd{};
             cmd.forwardmove = 127;
