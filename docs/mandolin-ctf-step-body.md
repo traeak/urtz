@@ -558,13 +558,51 @@ Two things to fix, and the second is not the velocity law at all:
 * **Trace count.**  The oracle emits 74 `mask=0 clip=65537` camera traces plus one
   `mask=1022 clip=65537`; the port emits 90 of the former and none of the latter.  The
   per-think pattern is confirmed identical (down-probe 0.25, move, down-probe 0.25 at the
-  new position), so 90 vs 75 means **the port runs the camera phase for roughly five to six
-  thinks too many** — a stop/settle condition, independent of the velocity law.
+  new position).  An earlier reading here said the port therefore ran the camera phase five or
+  six thinks too many; that is **wrong** — see the ledger correction further down: probes match
+  at 48 each and the torso family matches at 24 thinks, so the excess move-shaped traces come
+  from the dead client's pmove, which also traces with `hull 24 / clip=65537`.
 * **The one `mask=1022` trace** — a camera-family hull-24/65537 trace that passes
   `ENTITYNUM_WORLD`, emitted exactly once.  The port never passes the world on a camera
   trace, and the wall-ride probe already shows the game using exactly this pair (probe
   against the entity, then against the world), so the camera very likely does the same on
   one specific frame.
+
+### The ramp is not a smoothing law — the camera looks like it is *sliding*
+
+The port already carries a watchpoint-derived law for this velocity (see `handleCommand`'s
+kill branch, watchpoint on `0x18cc0`): every dead think the camera's velocity is **recomputed**
+as the unit downslope direction of the current ground plane scaled to **exactly 12** —
+
+```c
+t = clip((0,0,-12), n);  v = t/|t| * 12;
+```
+
+That explains the measured start of exactly 12.000 immediately.  But it cannot explain the rest:
+a law that renormalises to 12 every think cannot produce 17.5, 21.3, 23.9 … 29.7.  So between
+"recompute to 12 from the plane" and "trace from the position" there is an **acceleration along
+the surface**, and its signature is exactly what a slide does: a monotone ramp to a terminal
+speed (here ≈29–30) with increments shrinking geometrically, and a direction that tracks the
+ground normal as the slider crosses the surface — which is the 3.5°→1.9°/think rotation, and
+why a fixed-target exponential fit only works on some windows.
+
+In other words this is very likely the **same slide machinery** (`slideMove`, slide friction and
+acceleration, the terminal-speed behaviour) that was ported for wall-riding this session, not a
+camera-specific velocity model.  That is a much better lead than the fit: the constants are
+already constrained by the wall-ride work — e.g. the ground accel measured there was
+`friction + 0.05` and the terminal speed follows from friction, so the ≈30 saturation is a
+prediction to check against those numbers rather than a free parameter.  Check whether the
+camera's per-think speed obeys `v_next = v + dt·(accel − friction·v)` with the *slide*
+parameters before inventing anything camera-local.
+
+Ledger correction, too: the excess traces are **not** the camera phase running too many thinks.
+The probe traces match exactly on both sides (48 each = 2/think), and the torso family matches
+at 24, so the death phase is 24 thinks in both.  The mismatch is in *move*-shaped traces
+(oracle 27, port 42) under `hull 24 / clip=65537`, a shape the dead client's **pmove** also
+emits — `state.tracemask = 65537` is set for the dead client, so our extra move traces come
+from pmove paths (slide/ground/wall-ride probes) that the oracle's dead-client pmove does not
+run.  Counting by shape family rather than by name is what separated these: the earlier
+"five to six thinks too many" reading in this document was wrong.
 
 Also still open on the shape ledger: `-15,-15,-24 / 15,15,45 / mask=0 clip=33619969` is
 oracle 39, port 38 — one missing, unrelated to the camera (that family is the torso checks).
