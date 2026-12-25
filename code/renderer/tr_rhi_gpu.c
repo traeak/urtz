@@ -163,6 +163,7 @@ static void GPUR_Draw( const rhiDraw_t *d ) {
 	g.numVertexes = d->numVertexes;
 	g.numIndexes = d->numIndexes;
 	g.indexes = d->indexes;
+	g.sameIndexes = d->sameIndexes;
 	g.xyz = d->xyz;
 	g.xyzStride = d->xyzStride;
 	g.colors = d->colors;

@@ -126,6 +126,7 @@ fn newDraw(r: std.Random) c.rhiDraw_t {
     if (chance(r, 3)) d.light = .{ num(r, 900), num(r, 900), num(r, 900), num(r, 1) };
     if (chance(r, 3)) d.soft = num(r, 90);
     d.map = @intFromBool(chance(r, 2));
+    if (chance(r, 2)) d.sameIndexes = r.int(c_uint);
     if (chance(r, 3)) d.shine = .{ num(r, 1), num(r, 1) };
     if (chance(r, 5)) d.shadow = cast(c_int, pick(r, 33));
     if (!chance(r, 5)) d.image[0] = &images[pick(r, image_count)];

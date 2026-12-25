@@ -152,6 +152,7 @@ fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
     g.numVertexes = d.*.numVertexes;
     g.numIndexes = d.*.numIndexes;
     g.indexes = d.*.indexes;
+    g.sameIndexes = d.*.sameIndexes;
     g.xyz = d.*.xyz;
     g.xyzStride = d.*.xyzStride;
     g.colors = d.*.colors;

@@ -481,6 +481,8 @@ var pipelines: std.AutoHashMapUnmanaged(u32, *c.SDL_GPUGraphicsPipeline) = .empt
 /// (what most frames need)
 var vertices: UploadList(Vertex, Transfer, 1 << 16) = .{};
 var indices: UploadList(u32, Transfer, 1 << 18) = .{};
+/// gpuDraw_t.sameIndexes of the last draw, and where its indexes are in `indices`
+var known_indexes: struct { number: u32 = 0, first: u32 = 0 } = .{};
 var cmds: std.ArrayListUnmanaged(Cmd) = .empty;
 var views: std.ArrayListUnmanaged(View) = .empty;
 /// the entry of `views` for the current view state; null when that changed
@@ -642,6 +644,7 @@ pub fn shutdown() void {
     ibuf_cap = 0;
     vertices.deinit();
     indices.deinit();
+    known_indexes = .{};
     cmds.clearAndFree(gpa);
     shadow_cmds.clearAndFree(gpa);
     shadow_count = 0;
@@ -1357,6 +1360,7 @@ fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
     defer {
         vertices.clear();
         indices.clear();
+        known_indexes = .{};
         cmds.clearRetainingCapacity();
         shadow_cmds.clearRetainingCapacity();
         views.clearRetainingCapacity();
@@ -1596,7 +1600,6 @@ fn viewIndex() ?u32 {
 export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
     if (device == null or d.numIndexes <= 0 or d.numVertexes <= 0) return;
     const base: u32 = vertices.len;
-    const first: u32 = indices.len;
 
     const out = vertices.add(cast(u32, d.numVertexes)) orelse return;
     vertex.fill(out, .{
@@ -1607,7 +1610,13 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
         .st = .{ @ptrCast(d.st[0]), @ptrCast(d.st[1]) },
         .st_stride = .{ cast(usize, d.stStride[0]), cast(usize, d.stStride[1]) },
     });
-    if (!indices.append(d.indexes[0..cast(usize, d.numIndexes)])) return;
+    // the stages of a shader have the same triangles
+    if (d.sameIndexes == 0 or d.sameIndexes != known_indexes.number) {
+        const at = indices.len;
+        if (!indices.append(d.indexes[0..cast(usize, d.numIndexes)])) return;
+        known_indexes = .{ .number = d.sameIndexes, .first = at };
+    }
+    const first = known_indexes.first;
     if (d.shadow != 0) {
         shadow_cmds.append(gpa, .{
             .shadow = cast(u32, d.shadow),

@@ -16,6 +16,15 @@ pub export var tess: c.shaderCommands_t = std.mem.zeroes(c.shaderCommands_t);
 /// What every draw of the batch shares
 var base: c.rhiDraw_t = std.mem.zeroes(c.rhiDraw_t);
 
+/// rhiDraw_t.sameIndexes of the last draws
+var last_indexes: c_uint = 0;
+
+/// For draws with indexes that none had before
+fn newIndexes() c_uint {
+    last_indexes = @max(last_indexes +% 1, 1);
+    return last_indexes;
+}
+
 fn initDraw(polygon_offset: c.qboolean) void {
     var cull: c_int = cast(c_int, tess.shader.*.cullType);
     if (c.backEnd.currentEntity.*.e.renderfx & c.RF_SWAPCULL != 0 and cull < c.CT_TWO_SIDED) {
@@ -30,6 +39,7 @@ fn initDraw(polygon_offset: c.qboolean) void {
     base.numVertexes = tess.numVertexes;
     base.numIndexes = tess.numIndexes;
     base.indexes = &tess.indexes;
+    base.sameIndexes = newIndexes();
     base.xyz = &tess.xyz[0];
     base.xyzStride = @sizeOf([4]f32);
     base.color = @splat(1);
@@ -149,10 +159,20 @@ fn computeColors(stage: *const c.shaderStage_t) void {
     };
 }
 
-fn computeTexCoords(stage: *const c.shaderStage_t) void {
+/// Where a stage's texture coordinates are
+const Coords = struct { st: *const [2]f32, stride: c_int };
+
+fn computeTexCoords(stage: *const c.shaderStage_t) [2]Coords {
     const n = calc.count();
-    for (&stage.bundle, &tess.svars.texcoords) |*bundle, *texcoords| {
+    var where: [2]Coords = undefined;
+    for (&where, &tess.svars.texcoords) |*w, *texcoords| w.* = .{ .st = &texcoords[0], .stride = @sizeOf([2]f32) };
+    for (&stage.bundle, &tess.svars.texcoords, &where) |*bundle, *texcoords, *w| {
         const st = texcoords[0..n];
+        // as they are in the batch: not copied
+        if (bundle.numTexMods <= 0 and (bundle.tcGen == c.TCGEN_TEXTURE or bundle.tcGen == c.TCGEN_LIGHTMAP)) {
+            w.* = .{ .st = &tess.texCoords[0][if (bundle.tcGen == c.TCGEN_TEXTURE) 0 else 1], .stride = @sizeOf([2][2]f32) };
+            continue;
+        }
         switch (bundle.tcGen) {
             c.TCGEN_IDENTITY => @memset(st, @splat(0)),
             c.TCGEN_TEXTURE => for (st, tess.texCoords[0..n]) |*to, from| {
@@ -171,7 +191,12 @@ fn computeTexCoords(stage: *const c.shaderStage_t) void {
             },
             c.TCGEN_FOG => calc.fogTexCoords(st),
             c.TCGEN_ENVIRONMENT_MAPPED => calc.environmentTexCoords(st),
-            c.TCGEN_BAD => return, // a bundle that isn't used, and so is the next
+            c.TCGEN_BAD => {
+                // a bundle that isn't used, and so is the next; or a stage after
+                // one that r_detailTextures 0 left out, which shader.zig passes over
+                w.* = .{ .st = &tess.texCoords[0][if (bundle.isLightmap != 0) 1 else 0], .stride = @sizeOf([2][2]f32) };
+                return where;
+            },
             else => {},
         }
 
@@ -193,15 +218,15 @@ fn computeTexCoords(stage: *const c.shaderStage_t) void {
             }
         }
     }
+    return where;
 }
 
 fn drawStages() void {
-    const st_stride = @sizeOf([2]f32);
     for (tess.xstages[0..c.MAX_SHADER_STAGES]) |p| {
         if (p == null) break;
         const stage: *const c.shaderStage_t = p;
         computeColors(stage);
-        computeTexCoords(stage);
+        const coords = computeTexCoords(stage);
 
         const first = &stage.bundle[0];
         const second = &stage.bundle[1];
@@ -211,8 +236,8 @@ fn drawStages() void {
         if (second.image[0] != null) {
             // two textures at once: multiplied, or added
             d.source = c.RHI_SRC_MULTITEX;
-            setTexture(&d, 0, animatedImage(first), &tess.svars.texcoords[0][0], st_stride);
-            setTexture(&d, 1, animatedImage(second), &tess.svars.texcoords[1][0], st_stride);
+            setTexture(&d, 0, animatedImage(first), coords[0].st, coords[0].stride);
+            setTexture(&d, 1, animatedImage(second), coords[1].st, coords[1].stride);
             d.texEnv1 = if (c.r_lightmap.*.integer != 0) c.GL_REPLACE else tess.shader.*.multitextureEnv;
         } else {
             d.source = c.RHI_SRC_STAGE;
@@ -220,7 +245,7 @@ fn drawStages() void {
             const vertex_light = (c.r_vertexLight.*.integer != 0 and c.r_uiFullScreen.*.integer == 0) or
                 c.glConfig.hardwareType == c.GLHW_PERMEDIA2;
             const bare = first.vertexLightmap != 0 and vertex_light and c.r_lightmap.*.integer != 0;
-            setTexture(&d, 0, if (bare) c.tr.whiteImage else animatedImage(first), &tess.svars.texcoords[0][0], st_stride);
+            setTexture(&d, 0, if (bare) c.tr.whiteImage else animatedImage(first), coords[0].st, coords[0].stride);
         }
         draw(&d);
 
@@ -296,6 +321,7 @@ fn drawDlights() void {
         d.source = c.RHI_SRC_DLIGHT;
         d.numIndexes = cast(c_int, num);
         d.indexes = &hit;
+        d.sameIndexes = newIndexes();
         d.colors = &colors[0];
         setTexture(&d, 0, c.tr.dlightImage, &st[0], @sizeOf([2]f32));
         // only where the surface itself was drawn: alpha tested ones have holes
@@ -358,6 +384,7 @@ fn drawPixelDlights() void {
         d.source = c.RHI_SRC_DLIGHT;
         d.numIndexes = cast(c_int, num);
         d.indexes = &hit;
+        d.sameIndexes = newIndexes();
         d.colors = &normals[0];
         const color: [3]f32 = .{ dl.color[0] * brightness, dl.color[1] * brightness, dl.color[2] * brightness };
         const most = @max(color[0], color[1], color[2]);

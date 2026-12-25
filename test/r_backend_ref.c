@@ -289,6 +289,7 @@ void UrtGpu_Draw( const gpuDraw_t *d ) {
 		d->depthEqual, d->lineMode, d->lineList, d->stencil, d->cull, d->polygonOffset, d->texEnv, d->alphaTest );
 	logf_( " %d verts %d %x colors %x color %x %d indexes %x\n", d->numVertexes, d->xyzStride, hash( d->xyz, d->numVertexes > 0 ? d->numVertexes * d->xyzStride : 0 ),
 		d->colors ? hash( d->colors, d->numVertexes * 4 ) : 1, hash( d->color, 16 ), d->numIndexes, hash( d->indexes, d->numIndexes > 0 ? d->numIndexes * 4 : 0 ) );
+	logf_( " same indexes %u\n", d->sameIndexes );
 	logf_( " light %x soft %g map %d shadow %d shine %g %g\n", hash( d->light, 16 ), d->soft, d->map, d->shadow, d->shine[0], d->shine[1] );
 	for ( i = 0; i < 2; i++ ) {
 		logf_( " texture %d stride %d %x\n", d->tex[i], d->stStride[i], d->st[i] && d->numVertexes > 0 ? hash( d->st[i], ( d->numVertexes - 1 ) * d->stStride[i] + 8 ) : 1 );

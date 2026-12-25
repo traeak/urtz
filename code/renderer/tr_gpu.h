@@ -51,6 +51,7 @@ typedef struct {
 	int				numVertexes;
 	int				numIndexes;
 	const unsigned int	*indexes;
+	unsigned int	sameIndexes;	/* as rhiDraw_t's */
 
 	const float		*xyz;
 	int				xyzStride;

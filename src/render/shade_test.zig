@@ -217,10 +217,12 @@ fn toTime(t: f32) c_int {
 fn bundleOf(r: std.Random, at: usize, unit: usize, tc_gen: ?c_uint) c.textureBundle_t {
     var b = std.mem.zeroes(c.textureBundle_t);
     for (&b.image) |*im| im.* = &images[pick(r, images.len)];
-    if (unit == 1 and chance(r, 2) != 0) b.image[0] = null;
+    const no_image = unit == 1 and chance(r, 2) != 0;
     b.numImageAnimations = cast(c_int, if (chance(r, 3) != 0) pick(r, 9) else 1);
     b.imageAnimationSpeed = num(r, 10);
     b.tcGen = cast(c_uint, tc_gen orelse if (unit == 1 and chance(r, 3) != 0) 0 else 1 + pick(r, 6));
+    // (what has an image always has coordinates: shader.zig)
+    if (no_image or b.tcGen == c.TCGEN_BAD) b.image[0] = null;
     b.tcGenVectors = .{ vec(r, 0.1), vec(r, 0.1) };
     b.isVideoMap = cast(c_uint, chance(r, 30));
     b.videoMapHandle = cast(c_int, pick(r, 32));
@@ -367,7 +369,8 @@ test "every way to make colours" {
 test "every way to make texture coordinates" {
     var prng: std.Random.DefaultPrng = .init(2);
     const r = prng.random();
-    for (0..8) |gen| for (0..10) |mod| for (0..2) |unit| for (0..20) |_| {
+    // (without one, the C has what was left there: the next test)
+    for (1..8) |gen| for (0..10) |mod| for (0..2) |unit| for (0..20) |_| {
         setup(r);
         newShader(r, 1, 0);
         var b = fill(r, false);
@@ -377,6 +380,38 @@ test "every way to make texture coordinates" {
         b.fog = cast(c_int, pick(r, 4));
         _ = try both(b);
     };
+}
+
+test "a stage without a way to make them has the texture's or the lightmap's" {
+    const Seen = struct {
+        var st: [*]const [2]f32 = undefined;
+        var stride: c_int = 0;
+        fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
+            if (d.*.source != c.RHI_SRC_STAGE and d.*.source != c.RHI_SRC_MULTITEX) return;
+            st = @ptrCast(d.*.st[0]);
+            stride = d.*.stStride[0];
+        }
+    };
+    var prng: std.Random.DefaultPrng = .init(12);
+    const r = prng.random();
+    const old = c.rhi.Draw;
+    defer c.rhi.Draw = old;
+    for (0..2) |lightmap| {
+        setup(r);
+        newShader(r, 2, 0);
+        for ([_]Cvar{ .lightmap, .show_tris, .show_normals, .debug_sort }) |cv| s_cvar(@backingInt(cv), 0);
+        for (stages[0..2]) |*s| {
+            s.rgbGen = c.CGEN_IDENTITY;
+            s.alphaGen = c.AGEN_IDENTITY;
+            for (&s.bundle) |*bundle| bundle.numTexMods = 0;
+        }
+        stages[1].bundle[0].tcGen = c.TCGEN_BAD;
+        stages[1].bundle[0].isLightmap = cast(c_uint, lightmap);
+        c.rhi.Draw = &Seen.draw;
+        _ = one(0, fill(r, false));
+        try testing.expectEqual(@as([*]const [2]f32, @ptrCast(&tess.texCoords[0][lightmap])), Seen.st);
+        try testing.expectEqual(16, Seen.stride);
+    }
 }
 
 test "every deformation" {
@@ -423,6 +458,72 @@ test "lights" {
         if (std.mem.find(u8, try both(b), "draw 5 ") != null) drawn += 1;
     };
     try testing.expect(1000 < drawn);
+}
+
+// ---- draws with the same indexes, which the C doesn't tell ------------------
+
+const Same = struct {
+    var number: c_uint = 0;
+    var count: usize = 0;
+    var indexes: [c.SHADER_MAX_INDEXES]c.glIndex_t = undefined;
+    /// all numbers so far are at most this
+    var most: c_uint = 0;
+    var repeated: usize = 0;
+    var wrong: usize = 0;
+
+    fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
+        const list = d.*.indexes[0..cast(usize, d.*.numIndexes)];
+        const same = std.mem.eql(c.glIndex_t, list, indexes[0..count]);
+        if (d.*.sameIndexes == 0) {
+            wrong += 1;
+        } else if (d.*.sameIndexes == number) {
+            if (same) repeated += 1 else wrong += 1;
+        } else if (d.*.sameIndexes <= most and d.*.source != c.RHI_SRC_FOG) wrong += 1; // (the fog's are the stages' again)
+        number = d.*.sameIndexes;
+        most = @max(most, number);
+        count = list.len;
+        @memcpy(indexes[0..count], list);
+    }
+};
+
+test "draws that say they have the same indexes do" {
+    var prng: std.Random.DefaultPrng = .init(11);
+    const r = prng.random();
+    const old = c.rhi.Draw;
+    defer c.rhi.Draw = old;
+    defer s_cvar(@backingInt(Cvar.dlight_mode), 0);
+    for (0..4000) |i| {
+        setup(r);
+        newShader(r, 1 + pick(r, 4), pick(r, 2));
+        var b = fill(r, false);
+        const center = tess.xyz[0];
+        for (&dlights) |*d| {
+            const off = vec(r, 300);
+            for (0..3) |k| d.transformed[k] = center[k] + off[k];
+        }
+        b.iterator = cast(c_int, i % 3);
+        b.dlights = @bitCast(r.int(c_uint) & r.int(c_uint));
+        b.fog = cast(c_int, pick(r, 4));
+        s_cvar(@backingInt(Cvar.dlight_mode), cast(c_int, i / 3 % 2));
+        s_brightness(2);
+        c.rhi.Draw = &Same.draw;
+        _ = one(0, b);
+    }
+    try testing.expectEqual(0, Same.wrong);
+    try testing.expect(2000 < Same.repeated);
+
+    // every stage but the first says so
+    setup(r);
+    newShader(r, 4, 0);
+    for (stages[0..4]) |*s| {
+        s.rgbGen = c.CGEN_IDENTITY;
+        s.alphaGen = c.AGEN_IDENTITY;
+        for (&s.bundle) |*bundle| bundle.numTexMods = 0;
+    }
+    for ([_]Cvar{ .lightmap, .show_tris, .show_normals, .debug_sort }) |cv| s_cvar(@backingInt(cv), 0);
+    Same.repeated = 0;
+    _ = one(0, fill(r, false));
+    try testing.expectEqual(3, Same.repeated);
 }
 
 // ---- lights for each pixel (r_dlightMode 1), which the C doesn't have -------

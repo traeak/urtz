@@ -1983,6 +1983,12 @@ except `r_ext_texture_filter_anisotropic`, `r_ext_max_anisotropy` and
   copies from (`src/render/upload_list.zig`), not into lists of their own
   first. That memory may be uncached: write it from its start on, and never
   read it back. `src/render/vertex.zig` makes the vertices, 16 bytes at a time.
+* The draws of a batch have the same triangles: `sameIndexes` (`tr_rhi.h`) says
+  so, and their indexes are copied once. Positions are still copied for each:
+  one vertex offset counts for all of a draw's buffers, so sharing them would
+  take a bind for each draw, for what is estimated at 1% of a frame's time.
+  A stage's texture coordinates come straight from `tess.texCoords` if nothing
+  is done to them; `tess.svars.texcoords` isn't written then.
 * `r_supersample` below 1 draws the views of the world into smaller targets of
   their own, with all their effects, then enlarges them onto the window's
   (`src/render/shaders/enlarge.slang`, Catmull-Rom without its overshoot), where

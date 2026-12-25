@@ -69,6 +69,7 @@ typedef struct {
 	int				numVertexes;
 	int				numIndexes;
 	const glIndex_t	*indexes;
+	unsigned int	sameIndexes;	/* != 0: draws with this number, one after the other, have the same indexes */
 
 	const float		*xyz;			/* 3 floats per vertex */
 	int				xyzStride;		/* bytes */

@@ -137,7 +137,7 @@ static void stub_Draw( const rhiDraw_t *d ) {
 	for ( i = 0; i < 2; i++ ) {
 		logf_( " image %d", d->image[i] ? (int)d->image[i]->texnum : -1 );
 		if ( d->st[i] ) {
-			logf_( " st %d %016llx", d->stStride[i], HASHF( d->st[i], d->stStride[i], 2, d->numVertexes ) );
+			logf_( " st %016llx", HASHF( d->st[i], d->stStride[i], 2, d->numVertexes ) );
 		}
 	}
 	logf_( " env %x light %g %g %g %g soft %a map %d shine %g %g\n", d->texEnv1, d->light[0], d->light[1], d->light[2], d->light[3], d->soft, d->map, d->shine[0], d->shine[1] );
@@ -258,8 +258,7 @@ void s_run( int ref, shader_t *shader, int fog, int iterator, int verts, int ind
 	logf_( "texcoords %016llx\n", HASHF( tess.texCoords, 16, 4, SHADER_MAX_VERTEXES ) );
 	logf_( "vertex colors %016llx\n", HASH( tess.vertexColors, sizeof( tess.vertexColors ) ) );
 	logf_( "colors %016llx\n", HASH( tess.svars.colors, sizeof( tess.svars.colors ) ) );
-	logf_( "st0 %016llx\n", HASHF( tess.svars.texcoords[0], 8, 2, SHADER_MAX_VERTEXES ) );
-	logf_( "st1 %016llx\n", HASHF( tess.svars.texcoords[1], 8, 2, SHADER_MAX_VERTEXES ) );
+	/* (svars.texcoords may differ: the port only writes there what isn't in tess.texCoords) */
 	logf_( "constant %016llx\n", HASH( tess.constantColor255, sizeof( tess.constantColor255 ) ) );
 }
 /* a flare's colour in the fog, as tr_flares.c asks for it */
