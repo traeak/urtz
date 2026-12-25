@@ -795,11 +795,18 @@ fn spawnEntities() void {
         if (std.mem.eql(u8, classname, "info_player_deathmatch")) {
             if (dm_spawn_count < MAX_GENTITIES) {
                 dm_spawns[dm_spawn_count] = origin;
+                // The `angle` spawnarg matters just as much here as on
+                // info_ut_spawn: the oracle aims a free-for-all player along it,
+                // and dropping it put the wishdir 270 deg off on mandolin,
+                // 315 on abbey and 180 on austria (only firingrange, whose
+                // deathmatch points carry angle 0, hid the mistake).
+                dm_spawn_angles[dm_spawn_count] = spawn_angle;
                 dm_spawn_count += 1;
             }
         } else if (std.mem.eql(u8, classname, "info_player_start")) {
             if (start_spawn_count < MAX_GENTITIES) {
                 start_spawns[start_spawn_count] = origin;
+                start_spawn_angles[start_spawn_count] = spawn_angle;
                 start_spawn_count += 1;
             }
         }
@@ -929,7 +936,7 @@ fn spawnEntities() void {
         var k: usize = 0;
         while (k < n) : (k += 1) {
             spawn_points[spawn_point_count] = if (use_start) start_spawns[k] else dm_spawns[k];
-            spawn_angles[spawn_point_count] = 0;
+            spawn_angles[spawn_point_count] = if (use_start) start_spawn_angles[k] else dm_spawn_angles[k];
             spawn_point_count += 1;
         }
     }
@@ -1083,6 +1090,12 @@ const Client = struct {
     /// announcement fires from the spawn-completion tail, far from the
     /// `team` string the join command carried.
     team_digit: u8 = '1',
+    /// Set by the spawn settle that ran through two pmove passes: the oracle's
+    /// ps.viewangles then track the cmd of the *current* think instead of the
+    /// previous one.  CTF and free for all settle this way, bomb mode does not;
+    /// getting it wrong puts the wishdir exactly one cmd step (1 deg on the test
+    /// sweep) behind, which drifts the whole run laterally while x stays put.
+    view_tracks_cmd: bool = false,
     /// The team as the player configstring's `t` field spells it: `'0'` free,
     /// `'1'` red, `'2'` blue, `'3'` spectator.  Read off the oracle's own
     /// cs[544]: `\t\3` while the client has joined nothing, `\t\1` after it
@@ -2130,6 +2143,9 @@ fn spawnCompletionFrom(cn: usize, already_swept: bool) void {
     // links once and starts the round-start block.  Bomb mode links after a
     // single pass.
     if (isCtf() or gametype_num == 0) {
+        // This settle route leaves ps.viewangles tracking the cmd it just read
+        // (no one-frame lag) -- see `readUsercmd` and `Client.view_tracks_cmd`.
+        clients[cn].view_tracks_cmd = true;
         pmovePassMsec(cn, true, 66);
         if (pmove.step_debug) std.debug.print("SETTLE1 cn={d} v=({d:.4},{d:.4},{d:.4}) o=({d:.4},{d:.4},{d:.4})\n", .{ cn, clients[cn].state.velocity[0], clients[cn].state.velocity[1], clients[cn].state.velocity[2], clients[cn].state.origin[0], clients[cn].state.origin[1], clients[cn].state.origin[2] });
         pmovePassMsec(cn, true, 34);
@@ -2137,6 +2153,7 @@ fn spawnCompletionFrom(cn: usize, already_swept: bool) void {
         syncPlayerState(cn);
         linkPlayer(cn);
     } else {
+        clients[cn].view_tracks_cmd = false;
         pmoveCycleShape(cn, true);
     }
     clients[cn].state.pm_type = saved_pm;
@@ -3036,8 +3053,10 @@ const MAX_LOCATIONS: usize = 256;
 /// team spawns -> start_spawns (no bulk check in the observed traces).
 var dm_spawns: [MAX_GENTITIES][3]f32 = undefined;
 var dm_spawn_count: usize = 0;
+var dm_spawn_angles: [MAX_GENTITIES]f32 = undefined;
 var start_spawns: [MAX_GENTITIES][3]f32 = undefined;
 var start_spawn_count: usize = 0;
+var start_spawn_angles: [MAX_GENTITIES]f32 = undefined;
 
 /// G_InitGame's "%i teams with %i entities" line (func2344, replayed by
 /// `QVMREC_TEAMSCAN`).  `entities` counts map entities carrying a `team`
@@ -3661,6 +3680,10 @@ pub export fn vmMain(
             // the PM_FREEZE that follows it covering thinks 0..21.
             if (cn < MAX_CLIENTS and clients[cn].team_cs == '0' and !clients[cn].spawned) {
                 placeAtSpawn(cn);
+                // The `ccprint "4" "<n>" "<name>"` announcement carries the
+                // same team number as the player configstring, and free for all
+                // is team 0 -- not the red/blue default the join path uses.
+                clients[cn].team_digit = clients[cn].team_cs;
                 clients[cn].state.mins = .{ -15, -15, -24 };
                 clients[cn].state.maxs = .{ 15, 15, 45 };
                 clients[cn].spawned = true;
@@ -3879,11 +3902,15 @@ fn readUsercmd(cn: usize) void {
     // On firingrange spawn_yaw = 0 so the lag alone matches; on austria
     // spawn_yaw = 90 deg and the wishdir must be rotated by it or the player
     // walks 90 deg off the wall-slide direction.
-    // CTF's two-pass spawn settle leaves the oracle's view tracking the
-    // *current* cmd (no one-frame lag), while bomb/move keeps the lag.
-    const base_yaw = if (isCtf()) cmd_angles[1] else c.prev_cmd_angles[1];
-    const base_pitch = if (isCtf()) cmd_angles[0] else c.prev_cmd_angles[0];
-    const base_roll = if (isCtf()) cmd_angles[2] else c.prev_cmd_angles[2];
+    // CTF's and free for all's two-pass spawn settle leave the oracle's view
+    // tracking the *current* cmd (no one-frame lag), while bomb/move's single
+    // pass keeps the lag.  That is recorded per client as `view_tracks_cmd` by
+    // `spawnCompletionFrom` rather than inferred from the gametype: the settle
+    // route is what decides it, and free for all shares CTF's route.
+    const track_cmd = clients[cn].view_tracks_cmd;
+    const base_yaw = if (track_cmd) cmd_angles[1] else c.prev_cmd_angles[1];
+    const base_pitch = if (track_cmd) cmd_angles[0] else c.prev_cmd_angles[0];
+    const base_roll = if (track_cmd) cmd_angles[2] else c.prev_cmd_angles[2];
     c.viewangles = .{ base_pitch, base_yaw + c.spawn_yaw, base_roll };
     c.prev_cmd_angles = cmd_angles;
     if (yaw_debug) {
