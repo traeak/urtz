@@ -486,6 +486,7 @@ pub fn main(init: std.process.Init) !void {
         const ui = "\\name\\Gunner\\team\\red\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
         @memcpy(eng.userinfo[0][0..ui.len], ui);
         eng.ui_len[0] = ui.len;
+        if (init.environ_map.get("QVMREC_NOFREEZE") != null) native.skip_spawn_freeze = true;
         // Mirror the recorder: `+set sv_cheats 1` is a pre-seed, in place before
         // the module registers the cvar, so the give below can be accepted.
         if (init.environ_map.get("QVMREC_CHEATS") != null) eng.preSeed("sv_cheats", "1");
@@ -530,7 +531,7 @@ pub fn main(init: std.process.Init) !void {
                 _ = callNative(&rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             }
             var cmd = qvm_engine.UserCmd{};
-            if (f > 4) cmd.buttons = 1;
+            if (f > 4 and init.environ_map.get("QVMREC_NOATTACK") == null) cmd.buttons = 1;
                         // serverTime advances with the clock.  It was left at 0 in the first
             // version of this scenario, which is enough for pmove (movement matched
             // either way) but a weapon-fire path that measures time as

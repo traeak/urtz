@@ -2940,8 +2940,36 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
     // of a 50ms/frame run; the player then starts falling from the spawn
     // point under gravity.
     clients[cn].state.pm_type = 4; // PM_FREEZE
+    // 1100 ms is the value the tracked scenarios are green with, but it is NOT
+    // what the game does.  Measured from the traces-per-frame profile, both the
+    // live and wpn oracles stop their spawn-sweep burst after frame 7 and begin
+    // move traces at frame 8 of a 50 ms run, i.e. the freeze is ~350 ms.
+    //
+    // It cannot simply be shortened.  The old harness sent serverTime = 0 in every
+    // usercmd, so the game's pmove (frametime from command milliseconds) moved the
+    // player nowhere, and the port — frozen until frame 22, stepping a fixed 50 ms
+    // — emitted nothing extra either: the two wrongs hid each other completely.
+    // Setting 350 alone makes the port start live thinks 14 frames early with a
+    // fixed step while the game still does not move, which shifts every subsequent
+    // position: 470 value diffs on live and move, 3313 on dmg, same trap counts.
+    //
+    // So these land together or not at all: derive pmove's frametime from
+    // cmd.serverTime - ps.commandTime the way the game does, THEN cut the freeze to
+    // ~350 ms.  Until then 1100 is the value that keeps the scenarios comparable —
+    // see skip_spawn_freeze below for the experiment that measured this.
     clients[cn].state.pm_time = 1100;
+    if (skip_spawn_freeze) {
+        clients[cn].state.pm_type = 0;
+        clients[cn].state.pm_time = 0;
+    }
 }
+
+/// EXPERIMENT (harness only, QVMREC_NOFREEZE): skip the post-spawn PM_FREEZE.
+/// Used to measure how much of a scenario's divergence the freeze accounts for —
+/// the wpn oracle runs a live think on nearly every frame, which the 1100 ms
+/// freeze forbids.  Not a porting decision in itself: the point is to find out
+/// WHEN the game freezes a spawn, not to assume it never does.
+pub var skip_spawn_freeze: bool = false;
 
 // ---------------------------------------------------------------------------
 // sharedEntity_t — the locate-game-data contract (g_public.h:96).  The

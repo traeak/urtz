@@ -505,7 +505,7 @@ pub fn main(init: std.process.Init) !void {
                 dumpClient0(if (f == 2) "pre" else "post");
             }
             var cmd = qvm_engine.UserCmd{};
-            if (f > 4) cmd.buttons = 1; // BUTTON_ATTACK
+            if (f > 4 and init.environ_map.get("QVMREC_NOATTACK") == null) cmd.buttons = 1; // BUTTON_ATTACK
                         // serverTime advances with the clock.  It was left at 0 in the first
             // version of this scenario, which is enough for pmove (movement matched
             // either way) but a weapon-fire path that measures time as
@@ -532,6 +532,20 @@ eng.setUsercmd(0, cmd);
         var f: c_int = 0;
         while (ok and f < 20) : (f += 1) {
             eng.tick(50);
+            // QVMREC_CMD probe (same idea as the wpn branch): issue one extra
+            // client command mid-run to test whether command handling itself ends
+            // the spawn freeze.
+            if (init.environ_map.get("QVMREC_CMD")) |extra| {
+                if (f == 3) {
+                    var av = [_][]const u8{ extra, "" };
+                    if (std.mem.indexOfScalar(u8, extra, ' ')) |sp| {
+                        av[0] = extra[0..sp];
+                        av[1] = extra[sp + 1 ..];
+                    }
+                    eng.setArgv(&av);
+                    ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+                }
+            }
             var cmd = qvm_engine.UserCmd{};
             cmd.buttons = 1; // BUTTON_ATTACK
             eng.setUsercmd(0, cmd);

@@ -133,6 +133,11 @@ queries (`cl->field_4040 == 0`), and whether the attack needs a live-round playe
 state the scenario never establishes (`session0` only reaches state 1 around frame 24
 even with `g_warmup 0`).
 
+**Update:** most of the 208 is not weapon code at all — it is the spawn freeze being
+750 ms too long, so the port runs 14 fewer live client thinks per run.  See
+`docs/spawn-freeze.md`; the per-frame scan below is the residue (58 with the freeze
+skipped, 1 with the freeze removed entirely).
+
 ## The per-frame system the port is missing
 
 Of the 208 missing traps, the first divergence is not firing at all.  `ClientThink`
