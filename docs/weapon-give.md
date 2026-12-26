@@ -235,6 +235,33 @@ weapon state machine.  Doing it the other way round is a trap: the current `fire
 naive emission that fills the gaps will make the value count jump without anything being
 wrong — read the ordering count first, then the values.
 
+### Measured constants for the shot itself (30 shots, firingrange `fire`)
+
+| quantity | value | how known |
+|---|---|---|
+| cast range | **16384** (`2^14`) | min observed length is exactly 16384.0; the 16384–16387.5 spread is float error in the un-normalised direction vector, so the range is a constant and the direction is not |
+| trace mask | **100663297** = `0x6000001` = `CONTENTS_SOLID │ CONTENTS_MISSILECLIP │ CONTENTS_MOVEABLE` | identical for all 30 shots, i.e. `MASK_SHOT` |
+| origin of the cast | the **eye**, not `ps.origin` | start `(376, 696, 61)` while the hull traces in the same frame start at `(376, 696, 23.125)` — a 37.875 offset, the standing view height |
+| cadence | every 2–3 frames (100–150 ms), only on frames where the button went down | observed gap sequence `3,2,2,2,2,4,2,2,3,2,2,3,3,2,3,2,2,3,3,2,3,1,2,4,3,2,2,2,2` against a tapped button, so `fireTime` ≈ 100 ms and the tap sets, not the level, start the shot |
+| spread | cone of up to **3.07°** off the mean direction | max angular deviation of the 30 unit directions from their mean |
+| effect lifecycle | 1 `G_UNLINKENTITY` + 3 `G_LINKENTITY` per shot, one of them the player's own body (ent 0), one a fresh temp entity (118 seen) | per-shot window above |
+
+### The part that will actually cost time
+
+Shape is cheap; **values need the RNG stream**. The spread is drawn per shot, so matching
+the oracle's trace endpoints — not just issuing a trace of the right mask and range — means
+the port's random sequence must be at the same position as the QVM's on every firing frame.
+That is the same class of work that the pmove velocity quantization and gib-vector draws
+took, and it is why the fire path should be attempted as its own session: fire timing, the
+round-state gate, eye origin, `AngleVectors`, the spread draw, the trace, ammo, and the temp
+entity numbers are each independently checkable, but the spread ties them together through
+one shared sequence.
+
+Also note the gate that took this long to find is still not understood, only mapped: the
+fire path runs in `g_gametype 0` and not in a single-team objective round. Which condition
+the game actually tests — round state, `sess` phase, or team count — is unmeasured, and the
+port will need the real predicate rather than "gametype is FFA" before this is correct.
+
 That ~180 is the size of the weapon subsystem for this
 much shooting — fire → spread/aim → bullet trace → damage → hit events → the temp-entity
 queue — and it is the first honest measurement of it.
