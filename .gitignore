@@ -29,3 +29,6 @@ pi-session-*.html
 qvm-*.tar.gz
 y
 trace.jsonl
+
+# settings a test run may leave here
+/q3config.cfg
