@@ -1132,6 +1132,11 @@ const Client = struct {
     /// the PM_FREEZE countdown below — see the note there for why that matters.
     cmd_msec: i32 = 0,
     cmd_time_last: i32 = 0,
+    /// Command time of the last usercmd the game actually PROCESSED (i.e. ran a live
+    /// think for).  While the spawn freeze holds, the game does not advance its
+    /// `ps.commandTime`, so the gap between `cmd_time_last` and this grows on its own —
+    /// see the freeze charge in client_think.
+    cmd_time_processed: i32 = 0,
     /// View angles decoded from the usercmd, in degrees.  pmove derives the
     /// movement basis from these, so a turning player steers.
     viewangles: [3]f32 = .{ 0, 0, 0 },
@@ -2897,6 +2902,7 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
         clients[cn].spawn_freeze = 1;
         clients[cn].state.pm_type = 4; // PM_FREEZE
         clients[cn].state.pm_time = FREEZE_MS;
+        clients[cn].cmd_time_processed = clients[cn].cmd_time_last;
         return;
     }
     // 23: read userinfo again.
@@ -2966,6 +2972,7 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
     // commands the port still trails the oracle by ~88 traps, which is no longer the
     // release frame (freeze_debug shows it) but what the first live thinks do.
     clients[cn].state.pm_time = FREEZE_MS;
+        clients[cn].cmd_time_processed = clients[cn].cmd_time_last;
     if (skip_spawn_freeze) {
         clients[cn].state.pm_type = 0;
         clients[cn].state.pm_time = 0;
@@ -2999,6 +3006,12 @@ pub var skip_spawn_freeze: bool = false;
 /// Harness diagnostics: print the freeze countdown on every frozen think, so the
 /// release frame can be read directly instead of inferred from when traces start.
 pub var freeze_debug: bool = false;
+/// Run a control-free pmove on a frozen think that received a NEW usercmd, instead of
+/// returning after the usercmd read.  See the notes in the PM_FREEZE branch: the oracle's
+/// spawn descent (33.00000 → 28.99320 → 23.98070 → 23.12500) happens on frozen frames in
+/// wpn, and its frozen frames are completely silent in live — the difference is whether
+/// the command clock advanced.
+pub var freeze_thinks: bool = true;
 
 // ---------------------------------------------------------------------------
 // sharedEntity_t — the locate-game-data contract (g_public.h:96).  The
@@ -3844,6 +3857,7 @@ pub export fn vmMain(
                 clients[cn].spawn_freeze = 1;
                 clients[cn].state.pm_type = 4; // PM_FREEZE
                 clients[cn].state.pm_time = FREEZE_MS;
+        clients[cn].cmd_time_processed = clients[cn].cmd_time_last;
                 return 0;
             }
             if (cn < MAX_CLIENTS) {
@@ -3988,7 +4002,23 @@ pub export fn vmMain(
                 // other rates that agree at those two points; it is not a validated
                 // formula for, say, a 33 ms command stream.  With cmd_msec = 0 this
                 // reduces to exactly the previous behaviour, so no green scenario moves.
-                clients[cn].state.pm_time -= 50 + 2 * clients[cn].cmd_msec;
+                // Charged by the level frame plus the command time that has arrived but
+                // has NOT been processed yet.  While frozen the game does not advance
+                // `ps.commandTime`, so with the harness's serverTime advancing 50 ms per
+                // frame the charge compounds: 100, 150, 200, 250 … and 1100 burns off in
+                // ~6 frames — which is where the game's own two spawn flags flip
+                // (gclient +488 and +4048 both go 0 → 1 at t = 300 ms, docs/spawn-freeze.md).
+                // With a repeated serverTime the gap stays zero, the charge is a plain
+                // 50/frame, and the release lands at frame 22, matching live/move/dmg.
+                // This replaces the earlier `50 + 2 * cmd_msec`, which was a two-point fit
+                // (it released at frame 9, three frames late, and had no mechanism).
+                const unprocessed = @max(0, clients[cn].cmd_time_last - clients[cn].cmd_time_processed);
+                // Only a command that has not been processed yet charges the freeze, and
+                // only such a command runs a frame at all (below).  A repeated usercmd
+                // charges nothing and thinks nothing: that is why live/dmg/move, whose
+                // harness leaves serverTime at 0, are silent through the whole freeze and
+                // only release on the level frame.
+                clients[cn].state.pm_time -= 50 + unprocessed;
                 if (freeze_debug) {
                     std.debug.print("FREEZE think cn={d} ms={d} pm_type={d} pm_time={d} cmd_msec={d} cmd_time={d}\n", .{
                         cn, level_time, clients[cn].state.pm_type, clients[cn].state.pm_time, clients[cn].cmd_msec, clients[cn].cmd_time_last,
@@ -3997,6 +4027,8 @@ pub export fn vmMain(
                 if (clients[cn].state.pm_time <= 0) {
                     clients[cn].state.pm_time = 0;
                     clients[cn].state.pm_type = 0; // PM_NORMAL
+                    // The first think that runs marks everything read so far as processed.
+                    clients[cn].cmd_time_processed = clients[cn].cmd_time_last;
                 }
                 // Go through readUsercmd rather than a bare trapGetUsercmd.
                 // The trap is identical (one G_GET_USERCMD), but the frozen
@@ -4007,6 +4039,22 @@ pub export fn vmMain(
                 // move pointing at cmd[1] (~1 deg) instead of cmd[21]
                 // (~21 deg).
                 readUsercmd(cn);
+                // PM_FREEZE removes CONTROL, not the frame.  The oracle keeps running
+                // the fall through the freeze — its descent steps (33.00000 → 28.99320 →
+                // 23.98070 → 23.12500) land on frames 2, 3 and 4 while the spawn flags are
+                // still unset, and each of those frames carries the usual ground probes
+                // (G_POINT_CONTENTS ×2, G_TRACE ×2).  Returning here instead lost them, and
+                // the only reason that never showed before is that in live/dmg the player
+                // is grounded, so a control-free frame has nothing to trace.
+                if (freeze_thinks and unprocessed > 0) {
+                    const c = &clients[cn];
+                    const saved_cmd = c.cmd;
+                    c.cmd = .{}; // no wish movement, no jump, while frozen
+                    pmovePass(cn, false);
+                    syncPlayerState(cn);
+                    linkPlayer(cn);
+                    c.cmd = saved_cmd;
+                }
                 return 0;
             }
             if (freeze_debug) {
