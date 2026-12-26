@@ -1,0 +1,94 @@
+# Differential state: native qagame vs the shipped QVM
+
+One table, current oracles, so "how far along is the port" has one answer instead of one
+per document. Every number below is `missing / extra / order / value` from
+`tools/qvmdiff/main.zig`, logic traps only.
+
+Reproduce (takes about 70 s for all four maps; the oracles live in `$ORACLE_DIR`, default
+`/tmp/oracles`):
+
+```sh
+zig build qvmrec qvmdiff
+ORACLE_DIR=/tmp/oracles REGEN=1 tools/sweep.sh            # records + diffs all four maps
+ORACLE_DIR=/tmp/oracles tools/sweep.sh firingrange        # reuse oracles, diff only
+```
+
+`REGEN=1` matters more than it looks. The recorder changed how it writes payloads: a
+payload containing a newline used to be written raw, so its tail landed on a stray line the
+parser dropped. An oracle recorded before that (`oneLine` in `src/game/qvm_engine.zig`) makes
+every multi-line payload look truncated *on the oracle side*, inflating each scenario's
+value count. `wpn`'s 74 value diffs were purely that artifact; `dmg`'s 21 survived
+regeneration and really are velocities.
+
+## The matrix
+
+Recorded 2026-08-03, all oracles in current format. Trailing column counts value diffs that
+agree to within 2 f32 ulp — quantization noise rather than divergent logic.
+
+| scenario | firingrange | mandolin | abbey | austria | ulp noise seen |
+|---|---|---|---|---|---|
+| `boot` | 0/0/0/0 | 0/0/0/0 | 0/0/0/0 | 0/0/0/0 | — |
+| `shot` | 0/0/0/0 | 0/0/0/0 | 0/0/0/0 | 0/0/0/0 | — |
+| `live` | 0/0/0/0 | 0/0/0/0 | 0/0/0/0 | 0/0/0/0 | — |
+| `move` | 0/0/0/0 | 0/0/0/0 | 0/0/0/0 | 0/0/0/0 | 2 (fr, mand) |
+| `ctf` | 0/0/0/0 | 0/0/0/**4** | 0/0/0/0 | 0/0/0/**1** | 3 (fr), 2 (abbey) |
+| `ffa` | **2**/0/**1**/**3** | 0/0/0/**108** | 0/0/0/**96** | 0/0/0/**2** | 5, 18, **157**, 20 |
+| `dmg` | 0/0/**1**/**21** | 0/0/**1**/**16** | **1**/0/**1**/**1** | **1**/0/**1**/**1** | 2 (mand), 5 (austria) |
+| `wpn` | 0/0/**1**/0 | 0/0/**1**/0 | 0/0/**1**/0 | 0/0/**1**/0 | — |
+| `fire` | **147**/0/**1**/**18** | **140**/0/**1**/**18** | **140**/0/**1**/**18** | **147**/0/**1**/**19** | — |
+
+Read it as: four scenarios exact on every map; the spawn/join/freeze path exact in shape and
+value (`wpn`); and three real gaps — Free-For-All values, ragdoll velocities, and the weapon
+subsystem.
+
+## What each scenario drives
+
+| name | what it does |
+|---|---|
+| `boot` | connect, no join — module init, configstrings, cvar registration |
+| `shot` | connect + `kill`, no join |
+| `live` | join, stand still; harness repeats `serverTime`, so command time never advances |
+| `move` | join, then forward + right + jump; `serverTime` still fixed |
+| `ffa` | `g_gametype 0`, two joins (the FFA spawn path) |
+| `ctf` | objective gametype, `team red` |
+| `dmg` | join, `kill`, ragdoll: limb entities, `SetBrushModel`, velocity dumps |
+| `wpn` | join, `give ut_weapon_m4` refused (`sv_cheats` off), then held attack, `serverTime` advancing |
+| `fire` | `g_gametype 0` + `sv_cheats` pre-seeded + `give all` + tapped attack + 120 frames — 30 bullet traces per oracle |
+
+## Open items, ranked by what they are
+
+1. **`fire`, 147/140/140/147 missing.** The weapon subsystem is not ported: `WP_FireWeapon`
+   and the bullet path. Shape of one shot is known and pinned —
+   `G_POINT_CONTENTS, G_TRACE×2, G_POINT_CONTENTS, G_SNAPVECTOR, G_UNLINKENTITY, G_TRACE,
+   G_LINKENTITY×3` — as are the constants (range 16384, mask `0x6000001`, eye height
+   37.875, cadence ~100 ms on the press edge, spread ≤ 3.07°). Matching *values* additionally
+   needs the port's random sequence at the same position as the QVM's on every firing frame
+   (~5 draws per shot). `docs/weapon-give.md`.
+2. **`dmg` value diffs, 21 + 16 + 1 + 1.** Ragdoll limb velocities. One limb's `vz` was
+   already pinned to an off-by-0.00140 in a single term; the rest are the same gib-z
+   expression. Real numbers, not format artifacts. `docs/qvm-ragdoll-notes.md`.
+3. **`ffa` values, 108 / 96 / 2 / 3 with 157 near-ulp diffs on abbey.** The abbey row is the
+   interesting one: 96 counted diffs with 157 more inside 2 ulp says a quantity is drifting
+   slightly on many calls, not that one value is badly wrong. Firingrange instead has 2
+   *missing* traps: the port allocates temp entities 121/122 and unlinks a body three times
+   where the game unlinks once — structural, and invisible in the value column.
+4. **One ordering divergence in `wpn`, `ffa`, `dmg`, `fire`.** All four share it: the game's
+   clock read plus the frame's cvar block sits between the first-think unlink and that think's
+   probes. Do not fix it by dropping the move — see "The trap that this turned up" in
+   `docs/spawn-freeze.md`: doing so gives a perfect 0/0/0 and takes `wpn`'s value diffs from
+   74 to 1791.
+5. **`G_PickPlayerStart` is not ported at all.** The harness pins the oracle's choice on every
+   map, so spawn positions agree by construction, not by implementation. This hides real
+   divergence and must be ported before spawn-related numbers can be trusted.
+6. **Not started: cgame (760k of QVM) and ui.** There is no client-side oracle yet — the
+   harness compares *server* trap streams — so a client differential has to be built first.
+
+## Trust notes
+
+* A number is only comparable to another number recorded by the same recorder version. When
+  in doubt, `REGEN=1`.
+* `missing`/`extra`/`order` are shape; `value` is argument agreement at matched call indices,
+  computed *after* the shape diverges, so it shifts for reasons unrelated to the call being
+  compared. Fix shape before reading values.
+* The metric prints floats to 5 decimals (6 for one field); two ulp at that magnitude is
+  visible in the output, which is why the near-ulp column above exists.

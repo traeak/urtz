@@ -15,16 +15,15 @@ mkdir -p "$ORACLE_DIR"
 printf '%-24s %s\n' "scenario" "missing/extra/order/value   (+ ulp-noise count)"
 printf '%-24s %s\n' "--------" "-------------------------   -----------------"
 for m in $MAPS; do
-  # "wpn" drives `give <weapon>` + held attack and is EXPECTED RED: with the
-  # usercmd's serverTime advancing it reaches the fire path, which the port has
-  # not written yet (208 missing logic traps, see docs/weapon-give.md).
-  # Record and diff it WITHOUT
-  # QVMREC_CHEATS: sv_cheats cannot be turned on from the console (setg is
-  # game-cvar-only), so both sides take the rejection path and the scenario
-  # checks that, plus pmove while attacking.
+  # "wpn" drives `give <weapon>` + held attack, recorded WITHOUT QVMREC_CHEATS:
+  # sv_cheats cannot be turned on from the console (setg is game-cvar-only), so both
+  # sides take the rejection path and the scenario checks that, plus pmove while
+  # attacking. It is now GREEN (0/0/1/0 on all four maps) - the give refusal, the
+  # advancing-serverTime freeze accounting, and the first-think-after-spawn shape are
+  # all ported.  docs/weapon-give.md and docs/spawn-freeze.md.
   # "fire" is wpn with the firing knobs on (cheats, g_gametype 0, give all, attack
   # tapped, 120 frames) and is EXPECTED RED: it measures the weapon subsystem, which the
-  # port has not been written yet — 182/175/175/182 missing, 30 bullet traces per oracle.
+  # port has not been written yet — 147/140/140/147 missing, 30 bullet traces per oracle.
   # See docs/weapon-give.md before touching that number.
   for sc in boot shot live move ffa ctf dmg wpn fire; do
     o="$ORACLE_DIR/${m}_${sc}.jsonl"
