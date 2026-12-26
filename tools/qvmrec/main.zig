@@ -468,8 +468,7 @@ pub fn main(init: std.process.Init) !void {
         // ut4 objective rounds may need both teams before they truly start, and this
         // scenario joins exactly one, so a fire path gated on round state could stay shut
         // no matter what the client asks for.  FFA has no rounds to wait for.
-        if (init.environ_map.get("QVMREC_GAMETYPE")) |gt| eng.preSeed("g_gametype", gt)
-        else if (firing) eng.preSeed("g_gametype", "0");
+        if (init.environ_map.get("QVMREC_GAMETYPE")) |gt| eng.preSeed("g_gametype", gt) else if (firing) eng.preSeed("g_gametype", "0");
         const ui = "\\name\\Gunner\\team\\red\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
         @memcpy(eng.userinfo[0][0..ui.len], ui);
         eng.ui_len[0] = ui.len;
@@ -536,6 +535,7 @@ pub fn main(init: std.process.Init) !void {
                 if (g_eng) |e| {
                     const cb: usize = @intCast(e.readGlobalInt(34091368 + 520));
                     if (cb > 0) {
+                        if (f == 0) std.debug.print("CLBASE cb={d} (watch cb+112 for equips)\n", .{cb});
                         std.debug.print("FW f={d} t={d} c488={d} c4044={d} wpn0={d} wpn1={d} c4140={d} c4328={d} c4152={d}\n", .{
                             f,
                             f * 50,

@@ -294,6 +294,56 @@ not more black-box probing: read the entry block of `func151254` and the guard t
 the dispatch, or watch the two weapon-slot words at `cl+112`/`cl+116` per frame in both
 gametypes and see which one the CTF run leaves empty.
 
+## CORRECTION: `cl+112/+116` is mostly a *consequence* of firing, not the gate
+
+The section below concluded that firing was blocked because the current-weapon slots were
+never filled.  Watching who writes them says otherwise.  A store watchpoint on
+`gclient+112` (base 101536, so address 101648) gives **one** writing pc — `func29913`, which
+is just a setter (`cl->weapon[(cl+108)&1] = arg`) — and counting its callers:
+
+| caller | what it is | calls, gt 0 | calls, gt 3 |
+|---|---|---|---|
+| `func54475` | the shot handler (same routine that queues the fire event) | **30** | 0 |
+| `func39238` | item/weapon selection | 4 | 0 |
+
+30 of the 34 writes come from the firing path itself, so the slot mirror *tracks* shots.  The
+first store (0 → 31, ms=400) lands on the first shot's frame, not before it.  Only the 4
+`func39238` calls precede or accompany selection — and those are also zero in gt 3, which is
+where the real divergence is.
+
+## The actual divergence point: `func50746`
+
+Counting one level up, bisected by call counts per gametype:
+
+```text
+func50746   121 calls in gt 0 AND 121 in gt 3   ← runs every frame in both
+   └─ func39238   4 calls in gt 0, 0 in gt 3    ← the branch that selects/equips
+        └─ func29913  (the slot setter)
+```
+
+So `func50746` executes identically in both gametypes and takes a different branch *inside*
+it.  Its guard window before that call reads the **inventory words** — `*(base + 312)` is the
+offset this note measured independently from `QVMREC_CLI0`, indexed by `*(base + 144) << 2`,
+masked `& 0xFF` — and dispatches on item numbers (it compares against 27 and passes 29):
+
+```text
+   v = (cl[144<<2] + cl[312]) & 0xFF
+   if (v == 27) goto elsewhere
+   *(globals+204) = 0
+   func39238(29, ent)          ← selects/equips item 29
+```
+
+That shape — scan owned items, pick one — reads like the "select a weapon I actually have"
+routine rather than a gametype test, and the gametype dependence must be earlier in
+`func50746` than this window.  Where this leaves the work, concretely:
+
+1. Find the branch inside `func50746` that skips the selection block when the gametype is
+   round-based.  It is not the inventory (identical in both), not `give`, and not `session0`.
+2. Until then, `fire` (FFA only) is the correct scope for weapon work, and the 182/175/175/182
+   numbers are the FFA numbers — do not generalise them to other gametypes.
+
+## Superseded conclusion, kept because the reasoning was reasonable
+
 ## The "fire gate" is not about firing — it is about *equipping*
 
 Watching the two weapon-slot words the dispatch switch reads, frame by frame in both
