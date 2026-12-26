@@ -142,8 +142,26 @@ calls `func148853` once per frame — 26 calls in 27 frames — guarded by
 three fixed globals (`0x7188/0x718c/0x7190`, never written during the run, so they
 are constants), and issues **two** `G_ENTITIES_IN_BOX` with content mask 1024 and a
 1024-entry result list built on a 4336-byte stack frame.  `func149671` (3 calls)
-does the `TRAP_MEMSET` + `G_UNLINKENTITY` that sits alongside it.  Identifying what
-that box scan is for is the entry point to the gap.
+does the `TRAP_MEMSET` + `G_UNLINKENTITY` that sits alongside it.
+
+Following the scan's own filter narrows what it is *for*.  It walks the entities it
+finds, converts each to a `gentity_t` with `num * 880 + 34091368` (the stride again),
+and keeps only those whose `gentity_t+540` holds the magic marker
+**`-487254211` (`0xe2f5173d`)**.  Eight functions reference that marker and four
+store it; two of the four are 30- and 39-instruction accessors with no traps, i.e.
+`IsMarked()`-style predicates.  Asking the running game which entities carry it
+(`QVMREC_MARKSCAN=1`, which walks the heap at a frame and prints them) answers the
+question for this scenario: **none, zero**.  So on firingrange the scan queries and
+finds nothing, which is exactly why the port's absence of it shows up as bare
+extra queries — 42 `G_ENTITIES_IN_BOX`, 42 `G_TRACE`, 42 `G_POINT_CONTENTS`, no
+value divergence at all.  Reproducing it is therefore mostly about emitting the
+queries with the right counts and order, not about whatever the marker designates —
+though the marker's owner has to turn up eventually, since four functions write it.
+
+Two caveats before porting it: the box `mins`/`maxs` are passed *in* by ClientThink
+(so the constants live at that call site, not in `func148853`), and
+`cl->field_4040` — the gate — is one of the fields the give path writes, so the
+condition is stateful and needs its own measurement.
 
 ### Old claim, kept as a caution
 

@@ -2703,8 +2703,7 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
                 // raw, which pushed everything after the newline onto a line of its
                 // own where the parser dropped it, so this difference was invisible
                 // to the diff until payloads were flattened onto one record line.
-                trapSendServerCommand(@intCast(cn),
-                    "print \"Cheats are not enabled on this server.\n\"");
+                trapSendServerCommand(@intCast(cn), "print \"Cheats are not enabled on this server.\n\"");
             }
             res.handled = true;
             return res;

@@ -112,7 +112,14 @@ def resolve_string(addr, path=None):
             f"{qvm}: {err}\nhint: the qvm lives in extracted/pk3/vm/; pass path= "
             "to read another module"
         ) from err
-    return raw.split(b"\x00")[0].decode("latin1", "replace")
+    raw = raw.split(b"\x00")[0]
+    text = raw.decode("latin1", "replace")
+    # An in-range address is not necessarily a string: the same arithmetic on a
+    # float pool entry or a data word returns bytes that look like noise, which
+    # is worse than saying nothing.  Flag anything that is not mostly printable.
+    if raw and sum(1 for b in raw if 0x20 <= b < 0x7F) * 2 < len(raw):
+        return f"<not text: {raw[:12].hex()} ({len(raw)} bytes)>"
+    return text
 
 
 def cmd_strings(argv):

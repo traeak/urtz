@@ -219,6 +219,36 @@ fn dumpClient0(label: []const u8) void {
     }
 }
 
+/// func148853 — the once-per-frame box scan ClientThink makes — iterates the
+/// entities it finds and keeps only those whose `gentity_t+540` holds the magic
+/// marker -487254211 (0xe2f5173d).  Rather than infer what that marks, read it:
+/// print every entity carrying it, with the fields that identify it.
+fn markScan() void {
+    const e = g_eng orelse return;
+    const MARK: i32 = -487254211;
+    var n: usize = 0;
+    var hits: usize = 0;
+    while (n < 1100) : (n += 1) {
+        const b = 34091368 + n * 880;
+        if (e.readGlobalInt(b + 540) != MARK) continue;
+        hits += 1;
+        if (hits > 12) break;
+        const o = [_]f32{ @bitCast(e.readGlobalInt(b + 24)), @bitCast(e.readGlobalInt(b + 28)), @bitCast(e.readGlobalInt(b + 32)) };
+        std.debug.print("MARKED {d}: free={d} freeNum={d} origin=({d:.1},{d:.1},{d:.1}) eType={d} eFlags={d} modelindex={d} classname_ptr={d} client={d}\n", .{
+            n,
+            e.readGlobalInt(b + 824),
+            e.readGlobalInt(b + 4),
+            o[0], o[1], o[2],
+            e.readGlobalInt(b + 8),
+            e.readGlobalInt(b + 36),
+            e.readGlobalInt(b + 12),
+            e.readGlobalInt(b + 44),
+            e.readGlobalInt(b + 520),
+        });
+    }
+    std.debug.print("MARKED total={d}\n", .{hits});
+}
+
 fn partScan() void {
     // At function entry the args are on the VM stack; r0 pushed = the
     // gentity heap pointer.  Reading it needs stack access, so instead
@@ -470,6 +500,7 @@ pub fn main(init: std.process.Init) !void {
                 eng.setArgv(&.{ "give", wpn });
                 ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             }
+            if (init.environ_map.get("QVMREC_MARKSCAN") != null and f == 12) markScan();
             if (init.environ_map.get("QVMREC_CLI0") != null and (f == 2 or f == 12)) {
                 dumpClient0(if (f == 2) "pre" else "post");
             }
