@@ -477,12 +477,18 @@ pub fn main(init: std.process.Init) !void {
             _ = callNative(&rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }
         _ = callNative(&rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
-    } else if (std.mem.eql(u8, scenario, "wpn")) {
+    } else if (std.mem.eql(u8, scenario, "wpn") or std.mem.eql(u8, scenario, "fire")) {
+        // "fire" is wpn with the firing knobs already on — cheats, g_gametype 0, `give
+        // all`, attack tapped per frame, 120 frames.  Those are exactly the things the
+        // oracle needs before it emits a bullet trace, and each one on its own looks like
+        // "the game refuses to shoot", so the combination is recorded as a scenario rather
+        // than left in someone's shell history.  See docs/weapon-give.md.
+        const firing = std.mem.eql(u8, scenario, "fire");
         // Mirror qvmrec's 'wpn': connect, join red, hand out a weapon at frame
         // 3 (QVMREC_WPN, default "mg"), then hold attack to the end.  Keep this
         // in lockstep with the recorder — the frame count and the give frame
         // must match, or the diff measures the script rather than the game.
-        const wpn = init.environ_map.get("QVMREC_WPN") orelse "mg";
+        const wpn = init.environ_map.get("QVMREC_WPN") orelse if (firing) "all" else "mg";
         const ui = "\\name\\Gunner\\team\\red\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
         @memcpy(eng.userinfo[0][0..ui.len], ui);
         eng.ui_len[0] = ui.len;
@@ -491,10 +497,11 @@ pub fn main(init: std.process.Init) !void {
         if (init.environ_map.get("QVMREC_STEPDEBUG") != null) native.setStepDebug(true);
         // Mirror the recorder: `+set sv_cheats 1` is a pre-seed, in place before
         // the module registers the cvar, so the give below can be accepted.
-                // Mirror of the recorder's QVMREC_GAMETYPE pre-seed (see tools/qvmrec/main.zig:
+        // Mirror of the recorder's QVMREC_GAMETYPE pre-seed (see tools/qvmrec/main.zig:
         // the fire path only runs in a gametype that does not wait on an objective round).
-        if (init.environ_map.get("QVMREC_GAMETYPE")) |gt| eng.preSeed("g_gametype", gt);
-        if (init.environ_map.get("QVMREC_CHEATS") != null) eng.preSeed("sv_cheats", "1");
+        if (init.environ_map.get("QVMREC_GAMETYPE")) |gt| eng.preSeed("g_gametype", gt)
+        else if (firing) eng.preSeed("g_gametype", "0");
+        if (firing or init.environ_map.get("QVMREC_CHEATS") != null) eng.preSeed("sv_cheats", "1");
         // QVMREC_NOWARMUP=1 asks for the round to start immediately: with warmup
         // running the game never leaves it in a 27-frame window, so the fire path
         // stays unreachable no matter which weapon is given.
@@ -516,7 +523,11 @@ pub fn main(init: std.process.Init) !void {
         // near frame 24, and a weapon raise alone eats what is left, so a 27-frame
         // run can never show a shot.  Use ~80 (4 s) to get live time to fire in.
         const wpn_frames: c_int = if (init.environ_map.get("QVMREC_WPNFRAMES")) |v|
-            (std.fmt.parseInt(c_int, v, 10) catch 27) else 27;
+            (std.fmt.parseInt(c_int, v, 10) catch 27)
+        else if (firing)
+            120
+        else
+            27;
         while (f < wpn_frames) : (f += 1) {
             eng.tick(50);
             // Mirror of the recorder's QVMREC_CMD probe (see tools/qvmrec/main.zig).
@@ -540,13 +551,15 @@ pub fn main(init: std.process.Init) !void {
             // QVMREC_ATTACKPULSE=1 taps the button instead of holding it: a fire path
             // keyed on the transition rather than the level looks identical to a game
             // that refuses to shoot.
-            if (init.environ_map.get("QVMREC_ATTACKPULSE") != null) cmd.buttons = if (@rem(f, 2) == 0) 1 else 0;
-                        // serverTime advances with the clock.  It was left at 0 in the first
+            // Tapped, not held: held, the oracle fires 3 times in 120 frames; tapped, 30.
+            if (firing or init.environ_map.get("QVMREC_ATTACKPULSE") != null)
+                cmd.buttons = if (@rem(f, 2) == 0) 1 else 0;
+            // serverTime advances with the clock.  It was left at 0 in the first
             // version of this scenario, which is enough for pmove (movement matched
             // either way) but a weapon-fire path that measures time as
             // `cmd->serverTime - ps->weaponStateTime` can never elapse a frame.
             cmd.serverTime = @intCast(f * 50);
-eng.setUsercmd(0, cmd);
+            eng.setUsercmd(0, cmd);
             _ = callNative(&rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             _ = callNative(&rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }

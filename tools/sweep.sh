@@ -22,7 +22,11 @@ for m in $MAPS; do
   # QVMREC_CHEATS: sv_cheats cannot be turned on from the console (setg is
   # game-cvar-only), so both sides take the rejection path and the scenario
   # checks that, plus pmove while attacking.
-  for sc in boot shot live move ffa ctf dmg wpn; do
+  # "fire" is wpn with the firing knobs on (cheats, g_gametype 0, give all, attack
+  # tapped, 120 frames) and is EXPECTED RED: it measures the weapon subsystem, which the
+  # port has not been written yet — 182/175/175/182 missing, 30 bullet traces per oracle.
+  # See docs/weapon-give.md before touching that number.
+  for sc in boot shot live move ffa ctf dmg wpn fire; do
     o="$ORACLE_DIR/${m}_${sc}.jsonl"
     # Only regenerate if missing, or if the caller forces it.
     if [ ! -s "$o" ] || [ -n "${REGEN:-}" ]; then

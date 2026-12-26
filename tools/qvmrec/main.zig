@@ -443,7 +443,13 @@ pub fn main(init: std.process.Init) !void {
             ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }
         _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
-    } else if (std.mem.eql(u8, scenario, "wpn")) {
+    } else if (std.mem.eql(u8, scenario, "wpn") or std.mem.eql(u8, scenario, "fire")) {
+        // "fire" is wpn with the firing knobs already on — cheats, g_gametype 0, `give
+        // all`, attack tapped per frame, 120 frames.  Those are exactly the things the
+        // oracle needs before it emits a bullet trace, and each one on its own looks like
+        // "the game refuses to shoot", so the combination is recorded as a scenario rather
+        // than left in someone's shell history.  See docs/weapon-give.md.
+        const firing = std.mem.eql(u8, scenario, "fire");
         // Weapon and inventory logic, which no other scenario reaches: spawn a
         // live player, hand it a weapon with "give <name>" (QVMREC_WPN, default
         // "mg"), then hold the attack button.  That exercises the item-by-name
@@ -451,18 +457,19 @@ pub fn main(init: std.process.Init) !void {
         // fire timing and fire events, and for launcher-type weapons the whole
         // missile entity lifecycle.  A single frame counter spans all three
         // phases so the game clock the QVM sees keeps advancing.
-        const wpn = init.environ_map.get("QVMREC_WPN") orelse "mg";
+        const wpn = init.environ_map.get("QVMREC_WPN") orelse if (firing) "all" else "mg";
         // QVMREC_CHEATS=1 stands in for `+set sv_cheats 1` on the command line.
         // It has to be a PRE-SEED, before GAME_INIT: a real engine already holds
         // the cvar when the module registers it, and Cvar_RegisterVariable adopts
         // the engine's value over the module default.  Setting it after init is one
         // G_CVAR_UPDATE pass stale and `give` is still refused.
-        if (init.environ_map.get("QVMREC_CHEATS") != null) eng.preSeed("sv_cheats", "1");
+        if (firing or init.environ_map.get("QVMREC_CHEATS") != null) eng.preSeed("sv_cheats", "1");
         // QVMREC_GAMETYPE pins g_gametype before the module loads (0 = free for all).
         // ut4 objective rounds may need both teams before they truly start, and this
         // scenario joins exactly one, so a fire path gated on round state could stay shut
         // no matter what the client asks for.  FFA has no rounds to wait for.
-        if (init.environ_map.get("QVMREC_GAMETYPE")) |gt| eng.preSeed("g_gametype", gt);
+        if (init.environ_map.get("QVMREC_GAMETYPE")) |gt| eng.preSeed("g_gametype", gt)
+        else if (firing) eng.preSeed("g_gametype", "0");
         const ui = "\\name\\Gunner\\team\\red\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
         @memcpy(eng.userinfo[0][0..ui.len], ui);
         eng.ui_len[0] = ui.len;
@@ -484,6 +491,8 @@ pub fn main(init: std.process.Init) !void {
         // run can never show a shot.  Use ~80 (4 s) to get live time to fire in.
         const wpn_frames: c_int = if (init.environ_map.get("QVMREC_WPNFRAMES")) |v|
             (std.fmt.parseInt(c_int, v, 10) catch 27)
+        else if (firing)
+            120
         else
             27;
         while (ok and f < wpn_frames) : (f += 1) {
@@ -528,9 +537,8 @@ pub fn main(init: std.process.Init) !void {
                     const cb: usize = @intCast(e.readGlobalInt(34091368 + 520));
                     if (cb > 0) {
                         std.debug.print("FW f={d} t={d} c488={d} c4040={d} c4044={d} c4048={d} c4136={d} c4152={d}\n", .{
-                            f, f * 50, e.readGlobalInt(cb + 488), e.readGlobalInt(cb + 4040),
-                            e.readGlobalInt(cb + 4044), e.readGlobalInt(cb + 4048),
-                            e.readGlobalInt(cb + 4136), e.readGlobalInt(cb + 4152),
+                            f,                          f * 50,                     e.readGlobalInt(cb + 488),  e.readGlobalInt(cb + 4040),
+                            e.readGlobalInt(cb + 4044), e.readGlobalInt(cb + 4048), e.readGlobalInt(cb + 4136), e.readGlobalInt(cb + 4152),
                         });
                     }
                 }
@@ -540,7 +548,9 @@ pub fn main(init: std.process.Init) !void {
             // QVMREC_ATTACKPULSE=1 taps the button instead of holding it: a fire path
             // keyed on the transition rather than the level looks identical to a game
             // that refuses to shoot.
-            if (init.environ_map.get("QVMREC_ATTACKPULSE") != null) cmd.buttons = if (@rem(f, 2) == 0) 1 else 0;
+            // Tapped, not held: held, the oracle fires 3 times in 120 frames; tapped, 30.
+            if (firing or init.environ_map.get("QVMREC_ATTACKPULSE") != null)
+                cmd.buttons = if (@rem(f, 2) == 0) 1 else 0;
             // serverTime advances with the clock.  It was left at 0 in the first
             // version of this scenario, which is enough for pmove (movement matched
             // either way) but a weapon-fire path that measures time as

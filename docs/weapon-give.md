@@ -198,18 +198,22 @@ Measured gap for this much shooting (`give all`, tapped attack, FFA, 120 frames)
 | firingrange | 30 | **182 missing**, 0 extra, 1 order, 18 value |
 | mandolin | 30 | **175 missing**, 0 extra, 1 order, 18 value |
 
-Reproduce with the same environment on both sides:
+This is now a scenario of its own, **`fire`** — `wpn` with those knobs pre-set (cheats,
+`g_gametype 0`, `give all`, attack tapped, 120 frames) — so it needs no special environment:
 
 ```sh
-ENV="QVMREC_CHEATS=1 QVMREC_GAMETYPE=0 QVMREC_WPN=all QVMREC_ATTACKPULSE=1 QVMREC_WPNFRAMES=120"
-env $ENV ./zig-out/bin/qvmrec extracted/pk3/vm/qagame.qvm /tmp/fire.jsonl wpn ut4_firingrange
-env URTMAP=maps/ut4_firingrange.bsp $ENV ./zig-out/bin/qvmdiff \
-    /tmp/fire.jsonl /tmp/fire_port.jsonl ut4_firingrange wpn
+./zig-out/bin/qvmrec extracted/pk3/vm/qagame.qvm /tmp/oracles/firingrange_fire.jsonl fire ut4_firingrange
+URTMAP=maps/ut4_firingrange.bsp ./zig-out/bin/qvmdiff /tmp/oracles/firingrange_fire.jsonl \
+    /tmp/fire_port.jsonl ut4_firingrange fire
+tools/sweep.sh firingrange        # fire is in the tracked list, annotated expected-red
 ```
 
-All four knobs default off, so the tracked `wpn` scenario is unaffected.  This should become
-its own scenario name in `sweep.sh` *before* `WP_FireWeapon` is written, so the ~180 is a
-pass criterion rather than folklore.  That ~180 is the size of the weapon subsystem for this
+All four maps produce 30 bullet traces in the oracle.  Measured gaps, in the same order:
+**firingrange 182, mandolin 175, abbey 175, austria 182** missing, each 0 extra / 1 order /
+18-19 value.  Every knob still defaults off for `wpn`, so that scenario is unaffected.
+
+Writing `WP_FireWeapon` against that number is now meaningful: it is reproducible with one
+command and it is in the sweep.  That ~180 is the size of the weapon subsystem for this
 much shooting — fire → spread/aim → bullet trace → damage → hit events → the temp-entity
 queue — and it is the first honest measurement of it.
 
