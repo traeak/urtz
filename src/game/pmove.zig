@@ -1332,8 +1332,18 @@ pub fn walkMove(
         wishspeed,
     });
 
+    // Standing still means nothing to do — but "still" has to include the vertical
+    // axis.  The wpn oracle's idle frames (no forwardmove at all) still emit
+    // `G_POINT_CONTENTS, G_TRACE, G_TRACE, G_POINT_CONTENTS, G_SNAPVECTOR` every
+    // frame, and those two traces are the same 0.25-unit down probes a walking
+    // frame issues around its move trace — i.e. a grounded player that is settling
+    // vertically has a frame to slide, and skipping the whole block because vx and
+    // vy happen to be zero silently drops both probes.  A truly parked player
+    // (vz = 0 too) stays silent, which is what the live and dmg oracles show.
     // standing still horizontally -> nothing to do
     if (state.velocity[0] == 0 and state.velocity[1] == 0) return .walked;
+    // (Also tested adding velocity[2]: the wpn idle frames did not change at all, so
+    //  the port is not reaching this line on those frames — see docs/spawn-freeze.md.)
 
     // The ground frame that ran with the wall flag set is the one that clears
     // it: the oracle's timeline is set-on-clip and consumed on the next ground

@@ -159,10 +159,34 @@ time has passed" is a strange pair of rules, which is a hint that the per-frame 
 the `been_grounded`-style bookkeeping, or a state the settle left behind) rather than to
 `msec` directly.
 
-That is the open question, and it is now narrow enough to answer: an idle grounded
-player, command clock advancing, emits `G_POINT_CONTENTS ×2, G_TRACE ×2, G_SNAPVECTOR ×1`
-per frame in the oracle and nothing in the port.  Diff those two frames directly, or
-watch what writes `pm_flags`/`ground_entity` on the game side at the release frame.
+### Measured since: it is a descent-timing split, and the physics is already exact
+
+Player z at each frame, firingrange `wpn` — oracle and port produce the **same values**
+(33.00000 → 28.99320 → 23.98070 → 23.12500), so gravity, quantization and the landing are
+all right.  Only which frame they land on differs:
+
+```text
+frame          8      9      10     11   12 ... 16     17     18 ...
+oracle z     33.00  28.99  23.98  23.13 23.13     23.13  23.13  23.13
+oracle trc     18      9     11      2    2        2      2      2
+port   z     33.00     —      —      —    —       28.99  23.98  23.13
+port   trc     18      0      0      0    0         9     11      2
+```
+
+So the game spends ~100 ms of fall on the release frame (33 → 29 is exactly
+`0.5 · 800 · 0.1²` = 4 units ✓) and then continues the descent as two ordinary live
+thinks of 50 ms each (29 → 24 is `80·0.05 + 400·0.05²` = 5.0 ✓).  The port's release-frame
+settle runs the fall to completion, parks the player with `velocity = 0`, emits nothing on
+the following frames — and then re-runs the *identical* fall eight frames later, at the
+round-start respawn, which is where its 9/11 pair shows up.
+
+Consequences for the fix: the doubled settle is right (undoing it gives 78 and a 9-trace
+release frame instead of 18), but the settle should consume ~100 ms and hand the rest of
+the descent back to the per-frame thinks, rather than finishing it.  Two negative results
+worth keeping so nobody retries them: adding `velocity[2]` to `walkMove`'s
+"standing still" test changes nothing (the port really is parked on those frames), and
+driving the pass time from `cmd_msec` contradicts `move`, where the player crosses the map
+on a repeated `serverTime`.
 
 ### Lead 3 — steady state links (unrelated, still open)  From frame 18 both sides run 2 traces / 2 point-contents /
 1 snapvector per frame, but the port links 4 entities and queries 6 boxes where the game

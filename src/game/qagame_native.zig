@@ -2214,6 +2214,9 @@ fn spawnCompletionFrom(cn: usize, already_swept: bool) void {
     // (frame 8 carries 18 traces, 4 point-contents and 2 snapvectors — two 9-trace
     // passes back to back) while live/move/dmg, whose harness repeats serverTime,
     // show a single 9-trace settle.
+    // Keyed on the command clock rather than the gametype: see the note above.  A
+    // single pass at the release frame was tried and is worse (wpn 78 vs 73), and it
+    // also fails to reproduce the oracle's 18-trace release frame (9 instead).
     if (isCtf() or gametype_num == 0 or clients[cn].cmd_msec > 0) {
         // This settle route leaves ps.viewangles tracking the cmd it just read
         // (no one-frame lag) -- see `readUsercmd` and `Client.view_tracks_cmd`.
@@ -4225,6 +4228,14 @@ fn pmovePass(cn: usize, spawn_shape: bool) void {
 }
 
 fn pmovePassMsec(cn: usize, spawn_shape: bool, msec: i32) void {
+    if (freeze_debug) {
+        const st = clients[cn].state;
+        std.debug.print("  PM ms={d} shape={d} msec={d} pm_type={d} ge={d} v=({d},{d},{d}) o=({d:.1},{d:.1},{d:.1}) dead={d} spawned={d}\n", .{
+            level_time, @intFromBool(spawn_shape), msec, st.pm_type, st.ground_entity,
+            st.velocity[0], st.velocity[1], st.velocity[2], st.origin[0], st.origin[1], st.origin[2],
+            @intFromBool(dead_clients[cn]), @intFromBool(clients[cn].spawned),
+        });
+    }
     const c = &clients[cn];
     c.state.wall_jumped = false;
     var params = pmove.Params{};
