@@ -1,9 +1,25 @@
 # The spawn freeze is charged twice per frame — once by level time, once by command time
 
 Found while chasing the 208-trap gap in the `wpn` scenario.  **Ported now:** the
-freeze countdown takes `50 + cmd_msec`, which cut `wpn` from 208 missing to 118 with
-every other scenario bit-identical to before.  The rest of this note is how that was
-found, and what is still wrong (the port releases 12 frames late).
+freeze countdown is charged `50 + 2 * cmd_msec` (level frame plus twice the command
+milliseconds), which took `wpn` from **208 missing to 88** on all four maps with every
+other scenario unchanged.  Two endpoints pin the rate:
+
+| `cmd_msec` | required release | rate needed |
+|---|---|---|
+| 0 (harness repeats `serverTime`) | frame 22 | 1100/22 = 50 ms/frame |
+| 50 (`wpn`) | frame 8 | 1100/7.3 = 150 ms/frame |
+
+`50 + 2 * cmd_msec` is the expression that satisfies both, and it reduces to exactly
+the old behaviour when commands repeat — which is why the green scenarios did not move
+at all.  **Caveat:** the harness only ever produces `cmd_msec ∈ {0, 50}`, so this rate
+is indistinguishable from any other that agrees at those two points; it is not a
+validated formula for, say, a 33 ms command stream.  It is also not evidence for a
+mechanism — "ClientThink decrements by msec *and* pmove's `PM_FREEZE` decrements by
+msec" produces the same arithmetic, and has not been distinguished from anything else.
+
+What remains (88) is no longer the release frame — `QVMREC_FREEZEDEBUG=1` shows the
+port releasing on schedule — but what the first live thinks after the release emit.
 
 An earlier version of this note claimed the freeze was simply "~350 ms" and that the
 value could not be shortened because it broke `live`/`move`/`dmg`.  Both halves were
@@ -58,16 +74,30 @@ command, so the green scenarios reduce to exactly the old behaviour).
 
 ## What is still wrong
 
+Per-frame trap counts, `wpn`, firingrange (frame index = `G_GET_USERCMD` count):
+
 ```text
-oracle: 0 0 0 0 0 0 0 18 9 11 2 2 2 2 2 2 2 2 2 2 2 ...
-port  : 0 0 0 0 0 0 0 9 0 0 0 0 0 0 0 0 0 0 0 9 11 2 2 2 2 2 ...
+oracle  G_TRACE           0 0 0 0 0 0 0 18 9 11 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2
+oracle  G_POINT_CONTENTS  0 0 0 0 0 0 0  4 2  2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2
+oracle  G_SNAPVECTOR      0 0 0 0 0 0 0  2 1  1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+port    G_TRACE           0 0 0 0 0 0 0  9 0  0 0 0 0 0 0 0 0 0 0 9 9 11 2 2
+port    G_POINT_CONTENTS  0 0 0 0 0 0 0  2 0  0 0 0 0 0 0 0 0 0 0 2 2  2 2 2
+port    G_SNAPVECTOR      0 0 0 0 0 0 0  1 0  0 0 0 0 0 0 0 0 0 0 1 1  1 1 1
 ```
 
-The port now releases at frame 20 instead of 22, but the game releases at frame 8.  At
-100 ms/frame the arithmetic says frame 11, so something else delays it — the first
-command carries `serverTime = 0` (delta 0), `spawn_freeze` eats a frame, and the
-decrement uses the *previous* think's delta because the freeze branch runs before the
-usercmd read.  Remaining gap: 118 missing, 1 order, 74 value.
+`QVMREC_FREEZEDEBUG=1` prints the countdown and the path each think takes, and it says
+the freeze itself is released on time and `runLiveThink` is being reached — yet those
+thinks emit almost nothing until the player lands.  So the residue is the release-frame
+burst (oracle 18/9/11 across frames 8-10) versus the port's single 9-trace sweep at
+frame 8 followed by silence until the landing burst.  That is where to look next:
+the oracle does a full move-trace set on the *first* released think, the port does not.
+
+## Instrument added
+
+`QVMREC_FREEZEDEBUG=1` in `qvmdiff` prints, per think: `pm_type`, `pm_time`,
+`cmd_msec`, `cmd_time`, which turn is frozen and which is live.  This is what stopped
+the guessing — it showed the release frame was already correct, so the remaining 88 had
+a different cause than the one this note started with.
 
 ## The superseded experiment (kept, because the reasoning is the useful part)
 

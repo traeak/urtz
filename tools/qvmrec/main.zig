@@ -238,7 +238,9 @@ fn markScan() void {
             n,
             e.readGlobalInt(b + 824),
             e.readGlobalInt(b + 4),
-            o[0], o[1], o[2],
+            o[0],
+            o[1],
+            o[2],
             e.readGlobalInt(b + 8),
             e.readGlobalInt(b + 36),
             e.readGlobalInt(b + 12),
@@ -476,7 +478,9 @@ pub fn main(init: std.process.Init) !void {
         // near frame 24, and a weapon raise alone eats what is left, so a 27-frame
         // run can never show a shot.  Use ~80 (4 s) to get live time to fire in.
         const wpn_frames: c_int = if (init.environ_map.get("QVMREC_WPNFRAMES")) |v|
-            (std.fmt.parseInt(c_int, v, 10) catch 27) else 27;
+            (std.fmt.parseInt(c_int, v, 10) catch 27)
+        else
+            27;
         while (ok and f < wpn_frames) : (f += 1) {
             eng.tick(50);
             // QVMREC_CMD is issued before the give, so a state-changing command
@@ -502,8 +506,8 @@ pub fn main(init: std.process.Init) !void {
                 // version of this test used the live branch, where nothing ever
                 // moves, so it could not see an unfreeze at all.)
                 if (init.environ_map.get("QVMREC_NOGIVE") == null) {
-                eng.setArgv(&.{ "give", wpn });
-                ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+                    eng.setArgv(&.{ "give", wpn });
+                    ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
                 }
             }
             if (init.environ_map.get("QVMREC_MARKSCAN") != null and f == 12) markScan();
@@ -512,12 +516,12 @@ pub fn main(init: std.process.Init) !void {
             }
             var cmd = qvm_engine.UserCmd{};
             if (f > 4 and init.environ_map.get("QVMREC_NOATTACK") == null) cmd.buttons = 1; // BUTTON_ATTACK
-                        // serverTime advances with the clock.  It was left at 0 in the first
+            // serverTime advances with the clock.  It was left at 0 in the first
             // version of this scenario, which is enough for pmove (movement matched
             // either way) but a weapon-fire path that measures time as
             // `cmd->serverTime - ps->weaponStateTime` can never elapse a frame.
             cmd.serverTime = @intCast(f * 50);
-eng.setUsercmd(0, cmd);
+            eng.setUsercmd(0, cmd);
             ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }

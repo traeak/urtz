@@ -2946,14 +2946,14 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
     // of a 50ms/frame run; the player then starts falling from the spawn
     // point under gravity.
     clients[cn].state.pm_type = 4; // PM_FREEZE
-    // 1100 ms, charged 50 ms per level frame PLUS the command milliseconds (see the
-    // PM_FREEZE branch in client_think): with the harness repeating serverTime the
-    // command charge is 0 and the release lands 22 frames after spawn, which is what
-    // the live/move/dmg oracles show; with commands advancing it lands far earlier,
-    // which is what the wpn oracle shows.  docs/spawn-freeze.md has the traces-per-frame
-    // profiles for all four scenarios and the measurement that produced this, including
-    // the superseded "it is really 350 ms" reading — the port is still ~12 frames late
-    // under advancing commands (frame 20 vs the oracle's 8), so 118 traps remain.
+    // 1100 ms.  Charged 50 ms per level frame plus twice the command milliseconds
+    // (see the PM_FREEZE branch in client_think): with the harness repeating
+    // serverTime the command charge is 0 and the release lands 22 frames after
+    // spawn — what live/move/dmg show — and with 50 ms commands it lands at frame
+    // 8, what the wpn oracle shows.  docs/spawn-freeze.md has the traces-per-frame
+    // profiles and the superseded "it is really 350 ms" reading.  Under advancing
+    // commands the port still trails the oracle by ~88 traps, which is no longer the
+    // release frame (freeze_debug shows it) but what the first live thinks do.
     clients[cn].state.pm_time = 1100;
     if (skip_spawn_freeze) {
         clients[cn].state.pm_type = 0;
@@ -2961,12 +2961,13 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
     }
 }
 
+/// Harness diagnostics: print the freeze countdown and which path each think takes.
 /// EXPERIMENT (harness only, QVMREC_NOFREEZE): skip the post-spawn PM_FREEZE.
-/// Used to measure how much of a scenario's divergence the freeze accounts for —
-/// the wpn oracle runs a live think on nearly every frame, which the 1100 ms
-/// freeze forbids.  Not a porting decision in itself: the point is to find out
-/// WHEN the game freezes a spawn, not to assume it never does.
+/// Used to measure how much of a scenario's divergence the freeze accounts for.
 pub var skip_spawn_freeze: bool = false;
+/// Harness diagnostics: print the freeze countdown on every frozen think, so the
+/// release frame can be read directly instead of inferred from when traces start.
+pub var freeze_debug: bool = false;
 
 // ---------------------------------------------------------------------------
 // sharedEntity_t — the locate-game-data contract (g_public.h:96).  The
@@ -3941,17 +3942,27 @@ pub export fn vmMain(
             // `ffa` map -- where the oracle runs a full live think straight
             // through the land delay.
             if (clients[cn].state.pm_type == 4) { // PM_FREEZE
-                // Measured, not assumed: with the harness repeating serverTime = 0
-                // the oracle releases the freeze 1100 ms / 22 frames after spawn
-                // (live, move, dmg — all match a plain -50/frame), but with command
-                // time advancing it releases ~18 frames earlier (wpn, and live once
-                // its usercmd advances), which is what -50/frame *plus* the command
-                // milliseconds gives.  So the freeze is charged twice per frame —
-                // once by the level frame and once by the command — while movement
-                // itself is not: move/dmg walk and fall normally on a repeated
-                // serverTime.  With cmd_msec = 0 this reduces to exactly the old
-                // behaviour, so the green scenarios are untouched.
-                clients[cn].state.pm_time -= 50 + clients[cn].cmd_msec;
+                // Rate pinned by two measured endpoints, and nothing in between:
+                //   cmd_msec = 0  (the harness repeats serverTime) → 22 frames,
+                //                   which is what live, move and dmg show;
+                //   cmd_msec = 50 (wpn)                            → frame 8.
+                // 1100 / 150 = 7.3, so 150 ms per frame when commands advance and
+                // 50 when they do not: the freeze is charged once by the level frame
+                // and twice by the command, which is also the shape of "ClientThink
+                // decrements by msec AND pmove's PM_FREEZE decrements by msec".
+                // Movement is NOT charged this way — move and dmg walk and fall
+                // normally on a repeated serverTime — so this stays local to the
+                // freeze.  Caveat worth keeping: the harness only ever produces
+                // cmd_msec ∈ {0, 50}, so `50 + 2*msec` is indistinguishable here from
+                // other rates that agree at those two points; it is not a validated
+                // formula for, say, a 33 ms command stream.  With cmd_msec = 0 this
+                // reduces to exactly the previous behaviour, so no green scenario moves.
+                clients[cn].state.pm_time -= 50 + 2 * clients[cn].cmd_msec;
+                if (freeze_debug) {
+                    std.debug.print("FREEZE think cn={d} ms={d} pm_type={d} pm_time={d} cmd_msec={d} cmd_time={d}\n", .{
+                        cn, level_time, clients[cn].state.pm_type, clients[cn].state.pm_time, clients[cn].cmd_msec, clients[cn].cmd_time_last,
+                    });
+                }
                 if (clients[cn].state.pm_time <= 0) {
                     clients[cn].state.pm_time = 0;
                     clients[cn].state.pm_type = 0; // PM_NORMAL
@@ -3966,6 +3977,11 @@ pub export fn vmMain(
                 // (~21 deg).
                 readUsercmd(cn);
                 return 0;
+            }
+            if (freeze_debug) {
+                std.debug.print("LIVE think cn={d} ms={d} pm_type={d} pm_time={d} pt={d}\n", .{
+                    cn, level_time, clients[cn].state.pm_type, clients[cn].state.pm_time, @intFromBool(dead_clients[cn]),
+                });
             }
             runLiveThink(cn);
             // The dead player's slot-0 entityState relink lands at the end
