@@ -159,110 +159,51 @@ time has passed" is a strange pair of rules, which is a hint that the per-frame 
 the `been_grounded`-style bookkeeping, or a state the settle left behind) rather than to
 `msec` directly.
 
-### Measured since: it is a descent-timing split, and the physics is already exact
+### Frame indexing: do not count G_GET_USERCMD
 
-Player z at each frame, firingrange `wpn` — oracle and port produce the **same values**
-(33.00000 → 28.99320 → 23.98070 → 23.12500), so gravity, quantization and the landing are
-all right.  Only which frame they land on differs:
-
-```text
-frame          8      9      10     11   12 ... 16     17     18 ...
-oracle z     33.00  28.99  23.98  23.13 23.13     23.13  23.13  23.13
-oracle trc     18      9     11      2    2        2      2      2
-port   z     33.00     —      —      —    —       28.99  23.98  23.13
-port   trc     18      0      0      0    0         9     11      2
-```
-
-So the game spends ~100 ms of fall on the release frame (33 → 29 is exactly
-`0.5 · 800 · 0.1²` = 4 units ✓) and then continues the descent as two ordinary live
-thinks of 50 ms each (29 → 24 is `80·0.05 + 400·0.05²` = 5.0 ✓).  The port's release-frame
-settle runs the fall to completion, parks the player with `velocity = 0`, emits nothing on
-the following frames — and then re-runs the *identical* fall eight frames later, at the
-round-start respawn, which is where its 9/11 pair shows up.
-
-Precise counts, current binary: **port 70 traces, oracle 84**, same 18-trace release
-frame, identical descent values.  The port's descent simply resumes eight frames late
-(16, 17) instead of 9, 10.
-
-One contradiction left, and it is the next lead: `QVMREC_STEPDEBUG=1` (now wired in
-`qvmdiff`) prints the step probes, and it shows probes *running* at ms=400 and ms=450 —
-yet the recorded stream holds no `G_TRACE` at those frames, and resumes only at the
-round-start respawn.  So either those passes belong to a window whose traps the recorder
-does not capture, or they are a different pass than the ones the oracle runs there.  That
-is a small, checkable question, and it sits in front of the descent-split fix rather than
-behind it.
-
-Consequences for the fix: the doubled settle is right (undoing it gives 78 and a 9-trace
-release frame instead of 18), but the settle should consume ~100 ms and hand the rest of
-the descent back to the per-frame thinks, rather than finishing it.  Two negative results
-worth keeping so nobody retries them: adding `velocity[2]` to `walkMove`'s
-"standing still" test changes nothing (the port really is parked on those frames), and
-driving the pass time from `cmd_msec` contradicts `move`, where the player crosses the map
-on a repeated `serverTime`.
-
-### Lead 3 — steady state links (unrelated, still open)  From frame 18 both sides run 2 traces / 2 point-contents /
-1 snapvector per frame, but the port links 4 entities and queries 6 boxes where the game
-links 1 and queries 3.  Extra links and box queries are *structural* traps, so qvmdiff
-does not count them as `extra` — they are invisible in the headline number and will still
-be wrong after the gap closes.  Worth its own look, because three extra links per frame is
-three entities the port believes exist.
-
-## Instrument added
-
-`QVMREC_FREEZEDEBUG=1` in `qvmdiff` prints, per think: `pm_type`, `pm_time`,
-`cmd_msec`, `cmd_time`, which turn is frozen and which is live.  This is what stopped
-the guessing — it showed the release frame was already correct, so the remaining 88 had
-a different cause than the one this note started with.
-
-## The superseded experiment (kept, because the reasoning is the useful part)
-
-Setting `pm_time = 350` as a flat constant:
+Every table above this section indexed frames by counting `G_GET_USERCMD`.  That is not a
+frame counter: a frame can contain more than one usercmd read (the spawn settle reads it,
+the think reads it), and the run then drifts by ~7 frames by the end of a 27-frame
+scenario.  The reliable index is the per-frame cvar sweep — `G_CVAR_UPDATE` fires once per
+registered cvar, 131 per frame on these maps:
 
 ```text
-wpn   : 208 missing  →  58 missing        (better)
-live  : 0 value-diff → 470 value-diff     (broken)
-move  : 0 value-diff → 470 value-diff     (broken)
-dmg   : 21 value-diff → 3313               (broken)
+frame := floor(ordinal(G_CVAR_UPDATE) / 131) + 1
 ```
 
-Trap counts stay identical (`0 missing, 0 extra`); only the values diverge, i.e. the
-port's *positions* do.  Reason: the game derives pmove's frametime from the command
-(`cmd->serverTime - ps->commandTime`), the port steps a fixed 50 ms.  Under the old
-harness every usercmd carried `serverTime = 0`, so the game moved the player nowhere
-— and the port, frozen until frame 22, emitted nothing in those frames either.  Two
-wrong facts cancelling exactly, which is how a 750 ms error survived every scenario
-in the suite.
+Re-indexed, `wpn` on firingrange (current binary):
 
-With a 350 ms freeze the port starts live thinks 14 frames early *and* steps them at
-a fixed 50 ms while the game stands still.  Hence: land both together.
+```text
+frame            1    2    3    4  5  6  7  8    9   10   11  12   13  14 ...
+oracle traces    0   27   11    2  2  2  2  2    2    2    2   2    4   2 ...
+port   traces    0   18    0    0  0  0  0  0    9   11    2   2    4   2 ...
+```
 
-## The fix, as one change
+Both sides do the doubled settle on frame 2 (the port's 18 is a subset of the oracle's
+27 — the oracle also spends 9 traces there continuing the fall).  Then the game resumes
+the descent on frame 3 while the port sits out frames 3–8 entirely: its first live think
+is frame 9 (`QVMREC_FREEZEDEBUG` agrees — 9 freeze thinks covering ms 0..350, first
+`LIVE think` at ms=400, and 18 pmove passes for 18 live thinks, so nothing is being
+dropped).  Afterwards both are 2/frame and both show the same 4-trace frame 13, so this
+is purely the tail of the freeze.
 
-1. Compute pmove frametime from `cmd.serverTime - ps.commandTime` (the port already
-   parses the usercmd; `readUsercmd` simply drops the first word).
-2. Then cut the freeze to ~350 ms and re-baseline every scenario.
+So the earlier claims in this note that "the freeze releases at frame 8 on both sides"
+were wrong, and so was the "recorder may be dropping traps" worry: only 7 step-probe
+prints appear against 70 recorded traces, which is probes ⊂ traces, not loss.  Both
+were artifacts of the bad index.
 
-Order matters for diagnosis: doing (1) first should be close to a no-op on the
-current scenarios (their oracles have `serverTime = 0`, so pmove stops moving — which
-will itself show up as value diffs, and *that* is the signal that the msec path is
-live), then (2) restores the traces at the right frames.
+### What that leaves as the actual question
 
-## Ruled out on the way, all by measurement
+The port freezes 8 frames (≈400 ms) longer than the game on this spawn, while `live`,
+`move` and `dmg` all match at `pm_time = 1100`.  None of those three can see the
+difference: `live` and `dmg` players are grounded, so there is no fall left to continue
+and both sides emit nothing; and in `move` the sequence that matched is the walk, which
+starts well after the freeze either way.  This is the first scenario in the suite where
+the player is still falling when the freeze ends, which is why the number survived.
 
-For the `wpn` gap, none of these mattered — each was a plausible story until measured:
-
-| suspected cause | test | result |
-|---|---|---|
-| `give` of a real weapon | `give ut_weapon_m4` vs an invalid name | identical traces |
-| held attack button | `QVMREC_NOATTACK=1` | identical traces |
-| extra client command ending the freeze | `QVMREC_CMD` = `status` / `frobnicate` / `say hello` / `give knife` in the live scenario | identical traces |
-| `sv_cheats` | with and without `QVMREC_CHEATS` | identical traces |
-| pmove running twice (`sv_pmoveDual`?) | snapvector count per frame; the cvar does not exist in this module | no such cvar, one pass per frame |
-
-## Harness note this uncovered
-
-Oracle files are tied to the record *encoding*.  After payloads started being
-flattened onto one line (`\\n` escapes instead of a raw newline), the previously
-recorded oracles began reporting 669–3313 "value diffs" across every scenario,
-including `boot`, where no player exists.  Not a regression: re-record the oracles
-whenever the recorder's output format changes.
+That points at the freeze being **state-driven, not a constant** — URT holds the player
+until the round/session permits movement, and the scenario that advanced the command
+clock also changed when that happened.  The next measurement is therefore not in pmove at
+all: read `session0` and the round-state configstrings against the freeze window in the
+wpn and live oracles, and see which of them differs at frame 3.  The port's constant is a
+proxy that happens to be right for three of four scenarios.
