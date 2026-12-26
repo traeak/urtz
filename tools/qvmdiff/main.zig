@@ -506,7 +506,12 @@ pub fn main(init: std.process.Init) !void {
         eng.setArgv(&.{ "team", "red" });
         _ = callNative(&rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         var f: c_int = 0;
-        while (f < 27) : (f += 1) {
+        // QVMREC_WPNFRAMES extends the run: with g_warmup the round only goes live
+        // near frame 24, and a weapon raise alone eats what is left, so a 27-frame
+        // run can never show a shot.  Use ~80 (4 s) to get live time to fire in.
+        const wpn_frames: c_int = if (init.environ_map.get("QVMREC_WPNFRAMES")) |v|
+            (std.fmt.parseInt(c_int, v, 10) catch 27) else 27;
+        while (f < wpn_frames) : (f += 1) {
             eng.tick(50);
             // Mirror of the recorder's QVMREC_CMD probe (see tools/qvmrec/main.zig).
             if (f == 2) {

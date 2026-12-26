@@ -86,18 +86,36 @@ addr -> lit[addr-DS]                 if 0 <= addr-DS <  LITLEN
 addr -> dat[addr-DS-LITLEN]          if LITLEN <= addr-DS < LITLEN+DATALEN
 ```
 
-**Unverified, use with care.**  `DS` below is *probably wrong for addressing*: the
-interpreter's own globals sit at `0x18cb8` and its `x0..x3` at `0x5234`, i.e. the data
-segment in this VM is not based where `(CODELEN+15)&~15` puts it, while `g_entities` at
-34 M is comfortably bss.  What was actually checked is that the file→bytes mapping finds
-the expected strings (scanning that byte range turns up cgame's `wallslide` paths), which
-proves the file layout but *not* that an `OP_CONST` resolves to them.  Confirm against a
-constant whose string you already know before trusting a resolution.  Sizes for reference:
+### Resolving an `OP_CONST` string operand — verified
 
-| module | CODELEN | DATALEN | LITLEN | DS |
+`addr -> file[DOFF + addr]`, with `DOFF = 32 + CODELEN`.  Literals are laid out
+first and initialised data after them, so the addressable string range is
+`LITLEN + DATALEN` — for qagame exactly the tail of the file past `DOFF`
+(983300 − 885748 = 97552).  The earlier `DS = (CODELEN + 15) & ~15` base is simply
+wrong for addressing; strings are addressed from 0.
+
+Proof by a constant whose text was already known from the trace: `func180796`
+loads `OP_CONST 79115`, and `32 + 885716 + 79115` reads back exactly
+`print "Cheats are not enabled on this server.\n"` — the payload the oracle sends.
+The next constant in the same function, 79067, reads
+`print "You must be alive to use this command.\n"`, which identified `func180796`
+as the refusal printer and its caller `func181632` as the `give` handler (whose own
+constants are `all`, `health`, `ammo`, `weapons`, `items`, `ut_weapon_bomb`).
+
+Use the tool rather than recomputing offsets — `tools/qvm_pc.py --str 79115 78888`.
+It refuses anything outside the string range, because the same arithmetic applied
+to a handle or bss address (say a `gentity_t` pointer near 34 M) happily prints
+plausible-looking junk.
+
+Note the corollary for payloads: the game's message *does* end `\n"` — the recorder
+writes the string raw, so the closing quote lands on the following line and reads
+as "missing" if you only look at one line.  Match the whole payload, not the first
+line.
+
+| module | CODELEN | DATALEN | LITLEN | DOFF = 32+CODELEN |
 |---|---|---|---|---|
-| qagame | 885716 | 33364 | 64188 | 885728 |
-| cgame  | 759988 | 62940 | 57304 | 760000 |
+| qagame | 885716 | 33364 | 64188 | 885748 |
+| cgame  | 759988 | 62940 | 57304 | 760020 |
 
 `bss` follows, and it is huge (qagame 36 MB): the game's globals and `g_entities` are at
 addresses around 34 M, i.e. far above the literal range — an `OP_CONST` in the 34 M range

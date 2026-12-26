@@ -2696,7 +2696,15 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
         // item first and the trap order itself diverges, not just the payload.
         if (sv_cheats == null or sv_cheats.?.integer == 0) {
             if (client_num) |cn| {
-                trapSendServerCommand(@intCast(cn), "print \"Cheats are not enabled on this server.");
+                // The game's own format string is `print "Cheats are not enabled
+                // on this server.\n"` (VM constant 79115) — the quoting and the
+                // terminator are part of the payload, so drop them and the client
+                // gets an unterminated print.  The recorder used to write payloads
+                // raw, which pushed everything after the newline onto a line of its
+                // own where the parser dropped it, so this difference was invisible
+                // to the diff until payloads were flattened onto one record line.
+                trapSendServerCommand(@intCast(cn),
+                    "print \"Cheats are not enabled on this server.\n\"");
             }
             res.handled = true;
             return res;

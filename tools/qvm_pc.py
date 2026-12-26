@@ -24,6 +24,19 @@ import re
 import sys
 
 DISASM = os.path.join(os.path.dirname(__file__), "..", "extracted", "disasm", "qagame.qvm.txt")
+QVM = os.path.join(os.path.dirname(__file__), "..", "extracted", "pk3", "vm", "qagame.qvm")
+# DOFF = 32-byte qvm header + the code segment; data (where literals live) follows.
+# CODELEN/DATALEN are qagame's, from the disassembly HEADER block (see
+# docs/qvm-forensics.md); cgame and ui differ, so pass path= and fix these.
+CODELEN = 885716
+DATALEN = 33364
+LITLEN = 64188
+DOFF = 32 + CODELEN
+# Literals are laid out first, initialised data after them, so the addressable
+# string range is LITLEN + DATALEN -- which is also exactly the file's tail past
+# DOFF (983300 - 885748 = 97552).  Using DATALEN alone would reject real strings
+# such as 78881 ("health").
+STRLIM = LITLEN + DATALEN
 LINE = re.compile(r"^(\d+)\((\w+)\)\s+(\d+)\((\w+)\)\s+OP_(\w+)\s*(.*)$")
 TRAP_LINE = re.compile(r"TRAP (\d+) pc=([0-9a-fA-F]+)")
 
@@ -66,6 +79,60 @@ class Decode:
         return None
 
 
+
+def resolve_string(addr, path=None):
+    """VM data address -> the C string it holds.
+
+    VERIFIED, unlike the earlier guess in docs/qvm-forensics.md: literals are
+    addressed from 0, so `file[DOFF + addr]` is the bytes, with
+    DOFF = 32 + CODELEN.  The proof is a constant whose text was already known
+    from the trace: func180796 loads OP_CONST 79115, and 32+885716+79115 reads
+    back exactly `print "Cheats are not enabled on this server.` -- the message
+    the oracle sends.  A second constant in the same function (79067) reads
+    `print "You must be alive to use this command`: func180796 is the refusal
+    printer, and its caller func181632 is the `give` handler (its own constants
+    are `all`, `health`, `ammo`, `weapons`, `items`, `ut_weapon_bomb`).
+
+    Raises ValueError for an address outside the data segment -- a bss/handle
+    address such as a gentity pointer is not a string, and saying so beats
+    printing whatever bytes happen to sit at that offset.
+    """
+    if not 0 <= addr < STRLIM:
+        raise ValueError(
+            f"{addr} ({hex(addr)}) is outside the string range (0..{STRLIM}); "
+            "handles and bss addresses are not strings"
+        )
+    qvm = path or QVM
+    try:
+        with open(qvm, "rb") as fh:
+            fh.seek(DOFF + addr)
+            raw = fh.read(256)
+    except OSError as err:
+        raise SystemExit(
+            f"{qvm}: {err}\nhint: the qvm lives in extracted/pk3/vm/; pass path= "
+            "to read another module"
+        ) from err
+    return raw.split(b"\x00")[0].decode("latin1", "replace")
+
+
+def cmd_strings(argv):
+    """Print the string each VM data address points at."""
+    if not argv:
+        sys.stderr.write("usage: qvm_pc.py --str <addr> [addr ...]\n")
+        return 2
+    rc = 0
+    for a in argv:
+        try:
+            addr = int(a, 0)
+            text = resolve_string(addr)
+        except ValueError as err:
+            sys.stderr.write(f"{a}: {err}\n")
+            rc = 1
+            continue
+        print(f"{addr:>9} ({hex(addr)})  {text!r}")
+    return rc
+
+
 def main(argv):
     if not argv:
         sys.stdout.write(__doc__ or "")
@@ -76,6 +143,8 @@ def main(argv):
         sys.stderr.write(f"{err}\n")
         return 1
 
+    if argv[0] == "--str":
+        return cmd_strings(argv[1:])
     if argv[0] == "--tally":
         counts = collections.Counter()
         try:

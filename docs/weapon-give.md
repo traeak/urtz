@@ -20,8 +20,16 @@ with **no second `G_ARGV`**.  Reproduce the order and the payload exactly:
 trapSendServerCommand(cn, "print \"Cheats are not enabled on this server.");
 ```
 
-Note there is no closing quote in the payload — the diff is string-exact, so
-guessing the punctuation shows up as a failure.  Reading the item first, then
+The payload is `print "Cheats are not enabled on this server.\n"` — VM constant
+79115, read with `tools/qvm_pc.py --str 79115`.  An earlier note here claimed the
+payload "has no closing quote": wrong.  The recorder wrote payloads raw, so the
+`\n` the game itself appends pushed the closing quote onto the next line, where the
+trace parser dropped it as a stray record — and the port, which was genuinely
+missing `\n"`, looked identical.  Both are fixed: the recorder now flattens
+escapes onto one record line, and the port sends the real string.  Note the diff
+still would not have caught it, because the value walk stops at the first ordering
+divergence and this scenario has one; "0 value-diff" only covers pairs up to that
+point.  Reading the item first, then
 checking the flag, diverges on trap ORDER even if the message is right.
 
 ## Rule 2 — `setg` writes game cvars only
@@ -104,8 +112,43 @@ give worked.  The instrument for it is `QVMREC_CLI0=1`, which dumps client 0's
 | `all` | 19 |
 | `m4`, `M4`, `LR300`, `MP5K`, `G36`, `AK103`, `P90`, `COLT`, `SPAS`, `health`, `vest`, `grenade` | 0 |
 
-So individual `give <weapon>` does not grant weapons in this build even though the
-item table is full of them (`G36 AK103 LR300 MP5K UMP SR8 PSG-1 BERETTA NEGEV SPAS
+The handler's own constants explain it: `give` takes a **category** — `all`,
+`ammo`, `weapons`, `items`, `health` — or the item's **internal** name, which is
+`ut_weapon_*`, not the display name.  Measured with the inventory instrument:
+
+| give argument | inventory words changed |
+|---|---|
+| `ut_weapon_m4` / `ut_weapon_mp5k` / `ut_weapon_p90` | 2 (+23 other fields: ammo etc.) |
+| `weapons` | 4 |
+| `items` | 2 |
+| `m4`, `M4`, `COLT`, `G36`, `MP5K` | 0 |
+
+So `give ut_weapon_m4` does grant a rifle; `give m4` and every display name do
+nothing.  With that corrected, firing is *still* not reached: 80 frames (4 s) of
+held attack, `sv_cheats` on, weapon granted, round forced live — 190 traces, **all**
+of them the player hull `(-15,-15,-24)`, zero bullet traces.  So the 42 extra traces
+that `serverTime` produced were extra *movement*, not shots.  Remaining unknowns for
+firing, in the order worth testing: what `ClientThink` gates on just before the box
+queries (`cl->field_4040 == 0`), and whether the attack needs a live-round player
+state the scenario never establishes (`session0` only reaches state 1 around frame 24
+even with `g_warmup 0`).
+
+## The per-frame system the port is missing
+
+Of the 208 missing traps, the first divergence is not firing at all.  `ClientThink`
+(`func154089`, which also holds the pending-effect drain `func152219` / `func30550`)
+calls `func148853` once per frame — 26 calls in 27 frames — guarded by
+`cl->field_4040 == 0`.  That function reads `ps.origin` (`cl+20..28`), offsets it by
+three fixed globals (`0x7188/0x718c/0x7190`, never written during the run, so they
+are constants), and issues **two** `G_ENTITIES_IN_BOX` with content mask 1024 and a
+1024-entry result list built on a 4336-byte stack frame.  `func149671` (3 calls)
+does the `TRAP_MEMSET` + `G_UNLINKENTITY` that sits alongside it.  Identifying what
+that box scan is for is the entry point to the gap.
+
+### Old claim, kept as a caution
+
+Individual `give <weapon>` was earlier reported to do nothing "even though the
+item table is full of names (`G36 AK103 LR300 MP5K UMP SR8 PSG-1 BERETTA NEGEV SPAS
 GLOCK COLT MAC11 FRF1 BENELLI P90 MAGNUM TOD50` — note there is no `m4`; the M4
 class is `LR300`).  `give all` does.  `class` is not a command at all here — the
 oracle answers `Unknown command: class`, and the module's string pool contains no

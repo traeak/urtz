@@ -536,6 +536,36 @@ pub const Engine = struct {
         cv.integer = @intFromFloat(@trunc(cv.value));
     }
 
+    /// Flatten a game-supplied string onto one record line.
+    ///
+    /// The game's messages arrive pre-quoted and newline-terminated — the give
+    /// refusal is literally `print "Cheats are not enabled on this server.\n"` —
+    /// and writing that raw puts everything after the newline on its own line,
+    /// where the trace parser drops it as a stray record.  The diff then compares
+    /// only up to the first newline, and a port whose payload is missing the
+    /// closing quote and terminator looks identical.  Escaping keeps the whole
+    /// payload inside one annotation, so the comparison is the whole payload.
+    fn oneLine(out: []u8, s: []const u8) []const u8 {
+        var n: usize = 0;
+        for (s) |ch| {
+            const esc: []const u8 = switch (ch) {
+                '\n' => "\\n",
+                '\r' => "\\r",
+                '\t' => "\\t",
+                else => null,
+            } orelse {
+                if (ch < 0x20 or n + 1 > out.len) break;
+                out[n] = ch;
+                n += 1;
+                continue;
+            };
+            if (n + esc.len > out.len) break;
+            @memcpy(out[n..][0..esc.len], esc);
+            n += esc.len;
+        }
+        return out[0..n];
+    }
+
     fn writeVmCvar(self: *Engine, call: i32, vmcvar_addr: isize, idx: usize) void {
         const cv = &self.cvars[idx];
         self.pokeInt(call, vmcvar_addr, @intCast(idx + 1)); // handle
@@ -788,7 +818,8 @@ pub const Engine = struct {
         const call = trapNum("G_SEND_SERVER_COMMAND");
         const cn: i32 = @truncate(args[1]);
         const s = self.str(call, args[2]);
-        self.rec.line("    srvcmd[{d}]: {s}", .{ cn, s });
+        var flat: [2048]u8 = undefined;
+        self.rec.line("    srvcmd[{d}]: {s}", .{ cn, oneLine(&flat, s) });
         return 0;
     }
 
@@ -1179,7 +1210,8 @@ pub const Engine = struct {
         self.rec.line("{d} {s} {d} {d} {d} {d} {d}", .{ self.rec.seq, name, args[1], args[2], args[3], args[4], args[5] });
 
         if (num == trapNum("G_PRINT")) {
-            self.rec.line("    print: \"{s}\"", .{self.str(num, args[1])});
+            var pflat: [2048]u8 = undefined;
+            self.rec.line("    print: \"{s}\"", .{oneLine(&pflat, self.str(num, args[1]))});
             // QVMREC_TEAMSCAN=1: when G_InitGame's "%i teams with %i
             // entities" line prints (fmt string at data offset 36449),
             // replay func2344's scan over g_entities so the counted
