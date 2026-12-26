@@ -257,10 +257,32 @@ round-state gate, eye origin, `AngleVectors`, the spread draw, the trace, ammo, 
 entity numbers are each independently checkable, but the spread ties them together through
 one shared sequence.
 
-Also note the gate that took this long to find is still not understood, only mapped: the
-fire path runs in `g_gametype 0` and not in a single-team objective round. Which condition
-the game actually tests — round state, `sess` phase, or team count — is unmeasured, and the
-port will need the real predicate rather than "gametype is FFA" before this is correct.
+### The fire gate, mapped but not explained
+
+Same `fire` script (one client, `team red`, tapped attack, 120 frames), varying only the
+pre-seeded gametype:
+
+| `g_gametype` | bullet traces | port gap | first `session0` field |
+|---|---|---|---|
+| 0 (free for all) | **30** | 182 / 0 / 1 / 18 | `0` |
+| 1 (1v1) | 0 | 27 / 0 / 1 / 1 | `0` |
+| 2 | 0 | 27 / 0 / 1 / 1 | — |
+| 3 (CTF) | 0 | 34 / 0 / 1 / 1 | `1` |
+| 4 | 0 | 43 / 0 / 1 / 1 | — |
+| 6 | 0 | 35 / 0 / 1 / 1 | — |
+
+So "round-based gametypes are gated" does not explain it: gametype 1 has no rounds and still
+does not fire, and its session state looks the same as the FFA run's.  Nor is session phase
+the discriminator — gametype 3 reached session state `1` and gametype 0 stayed at `0`, yet
+only `0` fires.  What is measured is only this: with one client on `team red`, the fire path
+runs in FFA and nowhere else, and the port's gap in the non-firing gametypes is 27–43 traps,
+i.e. it is *not* being asked to fire there either, which is why this is safe to leave as the
+`fire` scenario's default.
+
+Before any weapon code is written against a non-FFA gametype, the predicate has to be found
+and it is a code-reading job, not a black-box one: find the `WP_WeaponUseAmmo`/`WP_FireWeapon`
+call site in the QVM and see what it tests.  The tools for that now exist (`--str` resolves
+the operands, `--tally` attributes traps to functions, `QVMREC_CALL` names the callers).
 
 That ~180 is the size of the weapon subsystem for this
 much shooting — fire → spread/aim → bullet trace → damage → hit events → the temp-entity
