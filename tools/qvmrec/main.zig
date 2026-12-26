@@ -536,9 +536,16 @@ pub fn main(init: std.process.Init) !void {
                 if (g_eng) |e| {
                     const cb: usize = @intCast(e.readGlobalInt(34091368 + 520));
                     if (cb > 0) {
-                        std.debug.print("FW f={d} t={d} c488={d} c4040={d} c4044={d} c4048={d} c4136={d} c4152={d}\n", .{
-                            f,                          f * 50,                     e.readGlobalInt(cb + 488),  e.readGlobalInt(cb + 4040),
-                            e.readGlobalInt(cb + 4044), e.readGlobalInt(cb + 4048), e.readGlobalInt(cb + 4136), e.readGlobalInt(cb + 4152),
+                        std.debug.print("FW f={d} t={d} c488={d} c4044={d} wpn0={d} wpn1={d} c4140={d} c4328={d} c4152={d}\n", .{
+                            f,
+                            f * 50,
+                            e.readGlobalInt(cb + 488),
+                            e.readGlobalInt(cb + 4044),
+                            e.readGlobalInt(cb + 112),
+                            e.readGlobalInt(cb + 116),
+                            e.readGlobalInt(cb + 4140),
+                            e.readGlobalInt(cb + 4328),
+                            e.readGlobalInt(cb + 4152),
                         });
                     }
                 }

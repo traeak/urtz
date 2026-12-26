@@ -294,7 +294,31 @@ not more black-box probing: read the entry block of `func151254` and the guard t
 the dispatch, or watch the two weapon-slot words at `cl+112`/`cl+116` per frame in both
 gametypes and see which one the CTF run leaves empty.
 
-### The fire gate, mapped but not explained
+## The "fire gate" is not about firing — it is about *equipping*
+
+Watching the two weapon-slot words the dispatch switch reads, frame by frame in both
+gametypes (`QVMREC_FREEZEWATCH` now prints `cl+112`/`cl+116` next to the spawn fields):
+
+```text
+gt=0 (FFA)   f=8    wpn0=0  wpn1=0   c4328=0
+             f=9    wpn0=31 wpn1=0   c4328=1     ← weapon 31 equipped
+             f=12   wpn0=31 wpn1=31  c4328=1     ← second slot filled too
+gt=3 (CTF)   f=8 … f=120:  wpn0=0  wpn1=0  c4328=0, forever
+```
+
+In CTF the weapon **is** in the inventory — identical `give` result, 7 words, same values —
+but is never *selected* into the client's current-weapon slots.  `func151254`'s switch then
+has nothing to dispatch on, `WP_FireWeapon` is never called, and the RNG stays at its 25
+draws.  So firing was never gametype-gated: **equipping** is, in the round-start / loadout
+step this port has never modelled — and this scenario joins one team, so it never gets a
+round to start.
+
+That replaces "find the predicate that blocks firing" with the right question: **what writes
+`gclient+112/+116`**, and how it relates to `cl+4328`, which flips 0 → 1 on the first equip
+in FFA.  Everything in the next two sections is the search that led here; kept because the
+steps are the useful part.
+
+### (Superseded) The fire gate, mapped but not explained
 
 Same `fire` script (one client, `team red`, tapped attack, 120 frames), varying only the
 pre-seeded gametype:
