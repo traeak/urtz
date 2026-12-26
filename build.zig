@@ -2491,6 +2491,25 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&helper_test_run.step);
     b.step("render-helper-test", "Test the thread that hands frames to the graphics card").dependOn(&helper_test_run.step);
 
+    const client_step = b.step("client", "Build the client");
+    // The library between SDL and Vulkan (src/platform/vulkan_helper.zig), which
+    // the client loads from its folder.  Not on macOS, where SDL uses Metal.
+    if (platform.os == .linux or platform.os == .windows) {
+        const vulkan_helper_mod = b.createModule(.{
+            .root_source_file = b.path("src/platform/vulkan_helper.zig"),
+            .target = target,
+            .optimize = optimize,
+            .link_libc = true,
+        });
+        const vulkan_helper = b.addLibrary(.{ .name = "urt-vulkan", .root_module = vulkan_helper_mod, .linkage = .dynamic });
+        const vulkan_helper_install = b.addInstallArtifact(vulkan_helper, .{ .dest_dir = .{ .override = .bin }, .implib_dir = .disabled, .pdb_dir = .disabled });
+        b.getInstallStep().dependOn(&vulkan_helper_install.step);
+        client_step.dependOn(&vulkan_helper_install.step);
+        const vulkan_helper_test = b.addRunArtifact(b.addTest(.{ .root_module = vulkan_helper_mod }));
+        test_step.dependOn(&vulkan_helper_test.step);
+        b.step("vulkan-helper-test", "Test the library between SDL and Vulkan").dependOn(&vulkan_helper_test.step);
+    }
+
     // ---- client -----------------------------------------------------------
     const cl_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
     addCommon(b, cl_mod, default_basedir, optimize, platform);
@@ -2506,7 +2525,7 @@ pub fn build(b: *std.Build) void {
     platform.linkLibc(cl_mod);
     const cl = b.addExecutable(.{ .name = b.fmt("Quake3-UrT.{s}", .{arch_suffix}), .root_module = cl_mod });
     const cl_install = b.addInstallArtifact(cl, .{});
-    b.step("client", "Build the client").dependOn(&cl_install.step);
+    client_step.dependOn(&cl_install.step);
     b.getInstallStep().dependOn(&cl_install.step);
 }
 

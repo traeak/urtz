@@ -2181,9 +2181,47 @@ smooth shades would show steps again. With RADV it is ahead as it is: 1258
 against 1086.
 
 Other demos with 8 samples: Paris 773 before, 829 now, Quake3e 652; Austria 1129
-before, 1315 now, Quake3e 1583. On Austria Quake3e is ahead without
-anti-aliasing too (2715 against 2519), and with RADV: that has another cause, not
-found yet.
+before, 1315 now, Quake3e 1583. The rest of Austria is the next section.
+
+### One bit of the depth buffer
+
+SDL (3.4.22) makes every texture with `VK_IMAGE_USAGE_TRANSFER_SRC_BIT`. On a
+depth buffer with several samples that costs a lot on AMD's cards, with AMDVLK and
+with RADV; on the colour buffer the bit does no harm, and taking it off there makes
+it slower. SDL has no switch, but loads Vulkan from a library of our choice:
+`src/platform/vulkan_helper.zig`, installed next to the client, passes everything
+on and takes off that bit.
+
+The bit has a use: SDL moves textures out of blocks of memory that have holes
+(`VULKAN_INTERNAL_DefragmentMemory`), which happens when one map is loaded after
+another. A depth buffer without the bit can't be copied then, so the helper clears
+the new one instead: at worst a glimpse through walls in that one frame. One demo
+under the validation layer doesn't show this; a row of maps does. If a later SDL
+asks for functions the helper doesn't know, it leaves the bit alone.
+
+Without the helper, or when no device can be made through it, the game starts as
+before. SDL loads Vulkan once more than it unloads it, hence `unloadAll`.
+
+Frames a second at 3440x1440, effects off, AMDVLK, the middle of three runs:
+
+| map, samples | before | now | Quake3e |
+|---|---|---|---|
+| Austria 8 | 1285 | 1594 | 1563 |
+| Austria 4 | 1896 | 2003 | 1967 |
+| Austria 2 | 2141 | 2171 | 2116 |
+| Austria 0 | 2376 | 2336 | 2529 |
+| Turnpike 8 | 1052 | 1287 | 1155 |
+| Turnpike 4 | 1430 | 1466 | 1184 |
+| Paris 8 | 772 | 829 | 598 |
+| Paris 4 | 865 | 881 | 560 |
+
+Without samples nothing changes; the runs differ by a few percent. With RADV
+Austria at 8 went from 1579 to 1936 (Quake3e 1969), with most effects on and
+AMDVLK from 241 to 257. Cards of other makers weren't measured.
+
+Tried for the rest without anti-aliasing: gamma as arithmetic instead of three
+reads of a table in the last pass. It gained nothing measurable; a last pass that
+does nothing at all would gain about 4% on Austria.
 
 ### Textures in their own size, and grain up close
 

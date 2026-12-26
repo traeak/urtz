@@ -27,7 +27,11 @@ With Zig 0.17, SDL 3.2 or later, libvorbis and libogg (more under
 
     zig build -Doptimize=fast
 
-The client is then `zig-out/bin/Quake3-UrT.x86_64` (`.arm64` on ARM).
+The client is then `zig-out/bin/Quake3-UrT.x86_64` (`.arm64` on ARM). On Linux
+and Windows a small library lies next to it, `liburt-vulkan.so` or
+`urt-vulkan.dll`: keep the two together if you move the client. The game runs
+without it too, but slower with anti-aliasing on some graphics cards
+(`r_vulkanHelper`).
 
 ### 3. Say where the game is
 
@@ -253,6 +257,7 @@ The old `Makefile` no longer builds anything: the code it expects is now in Zig.
 * `cl_chatArrow` - remove the **>** prefix from every chat message if set to zero
 * `cl_drawSpree` - draw the current spree in the hud
 * `r_ext_multisample` - smoother edges (MSAA): 0 (off), 2, 4 or 8 samples a pixel; fewer if the graphics card can't, which the console says; takes effect with `vid_restart`. In timed demos at 3840x2160 on a Radeon RX 6700 XT, 2 cost next to nothing, 4 about 3 to 9% of the frames a second, 8 about 20 to 33%. The game's System menu has it on the page "Quality", as "Anti-aliasing"
+* `r_vulkanHelper` - 1 (the default): Vulkan is loaded through the small library next to the client, which makes `r_ext_multisample` faster on some graphics cards; 0: directly, should a driver have trouble with it. Takes effect with `vid_restart`. In timed demos of three maps at 3440x1440 on a Radeon RX 6700 XT, effects off, it gave 7 to 24% more frames a second with 8 samples and 2 to 6% with 4. Not used on macOS, nor with Direct3D 12
 * `r_supersample` - how many pixels are drawn for one of the screen, in each direction: 1 (as many as it has, the default), more or fewer, from 0.25 to 2; takes effect with `vid_restart`, and works together with `r_ext_multisample`. Below 1, such as 0.75 or 0.5, is for graphics cards that are too slow: the world is drawn with fewer pixels and enlarged, while text and icons stay as sharp as ever; `r_sharpen` helps the rest. In timed demos of two maps at 3440x1440 on a Radeon RX 6700 XT, with `r_ext_multisample 8` and most effects, 0.75 gave about 32 to 37% more frames a second, 0.67 about 46 to 54% and 0.5 about 72 to 100%. Above 1, such as 1.5, everything gets smoother (SSAA), as the pixels are averaged down. Unlike `r_ext_multisample`, that also calms textures that shimmer in the distance; text and icons get slightly softer. Screenshots and videos keep the size of the screen. If the graphics card hasn't enough memory, the console says so and it stays off. In timed demos of one player at 3440x1440 on a Radeon RX 6700 XT, with `r_ext_multisample 8`, 1.5 cost about 23 to 33% of the frames a second and 2 about 57 to 64%. The game's System menu has it on the page "Quality", as "3D Resolution"
 * `r_edgeAA` - smoother edges found in the finished picture, text and icons left as they are: 0 (off, the default), 1 (FXAA: one quick pass, which also blurs fine detail a little) or 2 (SMAA). Can be changed at any time. Meant for graphics cards that are too slow for `r_ext_multisample`, or instead of it: SMAA is about as good as 2 samples a pixel, and with 8 it makes edges a little worse. On a Radeon RX 6700 XT at 3440x1440 FXAA takes about 0.15 ms a frame and SMAA about 0.2 to 0.3 ms by themselves, and SMAA about 1 ms with `r_supersample 1.5` and `r_ext_multisample 4`. The game's System menu has it on the page "Quality", as "Edge Smoothing". SMAA is by Jorge Jimenez and others, https://github.com/iryoku/smaa, under the MIT licence (`src/render/shaders/smaa/LICENSE.txt`)
 * `r_sharpen` - a sharper picture, text and icons left as they are: 0 (off, the default), 0.35 (low), 0.65 (mid), 1 (high) or anything between. Can be changed at any time. Brings back what `r_edgeAA`, `r_ext_multisample` and `r_supersample` soften, and makes textures clearer. How far a pixel can get brighter or darker than those around it is limited, so edges get only a faint outline, and what is smooth, as sky and dark walls, stays as it is. On a Radeon RX 6700 XT at 3440x1440 with `r_ext_multisample 8`, SMAA and bloom it takes about 0.2 ms a frame. The page "Quality" has it as "Sharpening"

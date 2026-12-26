@@ -20,6 +20,7 @@
 //! (origin bottom-left) and are flipped here.  Clears are viewport-limited
 //! like GL's scissored clears, so they are drawn as far-plane triangles.
 const std = @import("std");
+const builtin = @import("builtin");
 const cast = @import("cast").cast;
 const shaft_ease = @import("shaft_ease.zig");
 const c = @import("c");
@@ -620,20 +621,70 @@ fn sdlError() [*:0]const u8 {
 
 // ---- lifetime (called from src/platform/video.zig) -------------------------
 
+/// src/platform/vulkan_helper.zig, which SDL is told to load as Vulkan if it's in
+/// the program's folder: depth buffers with several samples are faster with it
+const vulkan_helper = struct {
+    const name = if (builtin.os.tag == .windows) "urt-vulkan.dll" else "liburt-vulkan.so";
+    var loaded = false;
+
+    fn load() void {
+        if (loaded or (builtin.os.tag != .linux and builtin.os.tag != .windows)) return;
+        if (eng.cvarInt(eng.Cvar_Get("r_vulkanHelper", "1", eng.CVAR_ARCHIVE | eng.CVAR_LATCH)) == 0) return;
+        // on Windows SDL takes Direct3D 12 first, if it isn't told otherwise
+        const driver = c.SDL_GetHint(c.SDL_HINT_GPU_DRIVER);
+        if (builtin.os.tag == .windows and gpu_options.have_dxil and
+            (driver == null or !std.mem.eql(u8, std.mem.span(driver), "vulkan"))) return;
+        // (one that the player names is meant)
+        if (c.SDL_GetHint(c.SDL_HINT_VULKAN_LIBRARY) != null) return;
+        const folder = c.SDL_GetBasePath() orelse return;
+        var buf: [4096]u8 = undefined;
+        const path = std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ std.mem.span(folder), name }, 0) catch return;
+        unloadAll(); // what a start that failed left behind
+        loaded = c.SDL_Vulkan_LoadLibrary(path.ptr);
+        if (loaded) {
+            eng.print("GPU renderer: Vulkan through {s}\n", .{name});
+        } else {
+            eng.print("GPU renderer: without {s}, which makes r_ext_multisample faster on some cards: {s}\n", .{ name, sdlError() });
+        }
+    }
+
+    fn unload() void {
+        if (loaded) c.SDL_Vulkan_UnloadLibrary();
+        loaded = false;
+    }
+
+    /// Without a device: SDL (3.4.22) loads it more often than it unloads it
+    fn unloadAll() void {
+        while (c.SDL_Vulkan_GetVkGetInstanceProcAddr() != null) c.SDL_Vulkan_UnloadLibrary();
+        loaded = false;
+    }
+};
+
+fn createDevice(win: *c.SDL_Window, debug: bool) ?*c.SDL_GPUDevice {
+    const dev = c.SDL_CreateGPUDevice(shipped_formats, debug, null) orelse {
+        eng.print("SDL_CreateGPUDevice failed: {s}\n", .{sdlError()});
+        return null;
+    };
+    if (!c.SDL_ClaimWindowForGPUDevice(dev, win)) {
+        eng.print("SDL_ClaimWindowForGPUDevice failed: {s}\n", .{sdlError()});
+        c.SDL_DestroyGPUDevice(dev);
+        return null;
+    }
+    return dev;
+}
+
 /// Create the device on `win` (a window created without SDL_WINDOW_OPENGL).
 /// `multisample`: the samples of a pixel wanted (r_ext_multisample), for
 /// smoother edges; fewer if the device can't.  `supersample`: the pixels drawn
 /// for one of the window, in each direction (r_supersample)
 pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i32, coverage: bool, supersample: f32) bool {
-    const dev = c.SDL_CreateGPUDevice(shipped_formats, debug, null) orelse {
-        eng.print("SDL_CreateGPUDevice failed: {s}\n", .{sdlError()});
-        return false;
+    vulkan_helper.load();
+    const dev = createDevice(win, debug) orelse again: {
+        if (!vulkan_helper.loaded) return false;
+        eng.print("GPU renderer: once more without {s}\n", .{vulkan_helper.name});
+        vulkan_helper.unloadAll();
+        break :again createDevice(win, debug) orelse return false;
     };
-    if (!c.SDL_ClaimWindowForGPUDevice(dev, win)) {
-        eng.print("SDL_ClaimWindowForGPUDevice failed: {s}\n", .{sdlError()});
-        c.SDL_DestroyGPUDevice(dev);
-        return false;
-    }
     device = dev;
     window = win;
     const supported = c.SDL_GetGPUShaderFormats(dev);
@@ -775,6 +826,7 @@ pub fn shutdown() void {
     cur_view = null;
     if (window) |w| c.SDL_ReleaseWindowFromGPUDevice(dev, w);
     c.SDL_DestroyGPUDevice(dev);
+    vulkan_helper.unload();
     device = null;
     window = null;
 }
