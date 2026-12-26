@@ -28,7 +28,11 @@ for m in $MAPS; do
   # See docs/weapon-give.md before touching that number.
   for sc in boot shot live move ffa ctf dmg wpn fire; do
     o="$ORACLE_DIR/${m}_${sc}.jsonl"
-    # Only regenerate if missing, or if the caller forces it.
+    # Only regenerate if missing, or if the caller forces it.  Worth forcing once in a
+    # while: the recorder changed how it writes payloads (embedded newlines are now
+    # escaped onto one line), and an old oracle makes every multi-line payload read as
+    # truncated, which inflates the value-diff count of every scenario.  wpn's 74 were
+    # purely that artifact; dmg's 21 were not.  See docs/spawn-freeze.md.
     if [ ! -s "$o" ] || [ -n "${REGEN:-}" ]; then
       ./zig-out/bin/qvmrec extracted/pk3/vm/qagame.qvm "$o" "$sc" "ut4_$m" >/dev/null 2>&1 || continue
     fi
