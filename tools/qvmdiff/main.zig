@@ -508,13 +508,30 @@ pub fn main(init: std.process.Init) !void {
         var f: c_int = 0;
         while (f < 27) : (f += 1) {
             eng.tick(50);
+            // Mirror of the recorder's QVMREC_CMD probe (see tools/qvmrec/main.zig).
+            if (f == 2) {
+                if (init.environ_map.get("QVMREC_CMD")) |extra| {
+                    var av = [_][]const u8{ extra, "" };
+                    if (std.mem.indexOfScalar(u8, extra, ' ')) |sp| {
+                        av[0] = extra[0..sp];
+                        av[1] = extra[sp + 1 ..];
+                    }
+                    eng.setArgv(&av);
+                    _ = callNative(&rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+                }
+            }
             if (f == 3) {
                 eng.setArgv(&.{ "give", wpn });
                 _ = callNative(&rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             }
             var cmd = qvm_engine.UserCmd{};
             if (f > 4) cmd.buttons = 1;
-            eng.setUsercmd(0, cmd);
+                        // serverTime advances with the clock.  It was left at 0 in the first
+            // version of this scenario, which is enough for pmove (movement matched
+            // either way) but a weapon-fire path that measures time as
+            // `cmd->serverTime - ps->weaponStateTime` can never elapse a frame.
+            cmd.serverTime = @intCast(f * 50);
+eng.setUsercmd(0, cmd);
             _ = callNative(&rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             _ = callNative(&rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }

@@ -15,7 +15,10 @@ mkdir -p "$ORACLE_DIR"
 printf '%-24s %s\n' "scenario" "missing/extra/order/value   (+ ulp-noise count)"
 printf '%-24s %s\n' "--------" "-------------------------   -----------------"
 for m in $MAPS; do
-  # "wpn" drives `give <weapon>` + held attack.  Record and diff it WITHOUT
+  # "wpn" drives `give <weapon>` + held attack and is EXPECTED RED: with the
+  # usercmd's serverTime advancing it reaches the fire path, which the port has
+  # not written yet (208 missing logic traps, see docs/weapon-give.md).
+  # Record and diff it WITHOUT
   # QVMREC_CHEATS: sv_cheats cannot be turned on from the console (setg is
   # game-cvar-only), so both sides take the rejection path and the scenario
   # checks that, plus pmove while attacking.

@@ -60,7 +60,58 @@ taking that path, so the port does the minimal thing rather than a guessed usage
 `wpn` is exact — 0 missing, 0 extra, 0 order, 0 value — on firingrange, mandolin,
 abbey and austria, **both** with and without `QVMREC_CHEATS`.
 
-## Firing is still not reached, and not for the reason expected
+## The harness, not the game, was hiding the fire path
+
+Every `usercmd_t` the scenario sent carried `serverTime = 0`.  pmove does not care
+— the movement scenarios matched identically either way — but a fire path that
+measures elapsed time as `cmd->serverTime - ps->weaponStateTime` can never see a
+frame pass.  Advancing it (`cmd.serverTime = f * 50`) took the oracle from 42 to 84
+traces and 48 to 69 links.  So the earlier "wpn is exact on all four maps" was true
+of the give/argv path and pmove under a *degenerate* usercmd; it never reached
+firing, and the diff could not have shown that gap.
+
+### Measured gap (per run, identical on all four maps, cheats on and off)
+
+`208 missing, 0 extra, 1 order, 0 value-diff` — the logic-trap breakdown:
+
+| trap | oracle | port | gap |
+|---|---|---|---|
+| G_TRACE | 84 | 42 | +42 |
+| G_ENTITIES_IN_BOX | 134 | 92 | +42 |
+| G_POINT_CONTENTS | 54 | 12 | +42 |
+| G_SNAPVECTOR | 27 | 6 | +21 |
+| G_LINKENTITY | 61 | 41 | +20 |
+| G_REAL_TIME | 26 | 6 | +20 |
+| G_CVAR_VARIABLE_INTEGER_VALUE | 57 | 37 | +20 |
+| G_UNLINKENTITY | 8 | 7 | +1 |
+
+`wpn` is therefore expected RED (208) in the sweep: it is a gap measurement, not a
+pass criterion.  (Lib traps — MEMCPY/SIN/COS/SQRT — are not part of this: the
+native side does not issue them, so they are excluded from the logic diff.)
+
+## What `give` actually accepts (measured, not read off a name list)
+
+Inventory changes produce *no traps at all*, so a trap diff cannot say whether a
+give worked.  The instrument for it is `QVMREC_CLI0=1`, which dumps client 0's
+`gclient_t` as words at two frames; diff those.  Inventory sits at
+`cl+312 … cl+324`, four packed words — item bit plus a count in the top byte
+(`0x64000000` = 100 rounds).  Results with `sv_cheats` on:
+
+| give argument | inventory words changed |
+|---|---|
+| `knife` | 1 |
+| `ammo` | 4 |
+| `all` | 19 |
+| `m4`, `M4`, `LR300`, `MP5K`, `G36`, `AK103`, `P90`, `COLT`, `SPAS`, `health`, `vest`, `grenade` | 0 |
+
+So individual `give <weapon>` does not grant weapons in this build even though the
+item table is full of them (`G36 AK103 LR300 MP5K UMP SR8 PSG-1 BERETTA NEGEV SPAS
+GLOCK COLT MAC11 FRF1 BENELLI P90 MAGNUM TOD50` — note there is no `m4`; the M4
+class is `LR300`).  `give all` does.  `class` is not a command at all here — the
+oracle answers `Unknown command: class`, and the module's string pool contains no
+class-system strings — so the class-loadout theory is dead.
+
+## Firing was not reached before the usercmd fix
 
 With cheats on the weapon is given, the attack button is held for 22 frames — and
 the oracle emits *no* extra traps: same 42 traces, same 48 links, with and without

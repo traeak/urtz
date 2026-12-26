@@ -206,6 +206,19 @@ fn callTraceEnter() void {
     }
 }
 
+/// Dump client 0's `gclient_t` as decimal words so a state change that never
+/// reaches a trap — the inventory an accepted `give` writes — becomes visible:
+/// dump before and after, then diff the words.
+fn dumpClient0(label: []const u8) void {
+    const e = g_eng orelse return;
+    const cbase: usize = @intCast(e.readGlobalInt(34091368 + 520));
+    if (cbase <= 0) return;
+    var off: usize = 0;
+    while (off < 4400) : (off += 4) {
+        std.debug.print("CL0 {s} {d} {d}\n", .{ label, off, e.readGlobalInt(cbase + off) });
+    }
+}
+
 fn partScan() void {
     // At function entry the args are on the VM stack; r0 pushed = the
     // gentity heap pointer.  Reading it needs stack access, so instead
@@ -431,21 +444,38 @@ pub fn main(init: std.process.Init) !void {
         var f: c_int = 0;
         while (ok and f < 27) : (f += 1) {
             eng.tick(50);
+            // QVMREC_CMD is issued before the give, so a state-changing command
+            // (a class pick, say) can be probed for whether it unblocks firing.
+            if (f == 2) {
+                if (init.environ_map.get("QVMREC_CMD")) |extra| {
+                    var av = [_][]const u8{ extra, "" };
+                    if (std.mem.indexOfScalar(u8, extra, ' ')) |sp| {
+                        av[0] = extra[0..sp];
+                        av[1] = extra[sp + 1 ..];
+                    }
+                    eng.setArgv(&av);
+                    ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+                }
+            }
             // Spawn completion lands the think after the join, so the weapon is
             // handed out once the player exists.
             if (f == 3) {
-                // QVMREC_CHEATS=1 raises sv_cheats so the give is accepted and the
-                // weapon actually fires.  This goes through the engine's cvar store,
-                // NOT `setg` — setg writes game cvars only, so `setg sv_cheats 1` is a
-                // no-op in the QVM and the scenario stayed stuck on the rejection
-                // path.  After GAME_INIT the module pulls the value in on its own
-                // G_CVAR_UPDATE pass (this frame's tick has already run).
+                // `give <wpn>` — accepted once sv_cheats is preseeded above (see the
+                // QVMREC_CHEATS note).  With cheats off the game refuses here.
                 eng.setArgv(&.{ "give", wpn });
                 ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             }
+            if (init.environ_map.get("QVMREC_CLI0") != null and (f == 2 or f == 12)) {
+                dumpClient0(if (f == 2) "pre" else "post");
+            }
             var cmd = qvm_engine.UserCmd{};
             if (f > 4) cmd.buttons = 1; // BUTTON_ATTACK
-            eng.setUsercmd(0, cmd);
+                        // serverTime advances with the clock.  It was left at 0 in the first
+            // version of this scenario, which is enough for pmove (movement matched
+            // either way) but a weapon-fire path that measures time as
+            // `cmd->serverTime - ps->weaponStateTime` can never elapse a frame.
+            cmd.serverTime = @intCast(f * 50);
+eng.setUsercmd(0, cmd);
             ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }
