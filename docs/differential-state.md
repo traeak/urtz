@@ -67,11 +67,24 @@ subsystem.
 2. **`dmg` value diffs, 21 + 16 + 1 + 1.** Ragdoll limb velocities. One limb's `vz` was
    already pinned to an off-by-0.00140 in a single term; the rest are the same gib-z
    expression. Real numbers, not format artifacts. `docs/qvm-ragdoll-notes.md`.
-3. **`ffa` values, 108 / 96 / 2 / 3 with 157 near-ulp diffs on abbey.** The abbey row is the
-   interesting one: 96 counted diffs with 157 more inside 2 ulp says a quantity is drifting
-   slightly on many calls, not that one value is badly wrong. Firingrange instead has 2
-   *missing* traps: the port allocates temp entities 121/122 and unlinks a body three times
-   where the game unlinks once — structural, and invisible in the value column.
+3. **`ffa` values, 108 / 96 / 2 / 3 with 157 near-ulp diffs on abbey.** Diagnosed rather than
+   chased, because the number does not mean what it looks like.
+   The near-ulp 157 are coordinate fields at |y| ~ 1400, where one float32 ulp is 1.7e-4: the
+   port's `ps.origin.y` differs from the game's by exactly one bit, from the first differing
+   frame onwards, and never grows (0.0001, then 0.0002 in 5-decimal print, at pairs 43 → 163).
+   `traceAnnClose` in `tools/qvmdiff/main.zig` already excuses those by field magnitude.
+   What remains counted is mostly the hit *fraction*: e.g. `f=0.599037` against `0.599115` on
+   a trace whose normal is `(0, 0.70711, -0.70711)`. Same start and end to five decimals, and
+   the fraction still moves by 7.8e-5 — because the hit is near-grazing along a 45 degree
+   slope, a one-bit change in the input coordinate maps into a large-ish change in where along
+   the move the surface is met. So the 96 are the amplified tail of the same single bit, not
+   96 separate value bugs.
+   The fix is float *order* in the move integration (matching the QVM's expression shape in the
+   pmove position update), not a wrong constant; nothing else explains a difference that is
+   exactly one ulp and then permanent. Given the magnitude, fix it only while already in that
+   code. Firingrange's ffa row is different in kind: 2 *missing* traps — the port allocates
+   temp entities 121/122 and unlinks a body three times where the game unlinks once. That one
+   is structural and shows up nowhere in the value column.
 4. **One ordering divergence in `wpn`, `ffa`, `dmg`, `fire`.** All four share it: the game's
    clock read plus the frame's cvar block sits between the first-think unlink and that think's
    probes. Do not fix it by dropping the move — see "The trap that this turned up" in
