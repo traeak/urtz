@@ -497,8 +497,14 @@ pub fn main(init: std.process.Init) !void {
             if (f == 3) {
                 // `give <wpn>` — accepted once sv_cheats is preseeded above (see the
                 // QVMREC_CHEATS note).  With cheats off the game refuses here.
+                // QVMREC_NOGIVE skips the give itself, to test whether handling a
+                // client command during the freeze is what ends it.  (The earlier
+                // version of this test used the live branch, where nothing ever
+                // moves, so it could not see an unfreeze at all.)
+                if (init.environ_map.get("QVMREC_NOGIVE") == null) {
                 eng.setArgv(&.{ "give", wpn });
                 ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+                }
             }
             if (init.environ_map.get("QVMREC_MARKSCAN") != null and f == 12) markScan();
             if (init.environ_map.get("QVMREC_CLI0") != null and (f == 2 or f == 12)) {

@@ -1126,6 +1126,12 @@ const Client = struct {
     spawn_origin: [3]f32 = .{ 0, 0, 0 },
     state: pmove.State = .{},
     cmd: pmove.Cmd = .{},
+    /// Milliseconds the last usercmd advanced the command clock, i.e.
+    /// `cmd.serverTime - previous cmd.serverTime`.  Zero whenever the harness (or a
+    /// client that sends no new command) repeats the same command time.  It feeds
+    /// the PM_FREEZE countdown below — see the note there for why that matters.
+    cmd_msec: i32 = 0,
+    cmd_time_last: i32 = 0,
     /// View angles decoded from the usercmd, in degrees.  pmove derives the
     /// movement basis from these, so a turning player steers.
     viewangles: [3]f32 = .{ 0, 0, 0 },
@@ -2940,23 +2946,14 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
     // of a 50ms/frame run; the player then starts falling from the spawn
     // point under gravity.
     clients[cn].state.pm_type = 4; // PM_FREEZE
-    // 1100 ms is the value the tracked scenarios are green with, but it is NOT
-    // what the game does.  Measured from the traces-per-frame profile, both the
-    // live and wpn oracles stop their spawn-sweep burst after frame 7 and begin
-    // move traces at frame 8 of a 50 ms run, i.e. the freeze is ~350 ms.
-    //
-    // It cannot simply be shortened.  The old harness sent serverTime = 0 in every
-    // usercmd, so the game's pmove (frametime from command milliseconds) moved the
-    // player nowhere, and the port — frozen until frame 22, stepping a fixed 50 ms
-    // — emitted nothing extra either: the two wrongs hid each other completely.
-    // Setting 350 alone makes the port start live thinks 14 frames early with a
-    // fixed step while the game still does not move, which shifts every subsequent
-    // position: 470 value diffs on live and move, 3313 on dmg, same trap counts.
-    //
-    // So these land together or not at all: derive pmove's frametime from
-    // cmd.serverTime - ps.commandTime the way the game does, THEN cut the freeze to
-    // ~350 ms.  Until then 1100 is the value that keeps the scenarios comparable —
-    // see skip_spawn_freeze below for the experiment that measured this.
+    // 1100 ms, charged 50 ms per level frame PLUS the command milliseconds (see the
+    // PM_FREEZE branch in client_think): with the harness repeating serverTime the
+    // command charge is 0 and the release lands 22 frames after spawn, which is what
+    // the live/move/dmg oracles show; with commands advancing it lands far earlier,
+    // which is what the wpn oracle shows.  docs/spawn-freeze.md has the traces-per-frame
+    // profiles for all four scenarios and the measurement that produced this, including
+    // the superseded "it is really 350 ms" reading — the port is still ~12 frames late
+    // under advancing commands (frame 20 vs the oracle's 8), so 118 traps remain.
     clients[cn].state.pm_time = 1100;
     if (skip_spawn_freeze) {
         clients[cn].state.pm_type = 0;
@@ -3944,7 +3941,17 @@ pub export fn vmMain(
             // `ffa` map -- where the oracle runs a full live think straight
             // through the land delay.
             if (clients[cn].state.pm_type == 4) { // PM_FREEZE
-                clients[cn].state.pm_time -= 50;
+                // Measured, not assumed: with the harness repeating serverTime = 0
+                // the oracle releases the freeze 1100 ms / 22 frames after spawn
+                // (live, move, dmg — all match a plain -50/frame), but with command
+                // time advancing it releases ~18 frames earlier (wpn, and live once
+                // its usercmd advances), which is what -50/frame *plus* the command
+                // milliseconds gives.  So the freeze is charged twice per frame —
+                // once by the level frame and once by the command — while movement
+                // itself is not: move/dmg walk and fall normally on a repeated
+                // serverTime.  With cmd_msec = 0 this reduces to exactly the old
+                // behaviour, so the green scenarios are untouched.
+                clients[cn].state.pm_time -= 50 + clients[cn].cmd_msec;
                 if (clients[cn].state.pm_time <= 0) {
                     clients[cn].state.pm_time = 0;
                     clients[cn].state.pm_type = 0; // PM_NORMAL
@@ -3994,6 +4001,13 @@ fn readUsercmd(cn: usize) void {
     var ubuf: [24]u8 align(4) = std.mem.zeroes(UcmdBuf);
     trapGetUsercmd(@intCast(cn), @ptrCast(&ubuf), 24);
     const c = &clients[cn];
+    // usercmd_t.serverTime (q_shared.h:1098) is the first word.  It was simply
+    // discarded before; the movement step is a fixed 50 ms in this port, and the
+    // oracle moves the player identically, so it is only the freeze countdown that
+    // needs it.
+    const cmd_server_time: i32 = @bitCast(@as(*align(4) const i32, @ptrCast(ubuf[0..4])).*);
+    c.cmd_msec = @max(0, cmd_server_time - c.cmd_time_last);
+    c.cmd_time_last = cmd_server_time;
     c.cmd.forwardmove = @bitCast(ubuf[21]);
     c.cmd.rightmove = @bitCast(ubuf[22]);
     c.cmd.upmove = @bitCast(ubuf[23]);

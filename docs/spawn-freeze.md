@@ -1,7 +1,14 @@
-# The spawn freeze is ~350 ms, and the port says 1100 ms
+# The spawn freeze is charged twice per frame — once by level time, once by command time
 
-Found while chasing the 208-trap gap in the `wpn` scenario.  It turned out to be
-almost entirely this one number — and it cannot be fixed on its own.
+Found while chasing the 208-trap gap in the `wpn` scenario.  **Ported now:** the
+freeze countdown takes `50 + cmd_msec`, which cut `wpn` from 208 missing to 118 with
+every other scenario bit-identical to before.  The rest of this note is how that was
+found, and what is still wrong (the port releases 12 frames late).
+
+An earlier version of this note claimed the freeze was simply "~350 ms" and that the
+value could not be shortened because it broke `live`/`move`/`dmg`.  Both halves were
+misleading: 350 ms is only what it *looks like* when commands advance, and the breakage
+was the port stepping a fixed frame time while the game charged the freeze twice.
 
 ## Measurement
 
@@ -21,9 +28,50 @@ Confirming it from the other side: with `QVMREC_NOFREEZE=1` (port-side experimen
 flag, default off) the `wpn` diff goes **208 missing → 1 missing**, on firingrange
 and mandolin alike.
 
-## Why the value cannot just be shortened
+## The freeze ends at different frames depending on the command clock
 
-Setting `pm_time = 350` alone:
+| scenario | `serverTime` | live thinks start |
+|---|---|---|
+| `move` | repeated 0 | frame 28 |
+| `dmg` | repeated 0 | frame 26 |
+| `live` | repeated 0 | never (idle, grounded) |
+| `wpn` | advancing 50 ms | frame 8 |
+
+Traces per usercmd frame, oracle, `wpn`:
+
+```
+0 0 0 0 0 0 0 18 9 11 2 2 2 2 2 2 2 2 2 ...
+```
+
+Same shape in `move`/`dmg`, just shifted to frames 26–28.  So the *release* time
+depends on whether the client's command clock advances — which rules out a single
+constant, and rules out "the game derives the movement step from command msec" as an
+explanation (with a repeated `serverTime` the `move`/`dmg` players walk and fall
+normally, so movement is *not* msec-gated).
+
+What fits: the freeze is charged twice per frame — once by the level frame and once by
+the command — while movement is charged once.  With a repeated `serverTime` the command
+charge is 0 and you get the 1100 ms / 22-frame release the port already matched; with
+50 ms commands you get the early release.  Implemented as `pm_time -= 50 + cmd_msec`,
+where `cmd_msec` is this client's `usercmd_t.serverTime` delta (zero for a repeated
+command, so the green scenarios reduce to exactly the old behaviour).
+
+## What is still wrong
+
+```
+oracle: 0 0 0 0 0 0 0 18 9 11 2 2 2 2 2 2 2 2 2 2 2 ...
+port  : 0 0 0 0 0 0 0 9 0 0 0 0 0 0 0 0 0 0 0 9 11 2 2 2 2 2 ...
+```
+
+The port now releases at frame 20 instead of 22, but the game releases at frame 8.  At
+100 ms/frame the arithmetic says frame 11, so something else delays it — the first
+command carries `serverTime = 0` (delta 0), `spawn_freeze` eats a frame, and the
+decrement uses the *previous* think's delta because the freeze branch runs before the
+usercmd read.  Remaining gap: 118 missing, 1 order, 74 value.
+
+## The superseded experiment (kept, because the reasoning is the useful part)
+
+Setting `pm_time = 350` as a flat constant:
 
 ```
 wpn   : 208 missing  →  58 missing        (better)
