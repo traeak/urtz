@@ -741,6 +741,12 @@ pub fn build(b: *std.Build) void {
     const pile_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/pile.zig"), .target = target, .optimize = optimize });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = pile_test_mod })).step);
 
+    // Rounder players and weapons (src/render/smooth.zig).
+    const smooth_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/smooth.zig"), .target = target, .optimize = optimize, .link_libc = true });
+    const smooth_test_run = b.addRunArtifact(b.addTest(.{ .root_module = smooth_test_mod }));
+    test_step.dependOn(&smooth_test_run.step);
+    b.step("render-smooth-test", "Test rounder players and weapons").dependOn(&smooth_test_run.step);
+
     // An arrow by the screen's border, for the hints (src/render/arrow.zig).
     const arrow_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/arrow.zig"), .target = target, .optimize = optimize });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = arrow_test_mod })).step);

@@ -2066,6 +2066,30 @@ except `r_ext_texture_filter_anisotropic`, `r_ext_max_anisotropy` and
 * Gone with OpenGL: `r_measureOverdraw`, stereo, drawing to the front
   buffer, the GL call log.
 
+### Rounder players and weapons
+
+`r_smoothModels` (`src/render/smooth.zig`, `smoothMesh` in `surface.zig`) puts a new
+point in the middle of an MD3's edges, out where the normals say the surface
+curves (the middle of a PN triangle's edge), so that one triangle becomes up to
+four. Which edges is worked out once for a surface, while the map loads
+(`R_PrepareModels`; a player's body takes up to 6 ms) or, if it was off then, when
+it is first drawn near:
+
+- Only an edge that two triangles share, with the same places and normals in
+  every frame. Models have their vertexes split at seams; an edge that bent on
+  one side only would leave a crack. `smooth.zig`'s test bends random closed balls
+  with random splits and counts that each edge still has two sides.
+- Only where the normals are nearly those of the faces (a cosine of 0.74 to 0.82).
+  Weapons are boxes with soft shading, and swell without this.
+- No further out than 0.12 of the triangle's width at that edge: long thin faces of
+  weapons bulged in the middle.
+- Only if it is seen: out by a hundredth of the edge in some frame. An edge that
+  isn't is left whole on both sides, and its triangles get fewer pieces. This and
+  the shorter distance took the cost on Turnpike at 640x360 from 46% to 16%.
+
+A batch takes 1000 vertexes, so a player's body goes out in several (`Part`). The
+shadow volumes of `r_shadows 2` need a model in one batch and stay as they were.
+
 ### The light on models
 
 `lightingDiffuse` (players, weapons and most other models) is worked out in the

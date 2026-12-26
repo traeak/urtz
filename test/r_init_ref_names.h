@@ -48,6 +48,7 @@
 #define r_ssao ref_r_ssao
 #define r_ssaoRadius ref_r_ssaoRadius
 #define r_gunScale ref_r_gunScale
+#define r_smoothModels ref_r_smoothModels
 #define r_softSmoke ref_r_softSmoke
 #define r_shine ref_r_shine
 #define r_plantSway ref_r_plantSway

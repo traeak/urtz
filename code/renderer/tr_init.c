@@ -72,6 +72,7 @@ cvar_t	*r_sunShafts;
 cvar_t	*r_ssao;
 cvar_t	*r_ssaoRadius;
 cvar_t	*r_gunScale;
+cvar_t	*r_smoothModels;
 cvar_t	*r_softSmoke;
 cvar_t	*r_shine;
 cvar_t	*r_plantSway;
@@ -833,6 +834,7 @@ void R_Register( void )
 	r_ssao = ri.Cvar_Get( "r_ssao", "0", CVAR_ARCHIVE );
 	r_ssaoRadius = ri.Cvar_Get( "r_ssaoRadius", "48", CVAR_ARCHIVE );
 	r_gunScale = ri.Cvar_Get( "r_gunScale", "1", CVAR_ARCHIVE );
+	r_smoothModels = ri.Cvar_Get( "r_smoothModels", "0", CVAR_ARCHIVE );
 	r_softSmoke = ri.Cvar_Get( "r_softSmoke", "0", CVAR_ARCHIVE );
 	r_shine = ri.Cvar_Get( "r_shine", "0", CVAR_ARCHIVE );
 	r_plantSway = ri.Cvar_Get( "r_plantSway", "0", CVAR_ARCHIVE );
@@ -1090,6 +1092,7 @@ void RE_EndRegistration( void ) {
 	UrtGpu_KeepAlpha( keep );
 	R_FindSun();
 	R_PrepareDraws();
+	R_PrepareModels();
 }
 
 

@@ -29,7 +29,7 @@ comptime {
     _ = surface;
 }
 
-const Cvar = enum(c_int) { rail_width, rail_core_width, rail_segment, lod_error, flares, curve_detail };
+const Cvar = enum(c_int) { rail_width, rail_core_width, rail_segment, lod_error, flares, curve_detail, plant_sway, smooth_models };
 
 fn set(which: Cvar, value: f32) void {
     u_cvar(@backingInt(which), value, if (@abs(value) < 1e6) cast(c_int, value) else 0);
@@ -430,6 +430,68 @@ test "every direction a model's normal can have, still and between frames" {
             try testing.expectEqual(n, tess.numVertexes);
         }
     }
+}
+
+/// A pipe with `sides` sides, as an MD3's surface in two frames, around 20 units
+fn newPipe(sides: usize) *align(1) c.md3Surface_t {
+    var prng = std.Random.DefaultPrng.init(9);
+    const n = sides * 2;
+    const s: *align(1) c.md3Surface_t = @ptrCast(newMesh(prng.random(), n, sides * 2));
+    const bytes: [*]u8 = @ptrCast(s);
+    const v: [*]align(1) [4]i16 = @ptrCast(bytes + cast(usize, s.ofsXyzNormals));
+    for (0..max_frames) |f| for (0..n) |i| {
+        const turn = (i / 2) * 256 / sides;
+        const at = std.math.tau * @as(f32, @floatFromInt(turn)) / 256;
+        v[f * n + i] = .{ @trunc(@cos(at) * 1280), @trunc(@sin(at) * 1280), if (i & 1 != 0) 600 else 0, @bitCast(cast(u16, turn << 8 | 64)) };
+    };
+    const t: [*]align(1) [3]c_int = @ptrCast(bytes + cast(usize, s.ofsTriangles));
+    for (0..sides) |i| {
+        const a = cast(c_int, i * 2);
+        const b = cast(c_int, (i + 1) % sides * 2);
+        t[i * 2] = .{ a, b, b + 1 };
+        t[i * 2 + 1] = .{ a, b + 1, a + 1 };
+    }
+    return s;
+}
+
+test "near models are rounder if that is on (r_smoothModels), and in several batches" {
+    var prng = std.Random.DefaultPrng.init(10);
+    const smooth = @import("smooth.zig");
+    defer set(.smooth_models, 0);
+    for ([_]usize{ 8, 16, 256 }) |sides| for ([_]f32{ 0, 1 }) |on| for ([_]f32{ 100, 5000 }) |distance| {
+        setup(prng.random());
+        smooth.forget();
+        defer smooth.forget();
+        set(.smooth_models, on);
+        const s = newPipe(sides);
+        entity.e.frame = 1;
+        entity.e.oldframe = 0;
+        entity.e.backlerp = 0.25;
+        c.backEnd.@"or".viewOrigin = .{ distance, 0, 0 };
+        c.backEnd.viewParms.projectionMatrix[0] = 1;
+        c.tr.shadowShader = null;
+        // after what is there
+        const before = 7;
+        tess.numVertexes = before;
+        tess.numIndexes = 3;
+        _ = u_surface(0, c.SF_MD3, s);
+        const rounder = on != 0 and distance < 400 and sides < 256; // of so many sides none bends to be seen
+        const n = cast(usize, tess.numVertexes) - before;
+        try testing.expectEqual(sides * if (rounder) @as(usize, 3) else 2, n);
+        try testing.expectEqual(sides * if (rounder) @as(usize, 12) else 6, cast(usize, tess.numIndexes) - 3);
+        for (tess.indexes[3..cast(usize, tess.numIndexes)]) |i| try testing.expect(before <= i and i < before + n);
+        var widest: f32 = 0;
+        const flat = 20 * @cos(std.math.pi / @as(f32, @floatFromInt(sides)));
+        for (tess.xyz[before..][0..n], tess.normal[before..][0..n]) |p, normal| {
+            const radius = @sqrt(p[0] * p[0] + p[1] * p[1]);
+            widest = @max(widest, radius);
+            // the new ones are further out than the middle of a side
+            try testing.expect(flat + (if (rounder) (20 - flat) * 0.3 else -0.1) < radius);
+            try testing.expectApproxEqAbs(1, normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2], 0.01);
+            try testing.expect(0.99 * radius < p[0] * normal[0] + p[1] * normal[1]);
+        }
+        try testing.expect(widest < 20.1);
+    };
 }
 
 test "every size of grid, in an empty batch and one nearly full" {

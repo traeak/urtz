@@ -47,6 +47,7 @@ const PRINT_ALL = 0;
 const PRINT_WARNING = 2;
 
 const md3 = @import("md3.zig");
+const smooth = @import("smooth.zig");
 const c = @import("renderer_c");
 pub const ModType = md3.ModType;
 pub const Md3Frame = md3.Md3Frame;
@@ -182,6 +183,7 @@ export fn R_AllocModel() callconv(.c) ?*Model {
 }
 
 export fn R_ModelInit() callconv(.c) void {
+    smooth.forget();
     // leave a space for the NULL model
     c.tr.numModels = 0;
     const mod = R_AllocModel().?;

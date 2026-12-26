@@ -14,6 +14,7 @@ const cast = @import("cast").cast;
 const c = @import("renderer_c");
 const still = @import("still.zig");
 const sway = @import("sway.zig");
+const smooth = @import("smooth.zig");
 
 const tess = &c.tess;
 const Vec3 = [3]f32;
@@ -113,7 +114,7 @@ inline fn addIndexes(from: anytype) void {
 
 /// The same for vertexes that are elsewhere, from `first` on
 inline fn addIndexesFrom(first: c_uint, from: anytype) void {
-    for (tess.indexes[at(tess.numIndexes)..][0..from.len], from) |*to, index| to.* = first +% @as(c_uint, @bitCast(index));
+    for (tess.indexes[at(tess.numIndexes)..][0..from.len], from) |*to, index| to.* = first +% if (@TypeOf(index) == u16) @as(c_uint, index) else @as(c_uint, @bitCast(index));
     tess.numIndexes += cast(c_int, from.len);
 }
 
@@ -250,17 +251,29 @@ inline fn first3(v: @Vector(4, f32)) Vec3 {
 
 /// An MD3's surface, between two frames.  (Its parts need not be aligned.)
 fn mesh(surface: *align(1) const c.md3Surface_t) void {
-    const e = &c.backEnd.currentEntity.*.e;
-    const backlerp: f32 = if (e.oldframe == e.frame) 0 else e.backlerp;
+    if (smoothMesh(surface)) return;
     RB_CheckOverflow(surface.numVerts, surface.numTriangles *% 3);
 
     const n = many(surface.numVerts);
     const first = at(tess.numVertexes);
     const bytes: [*]const u8 = @ptrCast(surface);
+    blend(surface, tess.xyz[first..][0..n], tess.normal[first..][0..n]);
+
+    const indexes: [*]align(1) const c_int = @ptrCast(bytes + at(surface.ofsTriangles));
+    addIndexes(indexes[0 .. many(surface.numTriangles) * 3]);
+    const st: [*]align(1) const [2]f32 = @ptrCast(bytes + at(surface.ofsSt));
+    for (tess.texCoords[first..][0..n], st[0..n]) |*to, from| to[0] = from;
+    tess.numVertexes += surface.numVerts;
+}
+
+/// The vertexes of an MD3's surface, between two frames
+inline fn blend(surface: *align(1) const c.md3Surface_t, out_xyz: [][4]f32, out_normal: [][4]f32) void {
+    const e = &c.backEnd.currentEntity.*.e;
+    const backlerp: f32 = if (e.oldframe == e.frame) 0 else e.backlerp;
+    const n = out_xyz.len;
+    const bytes: [*]const u8 = @ptrCast(surface);
     const frames: [*]align(1) const MeshVertex = @ptrCast(bytes + at(surface.ofsXyzNormals));
     const new = frames[at(e.frame) * n ..][0..n];
-    const out_xyz = tess.xyz[first..][0..n];
-    const out_normal = tess.normal[first..][0..n];
 
     const unit = 1.0 / 64.0; // MD3_XYZ_SCALE
     const new_normal_scale: f32 = cast(f32, 1.0 - @as(f64, backlerp));
@@ -278,12 +291,84 @@ fn mesh(surface: *align(1) const c.md3Surface_t) void {
             normal[0..3].* = normalizedFast(add(scaled(meshNormal(o), backlerp), scaled(meshNormal(v), new_normal_scale)));
         }
     }
+}
 
-    const indexes: [*]align(1) const c_int = @ptrCast(bytes + at(surface.ofsTriangles));
-    addIndexes(indexes[0 .. many(surface.numTriangles) * 3]);
+/// How round the entity's models are drawn (r_smoothModels); 0 for as they are
+fn roundness() f32 {
+    const wanted = c.r_smoothModels.*.value;
+    if (!(0 < wanted)) return 0;
+    // the volume of a shadow is made of a whole model in one batch
+    if (tess.shader == c.tr.shadowShader) return 0;
+    const eye = c.backEnd.@"or".viewOrigin;
+    const zoom = c.backEnd.viewParms.projectionMatrix[0];
+    const distance = @sqrt(dot(eye, eye)) / @max(zoom, 0.01);
+    return @min(wanted, 1.5) * smooth.amountAt(distance);
+}
+
+/// What there is to round of a surface
+fn rounder(surface: *align(1) const c.md3Surface_t) ?*const smooth.Mesh {
+    const n = many(surface.numVerts);
+    if (n == 0 or c.SHADER_MAX_VERTEXES <= n) return null;
+    const bytes: [*]const u8 = @ptrCast(surface);
+    const frames: [*]align(1) const MeshVertex = @ptrCast(bytes + at(surface.ofsXyzNormals));
+    const threes: [*]align(1) const [3]c_int = @ptrCast(bytes + at(surface.ofsTriangles));
     const st: [*]align(1) const [2]f32 = @ptrCast(bytes + at(surface.ofsSt));
-    for (tess.texCoords[first..][0..n], st[0..n]) |*to, from| to[0] = from;
-    tess.numVertexes += surface.numVerts;
+    return smooth.get(@intFromPtr(surface), st[0..n], frames[0 .. n * many(surface.numFrames)], threes[0..many(surface.numTriangles)], c.SHADER_MAX_VERTEXES, c.SHADER_MAX_INDEXES);
+}
+
+/// While a map loads: a player's takes some milliseconds, which would be seen
+/// when they first come near
+export fn R_PrepareModels() void {
+    if (!(0 < c.r_smoothModels.*.value)) return;
+    for (c.tr.models[0..many(c.tr.numModels)]) |model| {
+        if (model == null or model.*.type != c.MOD_MESH) continue;
+        for (model.*.md3) |md3| {
+            if (md3 == null) continue;
+            var next = @as([*]const u8, @ptrCast(md3)) + at(md3.*.ofsSurfaces);
+            for (0..many(md3.*.numSurfaces)) |_| {
+                const surface: *align(1) const c.md3Surface_t = @ptrCast(next);
+                _ = rounder(surface);
+                next += at(surface.ofsEnd);
+            }
+        }
+    }
+}
+
+/// The surface with four triangles for one; false if it is to be drawn as it is
+fn smoothMesh(surface: *align(1) const c.md3Surface_t) bool {
+    const amount = roundness();
+    if (amount == 0) return false;
+    const m = rounder(surface) orelse return false;
+    const n = many(surface.numVerts);
+
+    const S = struct {
+        var xyz: [c.SHADER_MAX_VERTEXES][4]f32 = undefined;
+        var normal: [c.SHADER_MAX_VERTEXES][4]f32 = undefined;
+    };
+    blend(surface, S.xyz[0..n], S.normal[0..n]);
+    for (m.parts) |part| {
+        const len = part.st.len;
+        RB_CheckOverflow(cast(c_int, len), cast(c_int, part.indexes.len));
+        const first = at(tess.numVertexes);
+        const xyz = tess.xyz[first..][0..len];
+        const normal = tess.normal[first..][0..len];
+        for (tess.texCoords[first..][0..len], part.st) |*to, from| to[0] = from;
+        const old = part.old.len;
+        for (part.old, xyz[0..old], normal[0..old]) |v, *to, *to_normal| {
+            to[0..3].* = S.xyz[v][0..3].*;
+            to_normal[0..3].* = S.normal[v][0..3].*;
+        }
+        for (part.middles, xyz[old..], normal[old..]) |middle, *to, *to_normal| {
+            const na = S.normal[middle.a][0..3].*;
+            const nb = S.normal[middle.b][0..3].*;
+            to[0..3].* = smooth.between(S.xyz[middle.a][0..3].*, na, S.xyz[middle.b][0..3].*, nb, amount * middle.bend, middle.most);
+            const sum = add(na, nb);
+            to_normal[0..3].* = if (dot(sum, sum) < 0.01) na else normalizedFast(sum);
+        }
+        addIndexes(part.indexes);
+        tess.numVertexes += cast(c_int, len);
+    }
+    return true;
 }
 
 // ---- curves ----------------------------------------------------------------

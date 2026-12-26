@@ -95,6 +95,7 @@ pub const cvars = [_]Cvar{
     .{ .name = "r_ssao", .default = "0", .flags = archive },
     .{ .name = "r_ssaoRadius", .default = "48", .flags = archive },
     .{ .name = "r_gunScale", .default = "1", .flags = archive },
+    .{ .name = "r_smoothModels", .default = "0", .flags = archive },
     .{ .name = "r_softSmoke", .default = "0", .flags = archive },
     .{ .name = "r_shine", .default = "0", .flags = archive },
     .{ .name = "r_plantSway", .default = "0", .flags = archive },
@@ -392,6 +393,7 @@ fn endRegistration() callconv(.c) void {
     c.UrtGpu_KeepAlpha(@intFromBool(needsAlpha()));
     c.R_FindSun();
     c.R_PrepareDraws();
+    c.R_PrepareModels();
 }
 
 /// Whether a shader blends with the alpha of what was drawn before it
