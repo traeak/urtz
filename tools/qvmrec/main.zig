@@ -536,6 +536,25 @@ pub fn main(init: std.process.Init) !void {
                     const cb: usize = @intCast(e.readGlobalInt(34091368 + 520));
                     if (cb > 0) {
                         if (f == 0) std.debug.print("CLBASE cb={d} (watch cb+112 for equips)\n", .{cb});
+                        // The four skip-branches in func50746 (the routine that reaches the
+                        // equipper only in free-for-all) all test fields off the pointer
+                        // global at 0x2166ca0 — plus 20, 64 and 220.  Rather than guess the
+                        // struct layout, print them per frame and see which differs between
+                        // g_gametype 0 and 3.
+                        const lvl: usize = @intCast(e.readGlobalInt(35024032));
+                        if (@rem(f, 20) == 0 and lvl > 0) {
+                            std.debug.print("LVL f={d} ptr={d} +20={d} +24={d} +64={d} +68={d} +220={d} +224={d} +228={d}\n", .{
+                                f,
+                                lvl,
+                                e.readGlobalInt(lvl + 20),
+                                e.readGlobalInt(lvl + 24),
+                                e.readGlobalInt(lvl + 64),
+                                e.readGlobalInt(lvl + 68),
+                                e.readGlobalInt(lvl + 220),
+                                e.readGlobalInt(lvl + 224),
+                                e.readGlobalInt(lvl + 228),
+                            });
+                        }
                         std.debug.print("FW f={d} t={d} c488={d} c4044={d} wpn0={d} wpn1={d} c4140={d} c4328={d} c4152={d}\n", .{
                             f,
                             f * 50,

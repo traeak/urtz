@@ -344,6 +344,26 @@ routine rather than a gametype test, and the gametype dependence must be earlier
 
 ## Superseded conclusion, kept because the reasoning was reasonable
 
+## Where the predicate hunt stands (negative result, so the trail is not misread)
+
+`func50746` runs once per frame in both gametypes and reaches the equipper only in
+free-for-all, so the branch is inside it.  Four conditional jumps before the selection block
+skip past it; all four test offsets 20 / 64 / 220 off the pointer held at global `0x2166CA0`.
+
+Reading that pointer at runtime kills the obvious reading: it returns **67 103 428 /
+67 108 380**, i.e. addresses in the VM stack region (`dataMask+1` = 67 108 864), not a
+persistent level struct — and the fields at +20/+64/+220 came back **identical in g_gametype 0
+and 3**, so they do not explain the divergence.  A temporary probe that printed those fields
+was added and then removed again for exactly that reason: leaving a `LVL +220=…` line in the
+harness invites a later reader to treat stack noise as a level field.
+
+What that means for whoever picks this up: black-box probing is exhausted for this question.
+`func50746` is ~2 300 instructions and the guard needs an actual CFG/decompile pass — track
+which local holds what into the four compares, not the raw operand columns.  Everything else
+established here (the call chain, the 182/175/175/182 FFA-only gap, the RNG-draw signature of
+180 vs 25, and the shot constants) stands on measurements and does not depend on resolving
+this predicate, because `fire` runs in free-for-all.
+
 ## The "fire gate" is not about firing — it is about *equipping*
 
 Watching the two weapon-slot words the dispatch switch reads, frame by frame in both
