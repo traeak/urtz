@@ -806,3 +806,49 @@ than any further watching of scalars.
 The cvar→global-address dump used to require knowing the cvar name.  It now accepts `*` to map
 all 131 registered cvars at once, which is how the globals above were excluded as cvar caches
 (no cvar handle lies within 512 bytes of any of them) rather than assumed.
+
+## The camera's real defect: it gets embedded after a hit and never recovers
+
+Putting the oracle's and the port's camera move traces side by side, per think, with the velocity
+that produced each (the relaxation variant k=0.22, W=30 — chosen because it lost the 3 missing
+traps, so the sequences align without gaps):
+
+```text
+ think  oracle |v|   f        oracle v(x,y)     |  port |v|   f        port v(x,y)
+    1     12.00  1.0000      -10.70  -4.70      |   12.00  1.0000      -10.70  -4.70
+    5     12.00  1.0000      -10.70  -4.70      |   12.00  1.0000      -10.70  -4.70
+    6     17.48  1.0000      -15.60  -6.90      |   16.01  1.0000      -14.30  -6.30
+    9     26.02  1.0000      -23.20 -10.20      |   23.72  1.0000      -21.10  -9.40
+   10     27.55  1.0000      -24.60 -10.80      |   25.26  0.7979      -22.50 -10.00   ← port hits here
+   11     28.80  1.0000      -25.70 -11.40      |    5.10  1.0000       -4.50  -2.00   ← port velocity collapses
+   12     29.69  0.2509      -26.40 -11.80      |   26.32  0.0000      -23.50 -10.40   ← oracle hits here
+   13     22.05  1.0000      -19.90  -9.30      |   26.32  1.0000      -23.50 -10.40
+   16     29.01  1.0000      -25.40 -13.80      |    9.60  1.0000       -8.70  -4.00
+   19     28.49  1.0000      -22.20 -17.60      |   25.49  0.0000      -17.20 -18.50
+   22     28.68  1.0000      -19.60 -20.60      |   25.49  0.0000      -17.20 -18.50
+```
+
+Two distinct things are wrong, and only one of them is the velocity law:
+
+1. **The drive is a bit too weak/strong depending on the constant** (17.48 vs 16.01 at think 6 for
+   k=0.22; k=0.308 overshot the other way) — a constants problem, still needing func57714's slide
+   path to resolve exactly.
+2. **After a blocked move the port loses its velocity and then sits start-solid**, repeating
+   identical `f=0.0000` traces (thinks 19-22), while the oracle clips into the plane, drops from
+   29.69 to 22.05 for one think, and is back at ~29 by the next.  This is a *structural* bug in
+   the hit handling, and it is what produces the extra move traces (37 vs 27), the 13 shape
+   deltas, and the divergence in value diffs — not the velocity constant.
+
+Note the shape of the port's failure: `f=0.0000` means the trace reported all-solid/start-solid at
+the camera's own position, i.e. the hull is *inside* geometry, and the code responds by re-tracing
+from the same spot with the same velocity.  The oracle's camera never reports start-solid: after
+the same kind of contact it reports a real plane (`norm=(-0.205,-0.089,0.975)`, `ent=1022`) at a
+fraction between 0 and 1, advances, and continues.  So the port advances *into* the surface rather
+than stopping at the impact point, or fails to back off after clipping — the slide loop's
+"advance to impact, clip, re-trace the remainder" step is the suspect (it is the loop that emits
+the re-traces).
+
+That is where the next attempt should go, and it is checkable without any new constants: after a
+hit, does the port's position equal the trace's `endpos` at the impact, and does the next think
+start from there or from a point further along?  The oracle's `f=0.056989` / `0.059807` probes on
+the same plane right after its hit are the reference.
