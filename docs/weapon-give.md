@@ -454,3 +454,36 @@ picked, and every trace differed by a constant translation.  Same shape, same
 fractions, different coordinates.  Check that a divergence is a *translation*
 before believing it is physics — and note the port still has no
 `G_PickPlayerStart`, which the harness papers over.
+
+## Structural traps: one suspicion cleared, one real divergence found
+
+Entity links and box queries are *structural* traps, so `qvmdiff` counts them as neither
+missing nor extra.  That makes them easy to get wrong silently — twice over, in fact:
+
+**Cleared.** For several turns I carried a claim that in steady state the port linked 4
+entities and issued 6 box queries per frame where the game issued 1 and 3.  It was measured
+with the discredited `G_GET_USERCMD` frame index and never existed.  Comparing every frame of
+`wpn` on firingrange with the corrected index (131 `G_CVAR_UPDATE` per frame): the link sets
+differ in **zero frames**, and `G_ENTITIES_IN_BOX` counts differ only on frames 2–6 — the
+freeze window, i.e. the known residual, not a second bug.
+
+```text
+frame 14: oracle links=[0] eib=3 | port links=[0] eib=3
+frame 15: oracle links=[0] eib=3 | port links=[0] eib=3
+frame 16: oracle links=[0] eib=3 | port links=[0] eib=3
+```
+
+**Real, and still hidden by the same metric.** In FFA, frame 0's init burst allocates too
+much:
+
+| | links | temp entities (>100) |
+|---|---|---|
+| oracle | 35 | 112 113 114 116 117 118 119 120 |
+| port | **37** | 112 113 114 116 117 118 119 120 **121 122** |
+
+The objective gametype matches exactly (32 links, identical set), so this is FFA-specific.
+The shape says free-list bookkeeping rather than a wrong count: the game recycles 118–120
+while the port extends the high-water mark, which is what happens when fewer slots have been
+freed by the time those allocations run.  The FFA path is `spawnCompletionFrom`, reached from
+the `team_cs == '0'` branch of `G_ClientBegin`.  `fire` will keep reporting `0 extra` while
+this is wrong, which is the point of writing it down here rather than trusting the number.

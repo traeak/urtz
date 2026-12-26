@@ -3857,7 +3857,7 @@ pub export fn vmMain(
                 clients[cn].spawn_freeze = 1;
                 clients[cn].state.pm_type = 4; // PM_FREEZE
                 clients[cn].state.pm_time = FREEZE_MS;
-        clients[cn].cmd_time_processed = clients[cn].cmd_time_last;
+                clients[cn].cmd_time_processed = clients[cn].cmd_time_last;
                 return 0;
             }
             if (cn < MAX_CLIENTS) {
