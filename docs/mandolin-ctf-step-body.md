@@ -852,3 +852,49 @@ That is where the next attempt should go, and it is checkable without any new co
 hit, does the port's position equal the trace's `endpos` at the impact, and does the next think
 start from there or from a point further along?  The oracle's `f=0.056989` / `0.059807` probes on
 the same plane right after its hit are the reference.
+
+## Fixed: the camera no longer re-traces a zero-fraction hit (mandolin/dmg shape deltas 18 → 4)
+
+The dead-think slide loop treated every sub-1.0 fraction alike: `o = mv.endpos`, clip the
+velocity, `ft -= ft * fraction`.  At `fraction == 0` the hull is already touching, so `endpos`
+equals the start and the remaining time does not shrink — the next iteration traces the identical
+move from the identical spot, and q3's four-iteration guard just emits four copies, next think
+again.  That was the `f=0.0000` tail the oracle never shows.  Breaking on `fraction <= 0` after
+the clip — q3's own behaviour — gives:
+
+| scenario | before | after |
+|---|---|---|
+| mandolin/dmg | 0 missing, 1 order, 16 value, **18 shape** | 0 missing, 1 order, 16 value, **4 shape** |
+| firingrange, abbey, austria dmg | unchanged | unchanged |
+| other 24 scenarios | unchanged | unchanged |
+
+No constant was introduced or tuned: it removes traces that were *literally duplicates* of the
+one before them, which is why every other map is bit-identical afterwards.
+
+## The last camera shape delta, identified: a passentity disambiguation
+
+Remaining on mandolin/dmg: oracle `mask=0 clip=65537` 74 vs port 76, and oracle
+`mask=1022 clip=65537` 1 vs port 0.  Splitting by trace role rather than by shape:
+
+```text
+oracle:  26 moves passing self + 1 move passing ENTITYNUM_WORLD + 48 down-probes
+port:    28 moves passing self                                + 48 down-probes
+```
+
+The oracle's odd one is at oracle line 43485-43489, one think where the camera sits at
+`z = -329.924` and the move reports `f=0.000000`:
+
+```text
+  trace (-866.473,-388.636,-329.924)->(-865.486,-388.793,-329.924)  mask=0    clip=65537
+  trace (-866.473,-388.636,-329.924)->(-865.486,-388.793,-329.924)  mask=1022 clip=65537   ← same move, world excluded instead of self
+  trace (-866.473,-388.636,-313.924)->(-865.486,-388.793,-313.924)  mask=0    clip=65537
+```
+
+Two byte-identical traces differing **only** in the passentity: first excluding the player
+entity, then excluding `ENTITYNUM_WORLD` — the usual way to tell "the world brush stopped me"
+apart from "a brush model stopped me".  It happens exactly once in the run, on the blocked think.
+So the port needs, on a zero-fraction camera hit, a second probe of the same move passing the
+world instead of self — and one of our 28 self-passing moves is spurious in its place.  This is
+the same entity/world pair the wall-ride probe already uses, which is a hint the two paths share
+the QVM routine.  (The other outstanding shape delta, `clip=33619969` at 39 vs 38, is the torso
+family, unrelated to the camera.)
