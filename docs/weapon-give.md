@@ -257,6 +257,43 @@ round-state gate, eye origin, `AngleVectors`, the spread draw, the trace, ammo, 
 entity numbers are each independently checkable, but the spread ties them together through
 one shared sequence.
 
+### The call chain to a shot (read out of the QVM, not guessed)
+
+Correlating trap ordinals to pcs in a firing run (30 bullet traces, **one** issuing pc):
+
+```text
+ClientThink (func154089)
+  └─ func151254        attack dispatch — 120 calls, one per frame, in EVERY gametype
+       └─ [switch on the weapon number]   ← the gate lives between entry and here
+            └─ func289235   WP_FireWeapon     — 30 calls in gt 0, ZERO in gt 1/2/3/4/6
+                 └─ func291641  bullet fire   — 30 calls; every bullet trace is pc 0xd35f4
+```
+
+The switch reads the weapon number as `*(cl + 112 + ((idx & 1) << 2))` — the client's
+**two-slot weapon array** — and **31** is the value whose branch reaches `WP_FireWeapon`
+(the other cases branch to their own handlers, so this is a per-weapon dispatch, not a
+gametype test).  Before the switch the routine also stores `cl+4140 = 0` and `cl+4328 = 1`
+around the call.
+
+Two measurements that narrow where the gate is *not*:
+
+* the give works in CTF too — `QVMREC_CLI0` shows **7 inventory words changed with identical
+  values** in gt 0 and gt 3 — so the weapon is held in both;
+* `func36717`, the RNG, is called **180 times in gt 0 and 25 in gt 3**.  About five draws per
+  shot, so the run reaches the spread code 30 times in FFA and never in CTF.
+
+That RNG count is a useful instrument on its own: "180 draws" says the fire path was entered
+for every shot; any implementation that lands near 25 has stopped short of it.  Whole-gclient
+word churn also differs (51 words changed in gt 0 vs 37 in gt 3), so the two runs are
+diverging in client state well before the bullet.
+
+What is still not known: the exact predicate.  It is inside `func151254` upstream of the
+weapon switch, it is not `give`/inventory, and it is not the round `session0` field (gt 3
+reaches state 1, gt 0 stays at 0, and only 0 fires).  The way to finish it is branch-level,
+not more black-box probing: read the entry block of `func151254` and the guard that precedes
+the dispatch, or watch the two weapon-slot words at `cl+112`/`cl+116` per frame in both
+gametypes and see which one the CTF run leaves empty.
+
 ### The fire gate, mapped but not explained
 
 Same `fire` script (one client, `team red`, tapped attack, 120 frames), varying only the
