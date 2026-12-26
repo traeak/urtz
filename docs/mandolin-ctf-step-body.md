@@ -935,6 +935,17 @@ rounding.  Worth remembering that this law was one of the "matched exactly" ones
 the *first* limb trace well enough to have been accepted, and the mismatch only shows at the 4th
 decimal, accumulated.
 
+And one map-specific suspicion worth recording, because it is the kind of thing that passes on
+one map and fails on another: `qagame_native.zig:2675` builds the gib's view input as
+`{ 10.986328125, viewangles[1], viewangles[2] }` — the **pitch is hardcoded**, with a comment
+saying native computes the spawn view as 0 so the true value is supplied by hand.  If the death
+pitch is not exactly short-2000 on every map, mandolin matching while firingrange is off by
+0.00140 is precisely the signature.  Checked and *not* confirmed, though: the pitch that would
+close the gap is 10.986873 deg = short 2000.099, not an integer short, so the discrepancy is not
+simply a wrong short angle — either the pitch source is a float that varies (view height, bob, or
+the delta-angle sum) or the z expression is wrong as above.  Resolving it needs the QVM's own
+value, not another fit.
+
 Next probe, concrete: the limb velocity is written by func205330 → func217992, so a watchpoint on
 that store (or `QVMREC_WPC` on a store inside func217992, at offset+1) gives the QVM's exact vz
 and the operands that built it — which settles the term's shape in one run.  Not attempted here
