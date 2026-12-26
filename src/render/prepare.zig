@@ -17,10 +17,33 @@ export fn R_PrepareDraws() void {
     const shaders = c.tr.shaders[0..cast(usize, @max(c.tr.numShaders, 0))];
     for ([_]bool{ true, false }) |world| c.rhi.PrepareClear.?(states.viewClears(world));
     c.rhi.PrepareEffects.?(effects(shaders));
-    for (shaders) |shader| prepare(shader);
+    c.rhi.SetClipPlane.?(null);
+    for (shaders) |shader| prepare(shader, false);
+    // behind a mirror or a portal everything is cut off at its plane, which
+    // takes others; a mirror also swaps the sides
+    if (mirrors(shaders)) {
+        c.rhi.SetClipPlane.?(&[4]f64{ 0, 0, 1, 0 });
+        for ([_]bool{ false, true }) |swapped| for (shaders) |shader| {
+            if (!onScreen(shader)) prepare(shader, swapped);
+        };
+        c.rhi.SetClipPlane.?(null);
+    }
     // and what never changes of the map goes there
     const world = c.tr.world;
     if (world.*.surfaces != null) still.store(world.*.surfaces[0..cast(usize, world.*.numsurfaces)]);
+}
+
+fn mirrors(shaders: []const [*c]c.shader_t) bool {
+    for (shaders) |shader| if (shader.*.sort == c.SS_PORTAL) return true;
+    return false;
+}
+
+/// Whether it is one of the game's own pictures without smaller copies: those
+/// are for the screen
+fn onScreen(shader: *const c.shader_t) bool {
+    if (shader.lightmapIndex != c.LIGHTMAP_2D or shader.stages[0] == null) return false;
+    const first = shader.stages[0].*.bundle[0].image[0];
+    return first != null and first.*.mipmap == 0;
 }
 
 /// Those that are on, as GPU_EFFECT_*
@@ -43,7 +66,7 @@ fn effects(shaders: []const [*c]c.shader_t) c_int {
 }
 
 /// All the ways this shader is likely to be drawn, as shade.zig and sky.zig do
-fn prepare(shader: *const c.shader_t) void {
+fn prepare(shader: *const c.shader_t, swapped: bool) void {
     if (shader.isSky != 0 and shader.sky.outerbox[0] != null) {
         var d = std.mem.zeroes(c.rhiDraw_t);
         d.cullType = c.CT_TWO_SIDED;
@@ -51,19 +74,18 @@ fn prepare(shader: *const c.shader_t) void {
     }
     const first = if (shader.stages[0] == null) null else shader.stages[0].*.bundle[0].image[0];
     if (first == null) return;
-    // the game's own pictures: those without smaller copies are for the screen,
-    // the others smoke, marks and the like
+    if (onScreen(shader)) return stages(shader, true, false, swapped);
+    // the game's other pictures are smoke, marks and the like
     const own = shader.lightmapIndex == c.LIGHTMAP_2D;
-    if (own and first.*.mipmap == 0) return stages(shader, true, false);
-    stages(shader, false, false);
+    stages(shader, false, false, swapped);
     // smoke is seen from both sides; marks on walls are not smoke
     const smoke = own and shader.cullType == c.CT_TWO_SIDED and shader.polygonOffset == 0;
-    if (smoke and 0 < c.r_softSmoke.*.value) stages(shader, false, true);
+    if (smoke and 0 < c.r_softSmoke.*.value) stages(shader, false, true, swapped);
 }
 
-fn stages(shader: *const c.shader_t, flat: bool, fades: bool) void {
+fn stages(shader: *const c.shader_t, flat: bool, fades: bool, swapped: bool) void {
     var d = std.mem.zeroes(c.rhiDraw_t);
-    d.cullType = states.cull(shader, flat, false);
+    d.cullType = states.cull(shader, flat, swapped);
     d.soft = if (fades) 1 else 0;
     const lightmapped = shader.optimalStageIteratorFunc == &c.RB_StageIteratorLightmappedMultitexture;
     const generic = !lightmapped and shader.optimalStageIteratorFunc != &c.RB_StageIteratorVertexLitTexture;

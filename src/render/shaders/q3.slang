@@ -144,9 +144,12 @@ float grainOf(float3 place, float2 st) {
     return sum;
 }
 
-float4 shade(VSOut i) {
-    if (i.clip < 0.0)
-        discard;
+// `cuts` is 1 for what can have parts cut out: a mirror's plane, the alpha test
+float4 shade<let cuts : int>(VSOut i) {
+    if (cuts != 0) {
+        if (i.clip < 0.0)
+            discard;
+    }
 
     float4 c = tex0.Sample(i.st0) * i.color;
     if (fs.detail > 0.0)
@@ -187,6 +190,7 @@ float4 shade(VSOut i) {
             c.rgb = lerp(c.rgb, t.rgb, t.a);
     }
 
+    if (cuts == 0) return c;
     int at = fs.mode.y;
     if (fs.mode.z != 0 && (at == 2 || at == 3)) {
         // the samples of the pixel that are covered: the edge at 0.5 becomes
@@ -204,7 +208,13 @@ float4 shade(VSOut i) {
 }
 
 [shader("fragment")]
-float4 fsMain(VSOut i) : SV_Target { return shade(i); }
+float4 fsMain(VSOut i) : SV_Target { return shade<1>(i); }
+
+// Where nothing is cut out: a shader that could discard a pixel has the GPU
+// settle the depth after it instead of before, which costs with many samples a
+// pixel
+[shader("fragment")]
+float4 fsSolid(VSOut i) : SV_Target { return shade<0>(i); }
 
 // r_softSmoke: the depth of the map, 0 to 1 as in the depth buffer
 [[vk::binding(2, 2)]] Sampler2D depths : register(t2, space2) : register(s2, space2);
@@ -214,7 +224,7 @@ float distanceOf(float z) { return fs.soft.z / (2.0 * z - 1.0 + fs.soft.y); }
 // Smoke and the like, which fades where it comes close to the map
 [shader("fragment")]
 float4 fsSoft(VSOut i) : SV_Target {
-    float4 c = shade(i);
+    float4 c = shade<1>(i);
     float z = depths.SampleLevel(i.pos.xy * fs.texel, 0).r;
     // (the depths have one sample a pixel: at an edge of the map what is drawn
     // can be a little behind what they say, or far behind and in the open)

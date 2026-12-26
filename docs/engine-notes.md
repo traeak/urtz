@@ -2153,6 +2153,38 @@ little longer (at 640x360 with all effects 2.9 ms instead of 1.7).
 * The helper mustn't print or read settings: `complain` keeps what it has to say
   for the main thread.
 
+### What eight samples a pixel cost
+
+At 3440x1440 with `r_ext_multisample 8` and effects off Quake3e drew 15 to 25%
+more frames a second, though fewer with 0, 2 or 4. Two causes:
+
+* Each frame loaded all samples of the one before, colours and depths, then drew
+  a triangle over them to clear the depths. `pass_start.zig` now says what a pass
+  clears instead: the picture once it has been shown, and what its first command
+  would clear all of. So what a frame doesn't draw is black, no longer what was
+  there. Not storing the samples at the end of a frame gained nothing.
+* A shader that could `discard` a pixel has the card settle the depth after it.
+  `fsSolid` (`q3_solid.frag`) can't, and draws what has no alpha test and isn't
+  behind a mirror's plane. Only with several samples: with one it gained nothing,
+  and changing shaders took 3% more of the processor.
+
+Turnpike, frames a second on a Radeon RX 6700 XT with AMDVLK:
+
+| samples | before | now | Quake3e |
+|---|---|---|---|
+| 8 | 984 | 1105 | 1155 |
+| 4 | 1337 | 1472 | 1270 |
+| 2 | 1496 | 1585 | 1259 |
+
+With eight bits a colour instead of ten it would be level with 8 too (1190), but
+smooth shades would show steps again. With RADV it is ahead as it is: 1258
+against 1086.
+
+Other demos with 8 samples: Paris 773 before, 829 now, Quake3e 652; Austria 1129
+before, 1315 now, Quake3e 1583. On Austria Quake3e is ahead without
+anti-aliasing too (2715 against 2519), and with RADV: that has another cause, not
+found yet.
+
 ### Textures in their own size, and grain up close
 
 Quake 3 resized every picture to powers of two, down by default

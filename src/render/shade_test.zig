@@ -532,7 +532,8 @@ test "draws that say they have the same indexes do" {
 // ---- what is made while a map loads (prepare.zig) ---------------------------
 
 const Prepared = struct {
-    const State = struct { bits: c_ulong, cull: c_int, offset: bool, fades: bool };
+    const State = struct { bits: c_ulong, cull: c_int, offset: bool, fades: bool, cut: bool = false };
+    var cut = false;
     var drawn: [300]State = undefined;
     var drawn_count: usize = 0;
     var made: [300]State = undefined;
@@ -550,7 +551,11 @@ const Prepared = struct {
     }
     fn prepareDraw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
         made[made_count] = stateOf(d);
+        made[made_count].cut = cut;
         made_count += 1;
+    }
+    fn setClipPlane(plane: [*c]const f64) callconv(.c) void {
+        cut = plane != null;
     }
     fn prepareClear(bits: c_int) callconv(.c) void {
         clears[clear_count] = bits;
@@ -563,6 +568,10 @@ const Prepared = struct {
         c.rhi.Prepare = &prepareDraw;
         c.rhi.PrepareClear = &prepareClear;
         c.rhi.PrepareEffects = &prepareEffects;
+        const old_plane = c.rhi.SetClipPlane;
+        defer c.rhi.SetClipPlane = old_plane;
+        c.rhi.SetClipPlane = &setClipPlane;
+        cut = true; // as a view left it
         made_count = 0;
         clear_count = 0;
         effects = 0;
@@ -586,9 +595,11 @@ test "how a shader is drawn was prepared" {
     var fogged: usize = 0;
     var faded: usize = 0;
     var flat: usize = 0;
-    for (0..6000) |i| {
+    var mirrored: usize = 0;
+    for (0..8000) |i| {
         setup(r);
         newShader(r, 1 + pick(r, 4), 0);
+        if (pick(r, 4) == 0) shader.sort = c.SS_PORTAL;
         for (0..7) |k| s_cvar(cast(c_int, k), 0); // nothing for debugging
         s_cvar(@backingInt(Cvar.dlight_mode), cast(c_int, i / 3 % 2));
         s_brightness(1);
@@ -626,7 +637,10 @@ test "how a shader is drawn was prepared" {
         _ = one(0, b);
         c.tr.shaders[0] = &shader;
         c.tr.numShaders = 1;
+        const mirror = shader.sort == c.SS_PORTAL;
         Prepared.run();
+        try testing.expect(!Prepared.cut);
+        if (!mirror) for (Prepared.made[0..Prepared.made_count]) |m| try testing.expect(!m.cut);
         for (Prepared.drawn[0..Prepared.drawn_count]) |drawn| {
             var s = drawn;
             if (s.bits == states.light(false)) s.fades = false; // gpu.zig's softMode
@@ -634,15 +648,29 @@ test "how a shader is drawn was prepared" {
                 std.debug.print("{any}\nisn't among {any}\n", .{ s, Prepared.made[0..Prepared.made_count] });
                 return error.NotPrepared;
             }
+            // and as it is seen through a portal, and in a mirror
+            if (mirror and !on_screen) {
+                var behind = s;
+                behind.cut = true;
+                try testing.expect(Prepared.has(behind));
+                behind.cull = switch (s.cull) {
+                    c.CT_FRONT_SIDED => c.CT_BACK_SIDED,
+                    c.CT_BACK_SIDED => c.CT_FRONT_SIDED,
+                    else => s.cull,
+                };
+                try testing.expect(Prepared.has(behind));
+                mirrored += 1;
+            }
             if (s.fades) faded += 1;
             if (s.bits & c.GLS_DEPTHFUNC_EQUAL != 0 and s.bits & c.GLS_DSTBLEND_BITS == c.GLS_DSTBLEND_ONE) lit += 1;
         }
         if (b.fog != 0) fogged += 1;
         if (on_screen) flat += 1;
         // and not much more: each stage and the fog twice, and a light
-        try testing.expect(Prepared.made_count <= 5 * 2 + 1);
+        const most: usize = 5 * 2 + 1;
+        try testing.expect(Prepared.made_count <= if (mirror) 3 * most else most);
     }
-    for ([_]usize{ lit, fogged, faded, flat }) |n| try testing.expect(500 < n);
+    for ([_]usize{ lit, fogged, faded, flat, mirrored }) |n| try testing.expect(500 < n);
 }
 
 test "what is prepared for the views: the effects that are on, and what is cleared" {

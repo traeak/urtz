@@ -26,6 +26,7 @@ const c = @import("c");
 const eng = @import("../platform/engine.zig");
 const Size = @import("supersample.zig").Size;
 const UploadList = @import("upload_list.zig").UploadList;
+const pass_start = @import("pass_start.zig");
 const Helper = @import("helper.zig").Helper;
 const Overlap = @import("helper.zig").Overlap;
 
@@ -62,6 +63,7 @@ const shader_q3_vert = ShaderCode.of("q3.vert", "vsMain");
 const shader_q3_frag = ShaderCode.of("q3.frag", "fsMain");
 /// q3.frag's, and fades close to the map
 const shader_q3_soft = ShaderCode.of("q3_soft.frag", "fsSoft");
+const shader_q3_solid = ShaderCode.of("q3_solid.frag", "fsSolid");
 const shader_clear_vert = ShaderCode.of("clear.vert", "vsMain");
 const shader_clear_frag = ShaderCode.of("clear.frag", "fsMain");
 const shader_present_vert = ShaderCode.of("present.vert", "vsMain");
@@ -203,6 +205,8 @@ var dims: Size = .{ .win = .{ 1, 1 }, .scene = .{ 1, 1 } };
 var shot: ?*c.SDL_GPUTexture = null;
 var shot_pipe: ?*c.SDL_GPUGraphicsPipeline = null;
 var scene_fresh = true;
+/// What is in the window's scene has been shown, and isn't needed any more
+var scene_shown = false;
 
 /// r_supersample below 1: views of the world are drawn into smaller targets,
 /// with all that is done to them, then enlarged onto the window's, where the 2D
@@ -468,6 +472,7 @@ const ShadowUniforms = extern struct {
 var sh_q3_vert: ?*c.SDL_GPUShader = null;
 var sh_q3_frag: ?*c.SDL_GPUShader = null;
 var sh_q3_soft: ?*c.SDL_GPUShader = null;
+var sh_q3_solid: ?*c.SDL_GPUShader = null;
 var sh_clear_vert: ?*c.SDL_GPUShader = null;
 var sh_clear_frag: ?*c.SDL_GPUShader = null;
 var sh_present_vert: ?*c.SDL_GPUShader = null;
@@ -682,6 +687,7 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
     sh_q3_vert = createShader(shader_q3_vert, c.SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
     sh_q3_frag = createShader(shader_q3_frag, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
     sh_q3_soft = createShader(shader_q3_soft, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
+    sh_q3_solid = createShader(shader_q3_solid, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
     sh_clear_vert = createShader(shader_clear_vert, c.SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
     sh_clear_frag = createShader(shader_clear_frag, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
     sh_present_vert = createShader(shader_present_vert, c.SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
@@ -692,7 +698,7 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
     ramp_sampler = createSampler(c.SDL_GPU_FILTER_NEAREST);
 
     white = createTexture(image_format, 1, 1, 1, c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    if (!have_targets or white == null or sh_q3_vert == null or sh_q3_frag == null or sh_q3_soft == null or
+    if (!have_targets or white == null or sh_q3_vert == null or sh_q3_frag == null or sh_q3_soft == null or sh_q3_solid == null or
         sh_clear_vert == null or sh_clear_frag == null or ramp == null or present_pipe == null or
         present_sampler == null or ramp_sampler == null)
     {
@@ -743,7 +749,7 @@ pub fn shutdown() void {
         if (sp.*) |x| c.SDL_ReleaseGPUSampler(dev, x);
         sp.* = null;
     }
-    for ([_]*?*c.SDL_GPUShader{ &sh_q3_vert, &sh_q3_frag, &sh_q3_soft, &sh_clear_vert, &sh_clear_frag, &sh_present_vert, &sh_present_frag }) |s| {
+    for ([_]*?*c.SDL_GPUShader{ &sh_q3_vert, &sh_q3_frag, &sh_q3_soft, &sh_q3_solid, &sh_clear_vert, &sh_clear_frag, &sh_present_vert, &sh_present_frag }) |s| {
         if (s.*) |x| c.SDL_ReleaseGPUShader(dev, x);
         s.* = null;
     }
@@ -879,7 +885,7 @@ fn enlarge(a: Area) void {
     var target = std.mem.zeroes(c.SDL_GPUColorTargetInfo);
     target.texture = scene;
     // (the 3D pictures among the 2D ones clear the depths themselves)
-    target.load_op = if (scene_fresh) c.SDL_GPU_LOADOP_CLEAR else c.SDL_GPU_LOADOP_LOAD;
+    target.load_op = loadOp(scene_fresh or scene_shown);
     target.clear_color = .{ .r = 0, .g = 0, .b = 0, .a = 1 };
     target.store_op = c.SDL_GPU_STOREOP_STORE;
     if (samples != c.SDL_GPU_SAMPLECOUNT_1) {
@@ -888,6 +894,7 @@ fn enlarge(a: Area) void {
         target.store_op = c.SDL_GPU_STOREOP_RESOLVE_AND_STORE;
     }
     scene_fresh = false;
+    scene_shown = false;
     const corner = [2]i32{ from_view.x + from_view.w, from_view.y + from_view.h };
     c.SDL_PushGPUFragmentUniformData(cb, 0, &EnlargeUniforms{
         .from = .{ cast(f32, from_view.x), cast(f32, from_view.y), cast(f32, corner[0]), cast(f32, corner[1]) },
@@ -1013,6 +1020,7 @@ fn present(cb: *c.SDL_GPUCommandBuffer) void {
             finish(cb, present_pipe, swap);
         }
     }
+    scene_shown = true;
     _ = c.SDL_SubmitGPUCommandBuffer(cb);
 }
 
@@ -1299,7 +1307,9 @@ const Key = packed struct(u32) {
     alpha_coverage: bool = false,
     /// fades close to the map
     soft: bool = false,
-    _pad: u7 = 0,
+    /// nothing of it is cut out: no alpha test, and no mirror's plane
+    solid: bool = false,
+    _pad: u6 = 0,
 };
 
 fn blendFactor(f: u4, alpha: bool) c.SDL_GPUBlendFactor {
@@ -1325,7 +1335,7 @@ fn blendFactor(f: u4, alpha: bool) c.SDL_GPUBlendFactor {
 fn pipeline(key: Key) ?*c.SDL_GPUGraphicsPipeline {
     const k: u32 = @bitCast(key);
     if (pipelines.get(k)) |p| return p;
-    const p = createPipeline(key, .{ .frag = if (key.soft) sh_q3_soft else sh_q3_frag, .format = scene_format, .count = samples }) orelse {
+    const p = createPipeline(key, .{ .frag = if (key.soft) sh_q3_soft else if (key.solid) sh_q3_solid else sh_q3_frag, .format = scene_format, .count = samples }) orelse {
         complain("SDL_CreateGPUGraphicsPipeline({x}) failed: {s}\n", .{ k, sdlError() });
         return null;
     };
@@ -1656,6 +1666,27 @@ fn replay(probe: ?*c.SDL_GPUTexture) void {
 /// what is seen is.  `resolve`: the scene is read before something is added to it
 const Wanted = struct { first: usize, all: bool, map: bool, shadows: bool, shine: bool, resolve: bool };
 
+fn loadOp(cleared: bool) c.SDL_GPULoadOp {
+    return if (cleared) c.SDL_GPU_LOADOP_CLEAR else c.SDL_GPU_LOADOP_LOAD;
+}
+
+/// What is played, if it begins with a clear
+fn firstClear() ?pass_start.Clear {
+    const cmd = &play.cmds.items[0];
+    if (!cmd.clear) return null;
+    const key: Key = @bitCast(cmd.pipe_key);
+    const view = &play.views.items[cmd.view];
+    const v = &view.viewport;
+    const s = &view.scissor;
+    return .{
+        .colour = if (key.clear_color) cmd.clear_color else null,
+        .depth = key.clear_depth,
+        .stencil = key.clear_stencil,
+        .view = .{ .x = @round(v.x), .y = @round(v.y), .w = @round(v.w), .h = @round(v.h) },
+        .scissor = .{ .x = s.x, .y = s.y, .w = s.w, .h = s.h },
+    };
+}
+
 fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wanted) void {
     defer play.clear();
     if (play.cmds.items.len == 0) return;
@@ -1676,7 +1707,8 @@ fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
 
     var color = std.mem.zeroes(c.SDL_GPUColorTargetInfo);
     color.texture = probe orelse scene;
-    color.load_op = if (scene_fresh or probe != null) c.SDL_GPU_LOADOP_CLEAR else c.SDL_GPU_LOADOP_LOAD;
+    const start: pass_start.Start = if (probe != null) .{ .colour = @splat(0), .depth = scene_fresh, .stencil = scene_fresh } else .of(scene_fresh, scene_shown and !in_small, firstClear(), dims.scene);
+    color.load_op = loadOp(start.colour != null);
     color.store_op = c.SDL_GPU_STOREOP_STORE;
     if (samples != c.SDL_GPU_SAMPLECOUNT_1) {
         // drawn with all samples, then their average where it is read; the
@@ -1689,15 +1721,17 @@ fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
             color.store_op = c.SDL_GPU_STOREOP_STORE;
         }
     }
-    color.clear_color = .{ .r = 0, .g = 0, .b = 0, .a = if (probe != null) 0 else 1 };
+    const clear = start.colour orelse [4]f32{ 0, 0, 0, 0 };
+    color.clear_color = .{ .r = clear[0], .g = clear[1], .b = clear[2], .a = clear[3] };
     var ds = std.mem.zeroes(c.SDL_GPUDepthStencilTargetInfo);
     ds.texture = depth;
     ds.clear_depth = 1;
-    ds.load_op = if (scene_fresh) c.SDL_GPU_LOADOP_CLEAR else c.SDL_GPU_LOADOP_LOAD;
+    ds.load_op = loadOp(start.depth);
     ds.store_op = c.SDL_GPU_STOREOP_STORE;
-    ds.stencil_load_op = ds.load_op;
+    ds.stencil_load_op = loadOp(start.stencil);
     ds.stencil_store_op = c.SDL_GPU_STOREOP_STORE;
     scene_fresh = false;
+    if (probe == null and !in_small) scene_shown = false;
 
     const pass = c.SDL_BeginGPURenderPass(cb, &color, 1, &ds) orelse return;
     var drawer: Drawer = .init(pass);
@@ -1711,7 +1745,7 @@ fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
     var vs_view: ?u32 = null;
     var fs: ?FsUniforms = null;
     var tex: ?[2]i32 = null;
-    for (play.cmds.items) |*cmd| {
+    for (play.cmds.items[@intFromBool(start.skip)..]) |*cmd| {
         if (bound == null or cmd.pipe_key != bound_key) {
             const p = pipeline(@bitCast(cmd.pipe_key)) orelse continue;
             c.SDL_BindGPUGraphicsPipeline(pass, p);
@@ -1899,6 +1933,8 @@ fn drawKey(d: *const c.gpuDraw_t, fades: SoftMode) Key {
         .alpha_coverage = alpha_to_coverage and d.blend == 0 and
             (d.alphaTest == c.GPU_ATEST_LT_80 or d.alphaTest == c.GPU_ATEST_GE_80),
         .soft = fades != .none,
+        // (with one sample a pixel it gains nothing, and changing shaders costs)
+        .solid = samples != c.SDL_GPU_SAMPLECOUNT_1 and fades == .none and d.alphaTest == c.GPU_ATEST_NONE and !clip_on,
     };
 }
 

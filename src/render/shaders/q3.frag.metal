@@ -2,6 +2,36 @@
 #include <metal_math>
 #include <metal_texture>
 using namespace metal;
+struct VSOut_0
+{
+    float4 pos_0;
+    float4 color_0;
+    float2 st0_0;
+    float2 st1_0;
+    float clip_0;
+    float3 local_0;
+};
+
+struct FSUniforms_0
+{
+    int4 mode_0;
+    float4 light_0;
+    float4 lightColor_0;
+    float4 soft_0;
+    float2 texel_0;
+    float detail_0;
+    uint detailSize_0;
+};
+
+struct KernelContext_0
+{
+    texture2d<float, access::sample> tex0_texture_0;
+    sampler tex0_sampler_0;
+    FSUniforms_0 constant* fs_0;
+    texture2d<float, access::sample> tex1_texture_0;
+    sampler tex1_sampler_0;
+};
+
 float corner_0(int3 p_0)
 {
     uint n_0 = ((uint(p_0.x) * 2376512323U) ^ (uint(p_0.y) * 3625334849U)) ^ (uint(p_0.z) * 3407524639U);
@@ -32,26 +62,6 @@ float grain_0(float3 p_1)
     float _S7 = _S6 * _S3;
     return 0.5f * (z_0.x + _S2 * _S3 + _S4 * _S5 + _S7 * _S5) + 0.30000001192092896f * dot(float3(_S2 + _S6 * _S5, _S4 + _S7, high_0.x + high_0.y * _S3 + high_0.z * _S5 + high_0.w * _S3 * _S5) * (float3(30.0f)  * f_0 * f_0 * (f_0 * (f_0 - float3(2.0f) ) + float3(1.0f) )), float3(0.44999998807907104f, 0.30000001192092896f, 0.8399999737739563f));
 }
-
-struct FSUniforms_0
-{
-    int4 mode_0;
-    float4 light_0;
-    float4 lightColor_0;
-    float4 soft_0;
-    float2 texel_0;
-    float detail_0;
-    uint detailSize_0;
-};
-
-struct KernelContext_0
-{
-    texture2d<float, access::sample> tex0_texture_0;
-    sampler tex0_sampler_0;
-    FSUniforms_0 constant* fs_0;
-    texture2d<float, access::sample> tex1_texture_0;
-    sampler tex1_sampler_0;
-};
 
 float grainOf_0(float3 place_0, float2 st_0, KernelContext_0 thread* kernelContext_0)
 {
@@ -85,16 +95,6 @@ float grainOf_0(float3 place_0, float2 st_0, KernelContext_0 thread* kernelConte
     }
     return sum_0;
 }
-
-struct VSOut_0
-{
-    float4 pos_0;
-    float4 color_0;
-    float2 st0_0;
-    float2 st1_0;
-    float clip_0;
-    float3 local_0;
-};
 
 float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_1)
 {
