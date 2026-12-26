@@ -213,7 +213,29 @@ All four maps produce 30 bullet traces in the oracle.  Measured gaps, in the sam
 18-19 value.  Every knob still defaults off for `wpn`, so that scenario is unaffected.
 
 Writing `WP_FireWeapon` against that number is now meaningful: it is reproducible with one
-command and it is in the sweep.  That ~180 is the size of the weapon subsystem for this
+command and it is in the sweep.  ### The per-shot trap signature (the spec for a first increment)
+
+From the frame's `G_GET_USERCMD` to the end of the shot, the oracle does — logic traps
+only, lib calls (`TRAP_SIN/COS/SQRT/MEMSET`) dropped because the native side does not
+issue them and the diff ignores them:
+
+```text
+G_GET_USERCMD G_POINT_CONTENTS G_TRACE G_TRACE G_POINT_CONTENTS G_SNAPVECTOR
+G_UNLINKENTITY G_TRACE G_LINKENTITY G_LINKENTITY G_LINKENTITY
+```
+
+So ~8 logic traps a shot: a ground/aim probe, the bullet trace (twice — likely the
+`trap_Trace` for the shot plus the impact-decal or range-check follow-up), the view snap,
+and then one unlink and three links, which is the temp-effect lifecycle around the muzzle
+flash and impact.  30 shots × that shape is the 182.
+
+A first increment should reproduce that SHAPE with correct values rather than the whole
+weapon state machine.  Doing it the other way round is a trap: the current `fire` number is
+18 value diffs only because the value walk stops at the first ordering divergence, so a
+naive emission that fills the gaps will make the value count jump without anything being
+wrong — read the ordering count first, then the values.
+
+That ~180 is the size of the weapon subsystem for this
 much shooting — fire → spread/aim → bullet trace → damage → hit events → the temp-entity
 queue — and it is the first honest measurement of it.
 
