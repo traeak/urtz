@@ -134,11 +134,35 @@ ms=400 — frame 8, the same frame the game releases.  The charge is correct.
 `pmoveCycle` has no early return for a live player — yet the sim emits no collision
 traps at all until frame 16.  So the port is simulating a state in which no trace is
 needed while the game traces: the player is falling from the spawn and q3's
-`PM_AirMove` → `PM_SlideMove` traces unconditionally, even for a zero-length move.  Look
-for a zero-displacement or not-grounded shortcut in the port's slide/step path; it has
-never been exercised before because in live/move/dmg the freeze is still held on those
-frames (with a repeated `serverTime` the game is silent there too, so both sides agreed
-for the wrong reason — again).
+`PM_AirMove` → `PM_SlideMove` traces unconditionally, even for a zero-length move.  The proximate cause is in `walkMove`:
+
+```c
+    // standing still horizontally -> nothing to do
+    if (state.velocity[0] == 0 and state.velocity[1] == 0) return .walked;
+```
+
+An idle player with no horizontal velocity never reaches `urtStepSlideMove`, so a
+stationary live think emits zero collision traps — which is exactly what `live` and
+`dmg` show, and why this looked right for so long.  But in `wpn` the *same* idle,
+grounded player emits `POIN=2 TRAC=2 SNAP=1` every frame on both sides of the release,
+and it keeps doing so for twenty frames.  So the game traces a standing player when the
+command clock advances and does not when the command is a repeat.
+
+The tempting fix is to drive the pass from `cmd_msec` instead of a fixed 50 ms —
+`pmovePassMsec(cn, shape, cmd_msec)` — which would make `live`/`move`/`dmg` emit nothing
+while idle (matching them) and `wpn` emit the probe pair (matching it).  **It is not
+obviously right and was not tried blind:** in `move` the player *walks* across the map on
+a repeated `serverTime`, so the game's movement step is demonstrably not zero when
+`msec == 0`.  "The step is a fixed frame time, but the ground probes are skipped when no
+time has passed" is a strange pair of rules, which is a hint that the per-frame pair in
+`wpn` belongs to something the advancing clock enables elsewhere (a wall/floor recheck,
+the `been_grounded`-style bookkeeping, or a state the settle left behind) rather than to
+`msec` directly.
+
+That is the open question, and it is now narrow enough to answer: an idle grounded
+player, command clock advancing, emits `G_POINT_CONTENTS ×2, G_TRACE ×2, G_SNAPVECTOR ×1`
+per frame in the oracle and nothing in the port.  Diff those two frames directly, or
+watch what writes `pm_flags`/`ground_entity` on the game side at the release frame.
 
 ### Lead 3 — steady state links (unrelated, still open)  From frame 18 both sides run 2 traces / 2 point-contents /
 1 snapvector per frame, but the port links 4 entities and queries 6 boxes where the game
