@@ -1137,6 +1137,11 @@ const Client = struct {
     /// `ps.commandTime`, so the gap between `cmd_time_last` and this grows on its own —
     /// see the freeze charge in client_think.
     cmd_time_processed: i32 = 0,
+    /// Set once the first think that actually ran (i.e. saw a new command) has finished.
+    /// The oracle's FIRST such think after a spawn ends differently from later ones: two
+    /// entity sweeps and then `G_UNLINKENTITY` on the player's own body, with no
+    /// bot_enable/realtime pair (frame 1 of `wpn`: `EIB GET_USERCMD EIB EIB UNLINK ent 0`).
+    first_think_ran: bool = false,
     /// View angles decoded from the usercmd, in degrees.  pmove derives the
     /// movement basis from these, so a turning player steers.
     viewangles: [3]f32 = .{ 0, 0, 0 },
@@ -2925,6 +2930,7 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
         clients[cn].state.pm_type = 4; // PM_FREEZE
         clients[cn].state.pm_time = FREEZE_MS;
         clients[cn].cmd_time_processed = clients[cn].cmd_time_last;
+    clients[cn].first_think_ran = false;
         return;
     }
     // 23: read userinfo again.
@@ -4047,6 +4053,12 @@ pub export fn vmMain(
                 // move pointing at cmd[1] (~1 deg) instead of cmd[21]
                 // (~21 deg).
                 readUsercmd(cn);
+                // The charge above used the command time known at the top of the think;
+                // the DECISION to run a frame has to use the command just read. Computing
+                // it once, before the read, put the whole frozen-frame path one frame
+                // behind: frame 1 saw the previous frame's zero gap and thought nothing at
+                // all, while the oracle ran its first post-spawn think right there.
+                const unprocessed_now = @max(0, clients[cn].cmd_time_last - clients[cn].cmd_time_processed);
                 // PM_FREEZE removes CONTROL, not the frame.  The oracle keeps running
                 // the fall through the freeze — its descent steps (33.00000 → 28.99320 →
                 // 23.98070 → 23.12500) land on frames 2, 3 and 4 while the spawn flags are
@@ -4054,7 +4066,7 @@ pub export fn vmMain(
                 // (G_POINT_CONTENTS ×2, G_TRACE ×2).  Returning here instead lost them, and
                 // the only reason that never showed before is that in live/dmg the player
                 // is grounded, so a control-free frame has nothing to trace.
-                if (freeze_thinks and unprocessed > 0) {
+                if (freeze_thinks and unprocessed_now > 0) {
                     const c = &clients[cn];
                     const saved_cmd = c.cmd;
                     c.cmd = .{}; // no wish movement, no jump, while frozen
@@ -4068,6 +4080,31 @@ pub export fn vmMain(
                     const saved_pm_type = c.state.pm_type;
                     const saved_pm_time = c.state.pm_time;
                     c.state.pm_type = 0; // PM_NORMAL for the duration of the pass
+                    // Measured, not derived from q3: on the FIRST think that runs after a
+                    // spawn, two sweeps and an unlink of the player's own body come BEFORE
+                    // the move (oracle frame 1: `GET_USERCMD EIB EIB UNLINK` then the
+                    // probes), and there is no bot_enable + realtime pair. Later frames put
+                    // that pair after the move instead.
+                    const first = !clients[cn].first_think_ran;
+                    if (first) {
+                        // Measured: on the first think that runs after a spawn, two sweeps
+                        // and an unlink of the player's own body come before anything else
+                        // in the think, and there is no bot_enable + realtime pair.
+                        //
+                        // Do NOT be tempted to end the think here. The oracle's frame reads
+                        // as `GET_USERCMD EIB EIB UNLINK` then the clock and the next
+                        // frame's cvar sweep, then the probes, which looks exactly like a
+                        // think that stops at the unlink - and skipping the move there made
+                        // missing/extra/order go to 0/0/0 while value diffs went 74 -> 1791.
+                        // The time is not lost, it is carried: the game's next move covers
+                        // the skipped interval, so dropping the pass desynchronises every
+                        // position from that point on. The remaining ordering divergence is
+                        // the clock + cvar block sitting between the unlink and the probes;
+                        // the accumulation, not the trap order, is what to fix next.
+                        clients[cn].first_think_ran = true;
+                        liveThinkSweeps();
+                        trapUnlinkEntity(&g_entities[cn]);
+                    }
                     pmovePass(cn, false);
                     syncPlayerState(cn);
                     linkPlayer(cn);
@@ -4210,14 +4247,21 @@ fn runLiveThink(cn: usize) void {
 /// whole think apart from the usercmd read — doing that read again would put a second
 /// G_GET_USERCMD in the frame, which the oracle does not emit.
 fn liveThinkTail() void {
+    liveThinkSweeps();
+    _ = trapCvarIntegerValue("bot_enable");
+    var tv: [3]c_int = .{ 0, 0, 0 };
+    _ = trapRealTime(&tv);
+}
+
+/// Just the two entity sweeps, mask 1024, +-128 box.  Split out because the first think
+/// after a spawn runs these and then unlinks the player's body, instead of the cvar and
+/// realtime reads that close every later frame.
+fn liveThinkSweeps() void {
     var inbox: [16]c_int = undefined;
     const mins = [3]f32{ -128, -128, -128 };
     const maxs = [3]f32{ 128, 128, 128 };
     _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
     _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
-    _ = trapCvarIntegerValue("bot_enable");
-    var tv: [3]c_int = .{ 0, 0, 0 };
-    _ = trapRealTime(&tv);
 }
 
 /// The pmove cycle proper: simulate the frame's movement, snap the

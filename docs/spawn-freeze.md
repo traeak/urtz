@@ -271,3 +271,33 @@ every pmove pass and reported 27 passes for 7 frozen + 20 live thinks, which I r
 the frozen frames were working.  They were being *called*; they were returning on the first
 line.  An instrument placed before the early return measures dispatch, not work — so the
 per-frame trap counts, not the pass count, are what settled it.
+
+## wpn reaches zero shape diffs (3 → 0 missing, 0 extra, all four maps)
+
+Two more defects in the same frozen-think path:
+
+1. **`unprocessed` was computed before the usercmd read**, so the gate for "did a new command
+   arrive" used the *previous* frame's command time. The whole frozen-think path ran one
+   frame late, and the first post-spawn think — where the oracle does its sweeps and releases
+   the body — emitted nothing at all. The charge still uses the top-of-think value (that is
+   what pinned the release frame); only the decision uses the freshly read one.
+2. **The first think after a spawn has a different tail**: `G_ENTITIES_IN_BOX ×2` then
+   `G_UNLINKENTITY` on the player's own gentity, before anything else in the think, and with
+   no `bot_enable` + realtime pair. Later frames keep the pair and drop the unlink.
+
+Result: `wpn` = **0 missing, 0 extra** on all four maps (208 → 3 → 0), `fire` 147/140/140/147,
+every other scenario still exactly at baseline.
+
+## The trap that this turned up: shape can be perfect while values are wrong
+
+Reading the oracle's frame as `GET_USERCMD EIB EIB UNLINK` → clock → *next frame's* cvar
+sweep → probes suggests the think simply stops at the unlink, with the move starting on the
+next frame. Implementing that produced **0 missing, 0 extra, 0 order** — a perfect shape
+match — and took value diffs from 74 to **1791**. The time is not discarded by the game, it
+is *carried*: its next move covers the skipped interval, so dropping the pass desynchronises
+every position from there on and the cascade shows up in every later trace and link.
+
+So the remaining 1 order + 74 value diffs are the same thing: the oracle's clock and cvar
+block sits between the unlink and the probes, and the frozen interval accumulates into the
+next move instead of being simulated one-pass-per-frame. Fix the accumulation, not the trap
+order — chasing the order again will buy a perfect shape and a worse port.
