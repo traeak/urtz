@@ -1219,7 +1219,6 @@ fn registerCvars() void {
     g_gravity = findCvar("g_gravity");
     g_gametype = findCvar("g_gametype");
     sv_cheats = findCvar("sv_cheats");
-    // Snapshot the cheat flag as the map comes up, the only time the game looks at it.
     syncGametype();
 }
 
@@ -2697,13 +2696,20 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
         // item first and the trap order itself diverges, not just the payload.
         if (sv_cheats == null or sv_cheats.?.integer == 0) {
             if (client_num) |cn| {
-                trapSendServerCommand(@intCast(cn),
-                    "print \"Cheats are not enabled on this server.");
+                trapSendServerCommand(@intCast(cn), "print \"Cheats are not enabled on this server.");
             }
             res.handled = true;
             return res;
         }
         var arg: [MAX_ARG_LEN:0]u8 = undefined;
+        // The game takes the argument count before the item name — G_ARGC sits
+        // between the G_ARGV for the command and the G_ARGV for the item (firingrange
+        // wpn, cheats on).  Without it the trap order diverges even though every
+        // value that follows is right.
+        if (trapArgc() < 2) {
+            res.handled = true;
+            return res;
+        }
         trapArgv(1, &arg, arg.len);
         const item_name = std.mem.sliceTo(&arg, 0);
         if (itemByName(item_name)) |it| {
@@ -2745,7 +2751,8 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
         // all (mandolin wpn, both sides cheats-on) — so the write has to stay
         // restricted to a registered g_-prefixed name to keep the trap order identical.
         if (cname.len > 0 and cval.len > 0 and std.mem.startsWith(u8, cname, "g_") and
-            findCvar(cname) != null) {
+            findCvar(cname) != null)
+        {
             trapCvarSet(&nbuf, &vbuf);
             res.sent_console = true;
             res.handled = true;

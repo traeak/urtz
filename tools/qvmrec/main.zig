@@ -407,9 +407,22 @@ pub fn main(init: std.process.Init) !void {
         // missile entity lifecycle.  A single frame counter spans all three
         // phases so the game clock the QVM sees keeps advancing.
         const wpn = init.environ_map.get("QVMREC_WPN") orelse "mg";
+        // QVMREC_CHEATS=1 stands in for `+set sv_cheats 1` on the command line.
+        // It has to be a PRE-SEED, before GAME_INIT: a real engine already holds
+        // the cvar when the module registers it, and Cvar_RegisterVariable adopts
+        // the engine's value over the module default.  Setting it after init is one
+        // G_CVAR_UPDATE pass stale and `give` is still refused.
+        if (init.environ_map.get("QVMREC_CHEATS") != null) eng.preSeed("sv_cheats", "1");
         const ui = "\\name\\Gunner\\team\\red\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
         @memcpy(eng.userinfo[0][0..ui.len], ui);
         eng.ui_len[0] = ui.len;
+        // QVMREC_NOWARMUP=1 asks for the round to start immediately: with warmup
+        // running the game never leaves it in a 27-frame window, so the fire path
+        // stays unreachable no matter which weapon is given.
+        if (init.environ_map.get("QVMREC_NOWARMUP") != null) {
+            eng.preSeed("g_doWarmup", "0");
+            eng.preSeed("g_warmup", "0");
+        }
         ok = ok and call(vm, &rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
         ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
         ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
@@ -421,13 +434,12 @@ pub fn main(init: std.process.Init) !void {
             // Spawn completion lands the think after the join, so the weapon is
             // handed out once the player exists.
             if (f == 3) {
-                // QVMREC_CHEATS=1 enables cheats first, so the give is accepted
-                // and the weapon actually fires: without it the QVM rejects the
-                // command and the scenario proves only the rejection path.
-                if (init.environ_map.get("QVMREC_CHEATS") != null) {
-                    eng.setArgv(&.{ "setg", "sv_cheats", "1" });
-                    ok = ok and call(vm, &rec, GAME_CONSOLE_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
-                }
+                // QVMREC_CHEATS=1 raises sv_cheats so the give is accepted and the
+                // weapon actually fires.  This goes through the engine's cvar store,
+                // NOT `setg` — setg writes game cvars only, so `setg sv_cheats 1` is a
+                // no-op in the QVM and the scenario stayed stuck on the rejection
+                // path.  After GAME_INIT the module pulls the value in on its own
+                // G_CVAR_UPDATE pass (this frame's tick has already run).
                 eng.setArgv(&.{ "give", wpn });
                 ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             }

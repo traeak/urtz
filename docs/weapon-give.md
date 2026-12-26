@@ -32,19 +32,56 @@ to accept any registered name, so it wrote the cvar and inserted a `G_CVAR_SET`
 the oracle never made — a trap-order divergence, easy to misread as a physics bug.
 Restricting the write to a registered `g_`-prefixed name makes all four maps exact.
 
+
+## Rule 3 — cheats come from the engine, before the module loads
+
+`give` is accepted once `sv_cheats` is 1, but the flag can only arrive the way a
+real server delivers it: `+set sv_cheats 1` on the command line, which means the
+engine holds the cvar *before* `G_CvarRegister` runs, and `Cvar_RegisterVariable`
+lets the engine's value win over the module default.  In the harness that is
+`eng.preSeed("sv_cheats", "1")` ahead of `GAME_INIT` (QVMREC_CHEATS=1), on both
+sides.  Two ways that look right and are not:
+
+* `setg sv_cheats 1` — game cvars only, writes nothing (Rule 2).
+* `eng.setCvar(...)` after `GAME_INIT` — the module already took the default, and
+  the write is one `G_CVAR_UPDATE` pass stale, so `give` is still refused.  This
+  cost a round of chasing a "the game caches the flag at load" conclusion that was
+  never actually tested.
+
+## Rule 4 — the argument count is read between the name and the item
+
+Once accepted, the oracle's `give` goes `G_ARGV`(command) → `G_ARGC` → `G_ARGV`(item).
+The port now calls `trapArgc()` and returns early when there is no item argument.
+(A `give` with no argument is therefore unverified: the oracle was never observed
+taking that path, so the port does the minimal thing rather than a guessed usage line.)
+
 ## Verified state
 
 `wpn` is exact — 0 missing, 0 extra, 0 order, 0 value — on firingrange, mandolin,
-abbey and austria, both with and without the `QVMREC_CHEATS` prefix (identical,
-because of Rule 2).
+abbey and austria, **both** with and without `QVMREC_CHEATS`.
 
-## Still unexercised: actually firing
+## Firing is still not reached, and not for the reason expected
 
-Because `setg` cannot raise `sv_cheats`, no scenario has ever reached the fire
-path.  To get there, set the flag when the module loads (`+set sv_cheats 1` at
-engine start, or a recorder that seeds the cvar before `GAME_INIT`) — not from the
-console mid-session.  Until then "weapons" in the port means classification only,
-and the first real weapon work is `WP_FireWeapon` → bullet spawn → hit tracing.
+With cheats on the weapon is given, the attack button is held for 22 frames — and
+the oracle emits *no* extra traps: same 42 traces, same 48 links, with and without
+the weapon.  Tried `mg`, `m4`, `ak`, `mg42`, `ar`, `shotgun`: byte-identical trap
+streams each time, so the name is not the gate.  Also tried `QVMREC_NOWARMUP=1`
+(`g_doWarmup 0`, `g_warmup 0`), which does move the session configstring
+`session0 = "3,..."` → `"1,..."`, i.e. the round genuinely goes live — still nothing.
+Leading hypothesis is URT's class loadout restriction: `give` of an off-class weapon
+is refused silently, and the userinfo in this scenario never picks a class.  The
+next step is therefore a class-aware userinfo, not `WP_FireWeapon`.
+
+That experimental config does expose a separate gap worth tracking: with the round
+starting, the oracle emits a `G_PRINT` and a `G_CVAR_SET` around the round-start /
+shutdown boundary that the port does not (2 missing, 1 order).  Unrelated to weapons.
+
+## Side effect: the gentity stride is now measured
+
+The print helper `func180796` computes an entity number as `(ent - 34091368) / 880`.
+That is `ent - g_entities` over a **880-byte `gentity_t`**, which the port notes
+elsewhere were unverified.  It is verified now — one division in the bytecode, not
+an inference from a size.
 
 ## Method note
 

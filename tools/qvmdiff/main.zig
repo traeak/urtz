@@ -486,6 +486,16 @@ pub fn main(init: std.process.Init) !void {
         const ui = "\\name\\Gunner\\team\\red\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
         @memcpy(eng.userinfo[0][0..ui.len], ui);
         eng.ui_len[0] = ui.len;
+        // Mirror the recorder: `+set sv_cheats 1` is a pre-seed, in place before
+        // the module registers the cvar, so the give below can be accepted.
+        if (init.environ_map.get("QVMREC_CHEATS") != null) eng.preSeed("sv_cheats", "1");
+        // QVMREC_NOWARMUP=1 asks for the round to start immediately: with warmup
+        // running the game never leaves it in a 27-frame window, so the fire path
+        // stays unreachable no matter which weapon is given.
+        if (init.environ_map.get("QVMREC_NOWARMUP") != null) {
+            eng.preSeed("g_doWarmup", "0");
+            eng.preSeed("g_warmup", "0");
+        }
         _ = callNative(&rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
         _ = callNative(&rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
         _ = callNative(&rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
@@ -499,13 +509,6 @@ pub fn main(init: std.process.Init) !void {
         while (f < 27) : (f += 1) {
             eng.tick(50);
             if (f == 3) {
-                // QVMREC_CHEATS=1 enables cheats first, so the give is accepted
-                // and the weapon actually fires: without it the QVM rejects the
-                // command and the scenario proves only the rejection path.
-                if (init.environ_map.get("QVMREC_CHEATS") != null) {
-                    eng.setArgv(&.{ "setg", "sv_cheats", "1" });
-                    _ = callNative(&rec, GAME_CONSOLE_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
-                }
                 eng.setArgv(&.{ "give", wpn });
                 _ = callNative(&rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             }
