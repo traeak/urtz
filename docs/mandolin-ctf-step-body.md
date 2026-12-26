@@ -781,10 +781,25 @@ itself** — the same function our port models as `pmoveSingle`.  So:
 * and the earlier `(accel, wishspeed)` pairs I fitted are properties of that slide code, which is
   why no single pair survived a change of window.
 
-`0x2166c80` is the one promising lead: a speed written exactly once, from inside this routine, at
-**25.73** — between the oracle's saturated 28.8-29.7 and the 30 I kept fitting, and plausibly the
-slide's terminal speed computed from the slope rather than a literal.  Worth chasing next: watch
-it and read the plane it was derived from.
+~~`0x2166c80` is the one promising lead~~ — **withdrawn after reading it**.  Lifting the code
+around the write (the watchpoint prints pc+1, so the store is at `0x29d0d`, not `0x29d0e`) shows a
+running maximum, not a velocity:
+
+```c
+if (local220 < 0.1)  goto skip;                   // CONST 1036831949 = 0.1 at 0x171231
+if (-local220 <= *(float *)0x2166c80) goto skip;  // monotone max
+*(float *)0x2166c80 = -local220;                  // the single 25.73 write
+```
+
+So the value is `max(−local220)` over the run, and its resemblance to the camera's 28.8-30
+saturation was coincidence — a single extreme of an unrelated tracked quantity.  The lesson is
+the same one repeated all session: a number in the right *range* is not evidence, and reading
+what writes the variable is cheap enough that it should always precede reasoning from its value.
+
+func57714 (pmove) therefore offers **no literal constant** for the camera drive at all: the
+quantity is computed from pml state, and finding its law means lifting the slide path inside
+pmove proper — the four-plane loop at `0x298b9..0x29916` and the code feeding `local220` — rather
+than any further watching of scalars.
 
 ### Tooling: `QVMREC_CVARGLOB=*`
 
