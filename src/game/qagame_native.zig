@@ -2206,7 +2206,15 @@ fn spawnCompletionFrom(cn: usize, already_swept: bool) void {
     // back with nothing but structural traps between the two SNAPVECTORs, then
     // links once and starts the round-start block.  Bomb mode links after a
     // single pass.
-    if (isCtf() or gametype_num == 0) {
+    // The same rule, seen from the other side: pmove consumes the command's elapsed
+    // time in chunks of at most 66 ms, so a command carrying 100 ms settles over two
+    // passes.  CTF and FFA happen to receive 100 ms commands and have always taken
+    // this route; on the objective gametype the settle is a single pass UNLESS the
+    // client's command clock is actually advancing, which is what the wpn oracle shows
+    // (frame 8 carries 18 traces, 4 point-contents and 2 snapvectors — two 9-trace
+    // passes back to back) while live/move/dmg, whose harness repeats serverTime,
+    // show a single 9-trace settle.
+    if (isCtf() or gametype_num == 0 or clients[cn].cmd_msec > 0) {
         // This settle route leaves ps.viewangles tracking the cmd it just read
         // (no one-frame lag) -- see `readUsercmd` and `Client.view_tracks_cmd`.
         clients[cn].view_tracks_cmd = true;
