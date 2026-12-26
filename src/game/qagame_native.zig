@@ -2571,6 +2571,13 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             _ = trapArgc();
             trapArgv(1, &targ, targ.len);
             const team = std.mem.sliceTo(&targ, 0);
+            // TRIAL, REVERTED: free for all was treated as having no teams, so `team red`
+            // was made a no-op.  It is not one — the game spawns here too.  Measured: `ffa`
+            // went from 2 missing to 2959 value diffs and `fire` from 182 missing to 203,
+            // because CLIENT_BEGIN's FFA branch and this join are BOTH real spawns.  So the
+            // two extra FFA temp entities (port 121/122 vs the game stopping at 120) are
+            // free-list recycling, not a duplicate spawn: the game has expired slots to
+            // reuse that the port still counts as live.
             if (std.mem.eql(u8, team, "red") or std.mem.eql(u8, team, "blue")) {
                 spawnLivePlayer(cn, team);
                 res.handled = true;

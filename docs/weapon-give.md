@@ -487,3 +487,27 @@ while the port extends the high-water mark, which is what happens when fewer slo
 freed by the time those allocations run.  The FFA path is `spawnCompletionFrom`, reached from
 the `team_cs == '0'` branch of `G_ClientBegin`.  `fire` will keep reporting `0 extra` while
 this is wrong, which is the point of writing it down here rather than trusting the number.
+
+### Free for all: the port unlinks the player body three times where the game unlinks once
+
+Same structural-blind-spot area, frame 0–1 of `fire` (FFA):
+
+| | `G_UNLINKENTITY` in frames 0–1 |
+|---|---|
+| oracle | `0` |
+| port | `0, 0, 0` |
+
+Two surplus unlinks of the player's own slot.  Neither side's count reaches the headline —
+`fire` says `0 extra` — and it is the likely companion to the two surplus temp entities
+(121/122) above: the same bookkeeping, seen from the release side.
+
+A trial explanation was tested and rejected: that `team red` is a no-op in free for all, with
+CLIENT_BEGIN's FFA branch doing the only real spawn.  Making it a no-op took `ffa` from
+`2 missing / 1 order / 3 value` to **2959 value diffs** and `fire` from 182 to 203 missing, so
+both spawns are genuine and the surplus is recycling, not duplication.  The negative result is
+recorded at the site in `handleCommand` so the same explanation is not tried twice.
+
+Note also: four of the `ffa` oracles on disk predated the record-encoding change and were
+reporting 2959 phantom value diffs for the same reason `boot` once reported 669.  All four
+maps' `ffa` oracles have been re-recorded and match the long-standing baseline exactly
+(firingrange 2/0/1/3, mandolin 108, abbey 96, austria 2).
