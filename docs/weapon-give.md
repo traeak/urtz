@@ -177,7 +177,43 @@ class is `LR300`).  `give all` does.  `class` is not a command at all here — t
 oracle answers `Unknown command: class`, and the module's string pool contains no
 class-system strings — so the class-loadout theory is dead.
 
-## Firing was not reached before the usercmd fix
+## Firing IS reachable — it needed the right gametype AND a *tapped* attack button
+
+Two independent gates, both of which look from the outside exactly like "the game refuses
+to shoot":
+
+1. **Gametype / round state.** This scenario joins one team on an objective map, so the
+   round never really starts and the fire path is never entered.  Pre-seeding
+   `g_gametype 0` (free for all) via `QVMREC_GAMETYPE=0` — a pre-seed, same load-time
+   semantics as `sv_cheats` — produced the first bullet traces ever seen: 3 with
+   `mins=(0,0,0)` among 152 player-hull traces.  `g_gametype 4` gives zero.
+2. **The attack button has to be tapped, not held.** Held from frame 5, the oracle emits 3
+   bullet traces across 120 frames.  Toggled per frame (`QVMREC_ATTACKPULSE=1`) it emits
+   **30**.  A fire path keyed on the transition is indistinguishable from a refusal.
+
+Measured gap for this much shooting (`give all`, tapped attack, FFA, 120 frames):
+
+| map | oracle bullet traces | port gap |
+|---|---|---|
+| firingrange | 30 | **182 missing**, 0 extra, 1 order, 18 value |
+| mandolin | 30 | **175 missing**, 0 extra, 1 order, 18 value |
+
+Reproduce with the same environment on both sides:
+
+```sh
+ENV="QVMREC_CHEATS=1 QVMREC_GAMETYPE=0 QVMREC_WPN=all QVMREC_ATTACKPULSE=1 QVMREC_WPNFRAMES=120"
+env $ENV ./zig-out/bin/qvmrec extracted/pk3/vm/qagame.qvm /tmp/fire.jsonl wpn ut4_firingrange
+env URTMAP=maps/ut4_firingrange.bsp $ENV ./zig-out/bin/qvmdiff \
+    /tmp/fire.jsonl /tmp/fire_port.jsonl ut4_firingrange wpn
+```
+
+All four knobs default off, so the tracked `wpn` scenario is unaffected.  This should become
+its own scenario name in `sweep.sh` *before* `WP_FireWeapon` is written, so the ~180 is a
+pass criterion rather than folklore.  That ~180 is the size of the weapon subsystem for this
+much shooting — fire → spread/aim → bullet trace → damage → hit events → the temp-entity
+queue — and it is the first honest measurement of it.
+
+## Superseded: why firing appeared unreachable
 
 With cheats on the weapon is given, the attack button is held for 22 frames — and
 the oracle emits *no* extra traps: same 42 traces, same 48 links, with and without
@@ -188,7 +224,9 @@ streams each time, so the name is not the gate.  Also tried `QVMREC_NOWARMUP=1`
 Each of those was measured, and each was wrong or incomplete: the class-loadout theory died
 when `Unknown command: class` came back (and no class strings exist in the module at all),
 and the "wrong weapon name" theory died when `give ut_weapon_m4` was shown to write the
-inventory.  The real gates were the gametype and the button edge — both harness-side.
+inventory.  The real gates were the gametype and the button edge — both harness-side, and
+both in the same family as the `serverTime = 0` usercmd that hid the fire path earlier in
+this note.
 
 That experimental config does expose a separate gap worth tracking: with the round
 starting, the oracle emits a `G_PRINT` and a `G_CVAR_SET` around the round-start /
