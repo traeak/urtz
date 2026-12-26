@@ -528,16 +528,25 @@ single relink of the existing body.  The port runs a full spawn again: an extra 
 second relink, two fresh allocations (`LOC L121`, `LOC L122`) and a relink of 120 — the
 surplus temp entities and the surplus unlinks, both from one place.
 
-Reading of the evidence, to be confirmed by whoever implements it: **a join by a client that
-is already spawned re-uses the body** — configstrings plus one relink, no allocation, no
-unlink.  `spawnLivePlayer` currently always opens with `trapUnlinkEntity(&g_entities[cn])`
-("unlink the old (spectator) body") and then lets `spawnCompletionFrom` allocate, which is
-right for the genuine first join (objective maps, and FFA's CLIENT_BEGIN path) and wrong for
-the second.
+**This reading was tested the next turn and is WRONG.**  Implementing "a join while already
+spawned does not re-spawn" made `fire` go from 182 missing to **203**, and those 21 are logic
+traps (userinfo reads, server commands, pmove shape) — the game does run its own second
+spawn sequence.  (`ffa` stayed exact at 2/0/1/3, so the guard was harmless there rather than
+right, which is exactly how such a mistake survives a partial check.)
 
-Deliberately not implemented here.  That branch is the join path shared by `live`, `move`,
-`ctf` and `ffa`, and the immediately preceding attempt to change it on the same class of
-evidence — treating `team red` as a no-op in FFA — cost 2959 value diffs on `ffa` before it
-was reverted.  The structural diff above is the starting point; `git revert`-able experiments
-on `spawnLivePlayer`'s prologue, gated on "already spawned", are the way in, checking
-`ffa`/`ctf`/`live`/`move` each time rather than only `fire`.
+What is left of the observation is bookkeeping only, and all of it structural: inside that
+sequence the port allocates temp entities 121/122 where the game stops at 120, unlinks the
+player body three times to the game's one, and writes cs[21], cs[24], cs[544] and cs[1004]
+twice.  A previous paragraph of mine described those configstrings as ones the oracle "lacks";
+counting over frames 0–1 shows both sides write them at frame 0 — the port writes them
+**twice**.  Multiplicity, not presence: another place where a diff of sets instead of a diff
+of sequences flatters a wrong conclusion.
+
+So the surplus is not a logic bug and cannot be removed by skipping the join.  It is entity
+numbering and release timing, and it does not move any headline number — which is the reason
+to fix it on its own merits, not to chase a score.
+
+Both candidate fixes have now been tried and rejected, with the numbers recorded at the site
+in `handleCommand`.  Any further attempt must be checked against `fire` **and** `ffa` **and**
+`ctf`/`live`/`move`, because a guard that is harmless on three of them can still be wrong on
+the fourth — twice now a change looked fine until the scenario that exposed it was included.
