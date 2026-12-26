@@ -2994,7 +2994,7 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
     // commands the port still trails the oracle by ~88 traps, which is no longer the
     // release frame (freeze_debug shows it) but what the first live thinks do.
     clients[cn].state.pm_time = FREEZE_MS;
-        clients[cn].cmd_time_processed = clients[cn].cmd_time_last;
+    clients[cn].cmd_time_processed = clients[cn].cmd_time_last;
     if (skip_spawn_freeze) {
         clients[cn].state.pm_type = 0;
         clients[cn].state.pm_time = 0;
@@ -4020,7 +4020,7 @@ pub export fn vmMain(
                 // `50 + 2 * cmd_msec` here was a two-point fit with no mechanism.
                 // Caveat: the harness only produces cmd_msec ∈ {0, 50}, so the rate is
                 // untested for anything else (a 33 ms command stream, say).
-                                const unprocessed = @max(0, clients[cn].cmd_time_last - clients[cn].cmd_time_processed);
+                const unprocessed = @max(0, clients[cn].cmd_time_last - clients[cn].cmd_time_processed);
                 // Only a command that has not been processed yet charges the freeze, and
                 // only such a command runs a frame at all (below).  A repeated usercmd
                 // charges nothing and thinks nothing: that is why live/dmg/move, whose
@@ -4329,9 +4329,9 @@ fn pmovePassMsec(cn: usize, spawn_shape: bool, msec: i32) void {
     if (freeze_debug) {
         const st = clients[cn].state;
         std.debug.print("  PM ms={d} shape={d} msec={d} pm_type={d} ge={d} v=({d},{d},{d}) o=({d:.1},{d:.1},{d:.1}) dead={d} spawned={d}\n", .{
-            level_time, @intFromBool(spawn_shape), msec, st.pm_type, st.ground_entity,
-            st.velocity[0], st.velocity[1], st.velocity[2], st.origin[0], st.origin[1], st.origin[2],
-            @intFromBool(dead_clients[cn]), @intFromBool(clients[cn].spawned),
+            level_time,     @intFromBool(spawn_shape),      msec,                              st.pm_type,   st.ground_entity,
+            st.velocity[0], st.velocity[1],                 st.velocity[2],                    st.origin[0], st.origin[1],
+            st.origin[2],   @intFromBool(dead_clients[cn]), @intFromBool(clients[cn].spawned),
         });
     }
     const c = &clients[cn];
