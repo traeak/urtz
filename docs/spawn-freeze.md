@@ -14,7 +14,7 @@ was the port stepping a fixed frame time while the game charged the freeze twice
 
 Traces per usercmd frame, from the oracle (`G_GET_USERCMD` count = frame index):
 
-```
+```text
 live, serverTime advancing : 0 0 0 0 0 0 0 18 9 11 2 2 2 2 2 2 ...
 wpn                        : 0 0 0 0 0 0 0 18 9 11 2 2 2 2 2 2 2 2 2 2 ...
 ```
@@ -39,7 +39,7 @@ and mandolin alike.
 
 Traces per usercmd frame, oracle, `wpn`:
 
-```
+```text
 0 0 0 0 0 0 0 18 9 11 2 2 2 2 2 2 2 2 2 ...
 ```
 
@@ -58,7 +58,7 @@ command, so the green scenarios reduce to exactly the old behaviour).
 
 ## What is still wrong
 
-```
+```text
 oracle: 0 0 0 0 0 0 0 18 9 11 2 2 2 2 2 2 2 2 2 2 2 ...
 port  : 0 0 0 0 0 0 0 9 0 0 0 0 0 0 0 0 0 0 0 9 11 2 2 2 2 2 ...
 ```
@@ -73,7 +73,7 @@ usercmd read.  Remaining gap: 118 missing, 1 order, 74 value.
 
 Setting `pm_time = 350` as a flat constant:
 
-```
+```text
 wpn   : 208 missing  →  58 missing        (better)
 live  : 0 value-diff → 470 value-diff     (broken)
 move  : 0 value-diff → 470 value-diff     (broken)
