@@ -4022,8 +4022,15 @@ fn readUsercmd(cn: usize) void {
     // oracle moves the player identically, so it is only the freeze countdown that
     // needs it.
     const cmd_server_time: i32 = @bitCast(@as(*align(4) const i32, @ptrCast(ubuf[0..4])).*);
-    c.cmd_msec = @max(0, cmd_server_time - c.cmd_time_last);
-    c.cmd_time_last = cmd_server_time;
+    // Only a genuinely new command carries milliseconds forward.  A frame that reads
+    // the same usercmd twice (the frozen path and runPmove both reach readUsercmd)
+    // would otherwise leave the second read computing a zero delta and wiping the
+    // first one's, which halved the freeze charge and left the port frozen roughly
+    // twice as long as the game.
+    if (cmd_server_time != c.cmd_time_last) {
+        c.cmd_msec = @max(0, cmd_server_time - c.cmd_time_last);
+        c.cmd_time_last = cmd_server_time;
+    }
     c.cmd.forwardmove = @bitCast(ubuf[21]);
     c.cmd.rightmove = @bitCast(ubuf[22]);
     c.cmd.upmove = @bitCast(ubuf[23]);

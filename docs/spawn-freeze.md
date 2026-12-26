@@ -2,8 +2,15 @@
 
 Found while chasing the 208-trap gap in the `wpn` scenario.  **Ported now:** the
 freeze countdown is charged `50 + 2 * cmd_msec` (level frame plus twice the command
-milliseconds), which took `wpn` from **208 missing to 88** on all four maps with every
-other scenario unchanged.  Two endpoints pin the rate:
+milliseconds), and `cmd_msec` is only refreshed when the command time actually changes.
+Together those took `wpn` from **208 missing to 78** on all four maps with every other
+scenario unchanged (boot/shot/live/move/ctf 0/0/0/0, dmg 21/16/1/1, ctf 0/4/0/1).
+
+The second half of that is `readUsercmd` being reached twice in a frozen frame — the
+freeze path and `runPmove` both call it.  The second read of the *same* command
+computes a zero delta and overwrote the first read's, halving the charge.  Refresh
+`cmd_msec` only when `serverTime` differs from the stored value and the charge is
+correct again: 88 → 78.  Two endpoints pin the rate:
 
 | `cmd_msec` | required release | rate needed |
 |---|---|---|
@@ -18,8 +25,7 @@ validated formula for, say, a 33 ms command stream.  It is also not evidence for
 mechanism — "ClientThink decrements by msec *and* pmove's `PM_FREEZE` decrements by
 msec" produces the same arithmetic, and has not been distinguished from anything else.
 
-What remains (88) is no longer the release frame — `QVMREC_FREEZEDEBUG=1` shows the
-port releasing on schedule — but what the first live thinks after the release emit.
+What remains is two specific things, both visible in the per-frame table below.
 
 An earlier version of this note claimed the freeze was simply "~350 ms" and that the
 value could not be shortened because it broke `live`/`move`/`dmg`.  Both halves were
@@ -85,12 +91,37 @@ port    G_POINT_CONTENTS  0 0 0 0 0 0 0  2 0  0 0 0 0 0 0 0 0 0 0 2 2  2 2 2
 port    G_SNAPVECTOR      0 0 0 0 0 0 0  1 0  0 0 0 0 0 0 0 0 0 0 1 1  1 1 1
 ```
 
-`QVMREC_FREEZEDEBUG=1` prints the countdown and the path each think takes, and it says
-the freeze itself is released on time and `runLiveThink` is being reached — yet those
-thinks emit almost nothing until the player lands.  So the residue is the release-frame
-burst (oracle 18/9/11 across frames 8-10) versus the port's single 9-trace sweep at
-frame 8 followed by silence until the landing burst.  That is where to look next:
-the oracle does a full move-trace set on the *first* released think, the port does not.
+(Counts per usercmd frame; `G_MILLISECONDS`, `G_CVAR_UPDATE` and the configstring /
+broadcast noise omitted.)
+
+```text
+frame   oracle                                            port
+   8    TRAC=18 POIN=4 SNAP=2 LINK=3 ENTI=3               TRAC=9  POIN=2 SNAP=1 LINK=3 ENTI=3
+   9    TRAC=9  POIN=2 SNAP=1 LINK=1 ENTI=3               LINK=10 ENTI=4
+  10    TRAC=11 POIN=2 SNAP=1 LINK=1 ENTI=3               LINK=3  ENTI=4
+  11..15 TRAC=2 POIN=2 SNAP=1 LINK=1 ENTI=3               LINK=3  ENTI=4
+  16                                                      TRAC=9  POIN=2 SNAP=1 LINK=4 ENTI=6
+  17                                                      TRAC=11 POIN=2 SNAP=1 LINK=4 ENTI=6
+  18+   TRAC=2  POIN=2 SNAP=1 LINK=1 ENTI=3               TRAC=2  POIN=2 SNAP=1 LINK=4 ENTI=6
+```
+
+**Lead 1 — the release frame runs the spawn shape twice.**  The oracle's frame 8 carries
+18 traces, 4 point-contents and 2 snapvectors — exactly two live thinks, while the port
+does one.  The port already models this for CTF ("spawn completion runs the spawn shape
+twice and links only once", `pmovePassMsec(cn, true, 66)` then `…, 34)`); on this
+objective-gametype spawn it apparently should too, and does not.
+
+**Lead 2 — the port is still frozen ~8 frames longer.**  It emits no live shape at frames
+9–15 (just the frozen path's output) and lands its burst at 16–17 instead of 9–10, so the
+charge is still not what the game applies.  Note the two leads are the same window: fixing
+the release frame moves the double-spawn-shape frames into view as well.
+
+**Lead 3 — steady state links.**  From frame 18 both sides run 2 traces / 2 point-contents /
+1 snapvector per frame, but the port links 4 entities and queries 6 boxes where the game
+links 1 and queries 3.  Extra links and box queries are *structural* traps, so qvmdiff
+does not count them as `extra` — they are invisible in the headline number and will still
+be wrong after the gap closes.  Worth its own look, because three extra links per frame is
+three entities the port believes exist.
 
 ## Instrument added
 
