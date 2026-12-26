@@ -2149,6 +2149,17 @@ pub fn pmoveSingle(ctx: Context) void {
                             break;
                         }
                         hit = true;
+                        // A zero-fraction hit means the hull is already touching the
+                        // surface it hit: endpos == start, the clip is the only real
+                        // effect, and re-tracing from the same place with the same
+                        // remaining time emits the identical trace again (up to four
+                        // times per think, then again next think — the stall the
+                        // oracle never shows).  q3's PM_SlideMove breaks on this case
+                        // rather than looping.
+                        if (mv.fraction <= 0.0) {
+                            st.velocity = clipVelocity(st.velocity, mv.plane_normal, OVERCLIP);
+                            break;
+                        }
                         o = mv.endpos;
                         st.velocity = clipVelocity(st.velocity, mv.plane_normal, OVERCLIP);
                         ft -= ft * mv.fraction;
