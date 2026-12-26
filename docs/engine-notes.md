@@ -2153,6 +2153,22 @@ little longer (at 640x360 with all effects 2.9 ms instead of 1.7).
 * The helper mustn't print or read settings: `complain` keeps what it has to say
   for the main thread.
 
+### Textures in their own size, and grain up close
+
+Quake 3 resized every picture to powers of two, down by default
+(`r_roundImagesDown`), so a 473x473 wall had 256x256 left. With
+`r_exactTextures` (1) `image.zig` sends each as it is. The smaller copies of odd
+sizes are made with Guthe and Heckbert's box (`Taps`), in which each pixel
+counts the same. Santorini, where nearly all textures are odd, takes 7% more
+texels, and loads as fast. The C reference doesn't have this: `image_test.zig`
+compares with it at 0.
+
+`r_textureDetail` multiplies the map's own textures (`setDetail` in
+`shade.zig`: opaque, or drawn onto a lightmap; not moving, cut out or without
+smaller copies) with noise from the place in the map (`grainOf` in
+`q3.slang`). It has four sizes, from 1.6 units down; each counts only where a
+texel is larger than it, and it is larger than a pixel.
+
 ### Dynamic lights on walls in several leaves
 
 A wall in several leaves of the map only got the dynamic lights of the leaf that

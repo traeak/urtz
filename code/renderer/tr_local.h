@@ -1048,6 +1048,8 @@ extern cvar_t	*r_ext_max_anisotropy;
 
 extern	cvar_t	*r_singleShader;				// make most world faces use default shader
 extern	cvar_t	*r_roundImagesDown;
+extern	cvar_t	*r_exactTextures;			// not in tr_image.c, only in image.zig
+extern	cvar_t	*r_textureDetail;			// grain up close (only src/render/shade.zig)
 extern	cvar_t	*r_colorMipLevels;				// development aid to see texture mip usage
 extern	cvar_t	*r_picmip;						// controls picmip values
 extern	cvar_t	*r_swapInterval;

@@ -107,6 +107,8 @@ cvar_t	*r_flares;
 cvar_t	*r_mode;
 cvar_t	*r_singleShader;
 cvar_t	*r_roundImagesDown;
+cvar_t	*r_exactTextures;
+cvar_t	*r_textureDetail;
 cvar_t	*r_colorMipLevels;
 cvar_t	*r_picmip;
 cvar_t	*r_showtris;
@@ -771,6 +773,8 @@ void R_Register( void )
 	r_picmip = ri.Cvar_Get ("r_picmip", "0", CVAR_ARCHIVE | CVAR_LATCH ); //@Barbatos: defaulted to 0
 	AssertCvarRange( r_picmip, 0, 16, qtrue );
 	r_roundImagesDown = ri.Cvar_Get ("r_roundImagesDown", "1", CVAR_ARCHIVE | CVAR_LATCH );
+	r_exactTextures = ri.Cvar_Get( "r_exactTextures", "1", CVAR_ARCHIVE | CVAR_LATCH );
+	r_textureDetail = ri.Cvar_Get( "r_textureDetail", "0", CVAR_ARCHIVE );
 	r_colorMipLevels = ri.Cvar_Get ("r_colorMipLevels", "0", CVAR_LATCH );
 	r_detailTextures = ri.Cvar_Get( "r_detailtextures", "1", CVAR_ARCHIVE | CVAR_LATCH );
 	r_texturebits = ri.Cvar_Get( "r_texturebits", "0", CVAR_ARCHIVE | CVAR_LATCH );

@@ -698,6 +698,113 @@ test "what is prepared for the views: the effects that are on, and what is clear
     try testing.expectEqual(0, Prepared.clear_count + Prepared.made_count);
 }
 
+var details: [80]f32 = undefined; // (there can be many lights)
+var details_count: usize = 0;
+fn drawDetail(d: [*c]const c.rhiDraw_t) callconv(.c) void {
+    details[details_count] = d.*.detail;
+    if (d.*.detail != 0) {
+        const image = d.*.image[if (0 < d.*.detail) 0 else 1];
+        if (d.*.detailSize[0] != image.*.uploadWidth or d.*.detailSize[1] != image.*.uploadHeight) details[details_count] = 1000;
+    }
+    details_count += 1;
+}
+
+test "grain up close: on the map's own textures, and on nothing else" {
+    const What = enum { wall, second, on_lightmap, off, negative, model, door, holes, glass, glow, picture, lightmap, video, reflects, moves, menu, nothing };
+    var prng: std.Random.DefaultPrng = .init(21);
+    const r = prng.random();
+    const old = c.rhi.Draw;
+    defer c.rhi.Draw = old;
+    defer c.r_textureDetail.*.value = 0;
+    for (0..300) |_| for (std.enums.values(What)) |what| for ([_]c_int{ 0, 2 }) |iterator| {
+        setup(r);
+        newShader(r, 1, 0);
+        for (0..8) |k| s_cvar(cast(c_int, k), 0);
+        shader.shine = .{ 0, 0 };
+        const s = &stages[0];
+        s.* = std.mem.zeroes(c.shaderStage_t);
+        s.active = 1;
+        s.rgbGen = c.CGEN_IDENTITY;
+        s.alphaGen = c.AGEN_IDENTITY;
+        for (&s.bundle, images[0..2]) |*bundle, *image| {
+            bundle.image[0] = image;
+            bundle.numImageAnimations = 1;
+            bundle.tcGen = c.TCGEN_TEXTURE;
+            image.mipmap = 1;
+            image.uploadWidth = cast(c_int, 1 + pick(r, 999));
+            image.uploadHeight = cast(c_int, 1 + pick(r, 999));
+        }
+        s.bundle[1].tcGen = c.TCGEN_LIGHTMAP;
+        s.bundle[1].isLightmap = 1;
+        s.stateBits = c.GLS_DEPTHMASK_TRUE;
+        c.backEnd.currentEntity = &c.tr.worldEntity;
+        c.r_textureDetail.*.value = 1;
+        c.backEnd.projection2D = @intFromBool(what == .menu);
+        var want: f32 = 0;
+        switch (what) {
+            .wall => want = 1,
+            .second => {
+                std.mem.swap(c.textureBundle_t, &s.bundle[0], &s.bundle[1]);
+                want = -1;
+            },
+            .on_lightmap => {
+                s.stateBits = if (r.boolean()) c.GLS_SRCBLEND_DST_COLOR | c.GLS_DSTBLEND_ZERO else c.GLS_SRCBLEND_ZERO | c.GLS_DSTBLEND_SRC_COLOR;
+                want = 1;
+            },
+            .off => c.r_textureDetail.*.value = 0,
+            .negative => c.r_textureDetail.*.value = -1,
+            .model, .door => {
+                c.backEnd.currentEntity = &entity;
+                entity.e.reType = c.RT_MODEL;
+                entity.e.hModel = if (what == .door) 1 else 0; // R_GetModelByHandle, in r_shade_ref.c
+                if (what == .door) want = 1;
+            },
+            .holes => s.stateBits |= c.GLS_ATEST_GE_80,
+            .glass => s.stateBits = c.GLS_SRCBLEND_SRC_ALPHA | c.GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA,
+            .glow => s.stateBits = c.GLS_SRCBLEND_ONE | c.GLS_DSTBLEND_ONE,
+            .picture => images[0].mipmap = 0,
+            .lightmap => s.bundle[0].isLightmap = 1,
+            .video => s.bundle[0].isVideoMap = 1,
+            .reflects => s.bundle[0].tcGen = c.TCGEN_ENVIRONMENT_MAPPED,
+            .moves => {
+                s.bundle[0].numTexMods = 1;
+                mods[0][0][0].type = c.TMOD_SCROLL;
+                s.bundle[0].texMods = &mods[0][0];
+            },
+            .menu => {},
+            .nothing => s.bundle[1].image[0] = null,
+        }
+        if (what == .nothing) want = 1;
+        // now and then with a second picture, of another size
+        images[2].mipmap = 1;
+        images[2].uploadWidth = 1000 + images[0].uploadWidth;
+        images[2].uploadHeight = 2;
+        const own = &s.bundle[if (what == .second) 1 else 0];
+        if (what != .picture and r.boolean()) {
+            own.image[1] = &images[2];
+            own.numImageAnimations = 2;
+            own.imageAnimationSpeed = 10;
+        }
+        // (the short way is only for two pictures as they are, and draws all of it solid)
+        if (iterator == 2) switch (what) {
+            .nothing, .video, .reflects, .moves, .holes, .glass, .glow => continue,
+            else => {},
+        };
+        var b = fill(r, false);
+        b.iterator = iterator;
+        b.dlights = -1;
+        c.rhi.Draw = &drawDetail;
+        details_count = 0;
+        _ = one(0, b);
+        try testing.expect(0 < details_count);
+        testing.expectApproxEqAbs(want * 0.12, details[0], 0.0001) catch |e| {
+            std.debug.print("{t}, iterator {d}\n", .{ what, iterator });
+            return e;
+        };
+        for (details[1..details_count]) |d| try testing.expectEqual(0, d);
+    };
+}
+
 // ---- the light on models, by the GPU (r_modelLight) ------------------------
 
 const ModelLight = struct {

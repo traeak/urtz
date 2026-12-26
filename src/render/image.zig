@@ -3,8 +3,9 @@
 //! code/renderer/tr_image.c, which stays in the tree as the reference of
 //! image_test.zig (test/r_image_ref.c).
 //!
-//! The same files give the same pixels, sent in the same order, with the same
-//! messages.  Where tr_image.c could be sent out of bounds or had no defined
+//! With r_exactTextures 0 the same files give the same pixels, sent in the same
+//! order, with the same messages; otherwise a picture whose sides aren't powers
+//! of two isn't resized to such any more.  Where tr_image.c could be sent out of bounds or had no defined
 //! result, this is defined instead:
 //!   * a picture over the size limit and so narrow that halving it would
 //!     leave no width or height (16384x1) was halved forever; it stays a
@@ -201,6 +202,7 @@ fn mipMapFiltered(in: [*]Pixel, width: usize, height: usize) void {
 
 /// Halves a texture in place
 fn mipMap(in: [*]Pixel, width: usize, height: usize) void {
+    if (!std.math.isPowerOfTwo(width) or !std.math.isPowerOfTwo(height)) return mipMapAny(in, width, height);
     if (c.r_simpleMipMaps.*.integer == 0) return mipMapFiltered(in, width, height);
     if (width == 1 and height == 1) return;
 
@@ -222,6 +224,64 @@ fn mipMap(in: [*]Pixel, width: usize, height: usize) void {
             for (&in[y * w + x], 0..) |*o, k| o.* = cast(u8, (@as(u32, p[0][k]) + p[1][k] + p[2][k] + p[3][k]) >> 2);
         }
     }
+}
+
+/// The pixels of a side that is `size` long that go into one of half the
+/// length, and how much of each.  One of odd length has two and a half or so
+/// for each (Guthe and Heckbert's way), so that nothing is lost at its end;
+/// `smooth` takes one more on both sides, as mipMapFiltered does.
+const Taps = struct {
+    first: usize,
+    weights: [5]f32 = @splat(0),
+    n: usize,
+
+    fn of(size: usize, i: usize, smooth: bool) Taps {
+        const half = size >> 1;
+        var box: [3]f32 = .{ 1, 0, 0 };
+        if (size % 2 == 0) {
+            box = .{ 0.5, 0.5, 0 };
+        } else if (1 < size) {
+            const all = cast(f32, size);
+            box = .{ cast(f32, half - i) / all, cast(f32, half) / all, cast(f32, i + 1) / all };
+        }
+        var t: Taps = .{ .first = 2 * i, .n = if (size % 2 == 0) 2 else @min(size, 3) };
+        if (!smooth) {
+            t.weights[0..3].* = box;
+            return t;
+        }
+        for (box, 0..) |w, k| for (t.weights[k..][0..3]) |*o| {
+            o.* += w / 3;
+        };
+        t.first += size - 1; // (the pixel before; they wrap around)
+        t.n += 2;
+        return t;
+    }
+};
+
+/// Halves a texture of any size in place
+fn mipMapAny(in: [*]Pixel, width: usize, height: usize) void {
+    const w = @max(width >> 1, 1);
+    const h = @max(height >> 1, 1);
+    const smooth = c.r_simpleMipMaps.*.integer == 0;
+    const temp: [*]Pixel = @ptrCast(c.ri.Hunk_AllocateTempMemory.?(cast(c_int, w * h * 4)).?);
+    for (0..h) |y| {
+        const down = Taps.of(height, y, smooth);
+        for (temp[y * w ..][0..w], 0..) |*o, x| {
+            const across = Taps.of(width, x, smooth);
+            var sum: @Vector(4, f32) = @splat(0.5);
+            for (down.weights[0..down.n], down.first..) |wy, sy| {
+                const row = in + (sy % height) * width;
+                for (across.weights[0..across.n], across.first..) |wx, sx| {
+                    const p: @Vector(4, u8) = row[sx % width];
+                    sum += @as(@Vector(4, f32), @floatFromInt(p)) * @as(@Vector(4, f32), @splat(wx * wy));
+                }
+            }
+            const top: @Vector(4, f32) = @splat(255);
+            o.* = @as(@Vector(4, u8), @intFromFloat(@min(sum, top)));
+        }
+    }
+    @memcpy(in[0 .. w * h], temp[0 .. w * h]);
+    c.ri.Hunk_FreeTempMemory.?(temp);
 }
 
 /// r_colorMipLevels: tints each mip level
@@ -270,15 +330,17 @@ fn internalFormat(pixels: []const Pixel) c_int {
     return if (bits == 16) c.GL_RGB5 else if (bits == 32) c.GL_RGB8 else 3;
 }
 
-/// Resizes `pic` and sends it to the card with its mip levels.  A picture
-/// that is only made smaller is made smaller in place.
+/// Sends `pic` to the card with its mip levels, in its own size, or with
+/// r_exactTextures 0 resized to powers of two, which the cards of 1999 needed.
+/// A picture that is only made smaller is made smaller in place.
 fn upload(image: *c.image_t, pic: [*]Pixel, lightmap: bool) void {
     const mipmap = image.mipmap != 0;
     var data = pic;
     var width: usize = cast(usize, image.width);
     var height: usize = cast(usize, image.height);
-    var w = powerOfTwo(width);
-    var h = powerOfTwo(height);
+    const exact = c.r_exactTextures.*.integer != 0;
+    var w = if (exact) width else powerOfTwo(width);
+    var h = if (exact) height else powerOfTwo(height);
 
     var resampled: ?[*]Pixel = null;
     if (w != width or h != height) {
@@ -706,4 +768,31 @@ export fn R_DeleteTextures() void {
     c.tr.images = @splat(null);
     c.tr.numImages = 0;
     by_name = @splat(null);
+}
+
+// ---- tests -----------------------------------------------------------------
+
+test "each pixel counts the same in the half-sized picture" {
+    for ([_]usize{ 1, 2, 3, 4, 5, 6, 7, 12, 25, 100, 473 }) |size| for ([_]bool{ false, true }) |smooth| {
+        var got: [473]f32 = @splat(0);
+        const half = @max(size >> 1, 1);
+        for (0..half) |i| {
+            const t = Taps.of(size, i, smooth);
+            var all: f32 = 0;
+            var middle: f32 = 0;
+            for (t.weights[0..t.n], t.first..) |w, at| {
+                try std.testing.expect(0 <= w);
+                got[at % size] += w;
+                all += w;
+                middle += w * cast(f32, at);
+            }
+            try std.testing.expectApproxEqAbs(1, all, 0.0001);
+            // around the middle of what it stands for
+            const wraps = if (smooth) cast(f32, size) else 0;
+            const place = (cast(f32, i) + 0.5) * cast(f32, size) / cast(f32, half) - 0.5;
+            try std.testing.expectApproxEqAbs(place + wraps, middle, 0.3);
+        }
+        const each = cast(f32, half) / cast(f32, size);
+        for (got[0..size]) |g| try std.testing.expectApproxEqAbs(each, g, 0.001);
+    };
 }

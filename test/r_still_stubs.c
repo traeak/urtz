@@ -17,7 +17,8 @@ cvar_t *r_lightmap = &cvars[0], *r_vertexLight = &cvars[1], *r_uiFullScreen = &c
 	*r_showtris = &cvars[4], *r_shownormals = &cvars[5], *r_debugSort = &cvars[6], *r_dlightMode = &cvars[7],
 	*r_dlightBrightness = &cvars[8], *r_softSmoke = &cvars[9], *r_modelLight = &cvars[10], *r_plantSway = &cvars[11],
 	*r_mapOnCard = &cvars[12], *r_lodCurveError = &cvars[13], *r_railWidth = &cvars[14], *r_railCoreWidth = &cvars[15],
-	*r_railSegmentLength = &cvars[16], *r_flares = &cvars[17], *r_curveDetail = &cvars[18];
+	*r_railSegmentLength = &cvars[16], *r_flares = &cvars[17], *r_curveDetail = &cvars[18],
+	*r_textureDetail = &cvars[19];
 
 static void fail( const char *fmt, va_list ap ) {
 	vfprintf( stderr, fmt, ap );

@@ -55,6 +55,27 @@ fn setTexture(d: *c.rhiDraw_t, unit: usize, image: [*c]c.image_t, st: *const [2]
     d.stStride[unit] = stride;
 }
 
+/// r_textureDetail: grain up close for the texture of the map that this stage
+/// draws, if it is one that stays in place and isn't seen through
+fn setDetail(d: *c.rhiDraw_t, stage: *const c.shaderStage_t) void {
+    const amount = c.r_textureDetail.*.value * 0.12; // (1 is meant to look right)
+    if (!(0 < amount) or d.map == 0 or d.stateBits & c.GLS_ATEST_BITS != 0) return;
+    switch (d.stateBits & (c.GLS_SRCBLEND_BITS | c.GLS_DSTBLEND_BITS)) {
+        0, c.GLS_SRCBLEND_ONE | c.GLS_DSTBLEND_ZERO => {},
+        // onto a lightmap drawn before it
+        c.GLS_SRCBLEND_DST_COLOR | c.GLS_DSTBLEND_ZERO, c.GLS_SRCBLEND_ZERO | c.GLS_DSTBLEND_SRC_COLOR => {},
+        else => return,
+    }
+    for (&stage.bundle, [2]f32{ amount, -amount }, 0..) |*bundle, signed, unit| {
+        const image = d.image[unit]; // (what is drawn of an animation)
+        if (image == null or image.*.mipmap == 0) continue;
+        if (bundle.isLightmap != 0 or bundle.isVideoMap != 0 or bundle.tcGen != c.TCGEN_TEXTURE or 0 < bundle.numTexMods) continue;
+        d.detail = signed;
+        d.detailSize = .{ image.*.uploadWidth, image.*.uploadHeight };
+        return;
+    }
+}
+
 fn draw(d: *const c.rhiDraw_t) void {
     c.rhi.Draw.?(d);
 }
@@ -249,6 +270,7 @@ fn drawStored() void {
             d.texEnv1 = tess.shader.*.multitextureEnv;
         }
         still.from(&d, i);
+        setDetail(&d, stage);
         draw(&d);
     }
 }
@@ -291,6 +313,7 @@ fn drawStages() void {
             light = calc.modelLight();
             setModelLight(&d, &light);
         }
+        setDetail(&d, stage);
         draw(&d);
 
         // allow skipping out to show just lightmaps during development
@@ -505,6 +528,7 @@ export fn RB_StageIteratorLightmappedMultitexture() void {
     setTexture(&d, 1, animatedImage(&stage.*.bundle[1]), &tess.texCoords[0][1], @sizeOf([2][2]f32));
     d.texEnv1 = if (c.r_lightmap.*.integer != 0) c.GL_REPLACE else c.GL_MODULATE;
     if (still.on) still.from(&d, 0);
+    setDetail(&d, stage);
     draw(&d);
     drawLightsAndFog(0);
 }

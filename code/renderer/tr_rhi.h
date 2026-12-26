@@ -99,6 +99,8 @@ typedef struct {
 	float			soft;
 	qboolean		map;			/* the map and its doors: what that is measured to */
 	float			shine[2];		/* r_shine: how strongly it reflects, 0 to 1, and how blurred */
+	float			detail;			/* r_textureDetail: how much grain image[0] gets up close; below 0: image[1] */
+	int				detailSize[2];	/* that image's width and height */
 
 	/* != 0: not to be seen, but in the light's picture of a player's shadow (Shadows): 1 + 2 * its
 	   number for the player, 2 + 2 * its number for the map near them */

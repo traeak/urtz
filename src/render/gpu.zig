@@ -128,7 +128,9 @@ const FsUniforms = extern struct {
     soft: [4]f32 = @splat(0),
     /// 1 / the scene's size
     texel: [2]f32 = @splat(0),
-    unused: [2]f32 = @splat(0),
+    /// rhiDraw_t's, and that image's size, the width in the upper half
+    detail: f32 = 0,
+    detail_size: u32 = 0,
 };
 
 /// What a run of draws shares; most change only with the entity drawn.
@@ -1985,6 +1987,10 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
     cmd.shine = d.shine;
     cmd.tex = .{ d.tex[0], d.tex[1] };
     cmd.fs = .{ .mode = .{ d.texEnv, d.alphaTest, @intFromBool(key.alpha_coverage), 0 } };
+    if (d.detail != 0) {
+        cmd.fs.detail = d.detail;
+        cmd.fs.detail_size = cast(u32, d.detailSize[0]) << 16 | cast(u32, d.detailSize[1]);
+    }
     if (d.light[3] != 0) {
         cmd.fs.mode[3] = if (d.cull == c.GPU_CULL_NONE) 2 else 1;
         cmd.fs.light = d.light;

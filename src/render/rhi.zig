@@ -182,6 +182,8 @@ fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
     g.modelLight = d.*.modelLight;
     g.light = d.*.light;
     g.shine = d.*.shine;
+    g.detail = d.*.detail;
+    g.detailSize = d.*.detailSize;
     g.map = @intFromBool(d.*.map != 0);
     g.shadow = d.*.shadow;
     g.stored = @intFromBool(d.*.stored != 0);

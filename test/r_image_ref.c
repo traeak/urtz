@@ -237,11 +237,12 @@ void GLimp_SetGamma( unsigned char red[256], unsigned char green[256], unsigned 
 /* ---- cvars and settings ---------------------------------------------------- */
 
 cvar_t *r_picmip, *r_roundImagesDown, *r_colorMipLevels, *r_simpleMipMaps, *r_texturebits,
-	*r_overBrightBits, *r_intensity, *r_gamma, *r_ext_max_anisotropy;
+	*r_overBrightBits, *r_intensity, *r_gamma, *r_ext_max_anisotropy, *r_exactTextures;
 static struct { const char *name; cvar_t **var; } names[] = {
 	{ "r_picmip", &r_picmip }, { "r_roundImagesDown", &r_roundImagesDown }, { "r_colorMipLevels", &r_colorMipLevels },
 	{ "r_simpleMipMaps", &r_simpleMipMaps }, { "r_texturebits", &r_texturebits }, { "r_overBrightBits", &r_overBrightBits },
 	{ "r_intensity", &r_intensity }, { "r_gamma", &r_gamma }, { "r_ext_max_anisotropy", &r_ext_max_anisotropy },
+	{ "r_exactTextures", &r_exactTextures },
 };
 #define NUM_CVARS ( (int)( sizeof( names ) / sizeof( names[0] ) ) )
 static cvar_t cvars[NUM_CVARS], other_cvars[NUM_CVARS];

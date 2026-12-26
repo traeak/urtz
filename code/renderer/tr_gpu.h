@@ -76,6 +76,8 @@ typedef struct {
 	float			soft;			/* as rhiDraw_t's */
 	unsigned char	map;
 	float			shine[2];		/* as rhiDraw_t's */
+	float			detail;			/* as rhiDraw_t's */
+	int				detailSize[2];	/* that image's width and height */
 	int				shadow;			/* as rhiDraw_t's */
 	unsigned char	stored;			/* as rhiDraw_t's */
 	int				storedFirst;

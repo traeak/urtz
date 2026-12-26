@@ -87,15 +87,70 @@ struct FSUniforms {
                         // the projection's two numbers for z, what fades
                         // (1 the alpha, 2 all, 3 all towards white)
     float2 texel;       // 1 / the scene's size
-    float2 unused;
+    float detail;       // r_textureDetail: how much grain the first texture
+                        // gets up close, or below 0 the second
+    uint detailSize;    // and that one's width << 16 | height
 };
 [[vk::binding(0, 3)]] ConstantBuffer<FSUniforms> fs : register(b0, space3);
+
+float corner(int3 p) {
+    uint n = uint(p.x) * 0x8da6b343u ^ uint(p.y) * 0xd8163841u ^ uint(p.z) * 0xcb1ab31fu;
+    n = (n ^ (n >> 15)) * 0x2c1b3c6du;
+    n = (n ^ (n >> 12)) * 0x297a2d39u;
+    return float((n >> 8) & 0xffffu) * (2.0 / 65535.0) - 1.0;
+}
+
+// Random from -1 to 1 at whole numbers and smooth between them; and as if lit
+// from a side, by how it rises there.  0 on average, both
+float grain(float3 p) {
+    float3 cell = floor(p);
+    float3 f = p - cell;
+    float3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float3 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+    int3 q = int3(cell);
+    float a = corner(q), b = corner(q + int3(1, 0, 0));
+    float c = corner(q + int3(0, 1, 0)), d = corner(q + int3(1, 1, 0));
+    float e = corner(q + int3(0, 0, 1)), g = corner(q + int3(1, 0, 1));
+    float h = corner(q + int3(0, 1, 1)), k = corner(q + int3(1, 1, 1));
+    float4 low = float4(a, b - a, c - a, a - b - c + d);
+    float4 high = float4(e, g - e, h - e, e - g - h + k) - low;
+    float4 z = low + high * u.z;
+    float value = z.x + z.y * u.x + z.z * u.y + z.w * u.x * u.y;
+    float3 rise = float3(z.y + z.w * u.y, z.z + z.w * u.x,
+        high.x + high.y * u.x + high.z * u.y + high.w * u.x * u.y) * du;
+    return 0.5 * value + 0.3 * dot(rise, float3(0.45, 0.3, 0.84));
+}
+
+// How much brighter or darker the surface is here, for what is too small to be
+// in its texture: each size of grain counts where a texel is larger than it,
+// and as long as it is larger than a pixel
+float grainOf(float3 place, float2 st) {
+    float3 dx = ddx(place), dy = ddy(place);
+    float pixel = sqrt(max(dot(dx, dx), dot(dy, dy)));
+    // (GetDimensions of a Sampler2D doesn't compile to DXIL)
+    float2 size = float2(fs.detailSize >> 16, fs.detailSize & 0xffffu);
+    float2 tx = ddx(st) * size, ty = ddy(st) * size;
+    float texels = sqrt(max(dot(tx, tx), dot(ty, ty)));   // in a pixel
+    float texel = pixel / max(texels, 0.000001);
+    float sum = 0.0;
+    float wide = 1.6;
+    for (int n = 0; n < 4; n++) {
+        float seen = saturate(wide / max(pixel, 0.000001) * 0.5 - 1.0);
+        float lacking = saturate(2.0 * texel / wide - 0.5);
+        if (seen * lacking > 0.0)
+            sum += seen * lacking * grain(place / wide + float(n) * 17.3);
+        wide *= 0.45;
+    }
+    return sum;
+}
 
 float4 shade(VSOut i) {
     if (i.clip < 0.0)
         discard;
 
     float4 c = tex0.Sample(i.st0) * i.color;
+    if (fs.detail > 0.0)
+        c.rgb *= max(1.0 + fs.detail * grainOf(i.local, i.st0), 0.0);
     if (fs.mode.w != 0) {
         // the colour holds the normal
         float3 to = fs.light.xyz - i.local;
@@ -120,6 +175,8 @@ float4 shade(VSOut i) {
     int env = fs.mode.x;
     if (env != 0) {
         float4 t = tex1.Sample(i.st1);
+        if (fs.detail < 0.0)
+            t.rgb *= max(1.0 - fs.detail * grainOf(i.local, i.st1), 0.0);
         if (env == 1)
             c *= t;
         else if (env == 2)

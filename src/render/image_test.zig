@@ -29,7 +29,7 @@ extern fn i_used(frame: c_int) void;
 extern fn i_num_images() c_int;
 extern fn JPG_Encode(out: [*]u8, out_size: c_int, quality: c_int, width: c_int, height: c_int, rgba: [*]const u8) c_int;
 
-const Cvar = enum(c_int) { picmip, round_down, color_mips, simple_mips, texture_bits, overbright, intensity, gamma, max_aniso };
+const Cvar = enum(c_int) { picmip, round_down, color_mips, simple_mips, texture_bits, overbright, intensity, gamma, max_aniso, exact };
 const wraps = [_]c_int{ 0x2900, 0x2901, 0x812F };
 
 const Args = struct {
@@ -49,7 +49,7 @@ fn set(v: Cvar, value: f32) void {
 
 fn defaults() void {
     i_files_clear();
-    for ([_]f32{ 0, 1, 0, 1, 0, 0, 1, 1, 16 }, 0..) |v, i| i_cvar(cast(c_int, i), v);
+    for ([_]f32{ 0, 1, 0, 1, 0, 0, 1, 1, 16, 0 }, 0..) |v, i| i_cvar(cast(c_int, i), v);
     i_config(8192, 24, 1, 0, 0, 1, 16);
     i_reset();
 }
@@ -198,6 +198,71 @@ test "sizes and settings" {
     const pic = try pixels(r, 2049);
     defer gpa.free(pic);
     try has(try both(.create, .{ .name = "wide", .pic = pic, .a = 2049, .b = 1, .e = wraps[0] }), "max width");
+}
+
+test "textures in their own size" {
+    const levels = struct {
+        fn of(size: [2]c_int, picmip: f32, simple: f32, limit: c_int, pic: []const u8, buf: []u8) ![]const u8 {
+            defaults();
+            set(.exact, 1);
+            set(.picmip, picmip);
+            set(.simple_mips, simple);
+            i_config(limit, 24, 1, 0, 0, 1, 16);
+            _ = one(0, .colors, .{});
+            const log = one(0, .create, .{ .name = "a", .pic = pic, .a = size[0], .b = size[1], .c = 1, .d = 1, .e = wraps[1] });
+            for ([_][]const u8{ "WRITE PAST", "BAD FREE", "NEGATIVE", "max width" }) |bad| try testing.expect(std.mem.find(u8, log, bad) == null);
+            var out: std.Io.Writer = .fixed(buf);
+            var lines = std.mem.splitScalar(u8, log, '\n');
+            while (lines.next()) |line| if (std.mem.startsWith(u8, line, "level")) try out.print("{s}\n", .{line});
+            return out.buffered();
+        }
+    }.of;
+    var prng: std.Random.DefaultPrng = .init(5);
+    const r = prng.random();
+    var buf: [4096]u8 = undefined;
+    for ([_][2]c_int{ .{ 1, 1 }, .{ 1, 7 }, .{ 7, 1 }, .{ 3, 5 }, .{ 6, 9 }, .{ 100, 300 }, .{ 473, 473 }, .{ 2049, 3 }, .{ 5000, 2 }, .{ 640, 1 } }) |size| {
+        const pic = try pixels(r, cast(usize, size[0] * size[1]));
+        defer gpa.free(pic);
+        for ([_]f32{ 0, 1, 3, 16 }) |picmip| for ([_]c_int{ 8192, 64, 1 }) |limit| for ([_]f32{ 0, 1 }) |simple| {
+            const text = try levels(size, picmip, simple, limit, pic, &buf);
+            var w = @max(size[0] >> @intFromFloat(picmip), 1);
+            var h = @max(size[1] >> @intFromFloat(picmip), 1);
+            while (limit < @max(w, h)) {
+                w = @max(w >> 1, 1);
+                h = @max(h >> 1, 1);
+            }
+            var lines = std.mem.splitScalar(u8, text, '\n');
+            while (true) {
+                var want: [32]u8 = undefined;
+                try has(lines.next().?, try std.fmt.bufPrint(&want, "{d}x{d}", .{ w, h }));
+                if (w == 1 and h == 1) break;
+                w = @max(w >> 1, 1);
+                h = @max(h >> 1, 1);
+            }
+            try testing.expectEqualStrings("", lines.next().?);
+        };
+    }
+    // no pixel is left out of the next level
+    for ([_]f32{ 0, 1 }) |simple| for (0..6 * 10) |i| {
+        var flat: [6 * 10 * 4]u8 = @splat(100);
+        var before: [4096]u8 = undefined;
+        const plain = try levels(.{ 6, 10 }, 0, simple, 8192, &flat, &before);
+        flat[i * 4] = 255;
+        const text = try levels(.{ 6, 10 }, 0, simple, 8192, &flat, &buf);
+        var a = std.mem.splitScalar(u8, plain, '\n');
+        var b = std.mem.splitScalar(u8, text, '\n');
+        for (0..2) |_| try testing.expect(!std.mem.eql(u8, a.next().?, b.next().?));
+    };
+    // powers of two are as before
+    const pic = try pixels(r, 64 * 16);
+    defer gpa.free(pic);
+    for ([_]f32{ 0, 1 }) |simple| {
+        defaults();
+        set(.exact, 1);
+        set(.simple_mips, simple);
+        _ = try both(.colors, .{});
+        _ = try both(.create, .{ .name = "b", .pic = pic, .a = 64, .b = 16, .c = 1, .d = 1, .e = wraps[1] });
+    }
 }
 
 test "brightness" {
