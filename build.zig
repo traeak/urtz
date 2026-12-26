@@ -2342,6 +2342,16 @@ pub fn build(b: *std.Build) void {
     });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = hints_test_mod })).step);
 
+    // Which enemies the server sends, drawn (its arithmetic)
+    const hideview_test_mod = zmod(b, .{
+        .root_source_file = b.path("src/client/hideview.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "client_c", .module = client_c.createModule() }},
+    });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = hideview_test_mod })).step);
+
     // Drawing to the screen and the frame (src/client/scrn.zig) vs.
     // cl_scrn.c, which stays in the tree as the reference (test/scrn_ref.c
     // renames it).  SCRN_FUZZ=n, SCRN_OPS=n, SCRN_FIRST=k and

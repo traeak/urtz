@@ -421,7 +421,11 @@ export fn CL_CgameSystemCalls(args: Args) callconv(.c) isize {
         c.CG_R_LIGHTFORPOINT => return re.LightForPoint.?(vec(a, 1), vec(a, 2), vec(a, 3), vec(a, 4)),
         c.CG_R_ADDLIGHTTOSCENE => re.AddLightToScene.?(vec(a, 1), flt(a, 2), flt(a, 3), flt(a, 4), flt(a, 5)),
         c.CG_R_ADDADDITIVELIGHTTOSCENE => re.AddAdditiveLightToScene.?(vec(a, 1), flt(a, 2), flt(a, 3), flt(a, 4), flt(a, 5)),
-        c.CG_R_RENDERSCENE => re.RenderScene.?(typed(c.refdef_t, a, 1)),
+        c.CG_R_RENDERSCENE => {
+            const fd = typed(c.refdef_t, a, 1);
+            if (!@import("builtin").is_test) @import("hideview.zig").scene(fd);
+            re.RenderScene.?(fd);
+        },
         c.CG_R_SETCOLOR => re.SetColor.?(ptr(f32, block(a, 1, @sizeOf([4]f32)))),
         c.CG_R_DRAWSTRETCHPIC => re.DrawStretchPic.?(flt(a, 1), flt(a, 2), flt(a, 3), flt(a, 4), flt(a, 5), flt(a, 6), flt(a, 7), flt(a, 8), int(a, 9)),
         c.CG_R_MODELBOUNDS => re.ModelBounds.?(int(a, 1), vec(a, 2), vec(a, 3)),

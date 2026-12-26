@@ -36,6 +36,7 @@ const slots = @import("slots.zig");
 const toInt = @import("num.zig").toInt;
 const chan = @import("net_chan.zig");
 const hide = @import("hide.zig");
+const view = @import("view.zig");
 const watch = @import("watch.zig");
 
 extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
@@ -239,13 +240,18 @@ fn addVisibleFrom(origin: [*c]const f32, frame: *c.clientSnapshot_t, seen: *Seen
         const sv_ent: *c.svEntity_t = c.SV_SvEntityForGentity(ent);
         if (sv_ent.snapshotCounter == c.sv.snapshotCounter) continue; // through a portal, already
         if (ent.r.svFlags & c.SVF_BROADCAST != 0) {
+            if (watcher != null) view.note(e, .always);
             seen.add(sv_ent, ent);
             continue;
         }
         // blocked by a door?  (doors can straddle two areas)
         if (c.CM_AreasConnected(area, sv_ent.areanum) == 0 and c.CM_AreasConnected(area, sv_ent.areanum2) == 0) continue;
         if (!inPvs(sv_ent, pvs)) continue;
-        if (watcher) |client| if (hide.hides(client, origin[0..3], ent) and c.sv_antiWallhack.*.integer != 0) continue;
+        if (watcher) |client| {
+            const why = hide.why(client, origin[0..3], ent);
+            view.note(e, why);
+            if (why == .hidden and c.sv_antiWallhack.*.integer != 0) continue;
+        }
         seen.add(sv_ent, ent);
 
         // a portal shows what its camera sees
@@ -286,8 +292,10 @@ fn buildSnapshot(client: *c.client_t) void {
     var seen: Seen = .{};
     // (a bot's snapshot is how it hears, and it doesn't cheat)
     const logged = c.sv_antiWallhackLog.*.integer != 0;
-    const watched = (c.sv_antiWallhack.*.integer != 0 or logged) and client.gentity.*.r.svFlags & c.SVF_BOT == 0;
+    const watched = (c.sv_antiWallhack.*.integer != 0 or logged or view.shows(client)) and client.gentity.*.r.svFlags & c.SVF_BOT == 0;
+    view.begin(client);
     addVisibleFrom(&eye, frame, &seen, if (watched) client else null);
+    view.end(client);
     if (watched and logged) watch.look(client, &eye);
 
     // what portals added is out of order
@@ -395,7 +403,8 @@ export fn SV_SendClientSnapshot(client: *c.client_t) void {
 
 /// SV_SendClientMessages: to each client whose time has come
 export fn SV_SendClientMessages() void {
-    if (c.sv_antiWallhack.*.integer != 0) hide.listen();
+    view.check();
+    if (c.sv_antiWallhack.*.integer != 0 or view.on()) hide.listen();
     for (slots.all()) |*client| {
         if (client.state == c.CS_FREE) continue;
         if (client.downloadName[0] != 0) continue; // downloading: no snapshots

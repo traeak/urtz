@@ -5,6 +5,7 @@ const testing = std.testing;
 const cast = @import("cast").cast;
 const c = @import("server_c");
 const hide = @import("hide.zig");
+const view = @import("view.zig");
 
 export var sv: c.server_t = undefined;
 export var svs: c.serverStatic_t = undefined;
@@ -14,6 +15,9 @@ var lead: c.cvar_t = undefined;
 export var sv_antiWallhackLead: [*c]c.cvar_t = &lead;
 var sounds: c.cvar_t = undefined;
 export var sv_antiWallhackSounds: [*c]c.cvar_t = &sounds;
+var hiding: c.cvar_t = undefined;
+export var sv_antiWallhack: [*c]c.cvar_t = &hiding;
+export fn Com_Printf(_: [*:0]const u8, ...) void {}
 
 var clients: [4]c.client_t = undefined;
 var states: [4]c.playerState_t = undefined;
@@ -282,4 +286,164 @@ test "who is about to come into view is sent before" {
     ents[1].r.currentOrigin = .{ 500, -30, 0 };
     try testing.expect(!hide.hides(&clients[0], &.{ -500, -15, 26 }, &ents[1]));
     try testing.expect(hide.hides(&clients[2], &.{ -500, -60, 26 }, &ents[1]));
+}
+
+fn reason() hide.Why {
+    return hide.why(&clients[0], &.{ -500, 0, 26 }, &ents[1]);
+}
+
+test "why someone is sent" {
+    defer hide.exact = false;
+    for ([_]bool{ false, true }) |exact| {
+        hide.exact = exact;
+        start();
+        try testing.expectEqual(.hidden, reason());
+        ents[1].s.event = 39;
+        hide.listen();
+        try testing.expectEqual(.step, reason());
+        ents[1].s.event = 31;
+        hide.listen();
+        try testing.expectEqual(.step, reason()); // both: a step is sent whatever sv_antiWallhackSounds is
+        start();
+        ents[1].s.event = 31;
+        hide.listen();
+        try testing.expectEqual(.sound, reason());
+        sounds.value = 900;
+        try testing.expectEqual(.hidden, reason());
+        start();
+        ents[1].s.loopSound = 5;
+        try testing.expectEqual(.sound, reason());
+        start();
+        ents[1].r.currentOrigin = .{ -400, 0, 0 };
+        try testing.expectEqual(.near, reason());
+        start();
+        wall_end = -10000;
+        try testing.expectEqual(.in_view, reason());
+        wall_end = 10000;
+        try testing.expectEqual(.just_seen, reason());
+        start();
+        states[1].persistant[c.PERS_TEAM] = c.TEAM_RED;
+        try testing.expectEqual(.always, reason());
+        // behind the wall's end at y = 0 now, past it in time
+        start();
+        wall_end = 0;
+        clients[0].ping = 300;
+        states[1].velocity = .{ 0, 1200, 0 };
+        ents[1].r.currentOrigin = .{ 500, -200, 0 };
+        try testing.expectEqual(if (exact) hide.Why.soon else .in_view, hide.why(&clients[0], &.{ -500, -200, 26 }, &ents[1]));
+    }
+}
+
+test "to be exact doesn't change who is sent" {
+    defer hide.exact = false;
+    var results: [2][400]bool = undefined;
+    for (&results, [_]bool{ false, true }) |*result, exact| {
+        hide.exact = exact;
+        start();
+        wall_end = 0;
+        var random = std.Random.DefaultPrng.init(7);
+        var y: f32 = -300;
+        for (result) |*r| {
+            y = std.math.clamp(y + random.random().float(f32) * 200 - 100, -400, 500);
+            ents[1].r.currentOrigin = .{ 500, y, 0 };
+            sv.time += 50;
+            r.* = hide.hides(&clients[0], &.{ -500, -100, 26 }, &ents[1]);
+        }
+    }
+    try testing.expectEqualSlices(bool, &results[0], &results[1]);
+    try testing.expect(std.mem.indexOfScalar(bool, &results[0], true) != null and std.mem.indexOfScalar(bool, &results[0], false) != null);
+}
+
+/// What snapshot.zig does for client 0, who is asked about everyone but client 3
+fn snapshot() void {
+    view.begin(&clients[0]);
+    for (1..3) |i| view.note(cast(c_int, i), hide.why(&clients[0], &.{ -500, 0, 26 }, &ents[i]));
+    view.end(&clients[0]);
+}
+
+fn counts(why: hide.Why) [2]c_int {
+    var both: [2]c_int = .{ -1, -1 };
+    _ = view.SV_HideViewCounts(@backingInt(why), &both[0], &both[1]);
+    return both;
+}
+
+test "the view of who is sent" {
+    var shown: c.cvar_t = std.mem.zeroes(c.cvar_t);
+    view.cvar = &shown;
+    defer view.cvar = null;
+    start();
+    sv.state = c.SS_GAME;
+    hiding.integer = 1;
+    clients[0].netchan.remoteAddress.type = c.NA_LOOPBACK;
+    ents[3].r.currentOrigin = .{ 700, 0, 0 };
+    var a: c_int = 0;
+    var b: c_int = 0;
+    var mins: [3]f32 = undefined;
+    var maxs: [3]f32 = undefined;
+
+    // off: nothing
+    snapshot();
+    try testing.expectEqual(0, view.SV_HideViewCounts(0, &a, &b));
+    shown.integer = 1;
+    // not for a player over the network
+    clients[0].netchan.remoteAddress.type = c.NA_IP;
+    snapshot();
+    try testing.expectEqual(0, view.SV_HideViewCounts(0, &a, &b));
+    try testing.expectEqual(-1, view.SV_HideViewMark(1, sv.time, &mins, &maxs));
+
+    clients[0].netchan.remoteAddress.type = c.NA_LOOPBACK;
+    snapshot();
+    try testing.expect(!hide.exact); // only for that client's snapshot
+    try testing.expectEqual(2, view.SV_HideViewCounts(0, &a, &b));
+    try testing.expectEqual([2]c_int{ 1, 1 }, counts(.hidden)); // 1; 2 is a teammate
+    try testing.expectEqual([2]c_int{ 1, 1 }, counts(.apart)); // 3, whom nobody asked about
+    try testing.expectEqual(-1, view.SV_HideViewMark(0, sv.time, &mins, &maxs));
+    try testing.expectEqual(-1, view.SV_HideViewMark(2, sv.time, &mins, &maxs));
+    try testing.expectEqual(-1, view.SV_HideViewMark(64, sv.time, &mins, &maxs));
+
+    // a step, and 40 units to the side: the box goes there meanwhile
+    sv.time += 50;
+    ents[1].s.event = 39;
+    ents[1].r.currentOrigin[1] = 40;
+    hide.listen();
+    snapshot();
+    try testing.expectEqual([2]c_int{ 0, 1 }, counts(.hidden));
+    try testing.expectEqual([2]c_int{ 1, 1 }, counts(.step));
+    for ([_]c_int{ -80, -50, -25, 0, 30 }, [_]f32{ 0, 0, 20, 40, 40 }) |late, y| {
+        try testing.expectEqual(@as(c_int, @backingInt(hide.Why.step)), view.SV_HideViewMark(1, sv.time + late, &mins, &maxs));
+        try testing.expectEqual([3]f32{ 485, y - 15, -24 }, mins);
+        try testing.expectEqual([3]f32{ 515, y + 15, 32 }, maxs);
+    }
+    // somewhere else at once
+    sv.time += 50;
+    ents[1].r.currentOrigin[1] = 900;
+    snapshot();
+    _ = view.SV_HideViewMark(1, sv.time - 50, &mins, &maxs);
+    try testing.expectEqual(885, mins[1]);
+    // each snapshot counts, and whoever isn't asked about any more is elsewhere
+    const walked = counts(.step)[1];
+    const elsewhere = counts(.apart)[1];
+    snapshot();
+    try testing.expectEqual(walked + 1, counts(.step)[1]);
+    view.begin(&clients[0]);
+    view.end(&clients[0]);
+    try testing.expectEqual([2]c_int{ 0, walked + 1 }, counts(.step));
+    try testing.expectEqual([2]c_int{ 2, elsewhere + 3 }, counts(.apart));
+    // the dead have no box
+    states[1].pm_type = c.PM_DEAD;
+    snapshot();
+    try testing.expectEqual(-1, view.SV_HideViewMark(1, sv.time, &mins, &maxs));
+
+    // another map: from the start again
+    sv.time = 100;
+    states[1].pm_type = c.PM_NORMAL;
+    snapshot();
+    try testing.expectEqual(0, counts(.step)[1]);
+    hiding.integer = 0;
+    try testing.expectEqual(1, view.SV_HideViewCounts(0, &a, &b));
+    shown.integer = 0;
+    view.check();
+    try testing.expectEqual(0, view.SV_HideViewCounts(0, &a, &b));
+    for (0..9) |i| try testing.expect(view.SV_HideViewName(cast(c_int, i)) != null);
+    try testing.expectEqual(null, view.SV_HideViewName(9)); // src/client/hideview.zig has 9 colours
 }

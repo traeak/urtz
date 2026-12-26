@@ -22,6 +22,7 @@ const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("client_c");
 const hints = @import("hints.zig");
+const hideview = @import("hideview.zig");
 /// (not in the tests against the C, which has no hints)
 const with_hints = !@import("builtin").is_test;
 
@@ -367,6 +368,7 @@ export fn SCR_DrawScreenField(stereoFrame: c.stereoFrame_t) void {
                 SCR_DrawDemoRecording();
                 SCR_DrawClock();
                 SCR_DrawSpree();
+                if (with_hints) hideview.draw();
                 if (with_hints) hints.draw();
             },
             else => Com_Error(c.ERR_FATAL, "SCR_DrawScreenField: bad cls.state"),

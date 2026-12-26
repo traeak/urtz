@@ -635,6 +635,7 @@ export fn SV_Init() void {
     // whether players may use cl_soundHint (src/client/hints.zig); not in the
     // tests against the C, which doesn't have it
     if (!@import("builtin").is_test) _ = c.Cvar_Get("sv_soundHints", "1", archive | server_info);
+    if (!@import("builtin").is_test) @import("view.zig").cvar = c.Cvar_Get("sv_antiWallhackView", "0", c.CVAR_CHEAT);
 
     // listed, and set, before there are any bots
     c.SV_BotInitCvars();

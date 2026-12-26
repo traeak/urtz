@@ -91,41 +91,71 @@ pub fn listen() void {
     }
 }
 
+/// Why a player is sent, or isn't
+pub const Why = enum(u8) {
+    /// everyone's sent this one: a teammate, or the viewer is dead or watches
+    always,
+    /// close by, seen or not
+    near,
+    in_view,
+    /// about to come into view, or a step to the side away from it
+    soon,
+    /// out of view for less than half a second
+    just_seen,
+    /// footsteps
+    step,
+    /// any other sound (sv_antiWallhackSounds)
+    sound,
+    /// behind walls, and quiet
+    hidden,
+    /// the map alone keeps them apart, whatever this file says
+    apart,
+};
+
+/// Tells `in_view` from `soon`, also of those just seen, which takes more
+/// looks (src/server/view.zig); who is sent is the same
+pub var exact = false;
+
 /// Whether to leave this entity out of the client's snapshot, which looks from
 /// `eye`
 pub fn hides(client: *const c.client_t, eye: *const [3]f32, ent: *const c.sharedEntity_t) bool {
+    return why(client, eye, ent) == .hidden;
+}
+
+pub fn why(client: *const c.client_t, eye: *const [3]f32, ent: *const c.sharedEntity_t) Why {
     const viewer = cast(usize, client - c.svs.clients);
     const num = ent.s.number;
-    if (num < 0 or c.svs.numClients <= num or slots_max <= num or slots_max <= viewer) return false;
+    if (num < 0 or c.svs.numClients <= num or slots_max <= num or slots_max <= viewer) return .always;
     const other = cast(usize, num);
-    if (c.svs.clients[other].state != c.CS_ACTIVE) return false;
+    if (c.svs.clients[other].state != c.CS_ACTIVE) return .always;
 
     const me: *const c.playerState_t = c.SV_GameClientNum(cast(c_int, viewer));
     const them: *const c.playerState_t = c.SV_GameClientNum(num);
-    if (me.pm_type != c.PM_NORMAL or me.clientNum != cast(c_int, viewer)) return false;
+    if (me.pm_type != c.PM_NORMAL or me.clientNum != cast(c_int, viewer)) return .always;
     const team = me.persistant[c.PERS_TEAM];
-    if (team == c.TEAM_SPECTATOR or (team != c.TEAM_FREE and team == them.persistant[c.PERS_TEAM])) return false;
+    if (team == c.TEAM_SPECTATOR or (team != c.TEAM_FREE and team == them.persistant[c.PERS_TEAM])) return .always;
 
     if (within(seen[viewer][other], keep)) {
         // looked at again before that is over, so that nobody comes and goes
-        if (!within(seen[viewer][other], keep / 2) and inSight(client, me, them, eye, ent)) seen[viewer][other] = c.sv.time;
-        return false;
+        const again = !within(seen[viewer][other], keep / 2);
+        const sight = if (again or exact) inSight(client, me, them, eye, ent) else null;
+        if (again and sight != null) seen[viewer][other] = c.sv.time;
+        return sight orelse .just_seen;
     }
-    if (inSight(client, me, them, eye, ent)) {
+    if (inSight(client, me, them, eye, ent)) |sight| {
         seen[viewer][other] = c.sv.time;
-        return false;
+        return sight;
     }
-    return !canHear(eye, ent);
+    return canHear(eye, ent) orelse .hidden;
 }
 
-fn canHear(eye: *const [3]f32, ent: *const c.sharedEntity_t) bool {
+fn canHear(eye: *const [3]f32, ent: *const c.sharedEntity_t) ?Why {
     const away = distance(eye.*, ent.r.currentOrigin);
-    if (ent.s.loopSound != 0 and away < limited(hearing)) return true;
-    for (heard[cast(usize, ent.s.number)], 0..) |then, i| {
-        const kind: Kind = if (i == 0) .step else .other;
-        if (within(then, sound_time) and away < kind.range()) return true;
+    for (heard[cast(usize, ent.s.number)], [_]Kind{ .step, .other }, [_]Why{ .step, .sound }) |then, kind, reason| {
+        if (within(then, sound_time) and away < kind.range()) return reason;
     }
-    return false;
+    if (ent.s.loopSound != 0 and away < limited(hearing)) return .sound;
+    return null;
 }
 
 /// Whether the viewer has had no sight of the other for so many milliseconds,
@@ -140,9 +170,9 @@ fn distance(a: [3]f32, b: [3]f32) f32 {
     return @sqrt(sum);
 }
 
-fn inSight(client: *const c.client_t, me: *const c.playerState_t, them: *const c.playerState_t, eye: *const [3]f32, ent: *const c.sharedEntity_t) bool {
+fn inSight(client: *const c.client_t, me: *const c.playerState_t, them: *const c.playerState_t, eye: *const [3]f32, ent: *const c.sharedEntity_t) ?Why {
     const at = ent.r.currentOrigin;
-    if (!(near < distance(eye.*, at))) return true; // (also if it isn't a number)
+    if (!(near < distance(eye.*, at))) return .near; // (also if it isn't a number)
 
     // what the viewer is sent now is seen a ping and a snapshot later
     const fps = cast(f32, std.math.clamp(c.sv_fps.*.integer, 5, 125));
@@ -158,9 +188,9 @@ fn inSight(client: *const c.client_t, me: *const c.playerState_t, them: *const c
         const more: f32 = if (axis == 2) 4 else reach;
         low.* = @min(a, b) + from - more;
         high.* = @max(a, b) + to + more;
-        if (!(high.* - low.* < 1000)) return true;
+        if (!(high.* - low.* < 1000)) return .soon;
     }
-    if (CM_SightBoxHidden(eye, &mins, &maxs, 8) == 0) return true;
+    if (CM_SightBoxHidden(eye, &mins, &maxs, 8) == 0) return if (exact and !inView(eye, ent)) .soon else .in_view;
 
     // from where the viewer will be, and a step to each side and up, unless a
     // wall is in the way
@@ -175,7 +205,18 @@ fn inSight(client: *const c.client_t, me: *const c.playerState_t, them: *const c
     };
     for (&eyes) |*from| {
         if (CM_SightLineBlocked(eye, from) != 0) continue;
-        if (CM_SightBoxHidden(from, &mins, &maxs, 16) == 0) return true; // (just a guess, so not as close)
+        if (CM_SightBoxHidden(from, &mins, &maxs, 16) == 0) return .soon; // (just a guess, so not as close)
     }
-    return false;
+    return null;
+}
+
+/// Whether the viewer has sight of where they are now
+fn inView(eye: *const [3]f32, ent: *const c.sharedEntity_t) bool {
+    var mins = ent.r.currentOrigin;
+    var maxs = mins;
+    for (&mins, &maxs, ent.r.mins, ent.r.maxs) |*low, *high, from, to| {
+        low.* += from;
+        high.* += to;
+    }
+    return CM_SightBoxHidden(eye, &mins, &maxs, 8) == 0;
 }
