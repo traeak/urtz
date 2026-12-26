@@ -488,6 +488,7 @@ pub fn main(init: std.process.Init) !void {
         eng.ui_len[0] = ui.len;
         if (init.environ_map.get("QVMREC_NOFREEZE") != null) native.skip_spawn_freeze = true;
         if (init.environ_map.get("QVMREC_FREEZEDEBUG") != null) native.freeze_debug = true;
+        if (init.environ_map.get("QVMREC_STEPDEBUG") != null) native.setStepDebug(true);
         // Mirror the recorder: `+set sv_cheats 1` is a pre-seed, in place before
         // the module registers the cvar, so the give below can be accepted.
         if (init.environ_map.get("QVMREC_CHEATS") != null) eng.preSeed("sv_cheats", "1");

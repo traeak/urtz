@@ -180,6 +180,18 @@ settle runs the fall to completion, parks the player with `velocity = 0`, emits 
 the following frames — and then re-runs the *identical* fall eight frames later, at the
 round-start respawn, which is where its 9/11 pair shows up.
 
+Precise counts, current binary: **port 70 traces, oracle 84**, same 18-trace release
+frame, identical descent values.  The port's descent simply resumes eight frames late
+(16, 17) instead of 9, 10.
+
+One contradiction left, and it is the next lead: `QVMREC_STEPDEBUG=1` (now wired in
+`qvmdiff`) prints the step probes, and it shows probes *running* at ms=400 and ms=450 —
+yet the recorded stream holds no `G_TRACE` at those frames, and resumes only at the
+round-start respawn.  So either those passes belong to a window whose traps the recorder
+does not capture, or they are a different pass than the ones the oracle runs there.  That
+is a small, checkable question, and it sits in front of the descent-split fix rather than
+behind it.
+
 Consequences for the fix: the doubled settle is right (undoing it gives 78 and a 9-trace
 release frame instead of 18), but the settle should consume ~100 ms and hand the rest of
 the descent back to the per-frame thinks, rather than finishing it.  Two negative results
