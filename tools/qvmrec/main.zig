@@ -458,6 +458,11 @@ pub fn main(init: std.process.Init) !void {
         // the engine's value over the module default.  Setting it after init is one
         // G_CVAR_UPDATE pass stale and `give` is still refused.
         if (init.environ_map.get("QVMREC_CHEATS") != null) eng.preSeed("sv_cheats", "1");
+        // QVMREC_GAMETYPE pins g_gametype before the module loads (0 = free for all).
+        // ut4 objective rounds may need both teams before they truly start, and this
+        // scenario joins exactly one, so a fire path gated on round state could stay shut
+        // no matter what the client asks for.  FFA has no rounds to wait for.
+        if (init.environ_map.get("QVMREC_GAMETYPE")) |gt| eng.preSeed("g_gametype", gt);
         const ui = "\\name\\Gunner\\team\\red\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
         @memcpy(eng.userinfo[0][0..ui.len], ui);
         eng.ui_len[0] = ui.len;
@@ -532,6 +537,10 @@ pub fn main(init: std.process.Init) !void {
             }
             var cmd = qvm_engine.UserCmd{};
             if (f > 4 and init.environ_map.get("QVMREC_NOATTACK") == null) cmd.buttons = 1; // BUTTON_ATTACK
+            // QVMREC_ATTACKPULSE=1 taps the button instead of holding it: a fire path
+            // keyed on the transition rather than the level looks identical to a game
+            // that refuses to shoot.
+            if (init.environ_map.get("QVMREC_ATTACKPULSE") != null) cmd.buttons = if (@rem(f, 2) == 0) 1 else 0;
             // serverTime advances with the clock.  It was left at 0 in the first
             // version of this scenario, which is enough for pmove (movement matched
             // either way) but a weapon-fire path that measures time as

@@ -491,6 +491,9 @@ pub fn main(init: std.process.Init) !void {
         if (init.environ_map.get("QVMREC_STEPDEBUG") != null) native.setStepDebug(true);
         // Mirror the recorder: `+set sv_cheats 1` is a pre-seed, in place before
         // the module registers the cvar, so the give below can be accepted.
+                // Mirror of the recorder's QVMREC_GAMETYPE pre-seed (see tools/qvmrec/main.zig:
+        // the fire path only runs in a gametype that does not wait on an objective round).
+        if (init.environ_map.get("QVMREC_GAMETYPE")) |gt| eng.preSeed("g_gametype", gt);
         if (init.environ_map.get("QVMREC_CHEATS") != null) eng.preSeed("sv_cheats", "1");
         // QVMREC_NOWARMUP=1 asks for the round to start immediately: with warmup
         // running the game never leaves it in a 27-frame window, so the fire path
@@ -534,6 +537,10 @@ pub fn main(init: std.process.Init) !void {
             }
             var cmd = qvm_engine.UserCmd{};
             if (f > 4 and init.environ_map.get("QVMREC_NOATTACK") == null) cmd.buttons = 1;
+            // QVMREC_ATTACKPULSE=1 taps the button instead of holding it: a fire path
+            // keyed on the transition rather than the level looks identical to a game
+            // that refuses to shoot.
+            if (init.environ_map.get("QVMREC_ATTACKPULSE") != null) cmd.buttons = if (@rem(f, 2) == 0) 1 else 0;
                         // serverTime advances with the clock.  It was left at 0 in the first
             // version of this scenario, which is enough for pmove (movement matched
             // either way) but a weapon-fire path that measures time as

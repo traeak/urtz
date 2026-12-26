@@ -185,9 +185,10 @@ the weapon.  Tried `mg`, `m4`, `ak`, `mg42`, `ar`, `shotgun`: byte-identical tra
 streams each time, so the name is not the gate.  Also tried `QVMREC_NOWARMUP=1`
 (`g_doWarmup 0`, `g_warmup 0`), which does move the session configstring
 `session0 = "3,..."` → `"1,..."`, i.e. the round genuinely goes live — still nothing.
-Leading hypothesis is URT's class loadout restriction: `give` of an off-class weapon
-is refused silently, and the userinfo in this scenario never picks a class.  The
-next step is therefore a class-aware userinfo, not `WP_FireWeapon`.
+Each of those was measured, and each was wrong or incomplete: the class-loadout theory died
+when `Unknown command: class` came back (and no class strings exist in the module at all),
+and the "wrong weapon name" theory died when `give ut_weapon_m4` was shown to write the
+inventory.  The real gates were the gametype and the button edge — both harness-side.
 
 That experimental config does expose a separate gap worth tracking: with the round
 starting, the oracle emits a `G_PRINT` and a `G_CVAR_SET` around the round-start /
