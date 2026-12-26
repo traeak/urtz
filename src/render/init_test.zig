@@ -202,7 +202,7 @@ fn expectSameTable(a: ?c.refexport_t, b: ?c.refexport_t) !void {
     const x = a orelse return;
     const y = b.?;
     inline for (comptime std.meta.fieldNames(c.refexport_t)) |name| {
-        if (comptime (std.mem.eql(u8, name, "DrawArc") or std.mem.eql(u8, name, "DrawGlow"))) continue; // the C has none
+        if (comptime (std.mem.eql(u8, name, "DrawArc") or std.mem.eql(u8, name, "DrawGlow") or std.mem.eql(u8, name, "DrawArrow"))) continue; // the C has none
         const p = @field(x, name);
         const q = @field(y, name);
         const own = comptime (std.mem.eql(u8, name, "Shutdown") or std.mem.eql(u8, name, "EndRegistration"));

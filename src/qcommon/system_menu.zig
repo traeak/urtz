@@ -245,7 +245,7 @@ fn addHints(a: Allocator, text: []u8) ![]u8 {
     defer out.deinit(a);
     try out.appendSlice(a, text[0..item.to]);
     try out.append(a, '\n');
-    for ([_][3][]const u8{ .{ "Damage Direction:", "cl_damageHint", "\"Off\" 0 \"Arc\" 1 \"Edge Flash\" 2" }, .{ "Sound Direction:", "cl_soundHint", "\"Off\" 0 \"Enemies\" 1 \"Everyone\" 2" } }, 1..) |row, i|
+    for ([_][3][]const u8{ .{ "Damage Direction:", "cl_damageHint", "\"Off\" 0 \"Arc\" 1 \"Wide Arc\" 4 \"Edge Flash\" 2 \"Edge Arrow\" 3" }, .{ "Sound Direction:", "cl_soundHint", "\"Off\" 0 \"Enemies\" 1 \"Everyone\" 2" } }, 1..) |row, i|
         try out.print(a, hint_row, .{ row[0], row[1], row[2], item.x, item.y + cast(u32, i) * row_height });
     try out.appendSlice(a, text[item.to..]);
     const changed = try out.toOwnedSlice(a);
@@ -448,7 +448,7 @@ test "the general settings have the hints, last" {
     const text = "{ itemDef {\n group general\n " ++ last_general ++ "\n rect 172 140 250 20\n}\n" ++ gun ++ "}\n";
     const got = change(testing.allocator, text).?;
     defer testing.allocator.free(got);
-    try testing.expect(std.mem.find(u8, got, "cvar \"cl_damageHint\"\n    cvarfloatlist { \"Off\" 0 \"Arc\" 1 \"Edge Flash\" 2 }\n    rect 172 160 250 20") != null);
+    try testing.expect(std.mem.find(u8, got, "cvar \"cl_damageHint\"\n    cvarfloatlist { \"Off\" 0 \"Arc\" 1 \"Wide Arc\" 4 \"Edge Flash\" 2 \"Edge Arrow\" 3 }\n    rect 172 160 250 20") != null);
     try testing.expect(std.mem.find(u8, got, "cvar \"cl_soundHint\"\n    cvarfloatlist { \"Off\" 0 \"Enemies\" 1 \"Everyone\" 2 }\n    rect 172 180 250 20") != null);
     try testing.expect(std.mem.find(u8, got, "r_gunScale") != null);
 }

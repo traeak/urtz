@@ -732,6 +732,10 @@ pub fn build(b: *std.Build) void {
     const glow_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/glow.zig"), .target = target, .optimize = optimize });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = glow_test_mod })).step);
 
+    // An arrow by the screen's border, for the hints (src/render/arrow.zig).
+    const arrow_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/arrow.zig"), .target = target, .optimize = optimize });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = arrow_test_mod })).step);
+
     // Plants that sway (src/render/sway.zig).
     const sway_test_mod = zmod(b, .{
         .root_source_file = b.path("src/render/sway_test.zig"),

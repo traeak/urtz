@@ -8,6 +8,7 @@ const cast = @import("cast").cast;
 const c = @import("renderer_c");
 const arcs = @import("arc.zig");
 const glow = @import("glow.zig");
+const arrow = @import("arrow.zig");
 const soft = @import("soft.zig");
 const states = @import("states.zig");
 
@@ -380,6 +381,29 @@ fn drawGlow(cmd: *align(1) const c.glowCommand_t) void {
     tess.numVertexes += glow.most_points;
 }
 
+fn drawArrow(cmd: *align(1) const c.arrowCommand_t) void {
+    if (backEnd.projection2D == 0) begin2D();
+    if (cmd.shader != tess.shader or tess.numIndexes == 0) {
+        endBatch();
+        backEnd.currentEntity = &backEnd.entity2D;
+        c.RB_BeginSurface(cmd.shader, 0);
+    }
+    c.RB_CheckOverflow(arrow.most_points, arrow.corners.len);
+    const first = at(tess.numVertexes);
+    const points = arrow.points(cmd.toward, .{ float(c.glConfig.vidWidth), float(c.glConfig.vidHeight) });
+    for (points, first..) |point, n| {
+        tess.xyz[n][0..3].* = .{ point.at[0], point.at[1], 0 };
+        tess.texCoords[n][0] = .{ 0, 0 };
+        tess.vertexColors[n] = backEnd.color2D;
+        tess.vertexColors[n][3] = toByte(float(backEnd.color2D[3]) * point.alpha);
+    }
+    for (arrow.corners) |corner| {
+        tess.indexes[at(tess.numIndexes)] = cast(c_uint, first + corner);
+        tess.numIndexes += 1;
+    }
+    tess.numVertexes += arrow.most_points;
+}
+
 /// An image on a part of the window, above everything
 fn drawImage(source: c_uint, image: [*c]c.image_t, x: [2]f32, y: [2]f32, s: [2]f32, t: [2]f32, color: [4]f32) void {
     const indexes = [6]c.glIndex_t{ 0, 1, 2, 0, 2, 3 };
@@ -514,6 +538,7 @@ pub export fn RB_ExecuteRenderCommands(list: *const anyopaque) void {
         c.RC_STRETCH_PIC => stretchPic(take(c.stretchPicCommand_t, &p)),
         c.RC_ARC => drawArc(take(c.arcCommand_t, &p)),
         c.RC_GLOW => drawGlow(take(c.glowCommand_t, &p)),
+        c.RC_ARROW => drawArrow(take(c.arrowCommand_t, &p)),
         c.RC_DRAW_SURFS => {
             const cmd = take(c.drawSurfsCommand_t, &p);
             endBatch();

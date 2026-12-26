@@ -1,7 +1,8 @@
 //! Hints over the game's view, both off unless asked for.  cl_damageHint: an arc on a ring around the
 //! crosshair for each hit, on the side the shot came from (the top is ahead,
 //! the bottom behind); it stays on that side of the world as the view turns,
-//! and fades.  2: the screen's border flashes red on that side instead.
+//! and fades.  2: the screen's border flashes red on that side instead.  3: an
+//! arrow by the border points there.  4: the arc, on a much wider ring.
 //!
 //! The game sends which way the shot flew with the player's state
 //! (damageYaw, 256 to the circle), and 255 with a damagePitch of 255 for
@@ -112,6 +113,8 @@ fn flashAt(hit: Hit, time: c_int) f32 {
 /// The half width (a tangent) and radii of the screen's height
 const Arc = struct { half_width: f32, inner: f32, outer: f32 };
 const damage_arc: Arc = .{ .half_width = 0.42, .inner = 0.165, .outer = 0.185 };
+/// a thicker wedge, well outside of the sounds' rings, and below the score
+const wide_arc: Arc = .{ .half_width = 0.42, .inner = 0.335, .outer = 0.385 };
 const sound_rings = [2]f32{ 0.207, 0.237 };
 
 /// The sounds heard from each side of the map, of each kind
@@ -227,12 +230,18 @@ pub fn draw() void {
     if (ps.pm_type == c.PM_INTERMISSION or c.Cvar_VariableIntegerValue("cg_draw2D") == 0) return;
     if (cl_soundHint.*.integer != 0) drawSounds(ps.clientNum);
     if (cl_damageHint.*.integer != 0) for (hits.list) |slot| if (slot) |hit| {
-        const flashes = 2 <= cl_damageHint.*.integer;
+        const look = cl_damageHint.*.integer;
+        const flashes = look == 2;
         const color = [4]f32{ 1, 0.1, 0.05, if (flashes) 0.6 * flashAt(hit, c.cl.serverTime) else 0.9 * alphaAt(hit, c.cl.serverTime) };
         if (color[3] <= 0) continue;
         c.re.SetColor.?(&color);
         const side = onRing(hit.from, view_left);
-        if (flashes) c.re.DrawGlow.?(&side, c.cls.whiteShader) else drawArc(damage_arc, side);
+        switch (look) {
+            2 => c.re.DrawGlow.?(&side, c.cls.whiteShader),
+            3 => c.re.DrawArrow.?(&side, c.cls.whiteShader),
+            4 => drawArc(wide_arc, side),
+            else => drawArc(damage_arc, side),
+        }
     };
     c.re.SetColor.?(null);
 }

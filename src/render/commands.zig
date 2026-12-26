@@ -177,6 +177,14 @@ pub export fn RE_DrawGlow(toward: [*c]const f32, shader: c.qhandle_t) void {
     cmd.toward = toward[0..2].*;
 }
 
+/// An arrow by the screen's border (arrow.zig), in the color last set
+pub export fn RE_DrawArrow(toward: [*c]const f32, shader: c.qhandle_t) void {
+    if (c.tr.registered == 0) return;
+    const cmd = add(c.arrowCommand_t, c.RC_ARROW) orelse return;
+    cmd.shader = c.R_GetShaderByHandle(shader);
+    cmd.toward = toward[0..2].*;
+}
+
 pub export fn RE_TakeVideoFrame(width: c_int, height: c_int, capture: [*c]u8, encode: [*c]u8, motion_jpeg: c.qboolean) void {
     if (c.tr.registered == 0) return;
     const cmd = add(c.videoFrameCommand_t, c.RC_VIDEOFRAME) orelse return;

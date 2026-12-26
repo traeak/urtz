@@ -625,6 +625,25 @@ test "a glow shares a batch with pictures, with its own points" {
     try testing.expect(index < 6 + 2 * glow.most_indexes);
 }
 
+test "an arrow shares a batch with pictures, with its own points" {
+    const arrow = @import("arrow.zig");
+    var prng = std.Random.DefaultPrng.init(1);
+    var l = ready(Z);
+    l.pic(prng.random(), 3);
+    const sides = [_][2]f32{ .{ -1, 0 }, .{ 0.6, 0.8 } };
+    for (sides) |toward| l.add(c.arrowCommand_t, .{ .commandId = c.RC_ARROW, .shader = &u_shaders[3], .toward = toward });
+    finish(Z, l);
+    const tess = &c.tess;
+    const size = [2]f32{ cast(f32, c.glConfig.vidWidth), cast(f32, c.glConfig.vidHeight) };
+    for (sides, 0..) |toward, i| {
+        const first = 4 + i * arrow.most_points;
+        for (arrow.points(toward, size), first..) |point, n| try testing.expectEqual(point.at, tess.xyz[n][0..2].*);
+        for (arrow.corners, 6 + i * arrow.corners.len..) |corner, n| try testing.expectEqual(first + corner, tess.indexes[n]);
+    }
+    try testing.expectEqual(@as(c_int, 4 + 2 * arrow.most_points), tess.numVertexes);
+    try testing.expectEqual(@as(c_int, 6 + 2 * arrow.corners.len), tess.numIndexes);
+}
+
 test "a view is smoothed once, before the 2D pictures above it" {
     inline for (.{ C, Z }) |S| for ([_]struct { flags: c_int, pics: bool, on: f32, times: usize }{
         .{ .flags = 0, .pics = true, .on = 1, .times = 1 },

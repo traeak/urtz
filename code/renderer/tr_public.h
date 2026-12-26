@@ -107,6 +107,10 @@ typedef struct {
 	// a glow along the screen's border on a side: right and down, a unit vector
 	// (src/render/glow.zig: the C doesn't have it)
 	void	(*DrawGlow)( const float *toward, qhandle_t hShader );
+
+	// an arrow by the screen's border that points to a side, as DrawGlow's
+	// (src/render/arrow.zig: the C doesn't have it)
+	void	(*DrawArrow)( const float *toward, qhandle_t hShader );
 } refexport_t;
 
 //

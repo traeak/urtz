@@ -1579,6 +1579,13 @@ typedef struct {
 	float	toward[2];
 } glowCommand_t;
 
+// src/render/arrow.zig: the C doesn't have it
+typedef struct {
+	int		commandId;
+	shader_t	*shader;
+	float	toward[2];
+} arrowCommand_t;
+
 typedef struct {
 	int		commandId;
 	trRefdef_t	refdef;
@@ -1619,7 +1626,8 @@ typedef enum {
 	RC_SCREENSHOT,
 	RC_VIDEOFRAME,
 	RC_ARC,
-	RC_GLOW
+	RC_GLOW,
+	RC_ARROW
 } renderCommand_t;
 
 
@@ -1665,6 +1673,7 @@ void R_AddDrawSurfCmd( drawSurf_t *drawSurfs, int numDrawSurfs );
 void RE_SetColor( const float *rgba );
 void RE_DrawArc( const float *center, const float *toward, float half, float inner, float outer, qhandle_t hShader );
 void RE_DrawGlow( const float *toward, qhandle_t hShader );
+void RE_DrawArrow( const float *toward, qhandle_t hShader );
 void RE_StretchPic ( float x, float y, float w, float h, 
 					  float s1, float t1, float s2, float t2, qhandle_t hShader );
 void RE_BeginFrame( stereoFrame_t stereoFrame );

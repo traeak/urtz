@@ -1951,6 +1951,9 @@ static void FixRenderCommandList( int newShader ) {
 			case RC_GLOW:	// (src/render/glow.zig's)
 				curCmd = (const void *)((const glowCommand_t *)curCmd + 1);
 				break;
+			case RC_ARROW:	// (src/render/arrow.zig's)
+				curCmd = (const void *)((const arrowCommand_t *)curCmd + 1);
+				break;
 			case RC_END_OF_LIST:
 			default:
 				return;
