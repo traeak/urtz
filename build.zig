@@ -2468,6 +2468,20 @@ pub fn build(b: *std.Build) void {
     });
     if (use_vorbis) platform_lib.root_module.addImport("vorbis", vorbis_c.createModule());
 
+    // the thread that hands frames to the graphics card, by itself
+    const helper_test_mod = zmod(b, .{
+        .root_source_file = b.path("src/render/helper.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "c", .module = platform_c.createModule() }},
+    });
+    platform.addDeps(b, helper_test_mod);
+    helper_test_mod.linkSystemLibrary("SDL3", .{ .use_pkg_config = .no });
+    const helper_test_run = b.addRunArtifact(b.addTest(.{ .root_module = helper_test_mod }));
+    test_step.dependOn(&helper_test_run.step);
+    b.step("render-helper-test", "Test the thread that hands frames to the graphics card").dependOn(&helper_test_run.step);
+
     // ---- client -----------------------------------------------------------
     const cl_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
     addCommon(b, cl_mod, default_basedir, optimize, platform);

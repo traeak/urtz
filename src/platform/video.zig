@@ -49,9 +49,10 @@ export fn Plat_FrameSleep() void {
     if (flags & (c.SDL_WINDOW_MINIMIZED | c.SDL_WINDOW_OCCLUDED) != 0) c.SDL_Delay(32);
 }
 
-/// Sleeps.  (SDL sees to it that Windows does so by the millisecond.)
+/// Sleeps, but for what the graphics have to do in between.  (SDL sees to it
+/// that Windows does so by the millisecond.)
 export fn Plat_Wait(msec: c_int) void {
-    if (0 < msec) c.SDL_DelayNS(cast(u64, msec) * std.time.ns_per_ms);
+    if (0 < msec) gpu.wait(msec);
 }
 
 // ---- mode setting -----------------------------------------------------------

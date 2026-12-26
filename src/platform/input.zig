@@ -15,6 +15,7 @@ const cast = @import("cast").cast;
 const c = @import("c");
 const eng = @import("engine.zig");
 const video = @import("video.zig");
+const gpu = @import("../render/gpu.zig");
 
 /// unix_shared.c reads this for sub-frame event timing.
 export var in_subframe: ?*eng.Cvar = null;
@@ -109,6 +110,7 @@ export fn KBD_Close() void {}
 
 export fn Sys_SendKeyEvents() void {
     if (video.window == null) return;
+    gpu.presentIfDone();
     handleEvents();
 }
 

@@ -2114,6 +2114,45 @@ Where the graphics card is the limit it hardly shows: half a percent at
 * The test (`render-still-test`) draws random maps both ways and compares the
   triangles.
 
+### A second thread hands the frames to the graphics card
+
+The game ran on one processor core: with affinity to a single one a timed demo
+was as fast as with sixteen. With `r_gpuThread` 1 (the default; not with one
+core) `gpu.zig` only records on the main thread, and a helper
+(`src/render/helper.zig`) makes the command buffers and submits them while the
+next frame is prepared.
+
+At 640x360 five timed demos draw 23 to 31% more frames a second with effects off
+and 22 to 52% more with all of them; about as much with two cores, and the same
+as before with one. At 3440x1440, where the graphics card is the limit, nothing
+changes.
+
+There the helper would even do harm: frames only queue up for the card, and what
+the player does was seen 17 ms later instead of 13. So `Overlap` compares how
+long the jobs took with how long the card or the screen was waited for, and has
+the main thread do the jobs while the wait is the longer one. Then the delay is
+the same as without the helper. Where the processor is the limit it can be a
+little longer (at 640x360 with all effects 2.9 ms instead of 1.7).
+
+* A frame is a list of jobs. Each has what was recorded since the one before (a
+  `Parcel`: vertexes, indexes, commands, views) and says what is done with it:
+  draw it, or draw it and then blur, darken, sharpen and so on. There are two
+  frames, one recorded and one played, each with its own upload memory.
+* SDL lets only the thread that made the window get its picture, and a command
+  buffer stays on the thread that acquired it. So the main thread presents, as
+  soon as the helper is done: while it waits for `com_maxfps` (`wait`), when it
+  looks for keys, and at each entity (`presentIfDone`); at the latest at the end
+  of the next frame. Presented only there, each frame would come one later.
+* What records has its own copy of what it needs to know of the targets
+  (`rec_dims`, `rec_small`). Before it touches anything else that jobs use, it
+  has to call `catchUp` (all jobs are done) or `settle` (all that was recorded
+  is drawn too). That is slow, so nothing should need it in each frame: at first
+  the sun shafts did as long as the sun hadn't been seen, which took all of the
+  gain on two maps out of three. Flares (`UrtGpu_TestDepth`) and videos in the
+  menus do need it.
+* The helper mustn't print or read settings: `complain` keeps what it has to say
+  for the main thread.
+
 ### Dynamic lights on walls in several leaves
 
 A wall in several leaves of the map only got the dynamic lights of the leaf that
