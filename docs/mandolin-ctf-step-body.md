@@ -898,3 +898,44 @@ world instead of self — and one of our 28 self-passing moves is spurious in it
 the same entity/world pair the wall-ride probe already uses, which is a hint the two paths share
 the QVM routine.  (The other outstanding shape delta, `clip=33619969` at 39 vs 38, is the torso
 family, unrelated to the camera.)
+
+## firingrange/dmg's "21 value diffs" are one limb's initial vz, off by 0.00140
+
+The diffs are not the camera and not scattered: they are a single limb's `±15 / mask=1023 /
+clip=65537` sweeps, and only the **z** of start and end differs (x and y match to the printed
+digit).  Dividing the position deltas by the 0.05 step recovers the flight velocity exactly:
+
+```text
+think    oracle vz    native vz    delta
+   1      166.2668     166.2654    +0.00140
+   2      126.2670     126.2656    +0.00140
+   3       86.2668      86.2654    +0.00140
+   4       46.2668      46.2656    +0.00120
+```
+
+Constant −40 per think in both (gravity `800·dt` ✓), identical in both series, so the **only**
+real difference is the initial vz: 166.2668 vs 166.2654.  Everything downstream — 21 counted
+value diffs, growing position drift — is that one number propagated.
+
+Two things the arithmetic rules out, which is the useful part:
+
+* **It is not the RNG.** The port's law is
+  `v = forward·150` with `v[2] += (r2/32768 − 0.5)·100 + 220`, whose z-quantum is
+  `100/32768 = 0.00305`.  The discrepancy is 0.00140 — less than half a quantum — and x,y match,
+  which means the yaw draw (an earlier draw from the same stream) is identical, so the stream
+  position matches.  No draw could produce this.
+* **It is not angle quantization.** The equivalent pitch error is 5.45e-4 deg (9.5e-6 rad),
+  ten times finer than the `ANGLE2SHORT` quantum of 0.00549 deg.
+
+But note the sharper conclusion: solving for the RNG integer gives **14697.44 for the oracle and
+14696.98 for the port — neither is an integer**, so the port's expression for the z term does not
+describe the QVM's at all, rather than being one term off.  The `+220`, the `·100`, the `−0.5`, or
+an extra term is wrong in shape, and the 0.0014 is a residue of that rather than an isolated
+rounding.  Worth remembering that this law was one of the "matched exactly" ones — it reproduces
+the *first* limb trace well enough to have been accepted, and the mismatch only shows at the 4th
+decimal, accumulated.
+
+Next probe, concrete: the limb velocity is written by func205330 → func217992, so a watchpoint on
+that store (or `QVMREC_WPC` on a store inside func217992, at offset+1) gives the QVM's exact vz
+and the operands that built it — which settles the term's shape in one run.  Not attempted here
+because it needs the gentity offset the vector is written to, and `g_local.h` is not in this tree.
