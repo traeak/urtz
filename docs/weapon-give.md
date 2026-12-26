@@ -511,3 +511,33 @@ Note also: four of the `ffa` oracles on disk predated the record-encoding change
 reporting 2959 phantom value diffs for the same reason `boot` once reported 669.  All four
 maps' `ffa` oracles have been re-recorded and match the long-standing baseline exactly
 (firingrange 2/0/1/3, mandolin 108, abbey 96, austria 2).
+
+### The surplus entities, located to one branch (not yet fixed)
+
+Ordering the structural events (`link`/`unlink`/`locate`/configstring) through the FFA init
+burst, both sides agree for the first 114 events — through entity 120 — and then:
+
+```text
+oracle:  L118 LOC L119 LOC L120  cs cs cs cs cs cs  L0
+port  :  L118 LOC L119 LOC L120  cs cs cs  L0  cs  L0  LOC L121 LOC L122  L120
+```
+
+So the second join (`team red`, which in FFA arrives *after* CLIENT_BEGIN already spawned the
+player) is where the port diverges.  The game answers it with six configstring writes and a
+single relink of the existing body.  The port runs a full spawn again: an extra unlink, a
+second relink, two fresh allocations (`LOC L121`, `LOC L122`) and a relink of 120 — the
+surplus temp entities and the surplus unlinks, both from one place.
+
+Reading of the evidence, to be confirmed by whoever implements it: **a join by a client that
+is already spawned re-uses the body** — configstrings plus one relink, no allocation, no
+unlink.  `spawnLivePlayer` currently always opens with `trapUnlinkEntity(&g_entities[cn])`
+("unlink the old (spectator) body") and then lets `spawnCompletionFrom` allocate, which is
+right for the genuine first join (objective maps, and FFA's CLIENT_BEGIN path) and wrong for
+the second.
+
+Deliberately not implemented here.  That branch is the join path shared by `live`, `move`,
+`ctf` and `ffa`, and the immediately preceding attempt to change it on the same class of
+evidence — treating `team red` as a no-op in FFA — cost 2959 value diffs on `ffa` before it
+was reverted.  The structural diff above is the starting point; `git revert`-able experiments
+on `spawnLivePlayer`'s prologue, gated on "already spawned", are the way in, checking
+`ffa`/`ctf`/`live`/`move` each time rather than only `fire`.
