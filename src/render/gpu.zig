@@ -28,6 +28,7 @@ const eng = @import("../platform/engine.zig");
 const Size = @import("supersample.zig").Size;
 const UploadList = @import("upload_list.zig").UploadList;
 const pass_start = @import("pass_start.zig");
+const Pile = @import("pile.zig").Pile;
 const Helper = @import("helper.zig").Helper;
 const Overlap = @import("helper.zig").Overlap;
 
@@ -590,6 +591,7 @@ var last: *Frame = &frames[1];
 var helper: Helper = .{};
 /// whether it is of use
 var overlap: Overlap = .{};
+var pile: Pile = .{};
 /// how long the last frame's jobs took, in nanoseconds
 var last_work: u64 = 0;
 /// something went wrong while jobs were done, which only the main thread can say
@@ -1074,6 +1076,7 @@ fn present(cb: *c.SDL_GPUCommandBuffer) void {
     }
     scene_shown = true;
     _ = c.SDL_SubmitGPUCommandBuffer(cb);
+    if (sc != null) pile.clear();
 }
 
 /// r_contrast and r_saturation: 1 leaves the picture as it is
@@ -1187,6 +1190,7 @@ fn createTexture(format: c.SDL_GPUTextureFormat, w: u32, h: u32, levels: u32, us
     info.layer_count_or_depth = 1;
     info.num_levels = levels;
     info.sample_count = c.SDL_GPU_SAMPLECOUNT_1;
+    pile.add(0); // SDL has the card prepare it
     return c.SDL_CreateGPUTexture(device, &info);
 }
 
@@ -1283,7 +1287,15 @@ fn uploadTexture(tex: *c.SDL_GPUTexture, level: u32, w: u32, h: u32, rgba: [*]co
     dst.d = 1;
     c.SDL_UploadToGPUTexture(copy, &src, &dst, false);
     c.SDL_EndGPUCopyPass(copy);
-    _ = c.SDL_SubmitGPUCommandBuffer(cb);
+    submitUpload(cb, size);
+}
+
+fn submitUpload(cb: *c.SDL_GPUCommandBuffer, bytes: u32) void {
+    if (!c.SDL_SubmitGPUCommandBuffer(cb)) eng.print("GPU renderer: an upload failed: {s}\n", .{sdlError()});
+    pile.add(bytes);
+    if (!pile.high()) return;
+    _ = c.SDL_WaitForGPUIdle(device);
+    pile.clear();
 }
 
 fn releaseImages() void {
@@ -2117,7 +2129,7 @@ export fn UrtGpu_StoreMap(count: c_int, vertexes: ?*const anyopaque) c_int {
     const copy = c.SDL_BeginGPUCopyPass(cb);
     c.SDL_UploadToGPUBuffer(copy, &.{ .transfer_buffer = from, .offset = 0 }, &.{ .buffer = map_vbuf, .offset = 0, .size = size }, false);
     c.SDL_EndGPUCopyPass(copy);
-    _ = c.SDL_SubmitGPUCommandBuffer(cb);
+    submitUpload(cb, size);
     return 1;
 }
 

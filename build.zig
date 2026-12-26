@@ -737,6 +737,10 @@ pub fn build(b: *std.Build) void {
     const start_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/pass_start.zig"), .target = target, .optimize = optimize });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = start_test_mod })).step);
 
+    // How many uploads the graphics card is given at a time (src/render/pile.zig).
+    const pile_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/pile.zig"), .target = target, .optimize = optimize });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = pile_test_mod })).step);
+
     // An arrow by the screen's border, for the hints (src/render/arrow.zig).
     const arrow_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/arrow.zig"), .target = target, .optimize = optimize });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = arrow_test_mod })).step);

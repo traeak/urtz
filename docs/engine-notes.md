@@ -2217,11 +2217,28 @@ Frames a second at 3440x1440, effects off, AMDVLK, the middle of three runs:
 
 Without samples nothing changes; the runs differ by a few percent. With RADV
 Austria at 8 went from 1579 to 1936 (Quake3e 1969), with most effects on and
-AMDVLK from 241 to 257. Cards of other makers weren't measured.
+AMDVLK from 241 to 257. On an RTX 3060 the helper made no difference (1280x720
+and 1920x1080, Turnpike at 8).
 
 Tried for the rest without anti-aliasing: gamma as arithmetic instead of three
 reads of a table in the last pass. It gained nothing measurable; a last pass that
 does nothing at all would gain about 4% on Austria.
+
+### Not too many uploads at a time
+
+SDL (3.4.22, Vulkan) clears away what the card is done with only when a frame is
+shown or when it is waited for. Until then each upload, one for every size of a
+texture, and each new texture keeps a fence, and each upload its memory. With
+NVIDIA's driver a fence holds a file open. While a map loaded, up to 1939 files
+were open, and with the usual limit of 1024 (`ulimit -n`) `vkCreateFence` failed
+after some 1200 textures; then the driver itself crashed, called by SDL, so there
+is nothing to catch. AMD's drivers don't need files for this.
+
+Now `submitUpload` in `gpu.zig` waits for the card after 64 of them or 32 MB
+(`pile.zig`). At most 145 files were open on the RTX 3060, in six maps in a row,
+and the game also ran with a limit of 256. Maps load as fast as before (Turnpike,
+Austria and Paris on a Radeon RX 6700 XT), and the most memory the game takes is
+45 to 67 MB less.
 
 ### Textures in their own size, and grain up close
 
