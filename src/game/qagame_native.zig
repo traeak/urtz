@@ -2896,7 +2896,7 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
         clients[cn].spawn_done = true;
         clients[cn].spawn_freeze = 1;
         clients[cn].state.pm_type = 4; // PM_FREEZE
-        clients[cn].state.pm_time = 1100;
+        clients[cn].state.pm_time = FREEZE_MS;
         return;
     }
     // 23: read userinfo again.
@@ -2965,7 +2965,7 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
     // profiles and the superseded "it is really 350 ms" reading.  Under advancing
     // commands the port still trails the oracle by ~88 traps, which is no longer the
     // release frame (freeze_debug shows it) but what the first live thinks do.
-    clients[cn].state.pm_time = 1100;
+    clients[cn].state.pm_time = FREEZE_MS;
     if (skip_spawn_freeze) {
         clients[cn].state.pm_type = 0;
         clients[cn].state.pm_time = 0;
@@ -2975,6 +2975,26 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
 /// Harness diagnostics: print the freeze countdown and which path each think takes.
 /// EXPERIMENT (harness only, QVMREC_NOFREEZE): skip the post-spawn PM_FREEZE.
 /// Used to measure how much of a scenario's divergence the freeze accounts for.
+/// Trial value — see docs/spawn-freeze.md: the game's own gclient counters show no
+/// per-frame countdown, and two flags flip 0 → 1 at t = 300 ms after spawn.  A single
+/// constant at 300 releases at frame ~2 when commands advance (150 ms/frame) and at
+/// frame 6 when they repeat (50 ms/frame), each of which matches an observation; 1100
+/// matched nothing measured.
+const FREEZE_MS = 1100;
+// Measured alternatives, kept here so the number is not re-guessed:
+//   300 ms  →  wpn 73 → 23 missing, and dmg's 21 value diffs disappear ENTIRELY, but
+//              live, move and ctf each gain one order divergence, because in `live`
+//              (repeated serverTime) the oracle is still frozen at the frame a 300 ms
+//              freeze releases: it reads G_MILLISECONDS and moves on with no live think.
+//              So 300 fits the advancing-command regime and 1100 fits the repeated one;
+//              no single constant does both, which is the real finding.
+// The rate below (50 level + 2·cmd_msec) reproduces the repeated-command release, but the
+// advancing-command release wants roughly 400 ms/frame of charge.  Rather than fit a
+// multiplier, the hypothesis to test next is that the freeze is charged with the time
+// SINCE THE LAST PROCESSED COMMAND: the game does not advance `ps.commandTime` while
+// frozen, so once commands advance the elapsed gap grows on its own, while a repeated
+// serverTime leaves it at zero forever.  A harness that queued several usercmds per frame
+// (as a real client does) would settle this; ours overwrites a single slot.
 pub var skip_spawn_freeze: bool = false;
 /// Harness diagnostics: print the freeze countdown on every frozen think, so the
 /// release frame can be read directly instead of inferred from when traces start.
@@ -3823,7 +3843,7 @@ pub export fn vmMain(
                 clients[cn].spawn_done = true;
                 clients[cn].spawn_freeze = 1;
                 clients[cn].state.pm_type = 4; // PM_FREEZE
-                clients[cn].state.pm_time = 1100;
+                clients[cn].state.pm_time = FREEZE_MS;
                 return 0;
             }
             if (cn < MAX_CLIENTS) {

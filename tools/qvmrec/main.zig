@@ -514,6 +514,22 @@ pub fn main(init: std.process.Init) !void {
             if (init.environ_map.get("QVMREC_CLI0") != null and (f == 2 or f == 12)) {
                 dumpClient0(if (f == 2) "pre" else "post");
             }
+            // Dense sampling of the fields the two-frame diff flagged: one word that
+            // went 0 -> 1 and two that grew by exactly 50 per frame.  If the freeze is
+            // a flag plus a time threshold rather than a per-frame countdown, this is
+            // where it shows.
+            if (init.environ_map.get("QVMREC_FREEZEWATCH") != null) {
+                if (g_eng) |e| {
+                    const cb: usize = @intCast(e.readGlobalInt(34091368 + 520));
+                    if (cb > 0) {
+                        std.debug.print("FW f={d} t={d} c488={d} c4040={d} c4044={d} c4048={d} c4136={d} c4152={d}\n", .{
+                            f, f * 50, e.readGlobalInt(cb + 488), e.readGlobalInt(cb + 4040),
+                            e.readGlobalInt(cb + 4044), e.readGlobalInt(cb + 4048),
+                            e.readGlobalInt(cb + 4136), e.readGlobalInt(cb + 4152),
+                        });
+                    }
+                }
+            }
             var cmd = qvm_engine.UserCmd{};
             if (f > 4 and init.environ_map.get("QVMREC_NOATTACK") == null) cmd.buttons = 1; // BUTTON_ATTACK
             // serverTime advances with the clock.  It was left at 0 in the first
