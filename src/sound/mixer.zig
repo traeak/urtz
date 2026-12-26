@@ -1316,6 +1316,11 @@ export fn S_HowLoud(entity: c_int, entchannel: c_int, from: *vec3) f32 {
     return std.math.clamp((level - faint) / (full - faint), 0, 1);
 }
 
+/// The file of a sound; empty if there is no such sound
+export fn S_SoundName(sfx: c_int) [*:0]const u8 {
+    return if (sfx < 0 or s_numSfx <= sfx) "" else name0(&s_knownSfx[cast(usize, sfx)]);
+}
+
 /// The looping sounds, each in a channel of its own.
 fn addLoopSounds() void {
     numLoopChannels = 0;

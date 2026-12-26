@@ -246,6 +246,19 @@ test "how loud a sound is, for the hints on the screen" {
     try std.testing.expectEqual(0, S_HowLoud(0, 5, &from));
 }
 
+extern fn S_SoundName(sfx: c_int) [*:0]const u8;
+
+test "a sound's file, for the hints on the screen" {
+    const sound = try noise(2000);
+    defer std.testing.allocator.free(sound);
+    var stage = try Stage.init(44100, false, sound);
+    defer stage.deinit();
+    const name = "sound/player/male/breathin1.wav";
+    @memcpy(mixer.s_knownSfx[0].soundName[0..name.len], name);
+    try std.testing.expectEqualStrings(name, std.mem.span(S_SoundName(0)));
+    for ([_]c_int{ -1, 1, 1 << 30 }) |none| try std.testing.expectEqualStrings("", std.mem.span(S_SoundName(none)));
+}
+
 test "headphones: a sound from the left is louder and earlier at the left ear, at any rate" {
     const sound = try noise(20000);
     defer std.testing.allocator.free(sound);

@@ -10,7 +10,7 @@
 //! that made the player cry out.
 //!
 //! cl_soundHint: marks on two rings outside of that one, white for steps and
-//! yellow for shots, on the side they are heard from, with a tick outside
+//! the breath of who is worn out, yellow for shots, on the side they are heard from, with a tick outside
 //! for well above and inside for well below.  Only what the mixer plays loud
 //! enough to be heard, never one's own, and only to a sixteenth of the circle.
 //! 1: enemies' only; 2: teammates' too, so that a mark doesn't tell who is an
@@ -138,9 +138,10 @@ const Sounds = struct {
         const side = cast(usize, @mod(@round(turn), sides));
         const height: i2 = if (@abs(from[2]) < 80 or @abs(from[2]) < flat * 0.3) 0 else if (from[2] < 0) -1 else 1;
         const slot = &s.heard[@backingInt(kind)][side];
-        // (the louder of two at once)
-        if (slot.*) |old| if (s.time -% old.time < 50 and loud < old.loud) return;
-        slot.* = .{ .loud = loud, .height = height, .time = s.time };
+        const new: Heard = .{ .loud = loud, .height = height, .time = s.time };
+        // (a breath between two steps doesn't dim their mark)
+        if (slot.*) |old| if (alpha(new, s.time) < alpha(old, s.time)) return;
+        slot.* = new;
     }
 
     fn sideOf(side: usize) [2]f32 {
@@ -153,6 +154,19 @@ const Sounds = struct {
         return (0.35 + 0.65 * h.loud) * std.math.clamp(rest, 0, 1);
     }
 };
+
+/// What a player's sound is, if it gets a mark.  The game gives steps and shots
+/// channels of their own; a breath is played like a bandage or a pick-up, and
+/// only its file tells it from them (sound/player/male/breathin1.wav).
+fn kindOf(channel: c_int, name: []const u8) ?Sounds.Kind {
+    return switch (channel) {
+        c.CHAN_BODY => .step,
+        c.CHAN_WEAPON => .shot,
+        c.CHAN_AUTO => if (std.ascii.startsWithIgnoreCase(name, "sound/player/") and
+            std.ascii.startsWithIgnoreCase(std.fs.path.basenamePosix(name), "breath")) .step else null,
+        else => null,
+    };
+}
 
 /// Whether a player's sounds are shown, by cl_soundHint, the server's
 /// sv_soundHints (0 as well if it has none) and whether it is a teammate
@@ -170,6 +184,7 @@ fn sameTeam(ours: c_int, theirs: c_int) bool {
 
 var cl_damageHint: [*c]c.cvar_t = null;
 var cl_soundHint: [*c]c.cvar_t = null;
+extern fn S_SoundName(sfx: c_int) [*:0]const u8;
 extern fn S_HowLoud(entity: c_int, entchannel: c_int, from: *[3]f32) f32;
 var hits: Hits = .{};
 var sounds: Sounds = .{};
@@ -185,15 +200,10 @@ fn configValue(index: c_int, key: [*:0]const u8) [*:0]const u8 {
     return @ptrCast(c.Info_ValueForKey(@ptrCast(&gs.stringData[cast(usize, gs.stringOffsets[cast(usize, index)])]), key));
 }
 
-/// A sound the game has just started.  The game gives players' steps and
-/// shots channels of their own.
-pub fn started(entity: c_int, channel: c_int) void {
-    const kind: Sounds.Kind = switch (channel) {
-        c.CHAN_BODY => .step,
-        c.CHAN_WEAPON => .shot,
-        else => return,
-    };
+/// A sound the game has just started
+pub fn started(entity: c_int, channel: c_int, sfx: c_int) void {
     if (cl_soundHint.*.integer == 0 or entity < 0 or c.MAX_CLIENTS <= entity) return;
+    const kind = kindOf(channel, std.mem.span(S_SoundName(sfx))) orelse return;
     const ps = &c.cl.snap.ps;
     if (entity == ps.clientNum) return;
     const team = configValue(c.CS_PLAYERS + entity, "t")[0];
@@ -349,8 +359,30 @@ test "the sounds' sides" {
     try testing.expectApproxEqAbs(@as(f32, -1), Sounds.sideOf(12)[1], 0.001);
     try testing.expect(Sounds.alpha(shots[12].?, 1300) < Sounds.alpha(shots[12].?, 1000));
     try testing.expectEqual(0, Sounds.alpha(shots[12].?, 1600));
-    s.at(6, 1100); // another player's ears
+    // a quiet one doesn't take the place of a louder one, until that has faded
+    s.hear(.shot, .{ 0, -500, 0 }, 0.1);
+    try testing.expectEqual(0.9, shots[12].?.loud);
+    try testing.expectEqual(0.9, s.heard[1][12].?.loud);
+    s.at(5, 1090);
+    s.hear(.shot, .{ 0, -500, 0 }, 0.8);
+    try testing.expectEqual(0.8, s.heard[1][12].?.loud); // nearly as loud, and newer
+    s.at(5, 1500);
+    s.hear(.shot, .{ 0, -500, 0 }, 0.1);
+    try testing.expectEqual(0.1, s.heard[1][12].?.loud);
+    s.at(6, 1510); // another player's ears
     try testing.expect(s.heard[1][12] == null);
+}
+
+test "which sounds get a mark" {
+    try testing.expectEqual(.step, kindOf(c.CHAN_BODY, "sound/surfaces/footsteps/concrete3.wav"));
+    try testing.expectEqual(.shot, kindOf(c.CHAN_WEAPON, "sound/weapons/m4/m4.wav"));
+    for ([_][]const u8{ "sound/player/male/breathin1.wav", "sound/player/female/breathout1.wav", "Sound/Player/male/BreathIn1.wav" }) |name| {
+        try testing.expectEqual(.step, kindOf(c.CHAN_AUTO, name));
+    }
+    for ([_][]const u8{ "sound/bandage.wav", "sound/misc/w_pkup.wav", "sound/player/male/gasp.wav", "sound/player/breath/gasp.wav", "sound/breathin1.wav", "" }) |name| {
+        try testing.expectEqual(null, kindOf(c.CHAN_AUTO, name));
+    }
+    try testing.expectEqual(null, kindOf(c.CHAN_VOICE, "sound/player/male/death1.wav"));
 }
 
 test "whose sounds are shown" {

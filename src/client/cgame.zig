@@ -389,7 +389,7 @@ export fn CL_CgameSystemCalls(args: Args) callconv(.c) isize {
         c.CG_CM_MARKFRAGMENTS => return re.MarkFragments.?(int(a, 1), array(c.vec3_t, a, 2, if (a[1] < 1) 1 else a[1]), vec(a, 3), int(a, 4), ptr(f32, c.VM_ArgArray(a[0], a[5], a[4], @sizeOf(c.vec3_t))), int(a, 6), array(c.markFragment_t, a, 7, a[6])),
         c.CG_S_STARTSOUND => {
             c.S_StartSound(vec(a, 1), int(a, 2), int(a, 3), int(a, 4));
-            if (!@import("builtin").is_test) @import("hints.zig").started(int(a, 2), int(a, 3));
+            if (!@import("builtin").is_test) @import("hints.zig").started(int(a, 2), int(a, 3), int(a, 4));
         },
         c.CG_S_STARTLOCALSOUND => c.S_StartLocalSound(int(a, 1), int(a, 2)),
         c.CG_S_CLEARLOOPINGSOUNDS => c.S_ClearLoopingSounds(uint(a, 1)),
