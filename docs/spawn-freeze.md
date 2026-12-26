@@ -1,4 +1,4 @@
-# The spawn freeze is charged twice per frame — once by level time, once by command time
+# The spawn freeze costs control, not the frame — and it is charged by unprocessed command time
 
 Found while chasing the 208-trap gap in the `wpn` scenario.  **Ported now:** the
 freeze countdown is charged `50 + 2 * cmd_msec` (level frame plus twice the command
