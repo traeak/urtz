@@ -2578,6 +2578,21 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             // two extra FFA temp entities (port 121/122 vs the game stopping at 120) are
             // free-list recycling, not a duplicate spawn: the game has expired slots to
             // reuse that the port still counts as live.
+            // Two hypotheses about a join that arrives AFTER the client is already
+            // live, both tested against the oracle and both rejected, recorded so
+            // neither is retried:
+            //   * "free for all has no teams" (gating on gametype 0) — `ffa` went from
+            //     2 missing / 1 order / 3 value to 2959 value diffs, because in that
+            //     scenario the join IS the first spawn.
+            //   * "a join while already spawned is a no-op" (gating on `spawned`) —
+            //     `ffa` stayed exact, confirming the guard is harmless there, but `fire`
+            //     got WORSE: 182 missing became 203.  Those 21 are logic traps, so the
+            //     game does run a second spawn sequence of its own.
+            // What actually differs is only bookkeeping inside that sequence — the port
+            // allocates temp entities 121/122 where the game stops at 120, unlinks the
+            // body three times to the game's one, and re-writes cs[21]/cs[24]/cs[544]/
+            // cs[1004] a second time.  All of those are structural, which is why none of
+            // them moves the headline number, and why the sequence must stay.
             if (std.mem.eql(u8, team, "red") or std.mem.eql(u8, team, "blue")) {
                 spawnLivePlayer(cn, team);
                 res.handled = true;
