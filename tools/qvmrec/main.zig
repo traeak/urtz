@@ -398,6 +398,46 @@ pub fn main(init: std.process.Init) !void {
             ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
         }
         _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    } else if (std.mem.eql(u8, scenario, "wpn")) {
+        // Weapon and inventory logic, which no other scenario reaches: spawn a
+        // live player, hand it a weapon with "give <name>" (QVMREC_WPN, default
+        // "mg"), then hold the attack button.  That exercises the item-by-name
+        // give path, the ammo inventory and its configstrings, the per-weapon
+        // fire timing and fire events, and for launcher-type weapons the whole
+        // missile entity lifecycle.  A single frame counter spans all three
+        // phases so the game clock the QVM sees keeps advancing.
+        const wpn = init.environ_map.get("QVMREC_WPN") orelse "mg";
+        const ui = "\\name\\Gunner\\team\\red\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
+        @memcpy(eng.userinfo[0][0..ui.len], ui);
+        eng.ui_len[0] = ui.len;
+        ok = ok and call(vm, &rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
+        ok = ok and call(vm, &rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
+        ok = ok and call(vm, &rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        eng.setArgv(&.{ "team", "red" });
+        ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        var f: c_int = 0;
+        while (ok and f < 27) : (f += 1) {
+            eng.tick(50);
+            // Spawn completion lands the think after the join, so the weapon is
+            // handed out once the player exists.
+            if (f == 3) {
+                // QVMREC_CHEATS=1 enables cheats first, so the give is accepted
+                // and the weapon actually fires: without it the QVM rejects the
+                // command and the scenario proves only the rejection path.
+                if (init.environ_map.get("QVMREC_CHEATS") != null) {
+                    eng.setArgv(&.{ "setg", "sv_cheats", "1" });
+                    ok = ok and call(vm, &rec, GAME_CONSOLE_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+                }
+                eng.setArgv(&.{ "give", wpn });
+                ok = ok and call(vm, &rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            }
+            var cmd = qvm_engine.UserCmd{};
+            if (f > 4) cmd.buttons = 1; // BUTTON_ATTACK
+            eng.setUsercmd(0, cmd);
+            ok = ok and call(vm, &rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            ok = ok and call(vm, &rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        }
+        _ = call(vm, &rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
     } else if (std.mem.eql(u8, scenario, "live")) {
         // Seed the client's userinfo with a team so the game spawns a LIVE
         // player (not a spectator) and exercises the weapon / damage path.

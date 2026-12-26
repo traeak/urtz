@@ -1176,6 +1176,10 @@ var g_gravity: ?*VmCvar = null;
 /// The running gametype, read from the registered `g_gametype` cvar rather
 /// than baked in.  See `syncGametype`.
 var g_gametype: ?*VmCvar = null;
+/// Gates the cheat-only console commands.  URT reads this cached value rather
+/// than a trap when it refuses `give`, so the refusal never shows a cvar read in
+/// the trap stream — it is visible only as the rejection message itself.
+var sv_cheats: ?*VmCvar = null;
 
 /// A registered cvar plus its null-terminated name/default buffers (the
 /// engine trap reads C strings, the extracted table holds `[]const u8`).
@@ -1214,6 +1218,8 @@ fn registerCvars() void {
     g_speed = findCvar("g_speed");
     g_gravity = findCvar("g_gravity");
     g_gametype = findCvar("g_gametype");
+    sv_cheats = findCvar("sv_cheats");
+    // Snapshot the cheat flag as the map comes up, the only time the game looks at it.
     syncGametype();
 }
 
@@ -2684,6 +2690,19 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
         _ = buildStatus(&res.status);
         res.handled = true;
     } else if (std.mem.eql(u8, cmd, "give")) {
+        // `give` is a cheat command: with sv_cheats off the game refuses it
+        // straight after reading the command name and BEFORE reading the item
+        // argument — the oracle's stream goes G_ARGV → G_SEND_SERVER_COMMAND
+        // with no second G_ARGV, on all four maps (wpn scenario).  Read the
+        // item first and the trap order itself diverges, not just the payload.
+        if (sv_cheats == null or sv_cheats.?.integer == 0) {
+            if (client_num) |cn| {
+                trapSendServerCommand(@intCast(cn),
+                    "print \"Cheats are not enabled on this server.");
+            }
+            res.handled = true;
+            return res;
+        }
         var arg: [MAX_ARG_LEN:0]u8 = undefined;
         trapArgv(1, &arg, arg.len);
         const item_name = std.mem.sliceTo(&arg, 0);
@@ -2721,7 +2740,12 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
         trapArgv(2, &vbuf, vbuf.len);
         const cname = std.mem.sliceTo(&nbuf, 0);
         const cval = std.mem.sliceTo(&vbuf, 0);
-        if (cname.len > 0 and cval.len > 0 and findCvar(cname) != null) {
+        // `setg` writes GAME cvars only: the oracle refuses `setg sv_cheats 1`
+        // outright — it reads the arguments and writes nothing, no G_CVAR_SET at
+        // all (mandolin wpn, both sides cheats-on) — so the write has to stay
+        // restricted to a registered g_-prefixed name to keep the trap order identical.
+        if (cname.len > 0 and cval.len > 0 and std.mem.startsWith(u8, cname, "g_") and
+            findCvar(cname) != null) {
             trapCvarSet(&nbuf, &vbuf);
             res.sent_console = true;
             res.handled = true;

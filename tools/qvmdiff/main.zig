@@ -29,6 +29,7 @@ const GAME_CLIENT_USERINFO_CHANGED: c_int = 4;
 const GAME_CLIENT_COMMAND: c_int = 6;
 const GAME_CLIENT_THINK: c_int = 7;
 const GAME_RUN_FRAME: c_int = 8;
+const GAME_CONSOLE_COMMAND: c_int = 9;
 
 /// Traps the QVM routes through the engine for libc / floating-point
 /// consistency across platforms (the bytecode can't safely do these
@@ -471,6 +472,45 @@ pub fn main(init: std.process.Init) !void {
             eng.tick(50);
             var cmd = qvm_engine.UserCmd{};
             cmd.buttons = 1; // BUTTON_ATTACK
+            eng.setUsercmd(0, cmd);
+            _ = callNative(&rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            _ = callNative(&rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        }
+        _ = callNative(&rec, GAME_SHUTDOWN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+    } else if (std.mem.eql(u8, scenario, "wpn")) {
+        // Mirror qvmrec's 'wpn': connect, join red, hand out a weapon at frame
+        // 3 (QVMREC_WPN, default "mg"), then hold attack to the end.  Keep this
+        // in lockstep with the recorder — the frame count and the give frame
+        // must match, or the diff measures the script rather than the game.
+        const wpn = init.environ_map.get("QVMREC_WPN") orelse "mg";
+        const ui = "\\name\\Gunner\\team\\red\\model\\athena\\color1\\0\\color0\\0\\excludefx\\0\\rate\\25000\\snaps\\20\\msglevel\\3\\zombietime\\2\\cl_wwwDownload\\0";
+        @memcpy(eng.userinfo[0][0..ui.len], ui);
+        eng.ui_len[0] = ui.len;
+        _ = callNative(&rec, GAME_INIT, .{ 0, 999, 0, 0, 0, 0, 0, 0, 0, 0 });
+        _ = callNative(&rec, GAME_CLIENT_CONNECT, .{ 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 });
+        _ = callNative(&rec, GAME_CLIENT_BEGIN, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        // The port has no G_PickPlayerStart yet (see pinSpawn's comment), so pin
+        // the spawn the oracle chose — otherwise the whole run is a constant
+        // translation apart and the value diff says nothing about game logic.
+        pinSpawn(oracle_text);
+        eng.setArgv(&.{ "team", "red" });
+        _ = callNative(&rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+        var f: c_int = 0;
+        while (f < 27) : (f += 1) {
+            eng.tick(50);
+            if (f == 3) {
+                // QVMREC_CHEATS=1 enables cheats first, so the give is accepted
+                // and the weapon actually fires: without it the QVM rejects the
+                // command and the scenario proves only the rejection path.
+                if (init.environ_map.get("QVMREC_CHEATS") != null) {
+                    eng.setArgv(&.{ "setg", "sv_cheats", "1" });
+                    _ = callNative(&rec, GAME_CONSOLE_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+                }
+                eng.setArgv(&.{ "give", wpn });
+                _ = callNative(&rec, GAME_CLIENT_COMMAND, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+            }
+            var cmd = qvm_engine.UserCmd{};
+            if (f > 4) cmd.buttons = 1;
             eng.setUsercmd(0, cmd);
             _ = callNative(&rec, GAME_CLIENT_THINK, .{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
             _ = callNative(&rec, GAME_RUN_FRAME, .{ @intCast(f * 50), 0, 0, 0, 0, 0, 0, 0, 0, 0 });
