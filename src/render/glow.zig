@@ -7,11 +7,11 @@ const std = @import("std");
 const cast = @import("cast").cast;
 
 /// how far in it reaches, of the screen's height
-pub const depth = 0.17;
+pub const depth = 0.3;
 const per_side = 14;
 pub const columns = 4 * per_side + 1;
 /// how bright each ring is, and how far in
-const fades = [_][2]f32{ .{ 1, 0 }, .{ 0.62, 0.2 }, .{ 0.3, 0.45 }, .{ 0.09, 0.72 }, .{ 0, 1 } };
+const fades = [_][2]f32{ .{ 1, 0 }, .{ 0.75, 0.2 }, .{ 0.42, 0.45 }, .{ 0.14, 0.72 }, .{ 0, 1 } };
 pub const rings: comptime_int = fades.len;
 pub const most_points = columns * rings;
 pub const most_indexes = (columns - 1) * (rings - 1) * 6;
