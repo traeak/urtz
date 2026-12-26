@@ -207,3 +207,32 @@ clock also changed when that happened.  The next measurement is therefore not in
 all: read `session0` and the round-state configstrings against the freeze window in the
 wpn and live oracles, and see which of them differs at frame 3.  The port's constant is a
 proxy that happens to be right for three of four scenarios.
+
+## The residual 39, now attributed frame by frame
+
+`G_POINT_CONTENTS` / `G_TRACE` per frame, firingrange `wpn`, corrected frame index (131
+`G_CVAR_UPDATE` per frame), current build:
+
+```text
+frame   oracle              port
+   2    pc=6   trace=27     pc=4   trace=18     ← settle: game descends further, port does not
+   3    pc=2   trace=11     pc=0   trace=0      ← game still falling; port already parked
+   4    pc=2   trace= 2     pc=0   trace=0
+   5    pc=2   trace= 2     pc=0   trace=0
+   6    pc=2   trace= 2     pc=2   trace=9      ← port's descent, 3-4 frames late
+   7    pc=2   trace= 2     pc=2   trace=11
+   8    pc=2   trace= 2     pc=2   trace=2      ← aligned again, stays aligned
+```
+
+The freeze itself is right (7 frozen thinks, release on schedule, 27 pmove passes for 7
+frozen + 20 live — the control-free frozen frames do run).  What is left is *where the settle
+leaves the player*: the port's release-frame settle lands the body, so frames 3–5 are a
+parked, grounded frame and `walkMove`'s "standing still horizontally" return emits nothing,
+while the game is still descending and probes twice per frame.  The port then reproduces the
+same descent shape three to four frames late, and from frame 8 the two sides agree exactly.
+
+So the fix is the settle's time budget, not the probes: the settle should consume the ~100 ms
+that the 66 + 34 split accounts for and hand the remainder of the fall to the per-frame
+thinks, instead of finishing it.  Earlier dead ends worth not repeating: adding `velocity[2]`
+to the standing-still test changes nothing (the port really is parked in frames 3–5), and
+shortening `pm_time` is the wrong knob — the freeze is already on schedule.

@@ -4009,32 +4009,18 @@ pub export fn vmMain(
             // `ffa` map -- where the oracle runs a full live think straight
             // through the land delay.
             if (clients[cn].state.pm_type == 4) { // PM_FREEZE
-                // Rate pinned by two measured endpoints, and nothing in between:
-                //   cmd_msec = 0  (the harness repeats serverTime) → 22 frames,
-                //                   which is what live, move and dmg show;
-                //   cmd_msec = 50 (wpn)                            → frame 8.
-                // 1100 / 150 = 7.3, so 150 ms per frame when commands advance and
-                // 50 when they do not: the freeze is charged once by the level frame
-                // and twice by the command, which is also the shape of "ClientThink
-                // decrements by msec AND pmove's PM_FREEZE decrements by msec".
-                // Movement is NOT charged this way — move and dmg walk and fall
-                // normally on a repeated serverTime — so this stays local to the
-                // freeze.  Caveat worth keeping: the harness only ever produces
-                // cmd_msec ∈ {0, 50}, so `50 + 2*msec` is indistinguishable here from
-                // other rates that agree at those two points; it is not a validated
-                // formula for, say, a 33 ms command stream.  With cmd_msec = 0 this
-                // reduces to exactly the previous behaviour, so no green scenario moves.
-                // Charged by the level frame plus the command time that has arrived but
-                // has NOT been processed yet.  While frozen the game does not advance
-                // `ps.commandTime`, so with the harness's serverTime advancing 50 ms per
-                // frame the charge compounds: 100, 150, 200, 250 … and 1100 burns off in
-                // ~6 frames — which is where the game's own two spawn flags flip
-                // (gclient +488 and +4048 both go 0 → 1 at t = 300 ms, docs/spawn-freeze.md).
-                // With a repeated serverTime the gap stays zero, the charge is a plain
-                // 50/frame, and the release lands at frame 22, matching live/move/dmg.
-                // This replaces the earlier `50 + 2 * cmd_msec`, which was a two-point fit
-                // (it released at frame 9, three frames late, and had no mechanism).
-                const unprocessed = @max(0, clients[cn].cmd_time_last - clients[cn].cmd_time_processed);
+                // Charged by the level frame plus command time that has arrived but has
+                // NOT been processed: while frozen the game does not advance
+                // `ps.commandTime`, so with serverTime advancing 50 ms/frame the charge
+                // compounds (100, 150, 200, 250 …) and 1100 burns off in ~6 frames — which
+                // is where the game's own spawn flags flip (gclient +488/+4048 go 0 → 1 at
+                // t = 300 ms, docs/spawn-freeze.md).  With a repeated serverTime the gap
+                // stays zero, the charge is a plain 50/frame, and the release lands at
+                // frame 22, matching live/move/dmg.  One constant, both regimes — an earlier
+                // `50 + 2 * cmd_msec` here was a two-point fit with no mechanism.
+                // Caveat: the harness only produces cmd_msec ∈ {0, 50}, so the rate is
+                // untested for anything else (a 33 ms command stream, say).
+                                const unprocessed = @max(0, clients[cn].cmd_time_last - clients[cn].cmd_time_processed);
                 // Only a command that has not been processed yet charges the freeze, and
                 // only such a command runs a frame at all (below).  A repeated usercmd
                 // charges nothing and thinks nothing: that is why live/dmg/move, whose
