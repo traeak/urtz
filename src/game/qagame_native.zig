@@ -4058,9 +4058,22 @@ pub export fn vmMain(
                     const c = &clients[cn];
                     const saved_cmd = c.cmd;
                     c.cmd = .{}; // no wish movement, no jump, while frozen
+                    // pm_type has to be suspended AROUND the pass, not just in intent:
+                    // pmoveSingle begins with `.freeze, .intermission, .spintermission =>
+                    // return`, so calling it while pm_type is still PM_FREEZE runs nothing
+                    // at all — which is exactly what the first version of this block did,
+                    // silently.  The spawn settle site uses the same save/suspend/restore
+                    // shape, including pm_time, because the freeze accounting belongs to the
+                    // think above and must not be touched by pmove's own timers.
+                    const saved_pm_type = c.state.pm_type;
+                    const saved_pm_time = c.state.pm_time;
+                    c.state.pm_type = 0; // PM_NORMAL for the duration of the pass
                     pmovePass(cn, false);
                     syncPlayerState(cn);
                     linkPlayer(cn);
+                    liveThinkTail();
+                    c.state.pm_type = saved_pm_type;
+                    c.state.pm_time = saved_pm_time;
                     c.cmd = saved_cmd;
                 }
                 return 0;
@@ -4175,12 +4188,9 @@ fn readUsercmd(cn: usize) void {
 ///   G_CVAR_VARIABLE_INTEGER_VALUE G_REAL_TIME
 fn runLiveThink(cn: usize) void {
     runPmove(cn);
-    var inbox: [16]c_int = undefined;
-    const mins = [3]f32{ -128, -128, -128 };
-    const maxs = [3]f32{ 128, 128, 128 };
     // The death-cam think skips the entity sweeps entirely and ends with
     // bot_enable + Milliseconds (oracle dmg stream); live frames keep the
-    // EIB pair around the cvar read.
+    // EIB pair around the cvar read, in `liveThinkTail`.
     if (dead_clients[cn]) {
         // Slot-0 relink lands before the cvar read on death frames (the
         // consume-once flag is kept for the first death think only).
@@ -4191,6 +4201,18 @@ fn runLiveThink(cn: usize) void {
         _ = trapCvarIntegerValue("bot_enable");
         return;
     }
+    liveThinkTail();
+}
+
+/// The part of a live think that follows pmove, split out so the frozen frames can run
+/// it too: two entity box sweeps, the `bot_enable` read and the realtime read, in that
+/// order (oracle steady shape).  A frozen think that received a new command runs the
+/// whole think apart from the usercmd read — doing that read again would put a second
+/// G_GET_USERCMD in the frame, which the oracle does not emit.
+fn liveThinkTail() void {
+    var inbox: [16]c_int = undefined;
+    const mins = [3]f32{ -128, -128, -128 };
+    const maxs = [3]f32{ 128, 128, 128 };
     _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
     _ = trapEntitiesInBox(&mins, &maxs, @ptrCast(&inbox), 16, 1024);
     _ = trapCvarIntegerValue("bot_enable");

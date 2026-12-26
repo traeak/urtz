@@ -195,8 +195,12 @@ Measured gap for this much shooting (`give all`, tapped attack, FFA, 120 frames)
 
 | map | oracle bullet traces | port gap |
 |---|---|---|
-| firingrange | 30 | **182 missing**, 0 extra, 1 order, 18 value |
-| mandolin | 30 | **175 missing**, 0 extra, 1 order, 18 value |
+| firingrange | 30 | **156 missing**, 0 extra, 1 order, 18 value |
+| mandolin | 30 | **149 missing**, 0 extra, 1 order, 18 value |
+
+(abbey 149, austria 156.  These fell from 182/175/175/182 when the frozen-frame think was
+fixed — see `docs/spawn-freeze.md`, "Resolved: the frozen-frame think was a no-op twice
+over".)
 
 This is now a scenario of its own, **`fire`** — `wpn` with those knobs pre-set (cheats,
 `g_gametype 0`, `give all`, attack tapped, 120 frames) — so it needs no special environment:

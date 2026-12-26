@@ -236,3 +236,38 @@ that the 66 + 34 split accounts for and hand the remainder of the fall to the pe
 thinks, instead of finishing it.  Earlier dead ends worth not repeating: adding `velocity[2]`
 to the standing-still test changes nothing (the port really is parked in frames 3–5), and
 shortening `pm_time` is the wrong knob — the freeze is already on schedule.
+
+## Resolved: the frozen-frame think was a no-op twice over (wpn 39 → 23 → 3)
+
+Two defects in my own "PM_FREEZE costs control, not the frame" implementation, both found by
+asking whether the code did what it was written to do rather than whether it was called:
+
+1. **`pmoveSingle` returns immediately for `PM_FREEZE`** (`.freeze, .intermission,
+   .spintermission => return`).  Calling it with `pm_type` still 4 ran nothing.  The spawn
+   settle site already used the right shape — save `pm_type`/`pm_time`, set 0, run, restore —
+   and the new block simply hadn't copied it.  Fix: 39 → 23.
+2. **The frozen think was missing its tail.**  Per-frame counts showed `G_REAL_TIME` (one per
+   live think) at oracle 1 / port 0 on frames 2–6, i.e. the two entity sweeps, the
+   `bot_enable` read and the realtime read were absent.  Fix: factor that tail out of
+   `runLiveThink` and call it from the frozen path — but *not* the usercmd read, which would
+   have put a second `G_GET_USERCMD` in the frame.  23 → 3.
+
+Frame-by-frame counts now agree exactly through the whole spawn window:
+
+```text
+frame   oracle pc/trace/snap      port pc/trace/snap
+   2        6 / 27 / 3               6 / 27 / 3
+   3        2 / 11 / 1               2 / 11 / 1
+   4..9     2 /  2 / 1               2 /  2 / 1
+```
+
+Result, all four maps: **wpn 3 / 0 / 1 / 74** (was 208 when this line of work started),
+`fire` 156 / 149 / 149 / 156, and every other scenario byte-for-byte at its previous
+baseline — boot/shot/live/move 0/0/0/0, ctf 4 (mandolin) and 1 (austria), dmg 21/16/1/1.
+`zig build test` green.
+
+The instrument's role here is worth noting: `QVMREC_FREEZEDEBUG` printed a line at the top of
+every pmove pass and reported 27 passes for 7 frozen + 20 live thinks, which I read as proof
+the frozen frames were working.  They were being *called*; they were returning on the first
+line.  An instrument placed before the early return measures dispatch, not work — so the
+per-frame trap counts, not the pass count, are what settled it.
