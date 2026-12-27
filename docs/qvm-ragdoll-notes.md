@@ -1427,3 +1427,43 @@ heap for live-velocity slots (finds abbey's limb at slot 157, ejection
 v=(69.13,-130.01,146.02); raw z 146 − 20 calib = 126 = the trace). Widen it
 to dump the part's velocity on the specific first-frame to capture the
 exact clip transition.
+
+## The limb z term: one RNG quantum out on the first limb only
+
+Wired a print into `gibLimbVector` behind `BODY_DEBUG=1` (the flag the native path actually
+reads — see the note in `tools/qvmdiff/main.zig`), and derived the oracle's velocities from
+the first two part traces (`mins = maxs = ±15`, `clip=65537`, `end = o + v·0.05`):
+
+```text
+              d1      d2      yaw    v (port)                                   v (oracle)
+limb 1     31761   32314      81   (-86.551895, 119.128490, 240.028290)   (-86.552, 119.1284, 240.0312)
+limb 2     14697    5199     297   (140.043930, -45.503025, 157.279880)   (140.044, -45.503, 157.280)
+```
+
+Solving the recorded law backwards for limb 1 — `v[2] = 150·f[2] + (d2/32768 − 0.5)·100 + 220`
+with `150·f[2] = −28.586` from the 10.986° pitch — the oracle's z term is 48.6174 where the
+port's is 48.6145, i.e. **its z draw is 32315 to the port's 32314: one higher**, one full
+quantum of 100/32768 = 0.00305.  Limb 2 agrees to 1.2e-4, well inside a quantum.
+
+So it is not a yaw problem, not the pitch, and not float order.  Either the game takes one
+extra draw before the first limb's z term (and something then re-aligns the stream, which
+limb 2's agreement requires — not obviously true), or **the fitted z law is wrong**.  The
+second is the better bet, because that law is a fit: `(draw/32768 − 0.5)·100` reproduces the
+captures, and q3's actual `crandom()` is `((rand() & 0xffff) − 32768) · (1/32768)` — 16 bits
+off the raw state, where this port's `rngDraw()` returns the 15-bit `x & 32767`.  The two
+agree often enough to have fitted four maps' worth of captures while being different
+functions.
+
+Next step is the read-what-writes-it route, not another fit: `func217992`'s caller stores the
+ejection vector, and `func217198` builds the entity; dump the arithmetic feeding that store
+from `extracted/disasm/qagame.qvm.txt` and match the draw width and scaling exactly.  What
+must be reproduced is small and precisely known now: `v[2] = 240.0312` with `d1 = 31761` for
+that kill.
+
+## Instrumentation lesson (again)
+
+I first concluded from a silent `GIB` print that the gib law "is not reached in this scenario".
+It is reached twice; the flag I had just wired (`QVMREC_BODYDEBUG`) sat on the QVM branch of the
+harness, which the native diff never executes, so the instrument was off.  A silent probe is
+not a negative result — establish that the print fires on a path you know runs before believing
+its silence.

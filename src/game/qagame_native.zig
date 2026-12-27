@@ -1455,15 +1455,20 @@ pub fn rngDraw() u32 {
 /// viewAngles is q3 order {pitch, yaw, roll}.  The RNG must be advanced
 /// to the kill-time draw index first (26 pre-kill draws on mandolin).
 pub fn gibLimbVector(view_angles: pmove.Vec3) pmove.Vec3 {
-    const yaw_deg: f32 = @floatFromInt(rngDraw() % 360);
+    const d1 = rngDraw();
+    const yaw_deg: f32 = @floatFromInt(d1 % 360);
     const ang: pmove.Vec3 = .{ view_angles[0], view_angles[1] + yaw_deg, 0 };
     var f: pmove.Vec3 = undefined;
     var r: pmove.Vec3 = undefined;
     var u: pmove.Vec3 = undefined;
     pmove.angleVectors(ang, &f, &r, &u);
     var v: pmove.Vec3 = .{ f[0] * 150, f[1] * 150, f[2] * 150 };
-    const r2: f32 = @floatFromInt(rngDraw());
+    const d2 = rngDraw();
+    const r2: f32 = @floatFromInt(d2);
     v[2] += (r2 / 32768.0 - 0.5) * 100.0 + 220.0;
+    if (body_debug) std.debug.print("GIB d1={d} d2={d} yaw={d:.0} v=({d:.6},{d:.6},{d:.6})\n", .{
+        d1, d2, yaw_deg, v[0], v[1], v[2],
+    });
     return v;
 }
 

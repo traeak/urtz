@@ -495,6 +495,10 @@ pub fn main(init: std.process.Init) !void {
         if (init.environ_map.get("QVMREC_NOFREEZE") != null) native.skip_spawn_freeze = true;
         if (init.environ_map.get("QVMREC_FREEZEDEBUG") != null) native.freeze_debug = true;
         if (init.environ_map.get("QVMREC_STEPDEBUG") != null) native.setStepDebug(true);
+        // (The ragdoll/gib debug flag is BODY_DEBUG, wired on the native-module path at
+        // native-setup below.  A QVMREC_BODYDEBUG added here does nothing: this branch is
+        // the QVM path, which the native diff never takes - which is exactly how a silent
+        // instrument reads as "this code is dead".)
         // Mirror the recorder: `+set sv_cheats 1` is a pre-seed, in place before
         // the module registers the cvar, so the give below can be accepted.
         // Mirror of the recorder's QVMREC_GAMETYPE pre-seed (see tools/qvmrec/main.zig:
