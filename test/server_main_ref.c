@@ -1,5 +1,6 @@
 /* code/server/sv_main.c, the reference for src/server/main_test.zig, with
- * its names renamed (test/server_ref_names.h). */
+ * its names renamed (test/server_ref_names.h).  (Without a game it doesn't
+ * call one, as main.zig.) */
 #include "server_ref_names.h"
 #include "../code/server/sv_main.c"
 

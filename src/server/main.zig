@@ -339,7 +339,7 @@ export fn SV_MasterHeartbeat() void {
     if (svs.time < svs.nextHeartbeatTime) return;
     svs.nextHeartbeatTime = svs.time +% heartbeat_msec;
 
-    if (use_auth) _ = c.VM_Call(gvm, c.GAME_AUTHSERVER_HEARTBEAT);
+    if (use_auth and gvm != null) _ = c.VM_Call(gvm, c.GAME_AUTHSERVER_HEARTBEAT);
 
     for (&sv_master, &master_adr) |master, *adr| {
         if (master.*.string[0] == 0) continue;
@@ -364,13 +364,16 @@ export fn SV_MasterHeartbeat() void {
     }
 }
 
-/// Two heartbeats at once, which the masters will poll and find nobody at
+/// Two heartbeats at once, which the masters will poll and find nobody at.
+/// There is no game to tell if the server ends between two maps, as when the
+/// next one can't be loaded; calling it all the same was an error within that
+/// error, which ended the program.
 export fn SV_MasterShutdown() void {
     svs.nextHeartbeatTime = -9999;
     SV_MasterHeartbeat();
     svs.nextHeartbeatTime = -9999;
     SV_MasterHeartbeat();
-    if (use_auth) _ = c.VM_Call(gvm, c.GAME_AUTHSERVER_SHUTDOWN);
+    if (use_auth and gvm != null) _ = c.VM_Call(gvm, c.GAME_AUTHSERVER_SHUTDOWN);
 }
 
 // ---- packets without a connection ----------------------------------------

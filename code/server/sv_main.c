@@ -568,7 +568,7 @@ void SV_MasterHeartbeat(void) {
     svs.nextHeartbeatTime = svs.time + HEARTBEAT_MSEC;
 
     #ifdef USE_AUTH
-    VM_Call(gvm, GAME_AUTHSERVER_HEARTBEAT);
+    if (gvm) VM_Call(gvm, GAME_AUTHSERVER_HEARTBEAT);
     #endif
     
     // send to group masters
@@ -629,7 +629,7 @@ void SV_MasterShutdown(void) {
     // it will be removed from the list
     
     #ifdef USE_AUTH
-    VM_Call(gvm, GAME_AUTHSERVER_SHUTDOWN);
+    if (gvm) VM_Call(gvm, GAME_AUTHSERVER_SHUTDOWN);
     #endif
     
 }

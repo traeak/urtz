@@ -521,7 +521,7 @@ intptr_t QDECL VM_Call(vm_t *vm, int call, ...) {
 	}
 	va_start(ap, call); for (i = 0; i < n; i++) a[i] = va_arg(ap, int); va_end(ap);
 	tf("VM_Call %d %d %d %d %d", call, a[0], a[1], a[2], a[3]);
-	if (vm != (side ? gvm : ref_gvm)) { fprintf(stderr, "side %d: the wrong VM\n", side); abort(); }
+	if (!vm || vm != (side ? gvm : ref_gvm)) { fprintf(stderr, "side %d: the wrong VM\n", side); abort(); }
 	if (call == GAME_RUN_FRAME) HIT(47);
 	if (call == GAME_AUTHSERVER_PACKET) HIT(18);
 	if (call == GAME_CLIENT_COMMAND) { HIT(85); tf("the game reads %s | %s", Cmd_Argv(0), Cmd_Args()); }
@@ -857,7 +857,12 @@ static void op(void) {
 	} else if (k < 67) {
 		opname = "heartbeat";
 		if (rn(3) == 0) SS->nextHeartbeatTime = SS->time + rn(3) - 1;
-		if (rn(4)) CALL(SV_MasterHeartbeat)(); else CALL(SV_MasterShutdown)();
+		if (rn(4)) CALL(SV_MasterHeartbeat)(); else {
+			vm_t **vm = side ? &gvm : &ref_gvm, *had = *vm;
+			if (rn(3) == 0) *vm = NULL; /* between two maps, which VM_Call wouldn't have */
+			CALL(SV_MasterShutdown)();
+			*vm = had;
+		}
 	} else if (k < 70) {
 		opname = "pings"; CALL(SV_CalcPings)();
 		for (i = 0; i < nslots; i++) { if (SS->clients[i].ping == 0 && SS->clients[i].state == CS_ACTIVE) HIT(41); if (SS->clients[i].ping == 999 && SS->clients[i].state == CS_ACTIVE) HIT(61); }
@@ -1063,6 +1068,7 @@ int main_run(unsigned s, int nops, int verb, int often, char *why, int whylen) {
 			calls = 0; fail_at = inject; hash[side] = 1; errtext[side][0] = 0;
 			seed(os); srand(os);
 			if (setjmp(jb) == 0) op();
+			*(side ? &gvm : &ref_gvm) = (vm_t *)(size_t)(0x1000 + side); /* an error may have come while it was away */
 			sv_maxclients->integer = 0;
 			memcpy(cvafter[side], cv, sizeof(cv)); env_after[side][0] = cvar_modifiedFlags; env_after[side][1] = time_game;
 			/* files an error left open are closed by the engine */

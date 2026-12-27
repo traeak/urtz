@@ -247,6 +247,8 @@ snd_stream_t *S_CodecOpenStream( const char *name ) {
 	s->info.width = ( h >> 2 ) % 5 ? 2 : 1;
 	s->info.channels = ( h >> 5 ) % 4 ? 2 : 1;
 	s->length = 1000 + (int)( ( h >> 8 ) % 150000 );
+	if ( strstr( name, "24bit" ) ) s->info.width = 3;
+	if ( strstr( name, "nothing" ) ) s->length = 0;
 	s->pos = 0;
 	s->file = (int)h;
 	return s;

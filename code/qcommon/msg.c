@@ -176,6 +176,7 @@ void MSG_WriteBits( msg_t *msg, int value, int bits ) {
 				value = (value>>8);
 			}
 		}
+		if ( !( msg->bit & 7 ) ) msg->data[msg->bit>>3] = 0;	// sent too (as src/net/msg.zig)
 		msg->cursize = (msg->bit>>3)+1;
 //		fclose(fp);
 	}

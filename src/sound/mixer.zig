@@ -261,7 +261,7 @@ var sfxHash: [LOOP_HASH]?*Sfx = @splat(null);
 
 pub var loopSounds: [MAX_GENTITIES]LoopSound = std.mem.zeroes([MAX_GENTITIES]LoopSound);
 
-var s_backgroundStream: ?*SndStream = null;
+pub var s_backgroundStream: ?*SndStream = null;
 var s_backgroundLoop: [MAX_QPATH]u8 = @splat(0);
 
 var s_khz: ?*Cvar = null;
@@ -1021,6 +1021,7 @@ fn updateBackgroundTrack() void {
     if (s_rawend < s_soundtime) s_rawend = s_soundtime;
 
     var raw: [30000]u8 = undefined;
+    var looped_at: ?c_int = null;
     while (s_rawend < s_soundtime +% MAX_RAW_SAMPLES) {
         const frame = stream.info.width *% stream.info.channels;
         if (stream.info.rate <= 0 or frame <= 0 or dma.speed <= 0) { // the C divided by zero
@@ -1045,13 +1046,17 @@ fn updateBackgroundTrack() void {
 
         if (0 < r) {
             S_Base_RawSamples(fileSamples, stream.info.rate, stream.info.width, stream.info.channels, &raw, musicVolume);
-        } else if (s_backgroundLoop[0] != 0) { // loop
+        } else if (s_backgroundLoop[0] != 0 and looped_at != s_rawend) { // loop
+            looped_at = s_rawend;
             S_CodecCloseStream(stream);
             s_backgroundStream = null;
             var name: [MAX_QPATH]u8 = s_backgroundLoop;
             S_Base_StartBackgroundTrack(@ptrCast(&name), @ptrCast(&name));
             stream = s_backgroundStream orelse return;
         } else {
+            // the end, or nothing in all of the file that can be played: the
+            // C read an empty or 24-bit one again and again, forever
+            if (looped_at == s_rawend) Com_Printf("^3WARNING: nothing to play in music file %s\n", @as([*:0]const u8, @ptrCast(&s_backgroundLoop)));
             S_Base_StopBackgroundTrack();
             return;
         }
@@ -1603,6 +1608,7 @@ fn paintChannels(endtime: c_int) void {
         // the channels
         for (&s_channels, &heard) |*ch, *h| {
             const sc = ch.thesfx orelse continue;
+            if (sc.soundData == null) continue; // freed to make room while it played
             const sampleOffset = s_paintedtime -% ch.startSample;
             if (h.now.on) {
                 paintHeard(h, sc, false, sampleOffset, paintbuffer[0..span]);
@@ -1771,10 +1777,29 @@ fn S_dmaHD_devlist() callconv(.c) void {
     _ = SNDDMAHD_DevList();
 }
 
+/// With the device goes its rate, for which the sounds were made.  The C kept
+/// them, but not how to find them: each snd_restart loaded all of them again
+/// beside the old ones, until there was no room for another name.
+fn forgetSounds() void {
+    S_Base_StopBackgroundTrack();
+    s_channels = std.mem.zeroes(@TypeOf(s_channels));
+    loop_channels = std.mem.zeroes(@TypeOf(loop_channels));
+    numLoopChannels = 0;
+    loopSounds = std.mem.zeroes(@TypeOf(loopSounds));
+    for (s_knownSfx[0..cast(usize, s_numSfx)]) |*sfx| {
+        if (sfx.soundData) |p| std.c.free(p);
+        sfx.* = std.mem.zeroes(Sfx);
+    }
+    s_numSfx = 0;
+    sfxHash = @splat(null);
+    allocatedSoundMemory = 0;
+}
+
 fn S_Base_Shutdown() callconv(.c) void {
     if (s_soundStarted == 0) return;
     SNDDMA_Shutdown();
     s_soundStarted = 0;
+    forgetSounds();
     Cmd_RemoveCommand("s_info");
     Cmd_RemoveCommand("s_devlist");
 }

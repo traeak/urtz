@@ -1,6 +1,7 @@
 /* Reference for the network message test (src/net/msg_test.zig): the
    original code/qcommon/msg.c and huffman.c, their symbols renamed ref_* so
    they link beside the Zig port, with the few engine functions they call.
+   (msg.c clears the last byte of a message as msg.zig does.)
    Com_Error longjmps back to the ref_try_* wrappers, which report it. */
 #include <setjmp.h>
 #include <stdarg.h>

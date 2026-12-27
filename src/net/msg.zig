@@ -16,6 +16,9 @@
 //!   * an entity or player state delta with a field count beyond the field
 //!     table (or a truncated one, -1) is refused: the C code walked off the
 //!     table and wrote to wherever the garbage offsets pointed;
+//!   * a message whose bits end on a whole byte has one more byte after
+//!     them, which the C code left as it was: a byte of what the server's
+//!     or client's memory held before went to the other side;
 //!   * Huff_Decompress / Huff_Compress pad with zeros where the C code
 //!     copied uninitialised stack bytes into the message.
 const std = @import("std");
@@ -650,6 +653,8 @@ pub fn writeBits(m: *Msg, value_in: i32, bits_in: i32) Error!void {
         putBits(m, codec.code[b], codec.len[b]);
         value >>= 8;
     }
+    // the last byte is sent even if none of its bits is used yet
+    if (m.bit & 7 == 0) m.data[cast(usize, m.bit >> 3)] = 0;
     m.cursize = (m.bit >> 3) + 1;
 }
 

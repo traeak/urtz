@@ -1469,6 +1469,22 @@ void S_Base_Shutdown( void ) {
 
 	s_soundStarted = 0;
 
+	// (as src/sound/mixer.zig: the sounds go with the device)
+	{
+		extern int g_dmaHD_allocatedsoundmemory;
+		int i;
+		S_Base_StopBackgroundTrack();
+		Com_Memset( s_channels, 0, sizeof( s_channels ) );
+		Com_Memset( loop_channels, 0, sizeof( loop_channels ) );
+		numLoopChannels = 0;
+		Com_Memset( loopSounds, 0, sizeof( loopSounds ) );
+		for ( i = 0; i < s_numSfx; i++ ) free( s_knownSfx[i].soundData );
+		Com_Memset( s_knownSfx, 0, sizeof( s_knownSfx ) );
+		s_numSfx = 0;
+		Com_Memset( sfxHash, 0, sizeof( sfxHash ) );
+		g_dmaHD_allocatedsoundmemory = 0;
+	}
+
 	Cmd_RemoveCommand("s_info");
 	Cmd_RemoveCommand("s_devlist");
 }

@@ -234,6 +234,25 @@ test "writes match msg.c" {
     try testing.expect(0 < refused);
 }
 
+test "no byte of what the buffer held before is sent" {
+    msg.initCodec();
+    var whole: usize = 0;
+    for (1..33) |bits| for (1..12) |times| {
+        var ends: [2][]const u8 = undefined;
+        var bufs: [2][128]u8 = .{ @splat(0xaa), @splat(0x55) };
+        for (&bufs, &ends) |*buf, *end| {
+            var m = std.mem.zeroes(Msg);
+            m.data = buf;
+            m.maxsize = buf.len;
+            for (0..times) |i| try msg.writeBits(&m, cast(i32, i * 5), cast(i32, bits));
+            whole += @intFromBool(m.bit & 7 == 0);
+            end.* = buf[0..cast(usize, m.cursize)];
+        }
+        try testing.expectEqualSlices(u8, ends[0], ends[1]);
+    };
+    try testing.expect(20 < whole);
+}
+
 test "bad widths raise the same errors" {
     var p = try Pair.init(64, false);
     defer p.deinit();

@@ -138,9 +138,8 @@ const Stage = struct {
 
     fn deinit(stage: *Stage) void {
         stage.si.StopAllSounds.?();
+        mixer.s_knownSfx[0] = std.mem.zeroes(mixer.Sfx); // whose memory isn't the mixer's
         stage.si.Shutdown.?();
-        mixer.s_knownSfx[0] = std.mem.zeroes(mixer.Sfx);
-        mixer.s_numSfx = 0;
         stage.out.deinit(std.testing.allocator);
     }
 
@@ -353,6 +352,65 @@ test "headphones: your own sounds stay as they are, and water keeps the bass" {
 }
 
 extern var snd_odd_rate: c_int;
+
+test "music with nothing in it to play is stopped, not looked for forever" {
+    const sound = try noise(100);
+    defer std.testing.allocator.free(sound);
+    var stage = try Stage.init(44100, false, sound);
+    defer stage.deinit();
+    Cvar_Set("s_musicvolume", "1");
+    defer Cvar_Set("s_musicvolume", "0");
+    for ([_][*:0]const u8{ "music/nothing.wav", "music/24bit.wav" }) |name| {
+        stage.si.StartBackgroundTrack.?(name, name);
+        try std.testing.expect(mixer.s_backgroundStream != null);
+        try stage.mix(&ahead, false);
+        try std.testing.expectEqual(null, mixer.s_backgroundStream);
+    }
+    // what can be played goes round
+    stage.si.StartBackgroundTrack.?("music/a.wav", "music/a.wav");
+    for (0..400) |_| try stage.mix(&ahead, false);
+    try std.testing.expect(mixer.s_backgroundStream != null);
+}
+
+test "a sound whose memory is taken while it plays falls silent" {
+    const sound = try noise(200_000);
+    defer std.testing.allocator.free(sound);
+    defer Cvar_Set("dmaHD_mixer", "10");
+    for ([_][*:0]const u8{ "10", "11", "20", "21", "30" }) |kind| {
+        var stage = try Stage.init(44100, false, sound);
+        defer stage.deinit();
+        Cvar_Set("dmaHD_mixer", kind);
+        stage.si.StartLocalSound.?(0, 1);
+        for (0..3) |_| try stage.mix(&ahead, false);
+        var loud = false;
+        for (stage.out.items) |s| loud = loud or s[0] != 0;
+        try std.testing.expect(loud);
+        mixer.s_knownSfx[0].soundData = null;
+        // (a fifth of a second was mixed ahead)
+        for (0..12) |_| try stage.mix(&ahead, false);
+        for (stage.out.items[stage.out.items.len - Stage.step ..]) |s| try std.testing.expectEqual([2]i16{ 0, 0 }, s);
+    }
+}
+
+test "starting the sound again and again keeps nothing of before" {
+    snd_stage(44100, Stage.ring);
+    var si: mixer.SoundInterface = undefined;
+    var first: [2]c_int = undefined;
+    var buf: [32]u8 = undefined;
+    for (0..50) |round| {
+        try std.testing.expect(mixer.S_Base_Init(&si) != 0);
+        si.BeginRegistration.?();
+        for (0..100) |i| _ = si.RegisterSound.?(try std.fmt.bufPrintSentinel(&buf, "sound/again/{d}.wav", .{i}, 0), 0);
+        const now = [2]c_int{ mixer.s_numSfx, mixer.allocatedSoundMemory };
+        if (round == 0) first = now;
+        try std.testing.expectEqual(first, now);
+        try std.testing.expect(100 < now[0] and 0 < now[1]);
+        si.StartLocalSound.?(1, 1);
+        si.Shutdown.?();
+        try std.testing.expectEqual([2]c_int{ 0, 0 }, [2]c_int{ mixer.s_numSfx, mixer.allocatedSoundMemory });
+        for (&mixer.s_channels) |*ch| try std.testing.expectEqual(null, ch.thesfx);
+    }
+}
 
 test "a sound at a rate that can't be is refused, not written past its memory" {
     const sound = try noise(100);
