@@ -241,11 +241,18 @@ copied.  The trap traces remain the authority; see the `ET_EVENTS` note in
 
 ## The disassembly listing — where it actually is
 
-`extracted/disasm/qagame.qvm.txt` (~650k lines, tracked alongside `cgame.qvm.txt`).  This is
-the source of every `func<N>` name in these notes; `tools/qvm_pc.py` parses it, and its
-`DISASM` constant points here.  There is **no disassembler in the repo and none on PATH** — if
-this listing is ever lost, `qvm_pc.py --tally` and every function-name lookup go with it, so
-copy it somewhere durable rather than relying on `/tmp` dumps.
+`extracted/disasm/qagame.qvm.txt` (301,969 lines; the directory is 35 MB and also holds
+`cgame.qvm.txt`).  This is the source of every `func<N>` name in these notes;
+`tools/qvm_pc.py` parses it, and its `DISASM` constant points here.
+
+**It is gitignored** (`.gitignore:22 extracted/disasm/`, and `extracted/pk3/` on line 21 takes
+the `.qvm` binaries with it), and there is **no disassembler in the repo or on PATH** — I
+checked.  So this listing is a single copy on one disk, and if it is lost, every function name
+in these documents becomes unverifiable and `qvm_pc.py --tally` stops working.  The `.qvm`
+files are reproducible from the URT pk3; the listing is not reproducible at all.  Back it up
+outside the repo tree (or drop the gitignore rule for `disasm/`) before doing any more
+forensic work.  I wrote "tracked alongside cgame.qvm.txt" here the first time and that was
+wrong, which is the same mistake as ever: describing the file instead of looking at it.
 
 Line format, one instruction per line:
 
