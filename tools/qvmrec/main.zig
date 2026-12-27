@@ -581,6 +581,15 @@ pub fn main(init: std.process.Init) !void {
                     }
                 }
             }
+            // QVMREC_ST=<frame> turns the interpreter's store trace on for exactly one frame.
+            // The pre-existing QVMREC_WDIFF/QVMREC_WA/QVMREC_WB trio does the same thing but sits
+            // inside the `dmg` scenario branch, so setting QVMREC_WB alone silently produced
+            // nothing on a firing run - a knob that prints nothing reads as "no stores happened".
+            if (init.environ_map.get("QVMREC_ST")) |stf| {
+                const want_f: c_int = std.fmt.parseInt(c_int, stf, 0) catch -1;
+                if (f == want_f) harness.interp.store_trace_on = true;
+                if (f == want_f + 1) harness.interp.store_trace_on = false;
+            }
             var cmd = qvm_engine.UserCmd{};
             if (f > 4 and init.environ_map.get("QVMREC_NOATTACK") == null) cmd.buttons = 1; // BUTTON_ATTACK
             // QVMREC_ATTACKPULSE=1 taps the button instead of holding it: a fire path
@@ -1247,6 +1256,38 @@ pub fn main(init: std.process.Init) !void {
         else
             160;
         VM_LocateAndDump(vm, @bitCast(@as(u32, @bitCast(want_f))), range, range);
+    }
+    // QVMREC_DUMPCLIENT=<words>: dump the local player's gclient_t/playerState_t as floats.
+    // `ent->client` is reached as g_entities[0]+520 (the same route QVMREC_PROBE uses) and
+    // ps.origin sits at client+20, so this walks the struct that holds everything the fire path
+    // can read.  Used to look for a per-shot accumulator (weapon kick) after establishing that
+    // the shot path makes no RNG calls before its trace and that no float in the aim range is
+    // stored near the origin.
+    if (init.environ_map.get("QVMREC_DUMPCLIENT")) |dv| {
+        const words: usize = std.fmt.parseInt(usize, dv, 10) catch 1024;
+        const client: i32 = eng.readGlobalInt(34091368 + 520);
+        std.debug.print("DUMPCLIENT client={x} ({d}) words={d}\n", .{
+            @as(u32, @bitCast(client)), client, words,
+        });
+        if (client > 0) {
+            const base: usize = @intCast(client);
+            var w: usize = 0;
+            while (w < words) : (w += 1) {
+                const raw: u32 = @bitCast(eng.readGlobalInt(base + w * 4));
+                const fv: f32 = @bitCast(raw);
+                const as_int: i32 = @bitCast(raw);
+                const interesting = fv == fv and @abs(fv) > 0.001 and @abs(fv) < 100000.0;
+                if (interesting) {
+                    std.debug.print("  +{d:>4} (0x{x:>3}): {x:>10} f={d:>15.6} i={d}\n", .{
+                        w * 4, w * 4, raw, fv, as_int,
+                    });
+                } else if (as_int != 0) {
+                    std.debug.print("  +{d:>4} (0x{x:>3}): {x:>10}                    i={d}\n", .{
+                        w * 4, w * 4, raw, as_int,
+                    });
+                }
+            }
+        }
     }
     file_writer.end() catch {};
 }
