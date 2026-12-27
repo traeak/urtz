@@ -89,7 +89,8 @@ subsystem.
    The original narrowing is kept below because the measurement method is the useful part:
    deriving limb velocities from the traces via `end = o + v·0.05`, and proving the RNG streams
    identical by watching data word 21044 under `QVMREC_WATCH`.
-   First divergence on mandolin, oracle record #15771, a limb trace (`mins = maxs = ±15`,
+
+   *Original narrowing, for reference:* first divergence on mandolin, oracle record #15771, a limb trace (`mins = maxs = ±15`,
    `mask=1023`, `clip=65537`):
 
    ```text
