@@ -1467,3 +1467,40 @@ It is reached twice; the flag I had just wired (`QVMREC_BODYDEBUG`) sat on the Q
 harness, which the native diff never executes, so the instrument was off.  A silent probe is
 not a negative result — establish that the print fires on a path you know runs before believing
 its silence.
+
+## Two hypotheses, and the one measurement that decides between them
+
+Trying to pin the z term in the disassembly did not pay off, so the state of the question is
+recorded instead of papered over.
+
+Search route taken: functions calling the RNG (`func36717`) number 98; filtering to those that
+also mention the law's constants gives five — `func205502`, `func205330`, `func198971`,
+`func176672` (each: 1 RNG call, one `CONST 360`) and `func207156` (3 RNG calls, `220`×4, `100`,
+`360`).  Reading `func207156` shows why the filter is misleading: its `CONST 220` belongs to
+`[+520 field] + 220` store arithmetic and its `CONST 360`/`CONST 100` sit next to a `BAND` and
+an `LEI` branch — ordinary game logic, not an ejection vector.  There is no `OP_CONST 360`
+anywhere near a `%` of a draw either, so `yaw = draw % 360` is itself likely a fit rather than
+what the code does.
+
+Hypotheses for limb 1's z being one quantum high in the game (and limb 2's matching):
+
+1. **Stream misalignment**: the game takes an extra draw before the first limb's z.  Weakness:
+   limb 2 agreeing 1.2e-4 requires the streams to re-align afterwards, and nothing obvious
+   consumes the surplus.
+2. **The law is a fit, not the function**: `(draw/32768 − 0.5)·100` on a 15-bit `x & 32767`,
+   where q3's `crandom()` is `((x & 0xffff) − 32768) · (1/32768)` on 16 bits.  The two agree
+   often enough to have fitted four maps of captures.  Checking it against the observed number:
+   reproducing the oracle's `+48.6174` needs `x & 0xffff = 48697`, which implies
+   `x & 0x7fff = 15929` — but the port's draw at that position is `32314`, so a 16-bit law means
+   the port and the game are NOT on the same draw.  That makes hypothesis 2 imply
+   hypothesis-1-like misalignment, which is a reason to measure rather than to keep deriving.
+
+**The decisive, cheap measurement**: the game's raw draws are not in the trap stream, but the
+*number of RNG calls* is observable — record the `dmg` oracle with `QVMREC_PC=1`, `--tally` the
+`func36717` call sites across the kill frame, and compare that count against the port's
+`rng_draws` at the new `GIB` print (which reports `d1`/`d2` values and, via `rng_draws`, the
+port's draw index).  If the game has consumed more draws by the kill than the port, the whole
+law question is downstream of a counting difference and no amount of formula tweaking will fix
+it.  Until that is done, do not re-fit the constants: the currently fitted law already
+reproduces three of four maps' limb velocities to five decimals, which is precisely the
+situation where fitting hides a bug.
