@@ -154,10 +154,23 @@ All of it sits in the death/ragdoll machinery. Two concrete leads:
   the corpse origin `(-2000, 976, -7)`):
   `LINK limb156 → POINT_CONTENTS → TRACE → LINK limb157`. The per-trap table also shows the
   port linking and unlinking one entity (155) three times where the game does it twice.
-* **mandolin** — the port issues 17 more point-contents probes than the game across the run,
-  with `0 missing` reported. That is the same ragdoll/camera area as mandolin's 16 `dmg` value
-  diffs, so the two are probably one mechanism; the count difference is the cheaper signal to
-  chase, because unlike the values it does not move when the sequence shifts.
+* **mandolin** — the port issues 17 more point-contents probes than the game, one per frame
+  across the whole ragdoll window (frames 40–55: oracle 6 / port 7, oracle 7 / port 8, and
+  12 vs 14 on frame 49), with `0 missing` reported. It is not in `deathRagdollPhase` — the
+  parts probe only once, when they come to rest. It is inside the move: frame 45 side by side,
+
+  ```text
+  oracle: ... GET_USERCMD PC PC PC TRACE TRACE TRACE TRACE PC PC PC SNAPVECTOR LINK ...
+  port  : ... GET_USERCMD PC PC PC TRACE     PC     TRACE TRACE TRACE PC PC PC SNAPVECTOR LINK ...
+  ```
+
+  i.e. the port inserts one contents read between the first and second of four contiguous
+  traces. Everything else on those frames matches — same four traces, same three probes before
+  and after, same snap and relink — so the fix is whichever branch in the step/slide path runs
+  a contents read after a hit, and why the game skips it here (the geometry is slope-ish on
+  mandolin; the other three maps do not show this). Same subsystem as mandolin's 16 `dmg`
+  value diffs, and the cheaper signal to chase, because the count does not move when the
+  sequence shifts.
 
 Use the per-type table for anything in this subsystem; the headline is only trustworthy for
 scenario-level shape.
