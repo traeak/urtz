@@ -831,3 +831,49 @@ oracle that spans 4° in yaw and 4.4° in pitch — fewer traps differing, worse
 is: read URT's view-angle update in `extracted/disasm/qagame.qvm.txt` (start from the
 `delta_angles` consumers in pmove), implement it, then re-derive whether any spread term remains
 at all from the residuals that are left.
+
+## Reading the shot site: what it confirms, and where the open question actually lives
+
+Dumped `func291641` (903 instructions) around the shot's `G_TRACE` (offset `0xd35f3`, the pc all
+30 shots were observed at). The call itself is unambiguous:
+
+```text
+0d35d6  LOCAL 156 / LOAD4      ARG8  = trace result struct
+0d35de  LOCAL 152 / LOAD4      ...
+0d35e7  CONST 100663297        ARG32 = MASK_SHOT, as an immediate  ← the measured value, confirmed
+0d35ee  CONST -25              CALL trap24 (G_TRACE)
+```
+
+and earlier in the same function, the shooter is unlinked exactly as the port models it:
+
+```text
+0d32e6  LOCAL 152 / LOAD4  ARG8 = ent ; CONST -32  CALL trap31 (G_UNLINKENTITY)
+```
+
+Useful structure, so it is written down: the `LOCAL 152/156/160/164` slots are **pointer** locals
+(they are `LOAD4`-ed before `OP_ARG`, and `LOCAL 108 + 520 / + 424` field arithmetic around them
+is gentity access), so the start and end vectors are *built elsewhere* and passed by address.
+`local108` is the actor's gentity; `+520` is the client back-pointer used for the `ps` reads.
+
+**What this does not answer** is the one open question — where the bullet's direction comes from.
+Neither the view angles nor any random term appears inside the window around the trace: the
+direction arrives already assembled through those pointer locals. Combined with the 312-alignment
+negative above, `fire`'s residual value diffs are therefore owned by whatever computes the shooter's
+aim (URT's delta-angle view model), not by anything in the weapon routine — so the next step is not
+more reading of `func291641`.
+
+Two candidate routes, recorded so the next attempt does not re-derive them:
+
+1. **Disassembly, done properly.** Read all 903 instructions of `func291641` in order and track
+   which local holds what into the two vector pointers, then follow the producer of those buffers
+   (a caller or a helper reached via `local108 + 520`). A windowed grep — which is all this turn
+   could be — cannot do that, because the relevant stores to those buffers are elsewhere.
+2. **Runtime.** Locate `client->ps` and watch `ps + 152` (viewangles) across the firing frames,
+   which needs the gclient array base, **not** the gentity base — see
+   `docs/qvm-forensics.md`, "Watchpoint addressing": `34091368` is `g_entities`, whose
+   `r.currentOrigin` is not the same struct as `client->ps`, and the trap-visible/`OP_CONST`
+   address conventions differ.
+
+Until one of those lands, the port's `fire` state is: shape exact (0 missing / 0 extra, 30/30
+shots), 18–19 value diffs, all attributable to the aim direction — with the spread term left in
+place on purpose, for the reason recorded above.
