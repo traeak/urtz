@@ -2152,7 +2152,7 @@ from the current global working shader
 =========================
 */
 static shader_t *FinishShader( void ) {
-	int stage;
+	int stage, i;
 	qboolean		hasLightmapStage;
 	qboolean		vertexLightmap;
 
@@ -2295,6 +2295,14 @@ static shader_t *FinishShader( void ) {
 			ri.Printf( PRINT_DEVELOPER, "WARNING: shader '%s' has VERTEX forced lightmap!\n", shader.name );
 		} else {
 			ri.Printf( PRINT_DEVELOPER, "WARNING: shader '%s' has lightmap but no lightmap stage!\n", shader.name );
+			// it is the same with any other lightmap, unless a stage still has it
+			// (r_vertexLight): not to be made anew for every surface
+			shader.askedLightmap = -1;
+			for ( i = 0; i < MAX_SHADER_STAGES && stages[i].active; i++ ) {
+				if ( stages[i].bundle[0].isLightmap || stages[i].bundle[1].isLightmap ) {
+					shader.askedLightmap = shader.lightmapIndex + 1;
+				}
+			}
   			shader.lightmapIndex = LIGHTMAP_NONE;
 		}
 	}
@@ -2467,7 +2475,8 @@ shader_t *R_FindShader( const char *name, int lightmapIndex, qboolean mipRawImag
 		// then a default shader is created with lightmapIndex == LIGHTMAP_NONE, so we
 		// have to check all default shaders otherwise for every call to R_FindShader
 		// with that same strippedName a new default shader is created.
-		if ( (sh->lightmapIndex == lightmapIndex || sh->defaultShader) &&
+		if ( (sh->lightmapIndex == lightmapIndex || sh->defaultShader ||
+		      (lightmapIndex >= 0 && (sh->askedLightmap == -1 || sh->askedLightmap == lightmapIndex + 1))) &&
 		     !Q_stricmp(sh->name, strippedName)) {
 			// match found
 			return sh;
@@ -2602,7 +2611,8 @@ qhandle_t RE_RegisterShaderFromImage(const char *name, int lightmapIndex, image_
 		// then a default shader is created with lightmapIndex == LIGHTMAP_NONE, so we
 		// have to check all default shaders otherwise for every call to R_FindShader
 		// with that same strippedName a new default shader is created.
-		if ( (sh->lightmapIndex == lightmapIndex || sh->defaultShader) &&
+		if ( (sh->lightmapIndex == lightmapIndex || sh->defaultShader ||
+		      (lightmapIndex >= 0 && (sh->askedLightmap == -1 || sh->askedLightmap == lightmapIndex + 1))) &&
 			// index by name
 			!Q_stricmp(sh->name, name)) {
 			// match found

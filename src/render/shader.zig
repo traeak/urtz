@@ -162,6 +162,9 @@ pub const Shader = extern struct {
     stillFirst: c_int,
     stillVerts: c_int,
     stillCopy: [MAX_SHADER_STAGES]u8,
+    /// asked for with a lightmap, but LIGHTMAP_NONE since: -1 if it is the same
+    /// with any, else one more than that lightmap; otherwise 0
+    askedLightmap: c_int,
 };
 
 // shaderSort_t
@@ -1573,6 +1576,14 @@ fn vertexLightingCollapse() void {
     }
 }
 
+fn showsLightmap() bool {
+    for (&stages) |*stage| {
+        if (stage.active == 0) break;
+        for (&stage.bundle) |*bundle| if (bundle.isLightmap != 0) return true;
+    }
+    return false;
+}
+
 /// Returns a freshly allocated shader with all the needed info from the
 /// scratch shader.
 fn finishShader() *Shader {
@@ -1666,6 +1677,8 @@ fn finishShader() *Shader {
 
     if (0 <= shader.lightmapIndex and !has_lightmap_stage) {
         print(PRINT_DEVELOPER, "WARNING: shader '{s}' has lightmap but no lightmap stage!\n", .{name()});
+        // (one stage can still have the lightmap with r_vertexLight)
+        shader.askedLightmap = if (showsLightmap()) shader.lightmapIndex + 1 else -1;
         shader.lightmapIndex = LIGHTMAP_NONE;
     }
 
@@ -1689,6 +1702,19 @@ fn finishShader() *Shader {
 }
 
 // ---- finding shaders --------------------------------------------------------
+
+/// Whether a shader that is there will do for one asked for by name and
+/// lightmap.  One that doesn't use its lightmap has LIGHTMAP_NONE since, and
+/// was made anew for every surface that asked: each was a batch of its own.
+fn matches(s: *const Shader, wanted: [*:0]const u8, lightmap: c_int) bool {
+    const lit = s.lightmapIndex == lightmap or
+        (0 <= lightmap and (s.askedLightmap == -1 or s.askedLightmap == lightmap + 1));
+    // NOTE: if there was no shader or image available with the name strippedName
+    // then a default shader is created with lightmapIndex == LIGHTMAP_NONE, so we
+    // have to check all default shaders otherwise for every call to R_FindShader
+    // with that same strippedName a new default shader is created.
+    return (lit or s.defaultShader != 0) and eql(cstr(&s.name), wanted);
+}
 
 /// Where the definition of the named shader starts in the shader text (just
 /// after its name), or null.  (tr_shader.c went on to scan the whole text
@@ -1852,11 +1878,7 @@ export fn R_FindShader(shader_name: [*:0]const u8, lightmap_index: c_int, mip_ra
     // see if the shader is already loaded
     var sh = hash_table[hashValue(&stripped, FILE_HASH_SIZE)];
     while (sh) |s| : (sh = s.next) {
-        // NOTE: if there was no shader or image available with the name strippedName
-        // then a default shader is created with lightmapIndex == LIGHTMAP_NONE, so we
-        // have to check all default shaders otherwise for every call to R_FindShader
-        // with that same strippedName a new default shader is created.
-        if ((s.lightmapIndex == lightmap or s.defaultShader != 0) and eql(cstr(&s.name), &stripped)) return s;
+        if (matches(s, &stripped, lightmap)) return s;
     }
 
     beginShader(&stripped, lightmap);
@@ -1911,7 +1933,7 @@ export fn RE_RegisterShaderFromImage(shader_name: [*:0]const u8, lightmap_index:
     // see if the shader is already loaded
     var sh = hash_table[hash];
     while (sh) |s| : (sh = s.next) {
-        if ((s.lightmapIndex == lightmap or s.defaultShader != 0) and eql(cstr(&s.name), shader_name)) return s.index;
+        if (matches(s, shader_name, lightmap)) return s.index;
     }
 
     beginShader(shader_name, lightmap);

@@ -420,6 +420,9 @@ typedef struct shader_s {
 	// the map's surfaces that have it, on the graphics card (src/render/still.zig: the C doesn't have it)
 	int			stillFirst, stillVerts;
 	unsigned char	stillCopy[MAX_SHADER_STAGES];	// which of the copies of these vertexes each stage has
+	// asked for with a lightmap, but LIGHTMAP_NONE since: -1 if it is the same with any,
+	// else one more than that lightmap; otherwise 0
+	int			askedLightmap;
 } shader_t;
 
 typedef struct shaderState_s {

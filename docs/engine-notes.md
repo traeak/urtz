@@ -2138,6 +2138,38 @@ Where the graphics card is the limit it hardly shows: half a percent at
 * The test (`render-still-test`) draws random maps both ways and compares the
   triangles.
 
+### One copy of a shader without a lightmap
+
+A shader is looked for by its name and lightmap. One that is asked for with a
+lightmap but doesn't use it gets `LIGHTMAP_NONE`, and then the next surface that
+asked for the same didn't find it: `tr_shader.c` made it again, for every such
+surface of the map. Each copy was a batch of its own, so what lies next to each
+other with the same picture was drawn one piece at a time. On `ut4_oaks_b2`, full
+of such models, 1,514 batches of one frame had 178 names, and 290 of them were
+the same table. (Quake3e had this right already, which is how it was found: 433
+draws a frame there, 1,776 here.)
+
+`askedLightmap` in `shader_t` keeps what it was asked for with: it is found again
+for any lightmap, or, if it shows one all the same (with `r_vertexLight` one stage
+can), for that one. `tr_shader.c`, the test's reference, has the same change. Two
+more tests are in `shader_test.zig`: a shader is shared only if it comes out the
+same with either lightmap, and a second request never makes another.
+
+| a frame of a timed demo | draws before | draws now |
+| --- | --- | --- |
+| Oaks | 1,776 | 494 |
+| Paris | 647 | 638 |
+| Turnpike | 329 | 328 |
+| Austria | 129 | 127 |
+
+On one core, at 640x360 without effects, a frame of Oaks took 1.16 to 1.30 ms
+instead of 1.54 to 1.73 (Quake3e: 1.35 to 1.40), leaving
+out runs that something else on the machine disturbed.
+
+The picture is the same but for a few pixels, 134 at most in twelve pictures of
+Oaks: on a railing and at a table's edge, where pieces of one model overlap and
+now follow each other in another order.
+
 ### A second thread hands the frames to the graphics card
 
 The game ran on one processor core: with affinity to a single one a timed demo

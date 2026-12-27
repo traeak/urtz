@@ -40,7 +40,7 @@ extern fn s_dump() [*:0]const u8;
 extern fn s_num_shaders() c_int;
 extern fn s_shader(i: c_int, sorted: c_int) ?*sh.Shader;
 extern fn s_special(which: c_int) ?*sh.Shader;
-extern const s_layout: [71]c_int;
+extern const s_layout: [72]c_int;
 extern const s_layout_len: c_int;
 
 test "layout of tr_local.h" {
@@ -49,19 +49,19 @@ test "layout of tr_local.h" {
     const B = sh.TextureBundle;
     const T = sh.TexModInfo;
     const want = [_]usize{
-        @sizeOf(S),                              @offsetOf(S, "lightmapIndex"),            @offsetOf(S, "sort"),               @offsetOf(S, "surfaceFlags"),
-        @offsetOf(S, "sky"),                     @offsetOf(S, "fogParms"),                 @offsetOf(S, "portalRange"),        @offsetOf(S, "multitextureEnv"),
-        @offsetOf(S, "fogPass"),                 @offsetOf(S, "numDeforms"),               @offsetOf(S, "deforms"),            @offsetOf(S, "numUnfoggedPasses"),
-        @offsetOf(S, "stages"),                  @offsetOf(S, "optimalStageIteratorFunc"), @offsetOf(S, "clampTime"),          @offsetOf(S, "timeOffset"),
-        @offsetOf(S, "currentShader"),           @offsetOf(S, "expireTime"),               @offsetOf(S, "remappedShader"),     @offsetOf(S, "shaderStates"),
-        @offsetOf(S, "next"),                    @sizeOf(St),                              @offsetOf(St, "bundle"),            @offsetOf(St, "rgbWave"),
-        @offsetOf(St, "rgbGen"),                 @offsetOf(St, "alphaWave"),               @offsetOf(St, "constantColor"),     @offsetOf(St, "stateBits"),
-        @offsetOf(St, "isDetail"),               @sizeOf(B),                               @offsetOf(B, "numImageAnimations"), @offsetOf(B, "tcGen"),
-        @offsetOf(B, "tcGenVectors"),            @offsetOf(B, "numTexMods"),               @offsetOf(B, "texMods"),            @offsetOf(B, "videoMapHandle"),
-        @offsetOf(B, "isVideoMap"),              @sizeOf(T),                               @offsetOf(T, "wave"),               @offsetOf(T, "matrix"),
-        @offsetOf(T, "translate"),               @offsetOf(T, "rotateSpeed"),              @sizeOf(sh.DeformStage),            @offsetOf(sh.DeformStage, "deformationWave"),
-        @offsetOf(sh.DeformStage, "bulgeSpeed"), @sizeOf(sh.WaveForm),                     @sizeOf(sh.SkyParms),               @offsetOf(sh.SkyParms, "innerbox"),
-        @sizeOf(sh.FogParms),
+        @sizeOf(S),                                   @offsetOf(S, "lightmapIndex"),            @offsetOf(S, "sort"),           @offsetOf(S, "surfaceFlags"),
+        @offsetOf(S, "sky"),                          @offsetOf(S, "fogParms"),                 @offsetOf(S, "portalRange"),    @offsetOf(S, "multitextureEnv"),
+        @offsetOf(S, "fogPass"),                      @offsetOf(S, "numDeforms"),               @offsetOf(S, "deforms"),        @offsetOf(S, "numUnfoggedPasses"),
+        @offsetOf(S, "stages"),                       @offsetOf(S, "optimalStageIteratorFunc"), @offsetOf(S, "clampTime"),      @offsetOf(S, "timeOffset"),
+        @offsetOf(S, "currentShader"),                @offsetOf(S, "expireTime"),               @offsetOf(S, "remappedShader"), @offsetOf(S, "shaderStates"),
+        @offsetOf(S, "next"),                         @offsetOf(S, "askedLightmap"),            @sizeOf(St),                    @offsetOf(St, "bundle"),
+        @offsetOf(St, "rgbWave"),                     @offsetOf(St, "rgbGen"),                  @offsetOf(St, "alphaWave"),     @offsetOf(St, "constantColor"),
+        @offsetOf(St, "stateBits"),                   @offsetOf(St, "isDetail"),                @sizeOf(B),                     @offsetOf(B, "numImageAnimations"),
+        @offsetOf(B, "tcGen"),                        @offsetOf(B, "tcGenVectors"),             @offsetOf(B, "numTexMods"),     @offsetOf(B, "texMods"),
+        @offsetOf(B, "videoMapHandle"),               @offsetOf(B, "isVideoMap"),               @sizeOf(T),                     @offsetOf(T, "wave"),
+        @offsetOf(T, "matrix"),                       @offsetOf(T, "translate"),                @offsetOf(T, "rotateSpeed"),    @sizeOf(sh.DeformStage),
+        @offsetOf(sh.DeformStage, "deformationWave"), @offsetOf(sh.DeformStage, "bulgeSpeed"),  @sizeOf(sh.WaveForm),           @sizeOf(sh.SkyParms),
+        @offsetOf(sh.SkyParms, "innerbox"),           @sizeOf(sh.FogParms),
     };
     const consts = [_]c_int{
         sh.MAX_SHADERS,            sh.MAX_SHADER_STAGES, sh.TR_MAX_TEXMODS, sh.MAX_IMAGE_ANIMATIONS,           sh.MAX_SHADER_DEFORMS,      sh.MAX_STATES_PER_SHADER,
@@ -905,6 +905,83 @@ test "generated shader text gives what tr_shader.c gives, under varied settings"
     }
     std.debug.print("generated: {d} cases, {d} with a drop\n", .{ cases, dropped });
     try testing.expect(0 < dropped);
+}
+
+/// The shader that these ask for the last, and what all shaders are then; null
+/// if the text isn't taken
+fn lastOf(calls: []const Call) !?struct { *sh.Shader, []u8 } {
+    var run = try runSide(false, calls, &.{});
+    defer run.deinit();
+    for (run.rets.items[1..]) |ret| if (ret < 0) return null;
+    if (run.rets.items.len < calls.len) return null;
+    return .{ s_shader(run.rets.items[run.rets.items.len - 1], 0).?, try gpa.dupe(u8, run.dump) };
+}
+
+test "one shader for all lightmaps only if it is the same with each" {
+    var prng: std.Random.DefaultPrng = .init(11);
+    const r = prng.random();
+    var shared: usize = 0;
+    var own: usize = 0;
+    for (0..300) |case| {
+        errdefer std.debug.print("case {d}\n", .{case});
+        var files: Files = .{};
+        defer files.deinit();
+        try genFiles(r, &files);
+        var settings = Settings.random(r);
+        settings.lightmaps = 4;
+        settings.apply();
+        files.apply();
+        for (0..6) |_| {
+            const name = lookup(r);
+            if (name.len == 0) continue;
+            const first: Call = .{ .op = .find, .a = name, .i = 0, .j = 1 };
+            const second: Call = .{ .op = .find, .a = name, .i = 3, .j = 1 };
+            const a = try lastOf(&.{ .{ .op = .init }, first }) orelse continue;
+            defer gpa.free(a[1]);
+            const is_shared = a[0].askedLightmap == -1;
+            // asked for alone, either gives the same
+            const b = try lastOf(&.{ .{ .op = .init }, second }) orelse return error.OnlyOneIsTaken;
+            defer gpa.free(b[1]);
+            if (is_shared) try testing.expectEqualStrings(a[1], b[1]);
+            // (the name may be one the renderer itself has asked for)
+            const both = try runSide(false, &.{ .{ .op = .init }, first, first, second }, &.{});
+            defer @constCast(&both).deinit();
+            const got = both.rets.items[1..];
+            try testing.expectEqual(got[0], got[1]);
+            const it = s_shader(got[0], 0).?;
+            try testing.expectEqual(it.askedLightmap == -1 or it.defaultShader != 0, got[0] == got[2]);
+            if (it.askedLightmap == -1) shared += 1 else own += 1;
+        }
+    }
+    std.debug.print("{d} for all lightmaps, {d} not\n", .{ shared, own });
+    try testing.expect(100 < shared and 100 < own);
+}
+
+test "with r_vertexLight a shader can still show its lightmap" {
+    var files: Files = .{};
+    defer files.deinit();
+    try files.add("a.shader", "textures/two\n{\n{\nmap $lightmap\n}\n{\nmap $lightmap\nblendFunc add\n}\n}\ntextures/plain\n{\n{\nmap textures/a.tga\nrgbGen exactVertex\n}\n}\n");
+    const calls = [_]Call{
+        .{ .op = .init },
+        .{ .op = .find, .a = "textures/two", .i = 0, .j = 1 },
+        .{ .op = .find, .a = "textures/two", .i = 1, .j = 1 },
+        .{ .op = .find, .a = "textures/plain", .i = 0, .j = 1 },
+        .{ .op = .find, .a = "textures/plain", .i = 1, .j = 1 },
+        // on a model, as before
+        .{ .op = .find, .a = "textures/plain", .i = -1, .j = 1 },
+        .{ .op = .find, .a = "textures/plain", .i = -3, .j = 1 },
+        .{ .op = .find, .a = "textures/two", .i = 0, .j = 1 },
+    };
+    const settings: Settings = .{ .vertex_light = true };
+    try compareRun(&files, settings, &calls, &.{});
+    var run = try runSide(false, &calls, &.{});
+    defer run.deinit();
+    const got = run.rets.items;
+    try testing.expect(got[1] != got[2]);
+    try testing.expectEqual(got[1], got[7]);
+    try testing.expectEqual(got[3], got[4]);
+    try testing.expectEqual(got[3], got[5]);
+    try testing.expect(got[3] != got[6]);
 }
 
 test "a file that cannot be read drops with tr_shader.c's message" {

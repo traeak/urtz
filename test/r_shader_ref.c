@@ -630,8 +630,8 @@ static void dump_bundle( const textureBundle_t *b ) {
 static void dump_shader( const shader_t *sh ) {
 	int k;
 
-	D( "shader %d %s lm %d sorted %d sort %08x default %d explicit %d surf %08x contents %08x merge %d sky %d\n",
-		sh->index, sh->name, sh->lightmapIndex, sh->sortedIndex, fbits( sh->sort ), sh->defaultShader,
+	D( "shader %d %s lm %d asked %d sorted %d sort %08x default %d explicit %d surf %08x contents %08x merge %d sky %d\n",
+		sh->index, sh->name, sh->lightmapIndex, sh->askedLightmap, sh->sortedIndex, fbits( sh->sort ), sh->defaultShader,
 		sh->explicitlyDefined, sh->surfaceFlags, sh->contentFlags, sh->entityMergable, sh->isSky );
 	D( " sky %08x", fbits( sh->sky.cloudHeight ) );
 	for ( k = 0; k < 6; k++ ) {
@@ -727,7 +727,7 @@ const int s_layout[] = {
 	offsetof( shader_t, fogPass ), offsetof( shader_t, numDeforms ), offsetof( shader_t, deforms ), offsetof( shader_t, numUnfoggedPasses ),
 	offsetof( shader_t, stages ), offsetof( shader_t, optimalStageIteratorFunc ), offsetof( shader_t, clampTime ), offsetof( shader_t, timeOffset ),
 	offsetof( shader_t, currentShader ), offsetof( shader_t, expireTime ), offsetof( shader_t, remappedShader ), offsetof( shader_t, shaderStates ),
-	offsetof( shader_t, next ),
+	offsetof( shader_t, next ), offsetof( shader_t, askedLightmap ),
 	sizeof( shaderStage_t ), offsetof( shaderStage_t, bundle ), offsetof( shaderStage_t, rgbWave ), offsetof( shaderStage_t, rgbGen ),
 	offsetof( shaderStage_t, alphaWave ), offsetof( shaderStage_t, constantColor ), offsetof( shaderStage_t, stateBits ), offsetof( shaderStage_t, isDetail ),
 	sizeof( textureBundle_t ), offsetof( textureBundle_t, numImageAnimations ), offsetof( textureBundle_t, tcGen ), offsetof( textureBundle_t, tcGenVectors ),
