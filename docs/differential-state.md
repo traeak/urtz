@@ -133,6 +133,35 @@ subsystem.
 6. **Not started: cgame (760k of QVM) and ui.** There is no client-side oracle yet — the
    harness compares *server* trap streams — so a client differential has to be built first.
 
+## What the headline does not show
+
+`missing` / `extra` are computed against the aligned prefix: once the one shared ordering
+divergence is hit, positional extras are no longer counted. So `0 missing, 0 extra` means
+"nothing missing before the first reordering", not "identical multisets". Counting trap types
+over the whole files shows what the number hides — `dmg`, port against oracle:
+
+| map | G_POINT_CONTENTS | G_TRACE | G_LINKENTITY | headline |
+|---|---|---|---|---|
+| firingrange | 83 vs 83 | 157 vs 157 | **123 vs 122** | 0 missing / 0 extra |
+| mandolin | **232 vs 215** | 235 vs 235 | 388 vs 388 | 0 missing / 0 extra |
+| abbey | **83 vs 84** | 145 vs 145 | **112 vs 111** | 1 missing / 0 extra |
+| austria | **83 vs 84** | 148 vs 148 | **104 vs 103** | 1 missing / 0 extra |
+
+All of it sits in the death/ragdoll machinery. Two concrete leads:
+
+* **abbey, austria** — one `G_POINT_CONTENTS` the game issues and the port does not, inside
+  the gib loop, between linking one limb and tracing the next (oracle abbey record 11907, at
+  the corpse origin `(-2000, 976, -7)`):
+  `LINK limb156 → POINT_CONTENTS → TRACE → LINK limb157`. The per-trap table also shows the
+  port linking and unlinking one entity (155) three times where the game does it twice.
+* **mandolin** — the port issues 17 more point-contents probes than the game across the run,
+  with `0 missing` reported. That is the same ragdoll/camera area as mandolin's 16 `dmg` value
+  diffs, so the two are probably one mechanism; the count difference is the cheaper signal to
+  chase, because unlike the values it does not move when the sequence shifts.
+
+Use the per-type table for anything in this subsystem; the headline is only trustworthy for
+scenario-level shape.
+
 ## Trust notes
 
 * A number is only comparable to another number recorded by the same recorder version. When
