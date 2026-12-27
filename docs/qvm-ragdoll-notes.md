@@ -1504,3 +1504,50 @@ law question is downstream of a counting difference and no amount of formula twe
 it.  Until that is done, do not re-fit the constants: the currently fitted law already
 reproduces three of four maps' limb velocities to five decimals, which is precisely the
 situation where fitting hides a bug.
+
+## Both hypotheses killed: the RNG streams are provably identical
+
+Recorded the `dmg` oracle with `QVMREC_WATCH=21044` — 21044 (0x5234) being the RNG state, read
+straight out of `func36717`, which is 61 instructions and worth writing down because it settles
+the width question:
+
+```c
+int rng(void) { x ^= x << 5; x ^= x << 21; x = (unsigned)x >> 27 ^ ...; return x & 32767; }
+```
+
+Three `OP_STORE4`s per draw, so 98 writes to 21044 = a 2-word reseed (state `1337 → 0x3e7 →
+0x87a9`) plus **32 draws**. Taking `state & 32767` after each draw's third write gives the
+game's draw sequence:
+
+```text
+29315, 8934, 32310, 14580, 9832, 27502, 1696, 21178, 1508, 14716, 5886, 18735, 27870, 30493,
+5291, 475, 15018, 28644, 4980, 32247, 17173, 8621, 5126, 5338, 3996,
+31761, 32314, 14697, 5199,          <-- indices 25..28
+7596, 10275, 11334
+```
+
+The port's `GIB` print reports limb 1 as `d1=31761 d2=32314` and limb 2 as `d1=14697 d2=5199`.
+**Those are the game's values at indices 25, 26, 27, 28 — in order, identical.** So:
+
+* there is no extra draw anywhere before the first limb's z term;
+* the port's draw count at the kill already matches the game's;
+* the width question is moot: the same 15-bit `& 32767` values feed both sides; and
+* `rngDraw()` is a faithful port of `func36717` (shifts 5/21/27 and the 15-bit mask, exactly).
+
+The remaining difference — oracle `v[2] = 240.0312`, port `240.028290` on identical inputs — is
+therefore purely arithmetic, in one of exactly two places.
+
+1. **The pitch fed to `AngleVectors`.** The port hardcodes `10.986328125` (the short-angle 2000
+   that `ps.viewangles[0]` reaches under URT's delta-angle model). If the game's stored value
+   differs by ~1.9e-7 rad, `forward[2] = -sin(pitch)` shifts by ~2.9e-5·... — enough to move
+   `150·f[2]` by 0.003, while `f[0] = cp·cy` and `f[1] = cp·sy` change only at second order
+   (~1e-8), i.e. **exactly the signature observed**: x and y bit-exact, z off.
+2. **The z term's form.** But a pure scale change is ruled out by limb 2: limb 1's term is
+   `+48.6145` and limb 2's is `-34.137`, and both oracles sit *above* the port (`+0.0029` and
+   `+0.00012`), same sign, different magnitude — a multiplier error would move them in opposite
+   directions.
+
+So hypothesis 1 is the leading candidate, and it is measurable the same way this was: watch the
+`playerState_t.viewangles[0]` word (the ejection reads it at `client->ps + 152`) through the
+kill frame and compare it against the constant the port supplies. Do not touch the z formula
+first — the limb-2 sign pattern says it is not the multiplier.
