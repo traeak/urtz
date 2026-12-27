@@ -610,3 +610,32 @@ Not modelled, deliberately, and each one is why the remaining numbers are what t
   is where it gets fixed, not here.
 * 20 surplus `G_ENTITIES_IN_BOX` and a handful of surplus srvcmd/configstring/userinfo calls
   predate this change and are visible only in the per-trap table, not in the headline number.
+
+## Unlink is not free: `fire` reaches 0 missing / 0 extra
+
+The last five shape diffs were `G_LOCATE_GAME_DATA`, and the cause was an assumption about
+`G_FreeEntity`. The port released a shot's impact temporary by unlinking it and pushing the
+slot back onto the spawn free list. That is what `G_FreeEntity` does, and the oracle's
+`unlink ent N` followed by `TRAP_MEMSET N 0 880` looked like exactly that.
+
+But compare *which entities get unlinked* over the run, oracle against port:
+
+| slot | oracle unlinks | port unlinks |
+|---|---|---|
+| 118 / 119 / 121 (spawn-phase temps: step bodies, bombsites) | 7 / 7 / 5 | 2 / 1 / 1 |
+| 122 … 124 | 2 each | 11 / 15 / 4 |
+| 125 … 129 | 1 each | 0 |
+
+The game allocates 122 through 129 as *fresh high-water slots* — hence the seven locates —
+and unlinks each once or twice. The port, handing expired slots back, recycles 122 and 123
+relentlessly and never needs a new slot. So within this trace a shot temporary's slot leaves
+the pool for good: unlink happens, free does not. Meanwhile slots 118/119/121 *are* recycled
+by the game, which is why the other temporaries keep `free_slot = true`.
+
+`addPendingUnlinkAt` therefore takes a `free_slot` flag; `fireWeapon` passes `false`. Whether
+URT frees the bullet effect later (round restart is the obvious candidate) is outside the
+recorded window; nothing in it reuses the slot, so neither does the port.
+
+Zig footnote: this started as a defaulted parameter, and Zig has no default function
+arguments — struct fields have defaults, parameters don't — so all six call sites name the
+flag explicitly.

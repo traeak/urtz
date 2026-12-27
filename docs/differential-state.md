@@ -35,7 +35,7 @@ agree to within 2 f32 ulp — quantization noise rather than divergent logic.
 | `ffa` | **2**/0/**1**/**3** | 0/0/0/**108** | 0/0/0/**96** | 0/0/0/**2** | 5, 18, **157**, 20 |
 | `dmg` | 0/0/**1**/**21** | 0/0/**1**/**16** | **1**/0/**1**/**1** | **1**/0/**1**/**1** | 2 (mand), 5 (austria) |
 | `wpn` | 0/0/**1**/0 | 0/0/**1**/0 | 0/0/**1**/0 | 0/0/**1**/0 | — |
-| `fire` | **6**/0/**1**/**18** | **6**/0/**1**/**18** | **6**/0/**1**/**18** | **6**/0/**1**/**19** | — |
+| `fire` | **0**/0/**1**/**18** | **0**/0/**1**/**18** | **0**/0/**1**/**18** | **0**/0/**1**/**19** | — |
 
 Read it as: four scenarios exact on every map; the spawn/join/freeze path exact in shape and
 value (`wpn`); and three real gaps — Free-For-All values, ragdoll velocities, and the weapon
@@ -57,12 +57,17 @@ subsystem.
 
 ## Open items, ranked by what they are
 
-1. **`fire`, 6 missing on every map** (was 147/140/140/147 before the first firing
-   increment; `docs/weapon-give.md` has the shot block and what is still not modelled). Both
-   sides now emit 30 bullet traces. The 6 are `G_LOCATE_GAME_DATA`: the game allocates six
-   more new entity slots than the port because the free-lists start in different states. The
-   18–19 value diffs are the bullet trace endpoints, which need RNG-stream alignment — the
-   spread *envelope* is measured (3.07°) but the law is not.
+1. **`fire` is shape-clean: 0 missing, 0 extra on all four maps** (from 147/140/140/147 at
+   the first firing increment; `docs/weapon-give.md` has the shot block). What closed the
+   last five was **unlink is not free**: the game unlinks a shot's impact temporary at
+   +300 ms but never reuses that slot inside the recorded run, so it walks the entity
+   high-water mark from 122 to 129 — seven `G_LOCATE_GAME_DATA` — while a port that returns
+   the expired slot to the free list happily recycles slot 122 fifteen times and never
+   extends at all. The visible symptom was exactly that histogram: oracle unlinks 122–124
+   twice each and 125–129 once each, port unlinked 122 eleven times and 123 fifteen.
+   The remaining `fire` number is 18–19 **value** diffs: bullet trace endpoints, which need
+   the random stream aligned with the QVM's per firing frame — the spread *envelope*
+   (3.07°) is measured, the law is not. Plus the one shared ordering divergence (item 4).
    The shape of one shot, for reference —
    `G_UNLINKENTITY, G_TRACE, G_LINKENTITY, G_LINKENTITY` after the move's `G_SNAPVECTOR` and
    before the frame's two sweeps, plus the frame's own relink — and the constants (range

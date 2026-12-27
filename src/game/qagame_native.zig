@@ -2009,7 +2009,7 @@ fn runFrame() void {
         // first mover (ents 132..160) emit their configstrings, then
         // the three func_rotating cycles (196, 197, 319), then the
         // last 3 triggers (320, 321, 323) land after the movers.
-        const Job = struct { ent: c_int, kind: u8, idx: usize };
+        const Job = struct { ent: c_int, kind: u8, idx: usize, free_slot: bool = true };
         var jobs: [MAX_GENTITIES]Job = undefined;
         var njobs: usize = 0;
         var mj: usize = 0;
@@ -2035,10 +2035,16 @@ fn runFrame() void {
         var pi: usize = 0;
         while (pi < pending_unlink_count) {
             if (pending_unlink[pi] >= 0 and level_time >= pending_unlink[pi]) {
-                jobs[njobs] = .{ .ent = pending_unlink_ent[pi], .kind = 1, .idx = 0 };
+                jobs[njobs] = .{
+                    .ent = pending_unlink_ent[pi],
+                    .kind = 1,
+                    .idx = 0,
+                    .free_slot = pending_free_slot[pi],
+                };
                 njobs += 1;
                 pending_unlink[pi] = pending_unlink[pending_unlink_count - 1];
                 pending_unlink_ent[pi] = pending_unlink_ent[pending_unlink_count - 1];
+                pending_free_slot[pi] = pending_free_slot[pending_unlink_count - 1];
                 pending_unlink_count -= 1;
             } else pi += 1;
         }
@@ -2064,9 +2070,15 @@ fn runFrame() void {
                     // list (the oracle's unlink + `TRAP_MEMSET 880`; the
                     // memset is structural).  Reuse is observed: mandolin
                     // recycles expired temp body 407 for the step event.
+                    //
+                    // `free_slot == false` is unlink WITHOUT the free.  Shot
+                    // temporaries behave that way over the recorded run: see
+                    // the note in fireWeapon.
                     trapUnlinkEntity(&g_entities[@intCast(j.ent)]);
-                    free_list[free_count] = @intCast(j.ent);
-                    free_count += 1;
+                    if (j.free_slot) {
+                        free_list[free_count] = @intCast(j.ent);
+                        free_count += 1;
+                    }
                 },
                 3 => mrsentryThink(j.idx),
                 4 => placeOneCtfFlag(j.idx),
@@ -2162,7 +2174,7 @@ fn respawnFlush(cn: usize) void {
     // not a fresh allocation; it expires ~400ms later (RUN#609).
     const part0: c_int = @intCast(corpse_parts[cn][0]);
     trapLinkEntity(&g_entities[@intCast(part0)]);
-    addPendingUnlinkAt(part0, level_time + 450); // expires at t=30450 (oracle #609)
+    addPendingUnlinkAt(part0, level_time + 450, true); // expires at t=30450 (oracle #609)
 }
 
 /// The oracle's frame-1 live-spawn completion: spawn-point selection, the
@@ -2667,12 +2679,12 @@ fn handleCommand(client_num: ?usize, from_console: bool) CmdResult {
             // The first corpse part (the flat blood/gib sprite the QVM
             // links first) is a transient effect: G_FreeEntity 400ms
             // after the kill (oracle mandolin: `unlink ent 407` RUN#43).
-            addPendingUnlinkAt(@intCast(corpse_parts[cn][0]), level_time + 350);
+            addPendingUnlinkAt(@intCast(corpse_parts[cn][0]), level_time + 350, true);
             // Corpse limb bodies expire exactly 30 s after death — the
             // same window that gates respawn (oracle: unlink 408/409 at
             // the first frame past death+30000, mandolin RUN#636).
-            addPendingUnlinkAt(@intCast(corpse_parts[cn][1]), level_time + 30000);
-            addPendingUnlinkAt(@intCast(corpse_parts[cn][2]), level_time + 30000);
+            addPendingUnlinkAt(@intCast(corpse_parts[cn][1]), level_time + 30000, true);
+            addPendingUnlinkAt(@intCast(corpse_parts[cn][2]), level_time + 30000, true);
             // PM_DEAD: gravity + slideMove (the death camera).  The
             // ejection vector clipped to the ground plane: watchpoint
             // captures the raw store (-10.825,-4.593,-2.595) from
@@ -3369,10 +3381,13 @@ var flags_placed: bool = false;
 const TEMP_ENTITY_LIFETIME_MS: c_int = 350;
 var pending_unlink: [MAX_CLIENTS]c_int = @splat(-1);
 var pending_unlink_ent: [MAX_CLIENTS]c_int = @splat(-1);
+/// Whether the expiry also returns the slot to the free list.  Default true (G_FreeEntity).
+/// Shot temporaries are the exception: see `fireWeapon`.
+var pending_free_slot: [MAX_CLIENTS]bool = @splat(true);
 var pending_unlink_count: usize = 0;
 
 fn addPendingUnlink(ent_idx: c_int) void {
-    addPendingUnlinkAt(ent_idx, level_time + TEMP_ENTITY_LIFETIME_MS);
+    addPendingUnlinkAt(ent_idx, level_time + TEMP_ENTITY_LIFETIME_MS, true);
 }
 
 /// Like addPendingUnlink but with an explicit expiry time.  The oracle
@@ -3386,10 +3401,14 @@ fn addPendingUnlink(ent_idx: c_int) void {
 var post_unlink_ent: c_int = -1;
 var post_unlink_at: c_int = 0;
 
-fn addPendingUnlinkAt(ent_idx: c_int, at_ms: c_int) void {
+/// `free_slot` says whether the expiry also returns the slot to the free list, i.e. whether
+/// this is G_FreeEntity (true, the usual case) or a bare unlink (false: shot temporaries,
+/// whose slots the game never reuses within the recorded run - see fireWeapon).
+fn addPendingUnlinkAt(ent_idx: c_int, at_ms: c_int, free_slot: bool) void {
     if (pending_unlink_count < pending_unlink.len) {
         pending_unlink[pending_unlink_count] = at_ms;
         pending_unlink_ent[pending_unlink_count] = ent_idx;
+        pending_free_slot[pending_unlink_count] = free_slot;
         pending_unlink_count += 1;
     }
 }
@@ -4370,7 +4389,19 @@ fn fireWeapon(cn: usize) void {
     // queue and returns the slot to the free list, instead of a bespoke release here.
     // Lifetime measured as exactly 6 frames (300 ms) over the shots of the `fire` oracle:
     // every link/unlink pair for slots 122..129 has that same delta.
-    addPendingUnlinkAt(@intCast(idx), level_time + BULLET_LIFETIME);
+    //
+    // The slot is NOT handed back to the free list, though - unlink is not free.  Evidence
+    // is the unlink histogram of the `fire` oracle against this port's: the game unlinks
+    // each of 122, 123, 124 twice and 125..129 once, and allocates each of them fresh; the
+    // port, when it pushed expired slots back, recycled 122 eleven times and 123 fifteen
+    // times and never needed a new slot.  So over the recorded window a shot temporary's
+    // slot leaves the pool for good, which is why the game runs the high-water mark up to
+    // 129 (seven G_LOCATE_GAME_DATA) while the port never extends past 122.  The other
+    // temporaries (step bodies, corpse parts, bombsites) DO come back: the game unlinks
+    // 118 and 119 seven times each and 121 five times, reusing them.  Whether URT frees the
+    // bullet effect at some later event (round restart, say) is outside this trace; nothing
+    // in it reuses the slot, so the port does not either.
+    addPendingUnlinkAt(@intCast(idx), level_time + BULLET_LIFETIME, false);
 }
 
 fn liveThinkTail() void {
@@ -4566,7 +4597,7 @@ fn runPmove(cn: usize) void {
         // The corpse's slot entity disappears one frame later
         // (oracle: `unlink ent 0` in the RUN after the burst; the pending
         // clock is the level_time mirror, hence +100 from here).
-        addPendingUnlinkAt(@intCast(cn), level_time + 100);
+        addPendingUnlinkAt(@intCast(cn), level_time + 100, true);
     }
     pmoveCycle(cn);
 }
