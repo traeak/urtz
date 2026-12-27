@@ -108,6 +108,11 @@ pub var store_sink: ?*const fn (pc: u32, addr: u32, value: i32) void = null;
 /// shot.  The stdout trace stays unfiltered - it is used for histograms, where the pc is the point.
 pub var store_pc_lo: u32 = 0;
 pub var store_pc_hi: u32 = 0;
+/// Block-copy counterpart.  `VectorCopy` lowers to `OP_BLOCK_COPY`, so a store-only trace cannot see
+/// a vec3 being moved at all - which is exactly how the shot's aim vector stayed invisible: the
+/// spread sample writes were visible, the 12-byte copy feeding them was not.  Same pc window as
+/// `store_pc_lo/hi`, because the point is to watch one function's copies across a whole run.
+pub var blk_sink: ?*const fn (pc: u32, dst: u32, src: u32, len: u32, w0: u32, w1: u32, w2: u32) void = null;
 
 /// Locate a field whose address is not otherwise observable from the trap stream, by scanning
 /// the data segment for a value the harness already knows: pass the bit pattern of, say, the
@@ -420,6 +425,23 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                     pc += 1;
                 },
                 .block_copy => {
+                    if (store_trace_on) {
+                        if (blk_sink) |sink| {
+                            const p: u32 = @intCast(pc);
+                            if (store_pc_hi == 0 or (p >= store_pc_lo and p < store_pc_hi)) {
+                                const bm: i32 = vm.dataMask;
+                                const bs: i32 = r0 & bm;
+                                const bd: i32 = r1 & bm;
+                                const bl: i32 = code[pc];
+                                var bw: [3]u32 = .{ 0, 0, 0 };
+                                var bi: usize = 0;
+                                while (bi < 3 and @as(i32, @intCast(bi)) * 4 < bl) : (bi += 1) {
+                                    bw[bi] = @bitCast(ld32(image, @bitCast(vm.dataMask), bs +% @as(i32, @intCast(bi)) * 4));
+                                }
+                                sink(p, @intCast(bd), @intCast(bs), @intCast(bl), bw[0], bw[1], bw[2]);
+                            }
+                        }
+                    }
                     if (watch_len > 0) {
                         const s0 = r0 & vm.dataMask;
                         const e0 = (r0 +% (code[pc] -% 1)) & vm.dataMask;

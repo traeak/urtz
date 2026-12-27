@@ -1156,16 +1156,51 @@ from a per-weapon table field at `+16` (with a sibling at `+40` clamped to 30000
 skill). The yaw coefficient I measured, −1.83°/unit-of-sample, should decompose into that table field
 times DEG2RAD — checking that identity is the cheapest way to close the remaining 0.31°.
 
-Revised next step: (1) make the extractor distinguish "slot not written this shot" from "slot holds
-0", then re-correlate — that alone tells me whether any genuine accumulator exists; (2) read the
-per-weapon field at table offset +16 for the firing weapon and test `yaw_off = x * table[+16] *
-DEG2RAD` directly; (3) the pitch side needs the aim vector that the `BLKCPY` at ix 290556 actually
-copies. `QVMREC_FIND` cannot do it — it only runs at end of recording, and this vector is transient.
-But `OP_BLKCPY` is not instrumented by the store trace at all, and this is the one place in the
-investigation where that is the actual blocker rather than an excuse: adding a block-copy sink
-(dst/src/len, or better the copied words themselves) is a few lines in `src/vm/interp.zig`, and it
-would print the exact 12 bytes the shot's aim is built from on every frame, which settles in one run
-whether the aim pitch moves at fire time.
+### The block-copy sink, and the aim-vector hypothesis dying
+
+Added `blk_sink` to `src/vm/interp.zig` (dst/src/len plus the first three source words, same pc window
+as the store sink, streamed into the recording). It produced exactly 30 records — one per shot — and
+answered the question immediately, in the negative:
+
+```text
+shot frame  8: BLKCPY src=0x18cc0 len=12 as_f=0.000000, 0.000000, 0.000000
+shot frame 11: BLKCPY src=0x18cc0 len=12 as_f=0.000000, 0.000000, 0.000000
+shot frame 13: BLKCPY src=0x18cc0 len=12 as_f=0.000000, 0.000000, 0.000000
+```
+
+`0x18cc0` is `gclient(0x18ca0) + 32`, i.e. the field right after the `playerState_t` origin at `+20` —
+a `deltaOrigin`-style vector, and it is **zero on every shot** because the player is standing still.
+So the 12-byte copy is not the aim; the view angles enter as scalar reads (`client+152` is the pitch,
+which is where `QVMREC_FIND` put `10.986328125`). Hypothesis retired.
+
+The same run gave the two things actually worth having:
+
+1. **The retry loop is visible.** Frame 13 shows three `local28/local32` pairs before its trace
+   (-0.043336/-0.005707, then -0.003815/-0.094089, then the accepted -0.227424/-0.499100), while
+   frames 8 and 11 accept on the first attempt. That is the 12-draws-per-shot observation explained:
+   three attempts, last one used, and any fixed stream offset is meaningless — confirming the earlier
+   conclusion by direct observation instead of inference.
+2. **The traced pitch really does move**, even though `ps.viewangles` does not: 10.98633 (frame 8),
+   10.96714 (frame 11), 10.87705 (frame 13). So the perturbation is applied to the direction used for
+   the trace, and the pitch component accumulates.
+
+### Where the law stands
+
+Combining the fits with the observed accumulation:
+
+```text
+yaw_off   ≈ -1.828 · local28          (+0.0065 per shot, +0.277·r²)   residual 0.31°
+pitch_off ≈ -1.931 · local32 - 0.0983 per shot                        residual 0.29°
+```
+
+Both residuals are now ~0.3° on a ±2° spread, and the remaining candidate explanation is that the
+game perturbs *angles* and then converts to a vector with `AngleVectors`, while I fit the *angles of
+the resulting vector*. That transform is nonlinear — `yaw = atan2(d_y, d_x)`, `pitch =
+atan2(-d_z, hypot(d_x,d_y))` — so a linear fit in angle space leaves exactly this kind of residue,
+growing with the sample magnitude. Next test, no new instrumentation needed: build the vector as
+`AngleVectors(aim + (yaw_s·local28, pitch_s·local32, 0))`, take its end point, and compare with the
+recorded trace end directly. If the residual collapses, the two scale constants are `yaw_s`, `pitch_s`
+— and `local56 = wpnTable[…+16]` is where they come from.
 
 Until then `fire` stays as measured: shape exact, 18–19 value diffs, placeholder spread untouched —
 but the mechanism, the sample distribution, the retry loop and the sign convention are now known

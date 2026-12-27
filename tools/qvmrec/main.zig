@@ -45,6 +45,16 @@ fn storeToStream(pc: u32, addr: u32, value: i32) void {
     r.line("WS {d} {x} {x} {x}", .{ store_frame, pc, addr, value });
 }
 
+fn blkToStream(pc: u32, dst: u32, src: u32, len: u32, w0: u32, w1: u32, w2: u32) void {
+    const r = store_rec orelse return;
+    const f0: f32 = @bitCast(w0);
+    const f1: f32 = @bitCast(w1);
+    const f2: f32 = @bitCast(w2);
+    r.line("BC {d} {x} dst={x} src={x} len={d} {x} {x} {x} as_f={d:.6},{d:.6},{d:.6}", .{
+        store_frame, pc, dst, src, len, w0, w1, w2, f0, f1, f2,
+    });
+}
+
 /// Frame boundaries go into the stream too: without them the store window can only be chosen from
 /// a guessed frame↔ms mapping, and every wrong guess produced a large, confident, empty trace.
 fn frameMark(fr: i32) void {
@@ -625,6 +635,7 @@ pub fn main(init: std.process.Init) !void {
                 store_rec = &rec;
                 store_frame = f;
                 harness.interp.store_sink = storeToStream;
+                harness.interp.blk_sink = blkToStream;
                 // QVMREC_PCRANGE=lo-hi restricts the *streamed* records to one function's byte
                 // range, which is what makes a whole-run trace affordable.
                 if (init.environ_map.get("QVMREC_PCRANGE")) |pr| {
