@@ -1019,10 +1019,11 @@ and one died immediately:
 - *"vectors move by `OP_BLOCK_COPY`, which the store trace does not instrument"* — **wrong**: this
   QVM contains **zero** `OP_BLOCK_COPY` instructions (`grep -c` over the whole listing), so lcc
   lowered every `VectorCopy` to plain `store4` pairs and the trace should see them.
-- *the frame I traced simply had no shot in it* — almost certainly the actual reason: `QVMREC_ST=42`
-  gave 72,897 store records but no float anywhere near the bullet's ~16,000-unit end coordinates,
-  and the shots land at ms 300, 500, 700… i.e. frames 6, 10, 14…, not 42. The negative result is
-  therefore about my choice of frame, not about the tracer.
+- *the frame I traced simply had no shot in it* — **this was the actual reason, and the follow-up
+  claim built on it was wrong.** `QVMREC_ST=42` had no shot; I then concluded from a
+  `QVMREC_ST=4-14` run that "frames 4–14 contain no shot either", which was false: I was grepping
+  for the literal `MASK_SHOT`, while the engine records `mask=100663297`. Shots are on frames 8, 11,
+  13, 16, … — inside the window I had just declared empty. The tracer was never the problem.
 
 A range window was added for exactly this (`QVMREC_ST=4-14`, 805k store records) and it produced a
 second, blunter negative: **no shot happens in frames 4–14 at all**, and the correlation is not
@@ -1037,8 +1038,80 @@ there the two `crandom()` draws feeding that shot can be read off the stream in 
 constant comes out of `func290493`'s float pool (0.4, 0.5, 0.6, 0.75, 0.8, 0.9, 1.25, 2.0 — plausible
 per-weapon spread multipliers).
 
-Until then `fire` stays as measured: shape exact, 18–19 value diffs, the placeholder spread term
-untouched — now with the game's random form pinned down rather than guessed.
+### Cracked open: the spread is rejection-sampled inside a disc
+
+The frame-marker work paid off immediately. Shots are on **frames 8, 11, 13, 16, 18, 20, 24 …**, so
+frames 4–14 did contain shots and my earlier "no shot in frames 4–14" was another bad grep — the
+engine prints `mask=100663297`, not the literal `MASK_SHOT` I was searching for. With a correct
+window, `func290493` turns out to hold the trace range itself (`16384.0`), `0.017453` (DEG2RAD), and
+ten RNG calls, and its own pc range covers the stores that write the trace argument buffer
+(`0x3fffcd8/cdc/ce0` got 16459.727 / 696.0 / −3061.377). So `func290493` **is** the spread function;
+`func291641` merely consumes the vector.
+
+The control flow that defeated every fit (ix 291053..291080):
+
+```c
+local28 = cr(d1, d2);            /* two draws: (d&32767)/32767 - 0.5, summed  */
+local32 = cr(d3, d4);            /* four draws per attempt                     */
+local128 = local28*local28 + local32*local32;
+if (local128 >= 1.0f)                  goto retry;   /* outside the unit disc */
+if (local40 * 0.15f <= local128)       goto accept;  /* inner cut-out          */
+retry: goto <redraw>;                                 /* variable draw count   */
+```
+
+**A rejection loop.** The number of draws a shot consumes is data-dependent, which is precisely why
+"draw at stream offset k" fits could never work — no fixed index exists. (It also explains the 12
+draws per shot window: three attempts, last one accepted.)
+
+Verified against the live locals on frame 8 rather than inferred — the stores immediately after each
+`random()` call, keyed by instruction index:
+
+```text
+ix 290999  local132 = 0x4b79 = 19321        ix 291003  local136 = 0x2440 = 9280
+ix 291024  local28  = -0.127140   ← cr(19321, 9280) computes -0.127140   EXACT
+ix 291028  local140 = 0x2c47 = 11335        ix 291032  local144 = 0x24a8 = 9384
+ix 291053  local32  = -0.367687   ← cr(11335, 9384) computes -0.367687   EXACT
+ix 291066  local128 =  0.151358   ← x²+y²     computes  0.151358         EXACT
+ix 291489  trace end x = 16459.726562  (also 696.0, −3061.376709 at 291508/291527)
+```
+
+To make this cheap across a whole run, the store sink now takes a pc window
+(`QVMREC_PCRANGE=861692-864971`, plus `QVMREC_ST=all`): 8.8 M records become the few hundred that
+belong to the spread function, and every shot's `(x, y, r²)` comes out of one recording. All 30 shots
+paired successfully.
+
+### What the numbers say now, and what is still missing
+
+| frame | local28 (x) | local32 (y) | r² | yaw_off | pitch_off | yaw_off / x |
+|---|---|---|---|---|---|---|
+| 8 | −0.127140 | −0.367687 | 0.151 | 0.00000 | −0.00000 | 0 |
+| 11 | −0.578204 | −0.415113 | 0.507 | +0.27563 | −0.01919 | −0.477 |
+| 16 | +0.538316 | −0.403424 | 0.453 | −0.44041 | −0.31598 | −0.818 |
+| 32 | +0.577685 | +0.578661 | 0.669 | −0.81311 | −2.19229 | −1.408 |
+| 56 | +0.928617 | +0.099307 | 0.872 | −1.93638 | −2.44943 | −2.085 |
+| 80 | −0.643666 | +0.138127 | 0.433 | +2.04120 | −4.06499 | −3.171 |
+| 84 | +0.170141 | −0.544939 | 0.326 | −0.60083 | −2.15594 | −3.531 |
+
+First-order law is clear: **yaw_off ≈ −1.80 · local28** (rms 0.32° against a ±2° spread), sign
+consistent throughout — `local28` is the yaw term, `local32` the pitch term.
+
+But `yaw_off / x` is **not** constant: it walks monotonically −0.48 → −3.53 over the burst, and
+`pitch_off` likewise drifts from 0 to −4.4 and then partly resets (frame 68: −4.44, frame 72: −1.99).
+The spread sample is stationary; the *multiplier* is not. That is an accumulating state — recoil/kick
+— scaled by the same sample, and it is the last thing between here and the exact law. It also refines
+the earlier claim that "aim is constant": the stored `ps.viewangles` is constant, but the direction
+the trace uses is not, so reading the view told me nothing about the perturbation. That is the third
+time this investigation confused "the field I can read" with "the field the game uses".
+
+Next step, now that per-shot (x, y) is exact and cheap: the multiplier must live in state written
+during the same call, so trace `func290493`'s stores *unfiltered* over three frames that bracket a
+kick change (e.g. 66, 68, 72) and diff the locals that persist — the accumulating field will show as
+a monotone sequence in that window. `local40` (the 0.15 inner-bound scale) and the 0.008727 = DEG2RAD/2
+constant are the two candidate scale factors to check against it.
+
+Until then `fire` stays as measured: shape exact, 18–19 value diffs, placeholder spread untouched —
+but the mechanism, the sample distribution, the retry loop and the sign convention are now known
+rather than guessed.
 
 ### Harness fixes found on the way
 

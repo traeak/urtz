@@ -95,6 +95,19 @@ pub var watch_len: i32 = 0;
 pub var watch_sink: ?*const fn (ms: i64, pc: u32, addr: u32, old: u32, new: u32) void = null;
 /// When true every OP_STORE4 prints pc+addr (write-histogram forensics).
 pub var store_trace_on: bool = false;
+/// Stream-ordered counterpart of `store_trace_on`.  The stdout form cannot answer "which stores
+/// built this trap's arguments", because the trap log and the store log go to two different files
+/// and neither carries a frame marker - a window chosen on a guessed frame boundary yields tens of
+/// thousands of apparently-clean records that simply missed the event.  A driver that routes stores
+/// into the same stream as the traps gets ordering for free, which is what makes the shot's vector
+/// writes findable at all.
+pub var store_sink: ?*const fn (pc: u32, addr: u32, value: i32) void = null;
+/// Optional pc window for `store_sink` (hi == 0 disables the filter).  Once the owning function of
+/// a shot is known, this is what makes a whole-run trace affordable: 70k records per frame becomes a
+/// few dozen, so the per-shot locals can be read out of one recording instead of one recording per
+/// shot.  The stdout trace stays unfiltered - it is used for histograms, where the pc is the point.
+pub var store_pc_lo: u32 = 0;
+pub var store_pc_hi: u32 = 0;
 
 /// Locate a field whose address is not otherwise observable from the trap stream, by scanning
 /// the data segment for a value the harness already knows: pass the bit pattern of, say, the
@@ -299,6 +312,12 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                 .store4 => {
                     if (store_trace_on) {
                         std.debug.print("WS {x} {x} {x}\n", .{ pc, r1, r0 });
+                        if (store_sink) |sink| {
+                            const p: u32 = @intCast(pc);
+                            if (store_pc_hi == 0 or (p >= store_pc_lo and p < store_pc_hi)) {
+                                sink(p, @intCast(r1), r0);
+                            }
+                        }
                     }
                     if (watch_pc_dump == pc) {
                         std.debug.print("WPD ms={d} ps={x} addr={x} val={d:.5}", .{ frame_ms, ps, r1, @as(f32, @bitCast(r0)) });

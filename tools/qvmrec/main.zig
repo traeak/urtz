@@ -35,6 +35,23 @@ fn rngWatchToStream(ms: i64, pc: u32, addr: u32, old: u32, new: u32) void {
     });
 }
 
+/// Target for the in-stream store trace (see the QVMREC_ST block in main).
+var store_rec: ?*Recorder = null;
+/// Carried on every record so a window that spans several frames is still attributable.
+var store_frame: i32 = 0;
+
+fn storeToStream(pc: u32, addr: u32, value: i32) void {
+    const r = store_rec orelse return;
+    r.line("WS {d} {x} {x} {x}", .{ store_frame, pc, addr, value });
+}
+
+/// Frame boundaries go into the stream too: without them the store window can only be chosen from
+/// a guessed frame↔ms mapping, and every wrong guess produced a large, confident, empty trace.
+fn frameMark(fr: i32) void {
+    const r = store_rec orelse return;
+    r.line("FRAME {d}", .{fr});
+}
+
 // interp.zig exports these with the C ABI; extern them to call in-binary.
 extern fn VM_PrepareInterpreter(vm: *Vm, header: *t.Header) void;
 extern fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int;
@@ -364,7 +381,6 @@ pub fn main(init: std.process.Init) !void {
         var it = std.mem.splitScalar(u8, wp, ',');
         interp.watch_addr = std.fmt.parseInt(i32, it.first(), 0) catch 0;
         interp.watch_len = if (it.next()) |l| std.fmt.parseInt(i32, l, 0) catch 0 else 4;
-
     }
     if (init.environ_map.get("QVMREC_CVARGLOB")) |cg| eng.cvar_glob_watch = cg;
     if (init.environ_map.get("QVMREC_LINKES")) |le| {
@@ -596,11 +612,30 @@ pub fn main(init: std.process.Init) !void {
                 if (std.mem.indexOfScalar(u8, stf, '-')) |dash| {
                     lo = std.fmt.parseInt(i32, stf[0..dash], 10) catch -1;
                     hi = std.fmt.parseInt(i32, stf[dash + 1 ..], 10) catch lo;
+                } else if (std.mem.eql(u8, stf, "all")) {
+                    lo = std.math.minInt(i32);
+                    hi = std.math.maxInt(i32);
                 } else {
                     lo = std.fmt.parseInt(i32, stf, 10) catch -1;
                     hi = lo;
                 }
                 harness.interp.store_trace_on = (f >= lo and f <= hi);
+                // Route the trace into the same file as the traps, and stamp frame boundaries, so
+                // "which stores precede this G_TRACE" is a lookup in one stream.
+                store_rec = &rec;
+                store_frame = f;
+                harness.interp.store_sink = storeToStream;
+                // QVMREC_PCRANGE=lo-hi restricts the *streamed* records to one function's byte
+                // range, which is what makes a whole-run trace affordable.
+                if (init.environ_map.get("QVMREC_PCRANGE")) |pr| {
+                    if (std.mem.indexOfScalar(u8, pr, '-')) |d| {
+                        harness.interp.store_pc_lo =
+                            std.fmt.parseInt(u32, pr[0..d], 10) catch 0;
+                        harness.interp.store_pc_hi =
+                            std.fmt.parseInt(u32, pr[d + 1 ..], 10) catch 0;
+                    }
+                }
+                frameMark(f);
             }
             var cmd = qvm_engine.UserCmd{};
             if (f > 4 and init.environ_map.get("QVMREC_NOATTACK") == null) cmd.buttons = 1; // BUTTON_ATTACK
