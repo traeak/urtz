@@ -650,3 +650,60 @@ recorded window; nothing in it reuses the slot, so neither does the port.
 Zig footnote: this started as a defaulted parameter, and Zig has no default function
 arguments — struct fields have defaults, parameters don't — so all six call sites name the
 flag explicitly.
+
+## `fire`'s remaining value diffs are not spread — the offsets don't have the right shape
+
+Re-measured instead of assumed. All 30 bullet traces (`|displacement| > 1000`) on
+`ut4_firingrange fire`, angles derived from `end − start`; the scenario never turns, so these
+offsets are the whole angular difference between the two sides:
+
+```text
+shot 0    yaw +0.00000   pitch 10.98633      <-- exactly the spawn view pitch, zero offset
+shot 1    yaw +0.27563   pitch 10.96714
+shot 2    yaw +0.14729   pitch 10.87705
+shot 4    yaw -0.45401   pitch  9.89627
+  ...
+max |yaw|   2.0412            pitch range 6.5487 .. 10.9863
+```
+
+Three structural facts, and the port's placeholder formula has none of them:
+
+1. **Yaw is symmetric** about zero (−1.94 … +2.04) and grows with shot index.
+2. **Pitch is one-sided**: it starts at exactly the spawn pitch `10.986328125` — offset *zero*,
+   not random — and only ever decreases, to 6.55. A symmetric random spread cannot produce a
+   distribution that is bounded on one side and pinned to the aim at the first sample.
+3. The port's own offsets are symmetric in *both* axes (±3.07 in yaw and ±3.07 in pitch),
+   stepped by 0.10233 because they come from `(draw % 61 − 30) · 3.07/30` — a placeholder built
+   to match the envelope I measured earlier. That envelope was mostly the view pitch moving, not
+   spread, so the fit inherited the wrong shape.
+
+Supporting measurement: this scenario burns **6 draws per shot** (180 draws / 30 shots, and the
+`QVMREC_WATCH=21044` histogram shows a steady 8-then-4 pattern per 200 ms bucket), so the RNG is
+definitely in the loop — but the first thing I found it doing in the fire path is nothing:
+
+```text
+func151254, instr 151376..151384
+   OP_CONST 32767 / OP_BAND / OP_CVIF      (float)(random() & 32767)
+   OP_CONST 0     / OP_MULF                * 0.0          <-- zeroed
+   OP_CONST 1114636288 / OP_ADDF           + 60.0
+   OP_CVFI / OP_STORE4                    → 60
+   ... 0.6 stored nearby; the second site is the same shape with +30.0 and 0.3
+```
+
+A draw scaled by a value that is zero in this config — the shape of a spread factor taken from a
+cvar, multiplied out. **Caveat, deliberately not glossed:** I have not established that this is
+the branch the scenario's rifle actually takes. `func151254`'s identity as the attack dispatcher
+came from a trap-to-function pc tally, and a 903-instruction `func291641` (the bullet path) makes
+**zero** RNG calls, which is itself either evidence that the spread happens upstream or evidence
+that my function attribution is off. Do not remove the port's spread term on the strength of this
+paragraph alone.
+
+So the next step is not RNG alignment — it is the **shooter's view angles per firing frame**.
+The one-sided pitch starting at exactly the spawn value and decaying toward the command's zero
+looks like URT's delta-angle model of the view (the same effect the ragdoll notes worked around
+by hardcoding `10.986328125` for the gib). Measure `ps.viewangles[0]` across the firing frames —
+`func217992` reads it at `client->ps + 152`, so a watch on that word through the fire run gives
+the ground truth the port's `viewangles` must reproduce; then re-check the bullet directions with
+the port's spread term zeroed, because if this config really has no random spread, the yaw
+residual after the view fix is the actual spread and should be measured fresh, not inherited
+from the 3.07° envelope.

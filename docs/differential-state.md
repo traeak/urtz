@@ -65,9 +65,15 @@ subsystem.
    the expired slot to the free list happily recycles slot 122 fifteen times and never
    extends at all. The visible symptom was exactly that histogram: oracle unlinks 122–124
    twice each and 125–129 once each, port unlinked 122 eleven times and 123 fifteen.
-   The remaining `fire` number is 18–19 **value** diffs: bullet trace endpoints, which need
-   the random stream aligned with the QVM's per firing frame — the spread *envelope*
-   (3.07°) is measured, the law is not. Plus the one shared ordering divergence (item 4).
+   The remaining `fire` number is 18–19 **value** diffs, and it is NOT a spread/RNG problem as
+   I first wrote here. The oracle's 30 bullet offsets are symmetric in yaw but **one-sided in
+   pitch**, starting at exactly the spawn view pitch (offset zero on shot 0) and decaying to
+   6.55 — which no symmetric random spread produces. The scenario does consume 6 draws per shot,
+   but the first RNG site found in the fire path multiplies its draw by zero. So the open item is
+   the **shooter's view-angle model**, not the spread law; measured offsets, the disassembly
+   excerpt, and the caveat about my function attribution are in `docs/weapon-give.md`
+   ("fire's remaining value diffs are not spread").'
+ Plus the one shared ordering divergence (item 4).
    The shape of one shot, for reference —
    `G_UNLINKENTITY, G_TRACE, G_LINKENTITY, G_LINKENTITY` after the move's `G_SNAPVECTOR` and
    before the frame's two sweeps, plus the frame's own relink — and the constants (range
