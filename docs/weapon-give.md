@@ -1197,10 +1197,40 @@ Both residuals are now ~0.3° on a ±2° spread, and the remaining candidate exp
 game perturbs *angles* and then converts to a vector with `AngleVectors`, while I fit the *angles of
 the resulting vector*. That transform is nonlinear — `yaw = atan2(d_y, d_x)`, `pitch =
 atan2(-d_z, hypot(d_x,d_y))` — so a linear fit in angle space leaves exactly this kind of residue,
-growing with the sample magnitude. Next test, no new instrumentation needed: build the vector as
-`AngleVectors(aim + (yaw_s·local28, pitch_s·local32, 0))`, take its end point, and compare with the
-recorded trace end directly. If the residual collapses, the two scale constants are `yaw_s`, `pitch_s`
-— and `local56 = wpnTable[…+16]` is where they come from.
+growing with the sample magnitude. ### That test, run, and it says no
+
+Fit the perturbation in the **tangent plane** instead — `dir = normalize(v0 + right·S·x + up·T·y)`,
+least squares over all 30 shots' measured unit directions (90 equations, 2 unknowns):
+
+```text
+vector-space fit:  S = -0.030944 (1.773°)   T = +0.013847 (0.793°)
+   residual as an angle: rms 2.247°   max 4.137°
+per-axis angle-space fit (previous section): rms 0.31°
+```
+
+Seven times worse, so the coupled vector model has the wrong shape: the result is much closer to
+*angles* being perturbed additively than to a fixed tangent-plane kick. The per-axis law with its
+per-shot additive term remains the best description:
+
+```text
+yaw_off   ≈ -1.828·x + 0.0065·k + 0.277·r²      residual ≈ 0.31°
+pitch_off ≈ -1.931·y - 0.0983·k                 residual ≈ 0.29°
+```
+
+One more thing I had glossed over: **the ray length is not exactly 16384.** Measured across the 30
+shots it spans 16384.0017 to 16435.5109, so `local60 = 16384.0` is an input and the magnitude gets
+adjusted by up to 0.3 %. The measured direction is `(end − start)/L`, so an unmodelled length term
+contaminates every fit that treats the endpoint as lying on a unit ray — a plausible contributor to
+the 0.3° floor, and the next thing to nail: what scales the length, and where the extra ~51 units
+come from. Still unmodelled, then: the per-shot additive drift (a genuine accumulator, not yet
+identified) and this length adjustment.
+
+### Environment note, since it bit the session
+
+`/tmp` is a 32 GB tmpfs and hit 100 %, which surfaced as `ENOSPC` on a script write — and one
+truncated heredoc nearly produced a half-written doc edit. The holder is `/tmp/claude-1000` at 31 GB,
+not this session's files: my largest artifact was a 209 MB trace, since deleted, and analysis output
+moved to `~/scratch/`. Left in place because removing another tool's scratch directory is not my call.
 
 Until then `fire` stays as measured: shape exact, 18–19 value diffs, placeholder spread untouched —
 but the mechanism, the sample distribution, the retry loop and the sign convention are now known
