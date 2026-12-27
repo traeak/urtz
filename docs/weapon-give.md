@@ -707,3 +707,43 @@ the ground truth the port's `viewangles` must reproduce; then re-check the bulle
 the port's spread term zeroed, because if this config really has no random spread, the yaw
 residual after the view fix is the actual spread and should be measured fresh, not inherited
 from the 3.07° envelope.
+
+## Draw-pairing search: negative, and why the arithmetic mis-led me twice
+
+Follow-up to the section above: rather than infer the spread from the offset *distribution*
+(30 samples cannot distinguish uniform from triangular — the mean/max ratios came out 0.370 and
+0.395, between the 0.50 and ~0.33 those two forms predict), I tried to pair the game's actual
+draws with its actual offsets, which would leave no free parameters at all. It did not resolve,
+and the reasons are worth recording.
+
+**What was searched.** Draws recovered from `QVMREC_WATCH=21044` (the RNG state word, read from
+`func36717`; a draw completes on the store at pc `0x1a8d3`, value masked `& 32767`) — 180 of them
+across the `fire` run. Offsets: yaw directly from each bullet's `end − start`; pitch after
+removing the linear drift measured in the previous section (`dpitch = −0.10993·i − 0.27999`,
+residuals symmetric −1.63/+1.71, 16 positive vs 14 negative). 2,920 fits over group sizes 3–7,
+start offsets 0–44, and every ordered pair of draws inside a group — plus single-draw fits later.
+
+**Result:** best rms 0.580° against the ~1e-4 a real law would give. No alignment explains the
+offsets as a difference of two masked draws.
+
+**Two counting errors that made the search look more thorough than it was.**
+
+1. I announced "6 draws per shot" from 180 ÷ 30, silently assuming every draw belongs to a shot.
+   The histogram in the same file already said otherwise — buckets of 3 and 21 draws at the
+   start of the run. With ~24 initialisation draws, the remainder is 156 ÷ 30 = **5.2**, so
+   there is no fixed per-shot group to index in the first place, and a "group of 6" can only be
+   an approximation that drifts out of phase.
+2. When I did try larger groups, the loop bounds `range(0, len(raw) − grp*n + 1)` went negative
+   for every group ≥ 7 and produced **zero candidates without any error** — the run printed
+   `0 fits tested` and then threw on `best[0]`. A scan whose candidate list can silently be empty
+   reports "no signal found" in exactly the same words as "the search worked and found nothing."
+   Assert the candidate count is nonzero before interpreting the best fit.
+
+**What would settle it.** Align by time rather than by index. The `W` lines carry the mirrored
+level clock, and shots happen on known frames (`level_time = f·50` with `f` even), so the draws
+whose `ms` falls in a shot's frame can be selected per shot without assuming any fixed group
+size — that also exposes which of the ~5.2 draws per shot belong to other consumers, which is
+what broke the index alignment. Until that is done, treat the earlier `* 0.0` observation in
+`func151254` as the strongest evidence about this config's spread — and the port's symmetric
+±3.07° placeholder as unjustified in both sign structure and magnitude, since nothing measured
+here supports it.
