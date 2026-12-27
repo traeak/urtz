@@ -1642,3 +1642,39 @@ the sign of `(d − 16384)`. "Both deltas are positive" was therefore the *signa
 correct answer, which I read as a refutation of it. When ruling a hypothesis out by
 differential reasoning, write the derivative of the actual expression, not of the one the
 variable names suggest.
+
+## The residue after the divisor fix is two different things, and only one is a bug
+
+With `dmg` down to 7/4/0/1 value diffs, the remaining diffs are not one phenomenon:
+
+**firingrange (7) and mandolin's #15776 — float fidelity, not a model error.**
+
+```text
+oracle: trace (379.08150,651.93230,42.88005)->(379.59510,644.58770,39.19339)   mins=maxs=±15
+native: trace (379.08148,651.93240,42.88006)->(379.59506,644.58777,39.19340)
+```
+
+Per-axis deltas of 2e-5 to 1e-4 at coordinates of 379…651, i.e. **relative ~3e-7 — one or two
+float32 ulps**, and the hit fraction agrees exactly (`f=1.000000` on both sides, six times). Same
+signature as the abbey `ffa` coordinate drift: the limb's position accumulates the last bits of a
+differently-ordered float expression. Nothing here is a wrong constant, and chasing it means
+matching the QVM's arithmetic order in the limb integrator word for word — worth doing only while
+already inside that code.
+
+**mandolin (#17228, #17229, #17505) — the death camera's slide direction, and this one is real.**
+
+```text
+oracle: trace (-859.46420,-385.50916,-312.31250)->(...,-312.56250)  f=0.056989
+native: trace (-859.46246,-385.50780,-312.31418)->(...,-312.56418)  f=0.048284
+```
+
+The hull is the player box (`-15,-15,-24 / 15,15,45`, `clip=65537`), the trace is the camera's
+0.25-unit descent probe, and the **fraction differs by 0.9%** — orders of magnitude too large for
+rounding, and in the same direction across all three samples. The camera's position and its slide
+vector are both slightly off (Δ ≈ 1.7e-3 in each axis), so the law that turns the ground plane
+into `v = t/|t| · 12` (see the dead-camera block in `pmove.zig`, with the 1.001 overClip) is not
+reproducing the game's direction exactly on this slope. That is the live bug in `dmg`, and
+mandolin is the only map whose terrain exposes it.
+
+Order of work, therefore: the camera slide law (real, localized, one map), and leave the
+1–2 ulp limb drift alone unless something else drags me back into the integrator.

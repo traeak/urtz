@@ -137,7 +137,13 @@ subsystem.
    project has kept hitting.
 
    These are real numbers, not format artifacts — they survived oracle regeneration, unlike
-   `wpn`'s old 74.
+   `wpn`'s old 74. The residue is now split into two kinds, in `docs/qvm-ragdoll-notes.md`
+   ("The residue after the divisor fix…"): firingrange's 7 and one of mandolin's 4 are **1–2
+   float32 ulps** of limb-position drift (hit fractions agree exactly), i.e. arithmetic order,
+   worth touching only from inside that integrator; mandolin's other 3 are a genuine difference in
+   the **death camera's slide** — its 0.25-unit descent probe reports `f=0.056989` against the
+   port's `0.048284`, 0.9%, same sign every time, on the slope only mandolin has. That is the live
+   bug in `dmg`.
 3. **`ffa` values, 108 / 96 / 2 / 3 with 157 near-ulp diffs on abbey.** Diagnosed rather than
    chased, because the number does not mean what it looks like.
    The near-ulp 157 are coordinate fields at |y| ~ 1400, where one float32 ulp is 1.7e-4: the
