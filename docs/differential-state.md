@@ -33,7 +33,7 @@ agree to within 2 f32 ulp — quantization noise rather than divergent logic.
 | `move` | 0/0/0/0 | 0/0/0/0 | 0/0/0/0 | 0/0/0/0 | 2 (fr, mand) |
 | `ctf` | 0/0/0/0 | 0/0/0/**4** | 0/0/0/0 | 0/0/0/**1** | 3 (fr), 2 (abbey) |
 | `ffa` | **2**/0/**1**/**3** | 0/0/0/**108** | 0/0/0/**96** | 0/0/0/**2** | 5, 18, **157**, 20 |
-| `dmg` | 0/0/**1**/**21** | 0/0/**1**/**16** | **1**/0/**1**/**1** | **1**/0/**1**/**1** | 2 (mand), 5 (austria) |
+| `dmg` | 0/0/**1**/**7** | 0/0/**1**/**4** | **1**/0/**1**/0 | **1**/0/**1**/**1** | 2 (mand), 5 (austria) |
 | `wpn` | 0/0/**1**/0 | 0/0/**1**/0 | 0/0/**1**/0 | 0/0/**1**/0 | — |
 | `fire` | **0**/0/**1**/**18** | **0**/0/**1**/**18** | **0**/0/**1**/**18** | **0**/0/**1**/**19** | — |
 
@@ -78,7 +78,17 @@ subsystem.
    disassembly profile as `G_POINT_CONTENTS ×2` and `G_SNAPVECTOR` per shot. The trap stream
    says otherwise — the per-shot `POINT_CONTENTS` gap is 2 and `SNAPVECTOR` gap 1, not 30.
    A static instruction mix is not a call sequence.
-2. **`dmg` value diffs, 21 + 16 + 1 + 1 — narrowed to the gib ejection's vertical term.**
+2. **`dmg` value diffs, now 7 + 4 + 0 + 1 (was 21 + 16 + 1 + 1).** Cause found and fixed:
+   the gib ejection's z term divides by 32768 where the QVM divides by **32767** — the RNG's
+   own maximum, `1.0f/32767` as a float literal at `func217992` instructions 218160..218170.
+   The relative difference in that constant is 3e-5, invisible to a fit; the error shows up as
+   `d·100·ΔK`, i.e. ~0.003 at the top of the draw range and ~0.0005 at the bottom, which is why
+   one limb looked badly off and another looked fine. Full account, the disassembly excerpt, and
+   the reasoning error that delayed it (a bogus "scale error would move the limbs opposite"
+   elimination) in `docs/qvm-ragdoll-notes.md`.
+   The original narrowing is kept below because the measurement method is the useful part:
+   deriving limb velocities from the traces via `end = o + v·0.05`, and proving the RNG streams
+   identical by watching data word 21044 under `QVMREC_WATCH`.
    First divergence on mandolin, oracle record #15771, a limb trace (`mins = maxs = ±15`,
    `mask=1023`, `clip=65537`):
 

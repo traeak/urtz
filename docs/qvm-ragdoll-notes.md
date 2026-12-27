@@ -1592,3 +1592,53 @@ number is wrong regardless of how it scores on the aggregate metric.
 `wpn` oracle is the cheats-*off* recording, so the cheats-enabled port accepted the `give` and
 shot at a game that had refused. Re-run with per-scenario env matching gives `wpn 0/0/1/0`.
 The matrix in this file's header is measured with matched env.
+
+## Resolved: the divisor is 32767, not 32768 (dmg value diffs 21/16/1/1 → 7/4/0/1)
+
+`func217992`, instructions 218160..218170, is the z term verbatim:
+
+```text
+OP_CONST 32767 / OP_BAND / OP_CVIF      (float)(random() & 32767)
+OP_CONST 939524352 / OP_MULF            * 3.0518510e-05   == 1.0f / 32767
+OP_CONST 1056964608 / OP_SUBF           - 0.5f
+OP_CONST 1120403456 / OP_MULF           * 100.0f
+OP_CONST 1130102784 / OP_ADDF           + 220.0f
+```
+
+The port had `r2 / 32768.0` — the same expression with the wrong divisor. `1.0f/32767` is
+3.0518510e-05 against `1.0f/32768`'s 3.0517578e-05, a relative difference of 3e-5 that a fit
+cannot see, and the effect scales with the draw itself: `Δv[2] = d·100·(1/32767 − 1/32768)`,
+which is +0.00295 at d = 32314 and +0.00048 at d = 5199. Both limbs then land on the oracle:
+
+```text
+              port /32768    port /32767    oracle
+limb 1        240.02829      240.03130      240.0312
+limb 2        157.27988      157.28036      157.2800
+```
+
+Measured after the change — `dmg`, missing/extra/order/value:
+
+| map | before | after |
+|---|---|---|
+| firingrange | 0/0/1/**21** | 0/0/1/**7** |
+| mandolin | 0/0/1/**16** | 0/0/1/**4** |
+| abbey | 1/0/1/1 | 1/0/1/**0** |
+| austria | 1/0/1/1 | 1/0/1/1 |
+
+No other scenario moved (boot/shot/live/move/ctf/fire/wpn/ffa all at their previous values),
+`zig build test` green. abbey's remaining `1 missing` is the separate limb-flight integrator
+item (`func224698`), not a velocity.
+
+### The elimination table above was wrong, in a way worth keeping
+
+One row read: *"a wrong multiplier or divisor — limb 1's term is +48.6 and limb 2's is −34.1; a
+scale error moves them in opposite directions, and both deltas are positive."* That reasoning
+killed the correct hypothesis, and the bug survived because of it.
+
+The error is that I differentiated `d·K − 0.5·K + 220` with respect to the wrong factor: the
+expression is `(d/32768 − 0.5)·100 + 220`, and changing 32768→32767 perturbs only the `d·K`
+term, by `d·100·ΔK` — always **positive**, proportional to `d`, and nothing at all to do with
+the sign of `(d − 16384)`. "Both deltas are positive" was therefore the *signature* of the
+correct answer, which I read as a refutation of it. When ruling a hypothesis out by
+differential reasoning, write the derivative of the actual expression, not of the one the
+variable names suggest.

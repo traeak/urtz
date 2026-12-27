@@ -1465,7 +1465,22 @@ pub fn gibLimbVector(view_angles: pmove.Vec3) pmove.Vec3 {
     var v: pmove.Vec3 = .{ f[0] * 150, f[1] * 150, f[2] * 150 };
     const d2 = rngDraw();
     const r2: f32 = @floatFromInt(d2);
-    v[2] += (r2 / 32768.0 - 0.5) * 100.0 + 220.0;
+    // The divisor is 32767, the RNG's own maximum (`return x & 32767` in func36717), not
+    // 32768.  Straight off the bytes of func217992, instructions 218160..218170:
+    //
+    //   OP_CONST 32767 / OP_BAND / OP_CVIF          (float)(rand & 32767)
+    //   OP_CONST 939524352 / OP_MULF                * 3.0518509e-05  == 1.0f / 32767
+    //   OP_CONST 1056964608 / OP_SUBF               - 0.5f
+    //   OP_CONST 1120403456 / OP_MULF               * 100.0f
+    //   OP_CONST 1130102784 / OP_ADDF               + 220.0f
+    //
+    // `1.0f/32767` is 3.0518510e-05 where `1.0f/32768` is 3.0517578e-05 - a difference of
+    // only 3e-10 in the constant, which is why it was invisible as a fit: it shows up as
+    // 0.0029 in v[2] at the top of the draw range and 0.00005 at the bottom, which is
+    // exactly the limb-to-limb spread the aggregate values showed.  Decoded here rather than
+    // fitted: with pitch 10.986328125 (150*forward[2] = -28.5862) and d = 32314, this form
+    // gives 240.03125 where the oracle's limb trace measures 240.0312.
+    v[2] += (r2 / 32767.0 - 0.5) * 100.0 + 220.0;
     if (body_debug) std.debug.print("GIB d1={d} d2={d} yaw={d:.0} v=({d:.6},{d:.6},{d:.6})\n", .{
         d1, d2, yaw_deg, v[0], v[1], v[2],
     });
