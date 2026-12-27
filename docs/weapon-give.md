@@ -747,3 +747,40 @@ what broke the index alignment. Until that is done, treat the earlier `* 0.0` ob
 `func151254` as the strongest evidence about this config's spread — and the port's symmetric
 ±3.07° placeholder as unjustified in both sign structure and magnitude, since nothing measured
 here supports it.
+
+## Why the alignment cannot be done with the current instrumentation
+
+The time-based retry was the right idea and failed for a measurable reason. The `W` watch lines
+carry the interpreter's mirrored `frame_ms`, and I assumed those values step with the level
+clock (`f·50`). They do not. The distinct stamps across the `fire` run are
+
+```text
+-1, 0, 150, 400, 550, 650, 800, 900, 1000, 1200, 1350, 1450, 1600, 1700, 1800, 2000, 2150,
+2250, 2400, 2500, 2600, 2800, 2950, 3050, 3200, 3400, 3600, 3750, 3850, 4000, 4100, 4200
+```
+
+with successive gaps of 150, 100, 150, 100, 100, 200 in a repeating 800 ms cycle. So the stamp
+records *where in the frame the draw happened*, not the frame itself, and a frame boundary
+cannot be recovered from it. The attempt to fit "the 4 draws of each shot's frame" evaluated
+**zero** candidates — every alignment was rejected by its own consistency check, which is the
+outcome the assert was added to surface.
+
+What the retry did establish, independently of alignment: in steady state there are **exactly 4
+draws per frame regardless of whether that frame contains a shot** (28 frames show the count 4;
+the exceptions are the init burst of 20 at ms 150 and event bursts of 12/24 at ms 650/3750/3850).
+So the RNG is being consumed by a per-frame system, and the shot's own draws — if it takes any —
+are interleaved inside that. The per-shot index grouping I tried first was therefore never going
+to work, and neither was any grouping by clock until the clock is per-record.
+
+**The harness change that would make this tractable:** emit the RNG writes into the trace itself
+rather than to stderr, so they share a stream order with the traps — one synthetic record per
+draw, carrying the state value. With ordering shared, "which draws precede this shot's
+`G_TRACE`" becomes a lookup instead of an inference, and the pairing test that failed twice
+becomes decidable. `QVMREC_WATCH` already prints the right payload (`W ms= pc= addr= old ->
+new`); it only needs to go through the recorder's writer, and `qvmdiff` must ignore such records
+when aligning (the same way it already ignores `TRAP_MEMCPY`/`TRAP_SQRT` as structural).
+
+Until that exists, the honest position on `fire`'s 18–19 value diffs is: the offsets are real,
+their shape is drift-plus-symmetric-jitter, the port's ±3.07° placeholder is unsupported, the
+game's draws are recoverable but not attributable — and nothing here justifies editing the
+weapon code.
