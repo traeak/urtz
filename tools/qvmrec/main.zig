@@ -585,10 +585,22 @@ pub fn main(init: std.process.Init) !void {
             // The pre-existing QVMREC_WDIFF/QVMREC_WA/QVMREC_WB trio does the same thing but sits
             // inside the `dmg` scenario branch, so setting QVMREC_WB alone silently produced
             // nothing on a firing run - a knob that prints nothing reads as "no stores happened".
+            // QVMREC_ST accepts "42" or an inclusive range "5-12". A range is what actually works:
+            // the store trace and the trap log share stdout, so with the shot's own frame inside the
+            // window the G_TRACE line sits between the stores that filled its argument buffer.
+            // Single-frame windows kept missing the shot (my frame↔ms mapping has been wrong here
+            // repeatedly, and a window that misses prints an apparently-clean 70k-record trace).
             if (init.environ_map.get("QVMREC_ST")) |stf| {
-                const want_f: c_int = std.fmt.parseInt(c_int, stf, 0) catch -1;
-                if (f == want_f) harness.interp.store_trace_on = true;
-                if (f == want_f + 1) harness.interp.store_trace_on = false;
+                var lo: i32 = -1;
+                var hi: i32 = -1;
+                if (std.mem.indexOfScalar(u8, stf, '-')) |dash| {
+                    lo = std.fmt.parseInt(i32, stf[0..dash], 10) catch -1;
+                    hi = std.fmt.parseInt(i32, stf[dash + 1 ..], 10) catch lo;
+                } else {
+                    lo = std.fmt.parseInt(i32, stf, 10) catch -1;
+                    hi = lo;
+                }
+                harness.interp.store_trace_on = (f >= lo and f <= hi);
             }
             var cmd = qvm_engine.UserCmd{};
             if (f > 4 and init.environ_map.get("QVMREC_NOATTACK") == null) cmd.buttons = 1; // BUTTON_ATTACK

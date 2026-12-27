@@ -975,12 +975,70 @@ apart in the stream: one draw cached (at weapon raise, or the previous frame) co
 per-shot draw. A 24-draw look-back covers about two shot intervals, so for later shots an early
 cached draw is outside every window I fit.
 
-**Next test, which closes the question either way:** let one index roam the *entire* preceding draw
-sequence instead of a 24-draw window — all (i, j) before each shot's anchor, raw and masked,
-difference and product (~32k fits over 30 points, a few seconds). If something lands near 1e-4, that
-is the law and the two indices name the two draws. If nothing does, stop fitting and read
-`func285840` and `func290493`: they are now named by reachability rather than guessed, and after
-this many negative results the reading is the cheaper option.
+That roam-the-whole-stream test was run: 8,256 fits, **nothing under 0.35°**. So the fitting
+approach is exhausted, and reading the two named producers is what happened next.
+
+### The random form the QVM actually uses (found by reading, not fitting)
+
+`func290493` (1,148 instructions, 10 RNG calls) opens its spread-style arithmetic like this:
+
+```text
+290995 OP_LOCAL 132 / OP_CONST 36717 / OP_CALL      local132 = random();
+290999 OP_LOCAL 136 / OP_CONST 36717 / OP_CALL      local136 = random();
+291003 OP_LOCAL 28
+       LOCAL 132 / LOAD4 / CONST 32767 / BAND / CVIF        (float)(d1 & 32767)
+       CONST 939524352 / MULF                        * 3.0518510e-05   == 1.0f/32767
+       CONST 1056964608 / SUBF                       - 0.5f
+       LOCAL 136 / LOAD4 / CONST 32767 / BAND / CVIF        (float)(d2 & 32767)
+       CONST 939524352 / MULF                        * 1.0f/32767
+       CONST 1056964608 / SUBF                       - 0.5f
+       ADDF                                          (u1 - 0.5) + (u2 - 0.5)
+       STORE4
+291024 OP_LOCAL 140 / CALL func36717                 local140 = random();   ← next axis
+```
+
+That is q3's `crandom()` in its sum-of-two-draws form: **two independent draws, each scaled by
+`1/32767` and centred on −0.5, added** — triangular on [−1, +1]. It also settles the divisor question
+for this site: `1.0f/32767`, the same value the gib z term used, so the two are consistent.
+
+This matches the measured distribution at last (mean|yaw|/max|yaw| = 0.37 ≈ the 0.33 a triangular
+law predicts, not uniform's 0.5), and it explains why my earlier fits could not work: I fitted
+*differences* of two draws (also triangular, but the wrong linear combination) and *products*, never
+this sum.
+
+### ...and it still does not line up, for a reason that is now concrete
+
+Refitting with the exact `crandom` expression over look-back windows improved the best rms from
+0.444° to 0.321° — better, still three orders of magnitude from a true law's ~1e-4. Restricting the
+window to *between the last `G_GET_USERCMD` and the shot's trace* (which should be the shot's own
+draws) gave 0.659°, and those windows contain 12 draws each, not the 2 or 4 this function consumes.
+
+So the draws are identified in form but not yet in position. Two candidate explanations were tested
+and one died immediately:
+
+- *"vectors move by `OP_BLOCK_COPY`, which the store trace does not instrument"* — **wrong**: this
+  QVM contains **zero** `OP_BLOCK_COPY` instructions (`grep -c` over the whole listing), so lcc
+  lowered every `VectorCopy` to plain `store4` pairs and the trace should see them.
+- *the frame I traced simply had no shot in it* — almost certainly the actual reason: `QVMREC_ST=42`
+  gave 72,897 store records but no float anywhere near the bullet's ~16,000-unit end coordinates,
+  and the shots land at ms 300, 500, 700… i.e. frames 6, 10, 14…, not 42. The negative result is
+  therefore about my choice of frame, not about the tracer.
+
+A range window was added for exactly this (`QVMREC_ST=4-14`, 805k store records) and it produced a
+second, blunter negative: **no shot happens in frames 4–14 at all**, and the correlation is not
+possible from the current output because the trap log goes to the JSONL while `WS` lines go to
+stdout, so the store trace carries no frame marker. That is the first thing to fix: emit a `FRAME <n>`
+line whenever the trace window is entered, then pick the frame that brackets the first shot.
+
+So the next step, in order: (1) frame marker in the store trace; (2) run the window over the frame
+that actually contains a shot; (3) find the `store4` sites that write the trace's argument buffer — the destination that later appears as `G_TRACE`'s start/end names the pc
+that fills the shot's vectors, and the function containing it is where the spread law lives. From
+there the two `crandom()` draws feeding that shot can be read off the stream in order, and the scale
+constant comes out of `func290493`'s float pool (0.4, 0.5, 0.6, 0.75, 0.8, 0.9, 1.25, 2.0 — plausible
+per-weapon spread multipliers).
+
+Until then `fire` stays as measured: shape exact, 18–19 value diffs, the placeholder spread term
+untouched — now with the game's random form pinned down rather than guessed.
 
 ### Harness fixes found on the way
 
