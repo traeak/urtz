@@ -359,6 +359,14 @@ pub fn build(b: *std.Build) void {
     }) }));
     b.step("system-menu-test", "Test what is changed in the System menus").dependOn(&menu_test.step);
     test_step.dependOn(&menu_test.step);
+    // and its preset
+    const preset_test = b.addRunArtifact(b.addTest(.{ .root_module = zmod(b, .{
+        .root_source_file = b.path("src/qcommon/preset.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) }));
+    b.step("preset-test", "Test the preset of the graphics settings").dependOn(&preset_test.step);
+    test_step.dependOn(&preset_test.step);
     test_step.dependOn(&run_tests.step);
 
     // Trap name table (phase 0 of the recorder harness).

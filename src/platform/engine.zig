@@ -15,6 +15,7 @@ pub extern fn Com_Printf(fmt: [*:0]const u8, ...) void;
 pub extern fn Com_DPrintf(fmt: [*:0]const u8, ...) void;
 pub extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) void;
 pub extern fn Cvar_Get(name: [*:0]const u8, value: [*:0]const u8, flags: c_int) ?*Cvar;
+pub extern fn Cvar_FindVar(name: [*:0]const u8) ?*Cvar;
 pub extern fn Cvar_VariableString(name: [*:0]const u8) [*:0]const u8;
 pub extern fn Cvar_Set(name: [*:0]const u8, value: [*:0]const u8) void;
 pub extern fn Cbuf_AddText(text: [*:0]const u8) void;

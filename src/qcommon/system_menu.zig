@@ -24,33 +24,35 @@ const gone = [_][]const u8{ "\"Color Depth:\"", "\"Texture Quality:\"", "\"Compr
 const row_height = 20;
 const button_height = 24;
 
-const Setting = struct { label: []const u8, cvar: []const u8, list: []const u8 };
+/// `low`: what the preset "Low" makes of it (preset.zig), if it does
+const Setting = struct { label: []const u8, cvar: [:0]const u8, list: []const u8, low: ?[:0]const u8 = null };
 /// The page "Quality"
-const quality = [_]Setting{
-    .{ .label = "Anti-aliasing:", .cvar = "r_ext_multisample", .list = "\"Off\" 0 \"2x\" 2 \"4x\" 4 \"8x\" 8" },
-    .{ .label = "3D Resolution:", .cvar = "r_supersample", .list = "\"50%\" 0.5 \"67%\" 0.67 \"75%\" 0.75 \"100%\" 1 \"150%\" 1.5 \"200%\" 2" },
-    .{ .label = "Edge Smoothing:", .cvar = "r_edgeAA", .list = "\"Off\" 0 \"FXAA\" 1 \"SMAA\" 2" },
-    .{ .label = "Sharpening:", .cvar = "r_sharpen", .list = "\"Off\" 0 \"Low\" 0.35 \"Mid\" 0.65 \"High\" 1" },
-    .{ .label = "Anisotropic Filter:", .cvar = "r_ext_texture_filter_anisotropic", .list = "\"Off\" 0 \"On\" 1 \"2x\" 2 \"4x\" 4 \"8x\" 8 \"16x\" 16" },
+pub const quality = [_]Setting{
+    .{ .label = "Preset:", .cvar = "r_preset", .list = "\"My Own\" 0 \"Low\" 1" },
+    .{ .label = "Anti-aliasing:", .cvar = "r_ext_multisample", .list = "\"Off\" 0 \"2x\" 2 \"4x\" 4 \"8x\" 8", .low = "0" },
+    .{ .label = "3D Resolution:", .cvar = "r_supersample", .list = "\"50%\" 0.5 \"67%\" 0.67 \"75%\" 0.75 \"100%\" 1 \"150%\" 1.5 \"200%\" 2", .low = "1" },
+    .{ .label = "Edge Smoothing:", .cvar = "r_edgeAA", .list = "\"Off\" 0 \"FXAA\" 1 \"SMAA\" 2", .low = "0" },
+    .{ .label = "Sharpening:", .cvar = "r_sharpen", .list = "\"Off\" 0 \"Low\" 0.35 \"Mid\" 0.65 \"High\" 1", .low = "0" },
+    .{ .label = "Anisotropic Filter:", .cvar = "r_ext_texture_filter_anisotropic", .list = "\"Off\" 0 \"On\" 1 \"2x\" 2 \"4x\" 4 \"8x\" 8 \"16x\" 16", .low = "0" },
     .{ .label = "Distant Textures:", .cvar = "r_simpleMipMaps", .list = "\"Sharp\" 1 \"Smooth\" 0" },
-    .{ .label = "Curve Detail:", .cvar = "r_curveDetail", .list = "\"Normal\" 1 \"Fine\" 2 \"Finest\" 4" },
-    .{ .label = "Player Models:", .cvar = "r_smoothModels", .list = "\"Normal\" 0 \"Rounder\" 1" },
-    .{ .label = "Contrast:", .cvar = "r_contrast", .list = "\"Low\" 0.75 \"Normal\" 1 \"High\" 1.25 \"Highest\" 1.5" },
-    .{ .label = "Colors:", .cvar = "r_saturation", .list = "\"Pale\" 0.75 \"Normal\" 1 \"Rich\" 1.25 \"Vivid\" 1.5" },
-    .{ .label = "Fast Brightness:", .cvar = "r_fastGamma", .list = "\"Off\" 0 \"On\" 1" },
+    .{ .label = "Curve Detail:", .cvar = "r_curveDetail", .list = "\"Normal\" 1 \"Fine\" 2 \"Finest\" 4", .low = "1" },
+    .{ .label = "Player Models:", .cvar = "r_smoothModels", .list = "\"Normal\" 0 \"Rounder\" 1", .low = "0" },
+    .{ .label = "Contrast:", .cvar = "r_contrast", .list = "\"Low\" 0.75 \"Normal\" 1 \"High\" 1.25 \"Highest\" 1.5", .low = "1" },
+    .{ .label = "Colors:", .cvar = "r_saturation", .list = "\"Pale\" 0.75 \"Normal\" 1 \"Rich\" 1.25 \"Vivid\" 1.5", .low = "1" },
+    .{ .label = "Fast Brightness:", .cvar = "r_fastGamma", .list = "\"Off\" 0 \"On\" 1", .low = "1" },
 };
 
 /// The page "Effects"
-const effects = [_]Setting{
-    .{ .label = "Bloom:", .cvar = "r_bloom", .list = "\"Off\" 0 \"Low\" 1 \"Mid\" 2 \"High\" 4" },
-    .{ .label = "Sun Shafts:", .cvar = "r_sunShafts", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 2" },
-    .{ .label = "Ambient Occlusion:", .cvar = "r_ssao", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 1.5" },
-    .{ .label = "Soft Smoke:", .cvar = "r_softSmoke", .list = "\"Off\" 0 \"On\" 1" },
-    .{ .label = "Plant Sway:", .cvar = "r_plantSway", .list = "\"Off\" 0 \"Light\" 1 \"Strong\" 2" },
-    .{ .label = "Player Shadows:", .cvar = "r_playerShadows", .list = "\"Off\" 0 \"Light\" 0.5 \"Dark\" 1" },
-    .{ .label = "Reflections:", .cvar = "r_shine", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 1.5" },
+pub const effects = [_]Setting{
+    .{ .label = "Bloom:", .cvar = "r_bloom", .list = "\"Off\" 0 \"Low\" 1 \"Mid\" 2 \"High\" 4", .low = "0" },
+    .{ .label = "Sun Shafts:", .cvar = "r_sunShafts", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 2", .low = "0" },
+    .{ .label = "Ambient Occlusion:", .cvar = "r_ssao", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 1.5", .low = "0" },
+    .{ .label = "Soft Smoke:", .cvar = "r_softSmoke", .list = "\"Off\" 0 \"On\" 1", .low = "0" },
+    .{ .label = "Plant Sway:", .cvar = "r_plantSway", .list = "\"Off\" 0 \"Light\" 1 \"Strong\" 2", .low = "0" },
+    .{ .label = "Player Shadows:", .cvar = "r_playerShadows", .list = "\"Off\" 0 \"Light\" 0.5 \"Dark\" 1", .low = "0" },
+    .{ .label = "Reflections:", .cvar = "r_shine", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 1.5", .low = "0" },
     .{ .label = "Dynamic Lights:", .cvar = "r_dlightMode", .list = "\"Simple\" 0 \"Per-pixel\" 1" },
-    .{ .label = "Close-up Detail:", .cvar = "r_textureDetail", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 2" },
+    .{ .label = "Close-up Detail:", .cvar = "r_textureDetail", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 2", .low = "0" },
 };
 
 /// What differs between the two menus

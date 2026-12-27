@@ -2374,6 +2374,28 @@ and Beijing took 0 to 2% longer.
   go through the ramps (`scene_level`) for a frame that goes by the scene, a
   screenshot or a video. Ramps that do more than `r_gamma` (overbright bits), or
   darken, leave it off (`surface_gamma.zig`).
+* The preset "Low" (`r_preset 1`, `src/qcommon/preset.zig`) sets what
+  `system_menu.zig` has a `low` for, and is what frames need to go straight. It is
+  checked between frames and before the window is made; that `r_ownGraphics` isn't
+  empty means it's in effect, so the preset is applied once and what the player
+  changes afterwards stays.
+* What is in it was measured. At 7680x4320 on the RX 6700 XT, close-up detail
+  took Turnpike from 1.6 to 6.4 ms and Oaks from 2.3 to 6.4. On one core at
+  640x360 rounder models cost 12 to 15% on Turnpike. Simple dynamic lights
+  gained up to 3% on the card and nothing certain there, so they aren't in it.
+* `r_supersample` below 1 isn't either: the frame then has to go by the scene. On a
+  Radeon RX 6500 XT (Ryzen 5 3600) at 3840x2160, in ms:
+
+  | | Turnpike | Oaks |
+  |---|---|---|
+  | low | 1.21, 1.24 | 1.86, 1.86 |
+  | without `r_fastGamma` | 1.65, 1.65 | 1.99, 2.00 |
+  | 16x anisotropic | 1.24, 1.26 | 1.94, 1.94 |
+  | `r_supersample 0.67` | 1.59, 1.59 | 1.94, 1.94 |
+  | `r_supersample 0.5` | 1.41, 1.44 | 1.75, 1.75 |
+
+  At 3440x1440 the processor is the limit there: 1.00 and 1.49 with the preset,
+  10.85 and 10.20 with 8 samples and most effects.
 * `image.zig` still has an older way, for cards without gamma ramps: `r_gamma`
   in the textures themselves (`lightScale`). Not measured.
 

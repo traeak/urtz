@@ -15,6 +15,7 @@ const c = @import("c");
 const eng = @import("engine.zig");
 const input = @import("input.zig");
 const gpu = @import("../render/gpu.zig");
+const preset = @import("../qcommon/preset.zig");
 
 pub var window: ?*c.SDL_Window = null;
 
@@ -159,6 +160,31 @@ fn createWindow(w: c_int, h: c_int, mode: i32, fullscreen: bool, display: c.SDL_
     return true;
 }
 
+// ---- the preset of the graphics settings ----------------------------------------
+
+const Cvars = struct {
+    pub fn get(_: Cvars, name: [:0]const u8) ?[]const u8 {
+        return if (eng.Cvar_FindVar(name) == null) null else std.mem.span(eng.Cvar_VariableString(name));
+    }
+    pub fn set(_: Cvars, name: [:0]const u8, value: [:0]const u8) void {
+        eng.Cvar_Set(name, value);
+    }
+};
+
+fn checkPreset() void {
+    if (preset.check(Cvars{}))
+        eng.print("Graphics settings: {s}; vid_restart for all of them\n", .{if (Cvars.get(.{}, preset.own).?.len != 0) "low" else "your own"});
+}
+
+/// What the preset needs to be there, before the window is made
+fn initPreset() void {
+    _ = eng.Cvar_Get(preset.preset, "0", eng.CVAR_ARCHIVE);
+    _ = eng.Cvar_Get(preset.own, "", eng.CVAR_ARCHIVE);
+    // the only one whose default isn't the preset's (gpu.zig makes it later)
+    _ = eng.Cvar_Get("r_fastGamma", "0", eng.CVAR_ARCHIVE);
+    checkPreset();
+}
+
 // ---- GLimp_* -----------------------------------------------------------------
 
 export fn GLimp_Init() void {
@@ -166,6 +192,7 @@ export fn GLimp_Init() void {
     if (renderer.len != 0 and !std.ascii.eqlIgnoreCase(renderer, "gpu"))
         eng.print("r_renderer \"{s}\" is ignored: the OpenGL renderer is gone, SDL GPU draws everything\n", .{renderer});
 
+    initPreset();
     eng.InitSig();
     input.IN_Init();
 
@@ -198,6 +225,7 @@ export fn GLimp_EndFrame() void {
     const win = window orelse return;
 
     gpu.endFrame();
+    checkPreset();
 
     if (eng.cvarInt(eng.r_minimize) != 0) {
         input.releaseMouse();
