@@ -554,3 +554,59 @@ Both candidate fixes have now been tried and rejected, with the numbers recorded
 in `handleCommand`.  Any further attempt must be checked against `fire` **and** `ffa` **and**
 `ctf`/`live`/`move`, because a guard that is harmless on three of them can still be wrong on
 the fourth — twice now a change looked fine until the scenario that exposed it was included.
+
+## First firing increment: `fire` 147/140/140/147 → 6 on all four maps
+
+What a shot looks like in the trap stream — one of 30 identical frames on `ut4_firingrange`,
+logic traps only:
+
+```text
+GET_USERCMD POINT_CONTENTS TRACE TRACE POINT_CONTENTS SNAPVECTOR
+UNLINKENTITY TRACE LINKENTITY LINKENTITY LINKENTITY
+ENTITIES_IN_BOX ENTITIES_IN_BOX CVAR_VARIABLE_INTEGER_VALUE REAL_TIME ...
+```
+
+The block the port did not have is `UNLINKENTITY TRACE LINKENTITY LINKENTITY LINKENTITY`,
+placed after the move (which ends at `SNAPVECTOR`) and before the frame's two entity sweeps.
+Reading it: the game **unlinks the shooter** so a point sweep starting at the eye does not
+begin inside the player's own `CONTENTS_BODY` box, sweeps, relinks the shooter, links one
+temp entity at the impact point, and the third `LINKENTITY` is the frame's ordinary player
+relink. That last point is worth the emphasis — three links per shot frame, **two** of them
+contributed by the shot: relinking the shooter twice put the port 28 links ahead over 28
+shots while `missing` stayed at 9, because the flat metric does not count extras once the
+sequence has diverged.
+
+What is implemented in `fireWeapon`:
+
+* `usercmd_t.buttons` decoded, on **new commands only** — re-decoding on a repeated read
+  copies the current value into `prev_buttons` and destroys the press edge. The path is
+  keyed on the press *edge*: held button gives 3 shots in 120 frames, tapped gives 30.
+* Gate: weapon present (`give` sets `state.weapon`; with `sv_cheats` off nothing does, so
+  the `wpn` scenario stays silent) and `cmd_time_last - last_fire_time >= 200` ms. That
+  interval is measured, not derived: the harness presses attack once per 100 ms and the game
+  fires on every second press. This port's weapon table carries only speed and water-jump
+  modifiers, so there is no attack interval to read yet.
+* Sweep: point hull (`mins = maxs = 0`), `mask = MASK_SHOT = 100663297`, 16384 units from
+  `ps.origin + 37.875`. Both constants measured: the longest observed displacement over the
+  30 shots is 16326, and origin z 23.125 against trace start z 61.000.
+* Impact entity: taken from the existing spawn free-list, so a recycled slot costs no
+  `G_LOCATE_GAME_DATA` and a new high-water slot does — the same rule `spawnEntities` uses.
+  Released on the **next** think, not inside the shot frame: no `unlink ent <temp>` appears
+  between the shot's links and that frame's end.
+* Firing also happens on the frozen frames. Two of the game's 30 shots land inside the spawn
+  freeze, where the press edges occur before the release think; adding the call there took
+  `fire` from 9 missing to 6 and brought both sides to 30 bullet traces.
+
+Not modelled, deliberately, and each one is why the remaining numbers are what they are:
+
+* **Spread law.** Only the envelope is measured (largest deflection from aim over 30 shots:
+  3.07°). The mapping is two draws shaped to that envelope. Trace *endpoints* will not match
+  until the random stream sits at the same position as the QVM's on each firing frame; that
+  is the whole of the remaining 18–19 value diffs.
+* **Damage, ammo, and hit effects.** The port does not read the trace result into anything.
+* **Free-list initial state.** The game allocates 6 more new slots than the port over the run
+  (`G_LOCATE_GAME_DATA` 67 vs 61): the pools start in different states, so a shot recycles a
+  slot here that the game had not freed yet. Same root as the FFA surplus-entity note; that
+  is where it gets fixed, not here.
+* 20 surplus `G_ENTITIES_IN_BOX` and a handful of surplus srvcmd/configstring/userinfo calls
+  predate this change and are visible only in the per-trap table, not in the headline number.

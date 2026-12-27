@@ -1142,6 +1142,17 @@ const Client = struct {
     /// entity sweeps and then `G_UNLINKENTITY` on the player's own body, with no
     /// bot_enable/realtime pair (frame 1 of `wpn`: `EIB GET_USERCMD EIB EIB UNLINK ent 0`).
     first_think_ran: bool = false,
+    /// `usercmd_t.buttons`, decoded on each NEW command only.  Re-decoding on a repeated
+    /// read (the frozen path and runPmove both reach readUsercmd) would copy the current
+    /// value into `prev_buttons` and destroy the press edge the fire path keys on.
+    buttons: c_int = 0,
+    prev_buttons: c_int = 0,
+    /// Command time of the last shot, the `ps.weaponStateTime` analogue for the interval
+    /// gate.  Seeded well in the past so the first press always fires.
+    last_fire_time: i32 = -1000000,
+    /// Slot of the previous shot's impact entity, released on the NEXT think.
+    bullet_ent: usize = 0,
+    has_bullet_ent: bool = false,
     /// View angles decoded from the usercmd, in degrees.  pmove derives the
     /// movement basis from these, so a turning player steers.
     viewangles: [3]f32 = .{ 0, 0, 0 },
@@ -4108,6 +4119,7 @@ pub export fn vmMain(
                     pmovePass(cn, false);
                     syncPlayerState(cn);
                     linkPlayer(cn);
+                    fireWeapon(cn);
                     liveThinkTail();
                     c.state.pm_type = saved_pm_type;
                     c.state.pm_time = saved_pm_time;
@@ -4167,6 +4179,10 @@ fn readUsercmd(cn: usize) void {
     if (cmd_server_time != c.cmd_time_last) {
         c.cmd_msec = @max(0, cmd_server_time - c.cmd_time_last);
         c.cmd_time_last = cmd_server_time;
+        // usercmd_t.buttons (q_shared.h, offset 16).  Only BUTTON_ATTACK is read, and
+        // only here, so a repeated read of the same command cannot eat the press edge.
+        c.prev_buttons = c.buttons;
+        c.buttons = @bitCast(@as(*align(4) const i32, @ptrCast(ubuf[16..20])).*);
     }
     c.cmd.forwardmove = @bitCast(ubuf[21]);
     c.cmd.rightmove = @bitCast(ubuf[22]);
@@ -4238,6 +4254,7 @@ fn runLiveThink(cn: usize) void {
         _ = trapCvarIntegerValue("bot_enable");
         return;
     }
+    fireWeapon(cn);
     liveThinkTail();
 }
 
@@ -4246,6 +4263,115 @@ fn runLiveThink(cn: usize) void {
 /// order (oracle steady shape).  A frozen think that received a new command runs the
 /// whole think apart from the usercmd read — doing that read again would put a second
 /// G_GET_USERCMD in the frame, which the oracle does not emit.
+/// `MASK_SHOT` as the shipped QVM passes it on a bullet sweep: 100663297 = 0x6000001.
+const MASK_SHOT: c_int = 100663297;
+/// Bullet sweep length. The requested end point is 16384 (2^14) units along the direction;
+/// traces that stop early report the surface, and the longest displacement seen over the
+/// 30 shots of the `fire` scenario is 16326.
+const BULLET_RANGE: f32 = 16384.0;
+/// Height of the sweep start above `ps.origin` (oracle on firingrange: origin z 23.125,
+/// trace start z 61.000).
+const BULLET_EYE_HEIGHT: f32 = 37.875;
+/// Minimum ms between shots.  Measured, not derived: the harness presses attack once per
+/// 100 ms and the game fires 30 times in 120 frames, i.e. on every second press.  This
+/// port's weapon_table carries only speed and water-jump modifiers, no attack interval,
+/// so there is nothing here to read the number from yet.
+const FIRE_INTERVAL: i32 = 200;
+
+/// One shot, placed in the think exactly where the oracle places it: after the move
+/// (which ends with G_SNAPVECTOR) and before the two entity sweeps.  A whole shot frame
+/// on ut4_firingrange, identical across all 30 of them:
+///
+///   GET_USERCMD POINT_CONTENTS TRACE TRACE POINT_CONTENTS SNAPVECTOR
+///   UNLINKENTITY TRACE LINKENTITY LINKENTITY LINKENTITY
+///   ENTITIES_IN_BOX ENTITIES_IN_BOX CVAR_VARIABLE_INTEGER_VALUE REAL_TIME ...
+///
+/// The unlink of ent 0 ahead of the trace is the shooter stepping out of its own bullet:
+/// a point sweep from the eye starts inside the player's own CONTENTS_BODY box, so the
+/// game unlinks the player, sweeps, and relinks it - twice, with the impact entity linked
+/// between the two, which is what the three LINKENTITY calls are.
+fn fireWeapon(cn: usize) void {
+    const c = &clients[cn];
+    const st = &c.state;
+
+    // The impact entity of the PREVIOUS shot is not freed inside the shot frame - no
+    // `unlink ent <temp>` appears between the shot's three links and the end of that
+    // frame - so it is released here, on the next think of this client.
+    if (c.has_bullet_ent) {
+        c.has_bullet_ent = false;
+        const be = c.bullet_ent;
+        trapUnlinkEntity(&g_entities[be]);
+        if (free_count < free_list.len) {
+            free_list[free_count] = be;
+            free_count += 1;
+        }
+    }
+
+    // Attack edge, not level.  Held button gives 3 shots in 120 frames, tapped gives 30,
+    // so the path is keyed on the transition (tools/qvmrec/main.zig QVMREC_ATTACKPULSE).
+    const pressed = (c.buttons & 1) != 0 and (c.prev_buttons & 1) == 0;
+    if (!pressed) return;
+    // No weapon, no shot.  `give` sets state.weapon; with sv_cheats off nothing does, so
+    // the wpn scenario stays silent and the fire scenario (give all) fires.
+    if (st.weapon == 0) return;
+    const now = c.cmd_time_last;
+    if (now - c.last_fire_time < FIRE_INTERVAL) return;
+    c.last_fire_time = now;
+
+    const ent = &g_entities[cn];
+    trapUnlinkEntity(ent);
+
+    const start = [3]f32{ st.origin[0], st.origin[1], st.origin[2] + BULLET_EYE_HEIGHT };
+    // Spread: two draws into a cone.  Only the ENVELOPE is measured (largest deflection
+    // from the aim direction over 30 shots: 3.07 deg); this mapping is shaped to that
+    // envelope and is not the game's spread law.  Matching trace endpoints needs the
+    // random stream aligned with the QVM's, which it is not yet - see docs/weapon-give.md.
+    const spread_scale: f32 = 3.07 / 30.0;
+    const dyaw = (@as(f32, @floatFromInt(rngDraw() % 61)) - 30.0) * spread_scale;
+    const dpitch = (@as(f32, @floatFromInt(rngDraw() % 61)) - 30.0) * spread_scale;
+    var fwd: [3]f32 = undefined;
+    var right: [3]f32 = undefined;
+    var up: [3]f32 = undefined;
+    // The view the move used, i.e. the one-frame-lagged cmd angles (see readUsercmd).
+    pmove.angleVectors(.{ c.viewangles[0] + dpitch, c.viewangles[1] + dyaw, 0 }, &fwd, &right, &up);
+    const end = [3]f32{
+        start[0] + fwd[0] * BULLET_RANGE,
+        start[1] + fwd[1] * BULLET_RANGE,
+        start[2] + fwd[2] * BULLET_RANGE,
+    };
+
+    var tr: TraceT = undefined;
+    // Point hull: mins and maxs both zero, exactly as the oracle's bullet traces print.
+    trapTrace(&tr, start, .{ 0, 0, 0 }, .{ 0, 0, 0 }, end, @intCast(cn), MASK_SHOT);
+
+    // Three links on a shot frame in total, which is the frame's own player relink plus
+    // two here: the oracle's shot frame carries LINKENTITY x3, and a non-shot frame
+    // already carries one, so this block contributes two - not three. Adding the shooter
+    // relink a second time here put the port 28 links ahead over 28 shots.
+    linkPlayer(cn);
+    var idx: usize = undefined;
+    if (free_count > 0) {
+        free_count -= 1;
+        idx = free_list[free_count];
+    } else {
+        idx = @intCast(num_entities);
+        num_entities += 1;
+        // A brand-new high-water slot costs a G_LOCATE_GAME_DATA, same rule as
+        // spawnEntities; a recycled slot does not.
+        locateGameData();
+    }
+    const te = &g_entities[idx];
+    te.* = std.mem.zeroes(SharedEntity);
+    te.s.number = @intCast(idx);
+    te.r.current_origin = tr.endpos;
+    te.r.mins = .{ 0, 0, 0 };
+    te.r.maxs = .{ 0, 0, 0 };
+    te.r.contents = 0; // an effect, not a collider: must not perturb later sweeps
+    trapLinkEntity(te);
+    c.bullet_ent = idx;
+    c.has_bullet_ent = true;
+}
+
 fn liveThinkTail() void {
     liveThinkSweeps();
     _ = trapCvarIntegerValue("bot_enable");

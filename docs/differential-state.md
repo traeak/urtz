@@ -35,7 +35,7 @@ agree to within 2 f32 ulp — quantization noise rather than divergent logic.
 | `ffa` | **2**/0/**1**/**3** | 0/0/0/**108** | 0/0/0/**96** | 0/0/0/**2** | 5, 18, **157**, 20 |
 | `dmg` | 0/0/**1**/**21** | 0/0/**1**/**16** | **1**/0/**1**/**1** | **1**/0/**1**/**1** | 2 (mand), 5 (austria) |
 | `wpn` | 0/0/**1**/0 | 0/0/**1**/0 | 0/0/**1**/0 | 0/0/**1**/0 | — |
-| `fire` | **147**/0/**1**/**18** | **140**/0/**1**/**18** | **140**/0/**1**/**18** | **147**/0/**1**/**19** | — |
+| `fire` | **6**/0/**1**/**18** | **6**/0/**1**/**18** | **6**/0/**1**/**18** | **6**/0/**1**/**19** | — |
 
 Read it as: four scenarios exact on every map; the spawn/join/freeze path exact in shape and
 value (`wpn`); and three real gaps — Free-For-All values, ragdoll velocities, and the weapon
@@ -57,13 +57,22 @@ subsystem.
 
 ## Open items, ranked by what they are
 
-1. **`fire`, 147/140/140/147 missing.** The weapon subsystem is not ported: `WP_FireWeapon`
-   and the bullet path. Shape of one shot is known and pinned —
-   `G_POINT_CONTENTS, G_TRACE×2, G_POINT_CONTENTS, G_SNAPVECTOR, G_UNLINKENTITY, G_TRACE,
-   G_LINKENTITY×3` — as are the constants (range 16384, mask `0x6000001`, eye height
-   37.875, cadence ~100 ms on the press edge, spread ≤ 3.07°). Matching *values* additionally
-   needs the port's random sequence at the same position as the QVM's on every firing frame
-   (~5 draws per shot). `docs/weapon-give.md`.
+1. **`fire`, 6 missing on every map** (was 147/140/140/147 before the first firing
+   increment; `docs/weapon-give.md` has the shot block and what is still not modelled). Both
+   sides now emit 30 bullet traces. The 6 are `G_LOCATE_GAME_DATA`: the game allocates six
+   more new entity slots than the port because the free-lists start in different states. The
+   18–19 value diffs are the bullet trace endpoints, which need RNG-stream alignment — the
+   spread *envelope* is measured (3.07°) but the law is not.
+   The shape of one shot, for reference —
+   `G_UNLINKENTITY, G_TRACE, G_LINKENTITY, G_LINKENTITY` after the move's `G_SNAPVECTOR` and
+   before the frame's two sweeps, plus the frame's own relink — and the constants (range
+   16384, mask `100663297`, eye height 37.875 over `ps.origin`, 200 ms interval keyed on the
+   attack *edge*).
+
+   Earlier note here, kept because it is a trap: the shot's trap mix was first read off the
+   disassembly profile as `G_POINT_CONTENTS ×2` and `G_SNAPVECTOR` per shot. The trap stream
+   says otherwise — the per-shot `POINT_CONTENTS` gap is 2 and `SNAPVECTOR` gap 1, not 30.
+   A static instruction mix is not a call sequence.
 2. **`dmg` value diffs, 21 + 16 + 1 + 1.** Ragdoll limb velocities. One limb's `vz` was
    already pinned to an off-by-0.00140 in a single term; the rest are the same gib-z
    expression. Real numbers, not format artifacts. `docs/qvm-ragdoll-notes.md`.
