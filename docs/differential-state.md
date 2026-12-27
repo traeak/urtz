@@ -65,14 +65,27 @@ subsystem.
    the expired slot to the free list happily recycles slot 122 fifteen times and never
    extends at all. The visible symptom was exactly that histogram: oracle unlinks 122–124
    twice each and 125–129 once each, port unlinked 122 eleven times and 123 fifteen.
-   The remaining `fire` number is 18–19 **value** diffs, and it is NOT a spread/RNG problem as
-   I first wrote here. The oracle's 30 bullet offsets are symmetric in yaw but **one-sided in
-   pitch**, starting at exactly the spawn view pitch (offset zero on shot 0) and decaying to
-   6.55 — which no symmetric random spread produces. The scenario does consume 6 draws per shot,
-   but the first RNG site found in the fire path multiplies its draw by zero. So the open item is
-   the **shooter's view-angle model**, not the spread law; measured offsets, the disassembly
-   excerpt, and the caveat about my function attribution are in `docs/weapon-give.md`
-   ("fire's remaining value diffs are not spread").'
+   The remaining `fire` number is 18–19 **value** diffs: the bullet directions. What they are
+   took three passes to get right, and two of my intermediate conclusions were wrong, so the
+   short version is here and the evidence is in `docs/weapon-give.md`:
+
+   * the oracle's 30 offsets are **symmetric in yaw** (±2°) and **one-sided in pitch** (the aim
+     at 10.986328125 down to 6.55, never above);
+   * `ps.viewangles` was measured directly — `QVMREC_FIND=696.0` locates `ps` by a known origin
+     component and `viewangles[0]` sits at the documented `ps + 152` — and it is **unchanged at
+     the end of the run**. So the aim does not move, which killed my "it's the view model, not
+     spread" claim, and it also means the `OP_CONST 0 / OP_MULF` RNG site in `func151254` is not
+     this rifle's path;
+   * 312 draw alignments (singles and all ordered pairs, raw state and `& 32767`, within each
+     shot's true stream-ordered 12-draw window) matched nothing: best rms 0.554° against the
+     ~1e-4 a real law gives. The window is 12 draws because pmove consumes 4 per frame, which is
+     also why every index- and clock-based grouping I tried first was pairing the wrong draws.
+
+   So the target is a per-shot perturbation, symmetric in yaw and bounded above by the aim in
+   pitch, whose source draw is not a plain difference of two masked draws. The pitch bound is the
+   strongest clue: something like `-random()*scale`, or a direction re-normalised after a
+   horizontal kick. Do not "fix" this by removing the port's placeholder spread — with nothing
+   behind it, removal makes the aggregate look better and the numbers worse.
  Plus the one shared ordering divergence (item 4).
    The shape of one shot, for reference —
    `G_UNLINKENTITY, G_TRACE, G_LINKENTITY, G_LINKENTITY` after the move's `G_SNAPVECTOR` and
