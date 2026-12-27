@@ -112,5 +112,12 @@ subsystem.
 * `missing`/`extra`/`order` are shape; `value` is argument agreement at matched call indices,
   computed *after* the shape diverges, so it shifts for reasons unrelated to the call being
   compared. Fix shape before reading values.
+* **The environment used for the diff must match the one used to record the oracle.** The
+  knobs (`QVMREC_CHEATS`, `QVMREC_GAMETYPE`, `QVMREC_ATTACKPULSE`, `QVMREC_WPN`) are read by
+  both sides, and mismatching them produces a phantom bug rather than an obvious error:
+  running the port with `QVMREC_CHEATS=1` against the cheats-*off* `wpn` oracle made the port
+  accept `give`, fire a bullet at a game that had refused, and report `1 missing` with an
+  extra entity, three traces and three links. That reads like a real defect. It was the
+  harness. Two of the three "regressions" I chased today were this.
 * The metric prints floats to 5 decimals (6 for one field); two ulp at that magnitude is
   visible in the output, which is why the near-ulp column above exists.

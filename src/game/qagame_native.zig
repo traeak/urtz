@@ -1150,9 +1150,6 @@ const Client = struct {
     /// Command time of the last shot, the `ps.weaponStateTime` analogue for the interval
     /// gate.  Seeded well in the past so the first press always fires.
     last_fire_time: i32 = -1000000,
-    /// Slot of the previous shot's impact entity, released on the NEXT think.
-    bullet_ent: usize = 0,
-    has_bullet_ent: bool = false,
     /// View angles decoded from the usercmd, in degrees.  pmove derives the
     /// movement basis from these, so a turning player steers.
     viewangles: [3]f32 = .{ 0, 0, 0 },
@@ -2038,7 +2035,6 @@ fn runFrame() void {
         var pi: usize = 0;
         while (pi < pending_unlink_count) {
             if (pending_unlink[pi] >= 0 and level_time >= pending_unlink[pi]) {
-                if (pending_unlink[pi] < 5000) std.debug.print("FIRE t={d} at={d}\n", .{ level_time, pending_unlink[pi] });
                 jobs[njobs] = .{ .ent = pending_unlink_ent[pi], .kind = 1, .idx = 0 };
                 njobs += 1;
                 pending_unlink[pi] = pending_unlink[pending_unlink_count - 1];
@@ -2941,7 +2937,7 @@ fn spawnLivePlayer(cn: usize, team: []const u8) void {
         clients[cn].state.pm_type = 4; // PM_FREEZE
         clients[cn].state.pm_time = FREEZE_MS;
         clients[cn].cmd_time_processed = clients[cn].cmd_time_last;
-    clients[cn].first_think_ran = false;
+        clients[cn].first_think_ran = false;
         return;
     }
     // 23: read userinfo again.
@@ -3391,7 +3387,6 @@ var post_unlink_ent: c_int = -1;
 var post_unlink_at: c_int = 0;
 
 fn addPendingUnlinkAt(ent_idx: c_int, at_ms: c_int) void {
-    if (at_ms < 5000) std.debug.print("PUNL ent@{d}\n", .{at_ms});
     if (pending_unlink_count < pending_unlink.len) {
         pending_unlink[pending_unlink_count] = at_ms;
         pending_unlink_ent[pending_unlink_count] = ent_idx;
@@ -4283,6 +4278,10 @@ const BULLET_EYE_HEIGHT: f32 = 37.875;
 /// port's weapon_table carries only speed and water-jump modifiers, no attack interval,
 /// so there is nothing here to read the number from yet.
 const FIRE_INTERVAL: i32 = 200;
+/// How long a shot's impact temporary lives, in ms.  Measured as exactly 6 frames on the
+/// `fire` oracle (every link/unlink pair of the temporaries in slots 122..129 shows that
+/// same delta).  The release itself is done by the level frame's expiry queue.
+const BULLET_LIFETIME: c_int = 300;
 
 /// One shot, placed in the think exactly where the oracle places it: after the move
 /// (which ends with G_SNAPVECTOR) and before the two entity sweeps.  A whole shot frame
@@ -4299,19 +4298,6 @@ const FIRE_INTERVAL: i32 = 200;
 fn fireWeapon(cn: usize) void {
     const c = &clients[cn];
     const st = &c.state;
-
-    // The impact entity of the PREVIOUS shot is not freed inside the shot frame - no
-    // `unlink ent <temp>` appears between the shot's three links and the end of that
-    // frame - so it is released here, on the next think of this client.
-    if (c.has_bullet_ent) {
-        c.has_bullet_ent = false;
-        const be = c.bullet_ent;
-        trapUnlinkEntity(&g_entities[be]);
-        if (free_count < free_list.len) {
-            free_list[free_count] = be;
-            free_count += 1;
-        }
-    }
 
     // Attack edge, not level.  Held button gives 3 shots in 120 frames, tapped gives 30,
     // so the path is keyed on the transition (tools/qvmrec/main.zig QVMREC_ATTACKPULSE).
@@ -4374,8 +4360,17 @@ fn fireWeapon(cn: usize) void {
     te.r.maxs = .{ 0, 0, 0 };
     te.r.contents = 0; // an effect, not a collider: must not perturb later sweeps
     trapLinkEntity(te);
-    c.bullet_ent = idx;
-    c.has_bullet_ent = true;
+    // The temporary expires on the level frame, not on the next client think.  Evidence:
+    // in the oracle the `unlink ent <temp>` of an expired shot effect sits in the frame
+    // AFTER its shot, between the frame's clock read and the next one, riding the same
+    // ascending-entity-index think queue as the movers and the expired step bodies - and
+    // `unlink ent <temp>` followed by `TRAP_MEMSET <ent> 0 880` is G_FreeEntity clearing a
+    // gentity (880 being the gentity stride, independently confirmed by func180796's
+    // `(ent - 34091368) / 880`).  So it goes through addPendingUnlinkAt, which feeds that
+    // queue and returns the slot to the free list, instead of a bespoke release here.
+    // Lifetime measured as exactly 6 frames (300 ms) over the shots of the `fire` oracle:
+    // every link/unlink pair for slots 122..129 has that same delta.
+    addPendingUnlinkAt(@intCast(idx), level_time + BULLET_LIFETIME);
 }
 
 fn liveThinkTail() void {
