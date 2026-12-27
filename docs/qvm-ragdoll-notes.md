@@ -1678,3 +1678,45 @@ mandolin is the only map whose terrain exposes it.
 
 Order of work, therefore: the camera slide law (real, localized, one map), and leave the
 1–2 ulp limb drift alone unless something else drags me back into the integrator.
+
+## The airborne camera speed is bounded, but it is NOT a fixed-point relaxation
+
+Measured per-think `|v|` from the oracle's camera hull traces on ut4_mandolin (each think emits
+three identical hull traces, so consecutive-equal values were deduplicated; `|v| = |Δorigin|/0.05`):
+
+```text
+12.00003 12.00065 12.00077 11.99991 12.00037      ← pinned, downslope law (exactly 12, verified)
+17.47558 21.25502 23.87891 26.02450 27.54834 28.80370 29.45367      ← airborne, increments 5.48, 3.78,
+                                                                2.15, 1.52, 1.26, 0.65
+29.01077 28.68980 28.47554 28.48727 28.45271 28.47727 28.68073 28.81080 28.95817 29.018 29.107
+                              ↑ it does not settle monotonically: it dips and comes back
+```
+
+Fitting `v' = v + k·(W − v)` over that stretch gives W = 29.455, k = 0.3297 with **rms 0.33 units/s
+and a worst step off by 1.09** (≈4%), and the candidate is disqualified by shape, not by tuning:
+the measured speed rises to 29.45, falls back to 28.45, and climbs again to 29.11. A single
+constant drive cannot turn around; `k=0.30, W=30` (rms similar, max err 1.35) and `k=0.25, W=29`
+(max err 2.54) fail the same way. So the drive is a function of something that changes along the
+slide — the local ground plane, since the camera is moving across a slope — and a magnitude-only
+model is the wrong shape regardless of the constants chosen.
+
+**Therefore no change is committed here.** The port currently does `v += 2·t` per think (unbounded
+linear growth, ~5.6/think, reaching 83 by think 59 where the oracle stays near 29), which is wrong
+but wrong in a way whose replacement is not yet known. The tempting move — clamp the magnitude at
+the observed ~29.5 — is precisely the plateau error this project has hit repeatedly: a fitted bound
+sitting on top of a curve that had not finished being measured (it turns around at 29.45 and comes
+back), producing fewer value diffs and a physically wrong camera.
+
+Where to read the real law: the death-camera slide is **func41848** (named in the `dmg` notes as
+the other surviving item). Read its velocity rebuild rather than its output: the direction swings
+~55° across the same window (oracle x from −21 to −17 while y goes −9.5 to −23.5), which already
+tells us the vector is recomputed from the plane each think rather than carried and extended — the
+same conclusion the rejected "clip after the fact" experiment reached. A per-think recompute whose
+magnitude saturates near 29 with a non-monotone tail is a plane-dependent drive, so start from the
+plane/normal reads in func41848 and follow what scales them.
+
+Also noted for whoever measures this next: the deduplicated sequence contains three large values
+(322.84, 320.00, 318.33) among the ~29 neighbours. They are not camera glide — most likely the
+stride-3 grouping of hull traces breaks down where the death frame interleaves extra hull traces,
+so a naive per-third difference spans a real frame boundary. Filter them out explicitly rather
+than assuming the grouping holds everywhere.
