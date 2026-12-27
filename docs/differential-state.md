@@ -96,9 +96,32 @@ subsystem.
    The fix is float *order* in the move integration (matching the QVM's expression shape in the
    pmove position update), not a wrong constant; nothing else explains a difference that is
    exactly one ulp and then permanent. Given the magnitude, fix it only while already in that
-   code. Firingrange's ffa row is different in kind: 2 *missing* traps — the port allocates
-   temp entities 121/122 and unlinks a body three times where the game unlinks once. That one
-   is structural and shows up nowhere in the value column.
+   code. Firingrange's ffa row is different in kind — 2 *missing* traps, and they are one
+   event, not two coincidences: the game links **and later unlinks slot 119 a second time**
+   (oracle records 13993 and 15732) and the port never emits that pair. Its shape, on a frame
+   where the player is moving and has just fallen about 25 units:
+
+   ```text
+   ... TRACE (step-up burst) POINT_CONTENTS SNAPVECTOR
+   LINKENTITY 119   LINKENTITY 0   ENTITIES_IN_BOX  ENTITIES_IN_BOX   TRAP_ATAN2 ...
+   ```
+
+   i.e. a step body: the temp is linked just before the player's relink, then the frame's two
+   sweeps. The port's only step-body triggers are the idle one (13 consecutive frames with all
+   three move fields zero) and the sixth dead think — both require the player to be *still*,
+   which is why it emits the early one (both sides, record 1820) and not this one.
+
+   The candidate rule is "spawn the body on a step-up / landing while moving", but it cannot
+   be that broad: `ffa` is exact on mandolin, abbey and austria, so a rule that fired on every
+   landing would push extras into those three. Whatever the real trigger is, it happens once
+   in ~600 frames on firingrange and not at all on the other three maps in these runs.
+
+   Correction of an earlier note here: I had recorded the firingrange ffa gap as the port
+   *allocating* surplus temp entities 121/122 and unlinking the body three times to the game's
+   one. That was measured against a pre-firing build and the free-list side has since changed
+   (see the `fire` entry: expired shot slots are not returned to the pool). The current
+   measurement is the opposite direction — the port is short one link/unlink pair, and has no
+   surplus allocations.
 4. **One ordering divergence in `wpn`, `ffa`, `dmg`, `fire`.** All four share it: the game's
    clock read plus the frame's cvar block sits between the first-think unlink and that think's
    probes. Do not fix it by dropping the move — see "The trap that this turned up" in
