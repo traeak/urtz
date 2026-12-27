@@ -238,3 +238,30 @@ Treat it as naming and orientation only — it explains what a field or mask is 
 never as the source of a constant.  Both numbers above would have introduced real bugs if
 copied.  The trap traces remain the authority; see the `ET_EVENTS` note in
 `docs/free-for-all-spawn.md` and the `MASK_SHOT` comment in `fireWeapon`.
+
+## The disassembly listing — where it actually is
+
+`extracted/disasm/qagame.qvm.txt` (~650k lines, tracked alongside `cgame.qvm.txt`).  This is
+the source of every `func<N>` name in these notes; `tools/qvm_pc.py` parses it, and its
+`DISASM` constant points here.  There is **no disassembler in the repo and none on PATH** — if
+this listing is ever lost, `qvm_pc.py --tally` and every function-name lookup go with it, so
+copy it somewhere durable rather than relying on `/tmp` dumps.
+
+Line format, one instruction per line:
+
+```text
+217222(035086) 645774(009da8e) OP_DIVI
+└─instr index──┘ └─byte offset──┘ └opcode┘  └arg, if any┘
+```
+
+Two traps that cost me hours each, three times over:
+
+* **The interpreter's pc is the byte offset (second column), not the index (first).** Feeding
+  an index in resolves to unrelated instructions and produces a confident, wrong function name.
+* The argument sits after the opcode with **two spaces**, and comments start with `;`
+  (`OP_CALL ; > func276208`). A regex anchored on one space silently drops every argument,
+  which looks like "this function has no constants" rather than like a parse failure.
+
+Quick shapes worth knowing: a store to `frame+offset` reads `OP_LOCAL n / OP_CONST off /
+OP_ADD / OP_LOAD4 or OP_STORE4`, so a field write is three lines, and `OP_CONST` of a small
+integer is a struct offset far more often than it is a literal value.
