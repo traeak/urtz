@@ -1529,15 +1529,24 @@ test "gib limb law reproduces the mandolin captures from seed 0x87a9" {
     // 25 pre-kill draws (weapon-loadout + ctf init consumers, see notes).
     var i: usize = 0;
     while (i < 25) : (i += 1) _ = rngDraw();
-    const va: pmove.Vec3 = .{ 11.0, 45.0, 0 };
+    // The death pitch URT's delta-angle model leaves in ps.viewangles[0] (short 2000), not a
+    // rounded 11.0: the difference is 0.03 in v[2], which the tolerance below would catch.
+    const va: pmove.Vec3 = .{ 10.986328125, 45.0, 0 };
     const l1 = gibLimbVector(va);
     const l2 = gibLimbVector(va);
-    try testing.expectApproxEqAbs(@as(f32, -86.5519), l1[0], 0.15);
-    try testing.expectApproxEqAbs(@as(f32, 119.1285), l1[1], 0.15);
-    try testing.expectApproxEqAbs(@as(f32, 240.0313), l1[2], 0.15);
-    try testing.expectApproxEqAbs(@as(f32, 140.0439), l2[0], 0.15);
-    try testing.expectApproxEqAbs(@as(f32, -45.5030), l2[1], 0.15);
-    try testing.expectApproxEqAbs(@as(f32, 157.2804), l2[2], 0.15); // raw draw (stored const 137.28 = -20 after 5 gravity steps)
+    // Expected values are MEASURED, from the oracle's own limb traces: end = o + v*0.05 with
+    // mins = maxs = +-15 and clip = 65537 (ut4_mandolin `dmg`, records #15771 and the second
+    // limb trace).  Tolerance is 5e-4 because those coordinates are printed to five decimals,
+    // which puts +-2e-4 on any velocity derived from them, plus f32 rounding; it is NOT slack
+    // to absorb model error.  This test previously used 0.15 - fifty times the divisor bug it
+    // should have caught - while already carrying the correct numbers in its expectations.
+    const eps: f32 = 0.0005;
+    try testing.expectApproxEqAbs(@as(f32, -86.552), l1[0], eps);
+    try testing.expectApproxEqAbs(@as(f32, 119.1284), l1[1], eps);
+    try testing.expectApproxEqAbs(@as(f32, 240.0312), l1[2], eps);
+    try testing.expectApproxEqAbs(@as(f32, 140.044), l2[0], eps);
+    try testing.expectApproxEqAbs(@as(f32, -45.503), l2[1], eps);
+    try testing.expectApproxEqAbs(@as(f32, 157.2800), l2[2], eps); // stored flight v[2] = this - 20
 }
 /// The `g_survivor` value for the running gametype, as a trap string.
 fn gametypeSurvivor() [*:0]const u8 {
