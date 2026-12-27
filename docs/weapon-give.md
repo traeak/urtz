@@ -1225,6 +1225,42 @@ the 0.3° floor, and the next thing to nail: what scales the length, and where t
 come from. Still unmodelled, then: the per-shot additive drift (a genuine accumulator, not yet
 identified) and this length adjustment.
 
+## The law implemented, and a tooling trap that produced two false measurements
+
+The rejection-sampling law, the fitted coefficients and the non-normalisation are now in
+`fireWeapon()`, replacing the placeholder that mapped `rngDraw() % 61` into a cone and then scaled a
+**normalised** direction (which made every port endpoint exactly 16384 long — provably wrong).
+
+Verification showed the port's requested endpoints now span 16384.6525 … 16392.7466 against the
+oracle's 16384.0017 … 16435.5109. The shape matches and the shortfall is quantitative in exactly the
+predicted way: the oracle's `|pert|` reaches the accumulated ~4.4° of unmodelled kick, while the
+port's stays at the ≤1.9° the sampled term alone produces.
+
+**The value-diff count did not move: 18/18/18/19, unchanged.** That is expected, not a failure of
+the change. Two endpoints agree only if the two shots used the same sample, and the port's draw
+stream is not the QVM's — the samples are drawn from an independent sequence, so per-shot they differ
+regardless of how correct the law is. Implementing the law was necessary (it fixes the length term,
+which no amount of stream alignment can fix) but matching endpoints needs the shared RNG state
+aligned shot-for-shot, which is the remaining blocker. The three constants that encode law-vs-fitting
+status are marked in the source: the coefficients are fitted, `spread_inner` (0.075) is a value
+inside a measured window rather than a read of `local40`.
+
+### Two self-inflicted measurement errors, both worth remembering
+
+1. **A Zig `for (&arr, 0..) |d, i|` assigns to a copy.** I wrote the direction build that way, so
+   `dir` was never written, read back as stale stack that happened to look like `fwd`, and the
+   endpoint stayed at 16384 — which I first interpreted as "the samples must be ~0". Needs `|*d, i|`
+   and `d.* =`. Caught only by printing the actual values, not by the compiler, which accepted it.
+2. **`zig build` does not build `qvmdiff`.** After fixing (1) I ran plain `zig build`, then measured
+   with `./zig-out/bin/qvmdiff`, i.e. a **stale binary**, and concluded a second time that nothing
+   changed. `zig build qvmdiff qvmrec` is what the measurement needs. So "I rebuilt and re-measured"
+   was false both times, and the number that looked like a stubborn null result was just an old
+   executable.
+
+Both are the same failure mode as the session's earlier `MASK_SHOT` grep: the measurement apparatus
+silently reports the old world. Before believing a null result from a rebuild, check that the binary
+changed — `ls -l zig-out/bin/` mtime is enough.
+
 ### Environment note, since it bit the session
 
 `/tmp` is a 32 GB tmpfs and hit 100 %, which surfaced as `ENOSPC` on a script write — and one

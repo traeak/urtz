@@ -4315,12 +4315,24 @@ fn runLiveThink(cn: usize) void {
 /// measured number stands.
 const MASK_SHOT: c_int = 100663297;
 /// Bullet sweep length. The requested end point is 16384 (2^14) units along the direction;
-/// traces that stop early report the surface, and the longest displacement seen over the
-/// 30 shots of the `fire` scenario is 16326.
+/// traces that stop early report the surface. Because the game scales an UNNORMALIZED direction,
+/// the requested displacement is longer than this by range*|pert|²/2 — measured over the 30 shots
+/// of the `fire` scenario: 16384.0017 to 16435.5109, i.e. up to ~51 units past 2^14.
 const BULLET_RANGE: f32 = 16384.0;
 /// Height of the sweep start above `ps.origin` (oracle on firingrange: origin z 23.125,
 /// trace start z 61.000).
 const BULLET_EYE_HEIGHT: f32 = 37.875;
+/// Inner cut-out of the shot's spread disc (`0.15f * local40` in func290493).  FITTED, not
+/// read: rejected samples put the bound above 0.0090 and the smallest acceptance puts it at or
+/// below 0.0893, so 0.075 is a value inside the window that reproduces the observed attempt
+/// counts (one attempt for most shots, three when a sample lands in the hole).  Replace with
+/// the real source of local40 rather than tuning it - see docs/weapon-give.md.
+const spread_inner: f32 = 0.075;
+/// Degrees of deflection per unit of the accepted disc sample.  Fitted over 30 shots
+/// (yaw rms 0.31 deg, pitch rms 0.29 deg against a +-2 deg spread); the pitch residual is a
+/// per-shot accumulating term, not noise, and is not modelled.
+const spread_yaw_deg_per_unit: f32 = -1.828;
+const spread_pitch_deg_per_unit: f32 = -1.931;
 /// Minimum ms between shots.  Measured, not derived: the harness presses attack once per
 /// 100 ms and the game fires 30 times in 120 frames, i.e. on every second press.  This
 /// port's weapon_table carries only speed and water-jump modifiers, no attack interval,
@@ -4362,22 +4374,66 @@ fn fireWeapon(cn: usize) void {
     trapUnlinkEntity(ent);
 
     const start = [3]f32{ st.origin[0], st.origin[1], st.origin[2] + BULLET_EYE_HEIGHT };
-    // Spread: two draws into a cone.  Only the ENVELOPE is measured (largest deflection
-    // from the aim direction over 30 shots: 3.07 deg); this mapping is shaped to that
-    // envelope and is not the game's spread law.  Matching trace endpoints needs the
-    // random stream aligned with the QVM's, which it is not yet - see docs/weapon-give.md.
-    const spread_scale: f32 = 3.07 / 30.0;
-    const dyaw = (@as(f32, @floatFromInt(rngDraw() % 61)) - 30.0) * spread_scale;
-    const dpitch = (@as(f32, @floatFromInt(rngDraw() % 61)) - 30.0) * spread_scale;
+    // Spread: rejection-sampled disc point, exactly the shape found in the QVM's func290493
+    // (which holds the trace range 16384.0, DEG2RAD, and the stores that fill the trace
+    // argument buffer).  Four draws per attempt, two crandoms in the SUM-of-two-draws form:
+    //
+    //     x = (d1 & 32767) * (1/32767) - 0.5 + (d2 & 32767) * (1/32767) - 0.5
+    //     y = (d3 & 32767) * (1/32767) - 0.5 + (d4 & 32767) * (1/32767) - 0.5
+    //     accept when x*x + y*y < 1 and spread_inner <= x*x + y*y
+    //
+    // Verified against the running QVM rather than inferred: the stores right after each
+    // random() call give local132 = 19321, local136 = 9280, local28 = -0.127140, and
+    // cr(19321, 9280) computes -0.127140 exactly; likewise local32 = -0.367687 and
+    // local128 = r2 = 0.151358.  The retry loop makes the draw count per shot
+    // DATA-DEPENDENT (frame 13 needed three attempts, frames 8 and 11 one), which is why no
+    // fixed stream offset could ever explain the observed angles.
+    //
+    // spread_inner is NOT pinned.  The accepted samples bound 0.15 * local40 to
+    // (0.0090, 0.0893] - two rejections and the smallest acceptance - and 0.075 (local40 =
+    // 0.5) is inside that window and consistent with the attempt counts.  TODO: find where
+    // local40 comes from and replace this fitted value.
+    var sx: f32 = 0;
+    var sy: f32 = 0;
+    var attempts: u32 = 0;
+    while (attempts < 64) : (attempts += 1) {
+        const d1 = rngDraw() & 32767;
+        const d2 = rngDraw() & 32767;
+        const d3 = rngDraw() & 32767;
+        const d4 = rngDraw() & 32767;
+        const inv: f32 = 1.0 / 32767.0;
+        sx = (@as(f32, @floatFromInt(d1)) * inv - 0.5) + (@as(f32, @floatFromInt(d2)) * inv - 0.5);
+        sy = (@as(f32, @floatFromInt(d3)) * inv - 0.5) + (@as(f32, @floatFromInt(d4)) * inv - 0.5);
+        const r2 = sx * sx + sy * sy;
+        if (r2 < 1.0 and spread_inner <= r2) break;
+    }
+
+    // Per-unit-of-sample coefficients, fitted over 30 shots: yaw_off = -1.828*x
+    // (rms 0.31 deg) and pitch_off = -1.931*y - 0.0983 per shot (rms 0.29 deg).  The pitch
+    // term's per-shot part is an accumulating state - a kick - that is NOT modelled here, so
+    // the pitch drift will remain until it is identified; see docs/weapon-give.md.
+    const deg2rad: f32 = 0.017453292519943295;
+    const dyaw = spread_yaw_deg_per_unit * sx * deg2rad;
+    const dpitch = spread_pitch_deg_per_unit * sy * deg2rad;
     var fwd: [3]f32 = undefined;
     var right: [3]f32 = undefined;
     var up: [3]f32 = undefined;
     // The view the move used, i.e. the one-frame-lagged cmd angles (see readUsercmd).
-    pmove.angleVectors(.{ c.viewangles[0] + dpitch, c.viewangles[1] + dyaw, 0 }, &fwd, &right, &up);
+    // Angles unperturbed on purpose: the deflection is added in the tangent basis below.
+    pmove.angleVectors(.{ c.viewangles[0], c.viewangles[1], 0 }, &fwd, &right, &up);
+
+    // Deliberately NOT renormalised.  |end - start| == range * (1 + (dyaw^2 + dpitch^2)/2)
+    // holds over all 30 recorded shots with residual rms 0.084 units (5.2e-6 relative), which
+    // is only possible if the game scales an unnormalised direction; a normalized vector would
+    // give exactly 16384 every time.  Measured span: 16384.0017 to 16435.5109.
+    var dir: [3]f32 = undefined;
+    for (&dir, 0..) |*d, i| {
+        d.* = fwd[i] + right[i] * dyaw + up[i] * dpitch;
+    }
     const end = [3]f32{
-        start[0] + fwd[0] * BULLET_RANGE,
-        start[1] + fwd[1] * BULLET_RANGE,
-        start[2] + fwd[2] * BULLET_RANGE,
+        start[0] + dir[0] * BULLET_RANGE,
+        start[1] + dir[1] * BULLET_RANGE,
+        start[2] + dir[2] * BULLET_RANGE,
     };
 
     var tr: TraceT = undefined;
