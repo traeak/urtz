@@ -920,3 +920,19 @@ direction re-normalised after a horizontal kick.
 it cannot be invalidated by a wrong offset, and the alignment fix in the dump (offsets taken
 modulo the hit — otherwise the print straddles two fields and shows the top half of 376.0 as
 `0x43bc`, a mystery integer) makes the struct legible in one pass.
+
+## Next: find the writer of the bullet's end point, without guessing functions
+
+`func291641` passes the trace its vectors **by address**, so reading the function's window shows
+consumers, not the producer. The producer can be found by measurement instead:
+
+1. `QVMREC_WPC=<pc of a store inside the shot block>` (e.g. `0xd3538`, or the `OP_ARG 28` load at
+   `0xd35e4`) dumps the frame's locals — among them the pointer locals 152/156/160/164, which
+   carry the ent pointer and the two vector buffers' addresses.
+2. Feed one of those buffer addresses to `QVMREC_WATCH=<addr>,12` — every `OP_STORE4` into the
+   buffer is then printed with its pc, and `tools/qvm_pc.py <pc>` names the function that writes
+   the bullet's end point.
+
+That converts "which routine perturbs the shot direction" from a reading exercise into a lookup,
+and unlike the offset guesses it cannot be invalidated by a mis-remembered struct layout: the
+address comes out of the running VM.
