@@ -37,6 +37,7 @@ const quality = [_]Setting{
     .{ .label = "Player Models:", .cvar = "r_smoothModels", .list = "\"Normal\" 0 \"Rounder\" 1" },
     .{ .label = "Contrast:", .cvar = "r_contrast", .list = "\"Low\" 0.75 \"Normal\" 1 \"High\" 1.25 \"Highest\" 1.5" },
     .{ .label = "Colors:", .cvar = "r_saturation", .list = "\"Pale\" 0.75 \"Normal\" 1 \"Rich\" 1.25 \"Vivid\" 1.5" },
+    .{ .label = "Fast Brightness:", .cvar = "r_fastGamma", .list = "\"Off\" 0 \"On\" 1" },
 };
 
 /// The page "Effects"

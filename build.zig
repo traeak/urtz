@@ -278,8 +278,8 @@ pub fn build(b: *std.Build) void {
         const shafts = std.mem.startsWith(u8, name, "shafts");
         const occlusion = std.mem.startsWith(u8, name, "occlusion") or std.mem.startsWith(u8, name, "shine");
         const shadow = std.mem.startsWith(u8, name, "shadow");
-        for ([_][3][]const u8{ .{ "vsMain", "vertex", "vert" }, .{ "fsMain", "fragment", "frag" }, .{ "fsSoft", "fragment", "soft" }, .{ "fsSolid", "fragment", "solid" }, .{ "fsPlain", "fragment", "plain" } }) |st| {
-            const variant = std.mem.eql(u8, st[2], "soft") or std.mem.eql(u8, st[2], "solid") or std.mem.eql(u8, st[2], "plain");
+        for ([_][3][]const u8{ .{ "vsMain", "vertex", "vert" }, .{ "fsMain", "fragment", "frag" }, .{ "fsSoft", "fragment", "soft" }, .{ "fsSolid", "fragment", "solid" }, .{ "fsPlain", "fragment", "plain" }, .{ "fsGamma", "fragment", "gamma" }, .{ "fsPlainGamma", "fragment", "plain_gamma" } }) |st| {
+            const variant = !std.mem.eql(u8, st[2], "vert") and !std.mem.eql(u8, st[2], "frag");
             if (variant and !std.mem.eql(u8, name, "q3")) continue;
             if ((smaa or bloom or shafts or occlusion or shadow or std.mem.eql(u8, name, "fxaa") or std.mem.eql(u8, name, "sharpen") or std.mem.eql(u8, name, "enlarge")) and std.mem.eql(u8, st[2], "vert")) continue; // present's
             const src = b.path(b.fmt("src/render/shaders/{s}.slang", .{name}));
@@ -736,6 +736,10 @@ pub fn build(b: *std.Build) void {
     // What a render pass clears and loads (src/render/pass_start.zig).
     const start_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/pass_start.zig"), .target = target, .optimize = optimize });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = start_test_mod })).step);
+
+    // r_gamma in each surface (src/render/surface_gamma.zig).
+    const gamma_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/surface_gamma.zig"), .target = target, .optimize = optimize });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = gamma_test_mod })).step);
 
     // How many uploads the graphics card is given at a time (src/render/pile.zig).
     const pile_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/pile.zig"), .target = target, .optimize = optimize });

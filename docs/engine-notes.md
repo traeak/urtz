@@ -2354,11 +2354,28 @@ and Beijing took 0 to 2% longer.
 * The copy from the scene costs 0.5 to 0.7 ms of these. A cheaper dither or
   `pow` instead of the ramps save at most 0.12 of that, so they were left. Not
   drawing depth and stencil out to memory gained nothing here.
-* Tried, not in: `r_gamma` for each surface as it's drawn, so that frames can go
-  straight at 1.2 too: 1.50 and 1.41. It is exact for what is opaque or
-  multiplied, but smoke, glows and the edges of 2D pictures would look a little
-  different. `image.zig` still has the older way too, for cards without gamma
-  ramps: `r_gamma` in the textures themselves (`lightScale`). Not measured.
+* `r_fastGamma 1` ("Fast Brightness", off by default) puts `r_gamma` into each
+  surface as it's drawn (`fsPlainGamma`, `fsGamma`), so that frames can go
+  straight with more than 1 too. At 1.2: 1.59 on Turnpike, 1.36 on Austria, 1.94
+  on Paris, 1.62 on Beijing, 2.20 on Oaks, 14 to 26% less than without. On one
+  core at 640x360 it takes 1.5 to 3% longer, and a map 0.07 to 0.09 s longer to
+  load, for the larger shaders.
+* What is in the scene is then to the power of 1 / `r_gamma` already, so what
+  goes on it has to be such that the result is too. That is exact for what is
+  opaque, multiplies (lightmaps, dynamic lights) or darkens (marks). By alpha
+  it's exact for black, and for white on black; what is added is taken to be on
+  something dark (0.15). At 1.2, 28 frames each of Turnpike and Oaks differ
+  by 0.8 to 1.7 of 255 on average, and by more than 12 in 0.02 to 1.25% of the
+  pixels (some of them the game's clock); at 1.75 Turnpike by 1.2 to 4.8, and in
+  0.5 to 7.1%.
+* It is the way that the whole frame is drawn, chosen between frames
+  (`chooseGamma`), and only if nothing else keeps them from going straight. Each
+  pipeline says if it is in it (`Key.gamma`), and so whether the scene is still to
+  go through the ramps (`scene_level`) for a frame that goes by the scene, a
+  screenshot or a video. Ramps that do more than `r_gamma` (overbright bits), or
+  darken, leave it off (`surface_gamma.zig`).
+* `image.zig` still has an older way, for cards without gamma ramps: `r_gamma`
+  in the textures themselves (`lightScale`). Not measured.
 
 ## Network timing
 

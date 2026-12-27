@@ -85,7 +85,9 @@ struct FSUniforms {
     float4 lightColor;  // and 1 / how many times it is drawn over itself
     float4 soft;        // fsSoft: from how far in front of the map it fades,
                         // the projection's two numbers for z, what fades
-                        // (1 the alpha, 2 all, 3 all towards white)
+                        // (1 the alpha, 2 all, 3 all towards white); fsGamma,
+                        // fsPlainGamma: 1 / r_gamma, and how it is blended
+                        // (surface_gamma.zig's Blended)
     float2 texel;       // 1 / the scene's size
     float detail;       // r_textureDetail: how much grain the first texture
                         // gets up close, or below 0 the second
@@ -221,6 +223,52 @@ float4 fsSolid(VSOut i) : SV_Target { return shade<0>(i); }
 // above, which only finds out pixel by pixel that it has nothing to do
 [shader("fragment")]
 float4 fsPlain(VSOut i) : SV_Target { return tex0.Sample(i.st0) * i.color * tex1.Sample(i.st1); }
+
+// r_fastGamma: what is drawn has r_gamma in it, instead of the finished picture.
+// A power of a product is the product of the powers: so this is exact for what
+// is opaque or multiplied
+[shader("fragment")]
+float4 fsPlainGamma(VSOut i) : SV_Target {
+    float4 c = tex0.Sample(i.st0) * i.color * tex1.Sample(i.st1);
+    return float4(pow(c.rgb, fs.soft.x), c.a);
+}
+
+// The same for the rest.  With what is there already, d, to the power of e as
+// well, the result should be that of the blending without, to the power of e
+[shader("fragment")]
+float4 fsGamma(VSOut i) : SV_Target {
+    float4 c = saturate(shade<1>(i));
+    float e = fs.soft.x;
+    switch (int(fs.soft.y)) {
+    case 1:     // 2 d c
+        c.rgb = pow(2.0 * c.rgb, e) * 0.5;
+        break;
+    case 2:     // d (1 + c)
+        c.rgb = pow(1.0 + c.rgb, e) - 1.0;
+        break;
+    case 3:     // d (1 - c)
+        c.rgb = 1.0 - pow(1.0 - c.rgb, e);
+        break;
+    case 4: {   // d (1 - a) + c a: right for black on anything and for white on
+                // black, and near it for what is between
+        float light = (c.r + c.g + c.b) / 3.0;
+        c.rgb = pow(c.rgb, e);
+        c.a = lerp(1.0 - pow(1.0 - c.a, e), pow(c.a, e), light);
+        break;
+    }
+    case 5:     // d + c a: right where d is this, so a little dark on black
+                // and a little bright on what is brighter
+        c.rgb = pow(c.rgb * c.a + 0.15, e) - pow(0.15, e);
+        c.a = 1.0;
+        break;
+    case 6:     // d + c
+        c.rgb = pow(c.rgb + 0.15, e) - pow(0.15, e);
+        break;
+    default:
+        c.rgb = pow(c.rgb, e);
+    }
+    return c;
+}
 
 // r_softSmoke: the depth of the map, 0 to 1 as in the depth buffer
 [[vk::binding(2, 2)]] Sampler2D depths : register(t2, space2) : register(s2, space2);
