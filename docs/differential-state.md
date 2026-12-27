@@ -78,9 +78,36 @@ subsystem.
    disassembly profile as `G_POINT_CONTENTS ×2` and `G_SNAPVECTOR` per shot. The trap stream
    says otherwise — the per-shot `POINT_CONTENTS` gap is 2 and `SNAPVECTOR` gap 1, not 30.
    A static instruction mix is not a call sequence.
-2. **`dmg` value diffs, 21 + 16 + 1 + 1.** Ragdoll limb velocities. One limb's `vz` was
-   already pinned to an off-by-0.00140 in a single term; the rest are the same gib-z
-   expression. Real numbers, not format artifacts. `docs/qvm-ragdoll-notes.md`.
+2. **`dmg` value diffs, 21 + 16 + 1 + 1 — narrowed to the gib ejection's vertical term.**
+   First divergence on mandolin, oracle record #15771, a limb trace (`mins = maxs = ±15`,
+   `mask=1023`, `clip=65537`):
+
+   ```text
+   start  (-856.00000,-384.00000,-311.00000)          identical on both sides
+   end    oracle (-860.32760,-378.04358,-299.99844)
+          port   (-860.32760,-378.04358,-299.99860)   x,y bit-exact; z off by 1.6e-4
+   ```
+
+   The trace end is `o + v·0.05`, so dividing the delta out gives the limb velocity:
+   oracle `(-86.552, 119.1284, 220.031)` against port `(-86.552, 119.1284, 220.028)`.
+   **Both horizontal components match exactly and only `v[2]` differs**, by ~1.5e-5 relative.
+   That says two things. (a) The ejection *yaw* is correct — a wrong angle would move x and y
+   together. (b) It is not a float-order nit: 1.5e-5 relative at 220 is roughly 200 ulps, far
+   more than differing expression order explains and far less than a different angle would
+   give. It is a different vertical term.
+
+   Ruled out by reading, not guessing: trig precision. The QVM's `AngleVectors` reaches sin/cos
+   through TRAP_SIN/TRAP_COS, and the shim's handlers are `@sin(farg(...))` / `@cos(farg(...))`
+   on f32 — precisely what `pmove.angleVectors` calls — so both sides evaluate the same function.
+
+   Next step is the read-what-writes-it route, not another fit: the ejection law is
+   `func205330 → func217992 → func217198` (`docs/qvm-ragdoll-notes.md`), so dump the z-term
+   arithmetic of the last of those with `tools/qvm_pc.py` and compare it to the port's single
+   expression. Fitting a constant until 220.028 becomes 220.031 is exactly the plateau trap this
+   project has kept hitting.
+
+   These are real numbers, not format artifacts — they survived oracle regeneration, unlike
+   `wpn`'s old 74.
 3. **`ffa` values, 108 / 96 / 2 / 3 with 157 near-ulp diffs on abbey.** Diagnosed rather than
    chased, because the number does not mean what it looks like.
    The near-ulp 157 are coordinate fields at |y| ~ 1400, where one float32 ulp is 1.7e-4: the
@@ -170,7 +197,8 @@ All of it sits in the death/ragdoll machinery. Two concrete leads:
   a contents read after a hit, and why the game skips it here (the geometry is slope-ish on
   mandolin; the other three maps do not show this). Same subsystem as mandolin's 16 `dmg`
   value diffs, and the cheaper signal to chase, because the count does not move when the
-  sequence shifts.
+  sequence shifts.  The value side of that pair has since been narrowed to the limb's vertical
+  ejection term; see item 2, which is where the follow-up belongs rather than in the gate.
 
 Use the per-type table for anything in this subsystem; the headline is only trustworthy for
 scenario-level shape.
