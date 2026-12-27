@@ -1103,11 +1103,69 @@ the earlier claim that "aim is constant": the stored `ps.viewangles` is constant
 the trace uses is not, so reading the view told me nothing about the perturbation. That is the third
 time this investigation confused "the field I can read" with "the field the game uses".
 
-Next step, now that per-shot (x, y) is exact and cheap: the multiplier must live in state written
-during the same call, so trace `func290493`'s stores *unfiltered* over three frames that bracket a
-kick change (e.g. 66, 68, 72) and diff the locals that persist — the accumulating field will show as
-a monotone sequence in that window. `local40` (the 0.15 inner-bound scale) and the 0.008727 = DEG2RAD/2
-constant are the two candidate scale factors to check against it.
+### The residual hunt, and the correlation that fooled me
+
+With `QVMREC_PCRANGE` the whole run costs 2,164 store records instead of 8.8 million, and all 30
+shots yield their spread sample plus every other local the function writes. Fitting the offsets:
+
+```text
+yaw_off   = -0.18525 - 1.82839*local28 + 0.00649*shot_index + 0.27658*r2   rms 0.3115°
+pitch_off = -0.80154 - 1.93080*local32 - 0.09830*shot_index + 0.37463*r2   rms 0.2874°
+```
+
+Better than one term, nowhere near exact — a real law lands at ~1e-4, so something is still missing.
+
+The residual after the one-term law correlates with several locals at |r| = 0.95–0.99, all of them
+monotone in shot index, and I wrote that off as the accumulating recoil state. That was wrong, and
+reading the disassembly says why. Those locals are **weapon-table reads with a skill multiplier**:
+
+```text
+ix 290666/290685  local48 = *(float*)(wpnTable + local64*52 + local36*432 + 4244 + 40)
+                         = 19000.0, and 17100.0 after × 0.8999999761581421   (17100 = 19000*0.9)
+ix 290794         local88  = local48 * 3.3333334e-05   = 19000/30000 = 0.63333   (observed exactly)
+ix 290807         local112 = *(gclient+520+216) * 3.3333334e-05
+ix 290687/290696  clamp against 30000.0                                        (the /30000 above)
+```
+
+My first explanation of the monotone pattern — that the slots are simply unwritten on early shots and
+my extractor defaulted them to 0.0 — was **tested and rejected**: the coverage check reports `n = 30`
+for every one of them, so they really are written on every shot and really do go 0 → 19000 → 17100.
+(The fix was still worth making: a 0-filled series correlating with a counter is not evidence, and it
+happened to be wrong here rather than right.)
+
+What they actually are is per-weapon-table state: a `for (i = 0; i < WP_NUM_WEAPONS; i++)` loop whose
+last write depends on which weapons the player holds, plus the ×0.9 skill factor and the /30000
+normalisation. So the |r| = 0.95 correlation with the **pitch** residual is a coincidence of timing
+(inventory changes mid-run), not a mechanism, and it says nothing about an accumulator. Note the
+asymmetry that matters: yaw's residual is 0.32° while pitch's is 2.29° — seven times larger than the
+sample's own contribution, so the pitch law is not merely mis-scaled, it is missing an additive term
+that walks 0 → −4.4° over the burst. The kick hypothesis is still open; these slots do not support it.
+
+Also visible in this function, which constrains what the law can be:
+
+```text
+ix 290556  BLKCPY 12  from (local216 + 520 + 32)   ← a vec3 copied out of the client
+ix 290565  local72 = 0.01745329238474369           (DEG2RAD)
+ix 290569  local60 = 16384.0                       (the trace range)
+ix 290571  local56 = f(wpnTable + …*52 + …*432 + 4244 + 16)   ← per-weapon field, stride 52
+ix 291264  trap103(…, -104)   /  ix 291274  trap104(…, -105)
+```
+
+So the aim vector enters as a 12-byte copy, the range and DEG2RAD are locals, and the *scale* comes
+from a per-weapon table field at `+16` (with a sibling at `+40` clamped to 30000 and scaled ×0.9 by
+skill). The yaw coefficient I measured, −1.83°/unit-of-sample, should decompose into that table field
+times DEG2RAD — checking that identity is the cheapest way to close the remaining 0.31°.
+
+Revised next step: (1) make the extractor distinguish "slot not written this shot" from "slot holds
+0", then re-correlate — that alone tells me whether any genuine accumulator exists; (2) read the
+per-weapon field at table offset +16 for the firing weapon and test `yaw_off = x * table[+16] *
+DEG2RAD` directly; (3) the pitch side needs the aim vector that the `BLKCPY` at ix 290556 actually
+copies. `QVMREC_FIND` cannot do it — it only runs at end of recording, and this vector is transient.
+But `OP_BLKCPY` is not instrumented by the store trace at all, and this is the one place in the
+investigation where that is the actual blocker rather than an excuse: adding a block-copy sink
+(dst/src/len, or better the copied words themselves) is a few lines in `src/vm/interp.zig`, and it
+would print the exact 12 bytes the shot's aim is built from on every frame, which settles in one run
+whether the aim pitch moves at fire time.
 
 Until then `fire` stays as measured: shape exact, 18–19 value diffs, placeholder spread untouched —
 but the mechanism, the sample distribution, the retry loop and the sign convention are now known
