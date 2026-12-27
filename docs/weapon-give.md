@@ -936,3 +936,17 @@ consumers, not the producer. The producer can be found by measurement instead:
 That converts "which routine perturbs the shot direction" from a reading exercise into a lookup,
 and unlike the offset guesses it cannot be invalidated by a mis-remembered struct layout: the
 address comes out of the running VM.
+
+**Not yet working, so it is recorded rather than presented as done.** Two attempts at step 1
+produced zero dumps: `QVMREC_WPC=0xd3538` (the listing's byte offset) and `QVMREC_WPC=291854`
+(its instruction index). The interpret loop advances `pc` by 1, or 4 for instructions with an
+operand — so `pc` there is an **index**, which should have made the second attempt right. The
+likely explanation is that the store I chose (`0d3538`, the `29.0` field writes) sits in a branch
+this weapon does not take, so no pc value would ever match; the `G_TRACE` at `0xd35f3` is the
+instruction known to execute, but `watch_pc_dump` only fires inside the `store4` case, so a call
+pc cannot trigger it. Resolve it by taking a real store from a path proven to run: log the shot's
+trap pc (`QVMREC_PC=1`) and choose the nearest preceding `OP_STORE4` to *that* pc. (Also ruled
+out on the way: `interp` and `harness.interp` in qvmrec are the same module — `const interp =
+harness.interp` — so this is not the two-copies bug that silently disabled my first
+`QVMREC_RNGTRACE` attempt.)'
+
