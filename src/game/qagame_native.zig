@@ -4263,7 +4263,13 @@ fn runLiveThink(cn: usize) void {
 /// order (oracle steady shape).  A frozen think that received a new command runs the
 /// whole think apart from the usercmd read — doing that read again would put a second
 /// G_GET_USERCMD in the frame, which the oracle does not emit.
-/// `MASK_SHOT` as the shipped QVM passes it on a bullet sweep: 100663297 = 0x6000001.
+/// `MASK_SHOT` as the shipped QVM passes it on a bullet sweep: 100663297 = 0x6000001,
+/// which decomposes as CONTENTS_SOLID | 0x2000000 | CONTENTS_CORPSE.  Do NOT "correct" this
+/// to the header value: the pre-4.3 `bg_public.h` that circulates (found at
+/// /tmp/urtsrc/code/game/bg_public.h) defines MASK_SHOT as
+/// `CONTENTS_SOLID|CONTENTS_BODY|CONTENTS_CORPSE` = 67108897, and its entityType_t puts
+/// ET_EVENTS at 13 where the shipped 4.3.4 QVM uses 19.  That header predates this QVM; the
+/// measured number stands.
 const MASK_SHOT: c_int = 100663297;
 /// Bullet sweep length. The requested end point is 16384 (2^14) units along the direction;
 /// traces that stop early report the surface, and the longest displacement seen over the

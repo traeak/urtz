@@ -220,3 +220,21 @@ is a bss address, never a string.
   more differential measurement.
 * Fitting constants from plateaus: a range of inputs that saturates identically proves
   only a bound, never the multiplier (see `slide_accel`, `docs/free-for-all-spawn.md`).
+
+## Reference sources: what is and is not available
+
+A partial URT source tree sits at `/tmp/urtsrc` (not in the repo): `code/game/bg_public.h`
+and `code/game/g_public.h` only — no `g_local.h`, no `g_weapon.c`, no `bg_classes.c`.  So it
+cannot settle field offsets, per-weapon attack intervals, or the spread law.
+
+It is also **older than the shipped 4.3.4 QVM**, and two independent checks prove it:
+
+| | this header | shipped QVM (measured) |
+|---|---|---|
+| `MASK_SHOT` | `SOLID\|BODY\|CORPSE` = 67108897 | `100663297` = `SOLID \| 0x2000000 \| CORPSE` |
+| `ET_EVENTS` | 13 | 19 |
+
+Treat it as naming and orientation only — it explains what a field or mask is *for* — and
+never as the source of a constant.  Both numbers above would have introduced real bugs if
+copied.  The trap traces remain the authority; see the `ET_EVENTS` note in
+`docs/free-for-all-spawn.md` and the `MASK_SHOT` comment in `fireWeapon`.
