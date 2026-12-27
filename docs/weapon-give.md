@@ -937,6 +937,64 @@ That converts "which routine perturbs the shot direction" from a reading exercis
 and unlike the offset guesses it cannot be invalidated by a mis-remembered struct layout: the
 address comes out of the running VM.
 
+### Where the RNG actually is, and what the fits have excluded
+
+Reachability from the disassembly index, three levels deep, with `func36717` as the target:
+
+```text
+func289235 (WP_FireWeapon, the caller)  →  RNG reachable via func285840, func290493
+func291641 (the bullet routine)         →  RNG reachable via func211239   (after the trace)
+func151254 (attack dispatch)            →  func211239, func216477, func285840, func290493
+```
+
+So the shot does have random numbers in its neighbourhood — drawn by **WP_FireWeapon**, not by the
+bullet routine, and `func285840`/`func290493` are the producers. My earlier statement that there is
+"no random spread in this config" was based on `func291641`'s own call tree being RNG-free, which is
+the one function that does not do the drawing; the claim is withdrawn. The pre-trace helpers that
+really are RNG-free (`func144082`, `func144493`, and below them `func63746` with its 180.0/360.0
+constants — plain angle normalisation) are direction plumbing, not spread.
+
+Everything the offsets are **not**, with counts, so this is not re-litigated:
+
+| form tested | alignments | best rms |
+|---|---|---|
+| single draw (raw, masked) | 48 | 0.554° |
+| difference of two draws, look-back 24, raw and masked | 2,272 | 0.554° |
+| product of two draws | 528 | 0.444° |
+
+A real law gives ~1e-4, so none of these is it. Two supporting negatives from the same pass: no
+float anywhere in the aim range is stored within ±400 bytes of the player's origin (`QVMREC_FIND`),
+and `QVMREC_DUMPCLIENT=1200` over the whole `gclient_t` shows 56 non-zero words out of 1200 with no
+small-angle float at all — no accumulating kick, no cached spread.
+
+Why a linear-in-draws fit may be unfixable by better constants: the distribution shape says the
+value is not uniform in a draw. mean|yaw|/max|yaw| = 0.755/2.041 = **0.37**, close to the ~0.33 a
+*difference of two independent draws* (triangular) predicts and far from uniform's 0.5 — yet every
+pair-difference alignment failed. The shape that fits both facts is a pair whose members are far
+apart in the stream: one draw cached (at weapon raise, or the previous frame) combined with a
+per-shot draw. A 24-draw look-back covers about two shot intervals, so for later shots an early
+cached draw is outside every window I fit.
+
+**Next test, which closes the question either way:** let one index roam the *entire* preceding draw
+sequence instead of a 24-draw window — all (i, j) before each shot's anchor, raw and masked,
+difference and product (~32k fits over 30 points, a few seconds). If something lands near 1e-4, that
+is the law and the two indices name the two draws. If nothing does, stop fitting and read
+`func285840` and `func290493`: they are now named by reachability rather than guessed, and after
+this many negative results the reading is the cheaper option.
+
+### Harness fixes found on the way
+
+`QVMREC_WB`/`QVMREC_WA`/`QVMREC_WDIFF` (the store trace) live inside the **`dmg` scenario branch**
+of `tools/qvmrec/main.zig`, so setting them on a firing run yields nothing at all — `QVMREC_WB=42`
+alone printed zero `WS` lines, which is indistinguishable from "no stores happened". `QVMREC_ST=<frame>`
+now enables the trace for exactly one frame of the firing loop (72,897 records on frame 42). Both
+that knob and `QVMREC_DUMPCLIENT` were verified to produce output before being relied on.
+
+The same inspection confirmed, independently of `QVMREC_FIND`: `client = readGlobalInt(34091368 +
+520)` gives the gclient base, and the player's origin appears both at `client + 20` (the
+`playerState_t` copy the probes use) and at `client + 4072` inside `gclient_t` — which is why an
+offset found by one method can look wrong to the other, and why both were checked here.
+
 **Not yet working, so it is recorded rather than presented as done.** Two attempts at step 1
 produced zero dumps: `QVMREC_WPC=0xd3538` (the listing's byte offset) and `QVMREC_WPC=291854`
 (its instruction index). The interpret loop advances `pc` by 1, or 4 for instructions with an
