@@ -1825,7 +1825,7 @@ end and the last three with the fault put back in the C, in the test):
 
 ## Ported modules
 
-C sources and defines mirror the legacy Makefile (deliberate differences:
+C sources and defines mirror the old Makefile, now removed (deliberate differences:
 no `-ffast-math`/`-funroll-loops` tuning flags; clang needs `-fgnu89-inline`). Engine modules are being
 ported to Zig one at a time under `src/`, each exporting the same C ABI as
 the file it replaces and checked against it by a differential test:

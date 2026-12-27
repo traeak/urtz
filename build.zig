@@ -1,6 +1,6 @@
 //! Zig build for the Urban Terror 4.x ioquake3 engine.
 //!
-//! Source lists and defines mirror the legacy Makefile (`make -n`) for
+//! Source lists and defines mirror the old Makefile, now removed, for
 //! linux-x86_64 so behaviour stays identical while we modernize.
 //!
 //!   zig build                 -> client + dedicated server

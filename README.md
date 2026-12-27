@@ -193,7 +193,7 @@ named `Quake3-UrT.<arch>` / `Quake3-UrT-Ded.<arch>` (`x86_64`, `arm64`;
   link against (`-Ddeps`); the dedicated server cross-compiles with no
   extra files.
 
-The old `Makefile` no longer builds anything: the code it expects is now in Zig.
+What is left of the C under `code/` is either still part of the engine or what the tests compare the Zig with.
 
 ## Addons & Improvements
 
