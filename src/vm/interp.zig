@@ -96,6 +96,46 @@ pub var watch_sink: ?*const fn (ms: i64, pc: u32, addr: u32, old: u32, new: u32)
 /// When true every OP_STORE4 prints pc+addr (write-histogram forensics).
 pub var store_trace_on: bool = false;
 
+/// Locate a field whose address is not otherwise observable from the trap stream, by scanning
+/// the data segment for a value the harness already knows: pass the bit pattern of, say, the
+/// player's origin.y (696.0, unchanged for the whole `fire` run) and it prints every matching
+/// address plus that address's neighbourhood rendered as floats. Reading the neighbourhood is
+/// what identifies the struct — origin sitting next to velocity, and viewangles at whatever
+/// offset URT's playerState_t actually puts them at — instead of guessing the layout or
+/// remembering an offset that may belong to a different build.
+pub export fn VM_LocateAndDump(vm: *Vm, want: i32, back: i32, fwd: i32) void {
+    const image = vm.dataBase.?;
+    const mask: u32 = @bitCast(vm.dataMask);
+    var a: i32 = 0;
+    var hits: usize = 0;
+    while (a < 0x200000) : (a += 4) {
+        if (ld32(image, mask, a) != want) continue;
+        hits += 1;
+        std.debug.print("HIT addr={x} ({d})\n", .{ @as(u32, @bitCast(a)), a });
+        // Offsets are taken modulo the hit so every printed word is a real 4-byte field of the
+        // struct rather than a half-word straddling two of them; with an arbitrary `back` the
+        // raw loop phase prints things like 0x43bc, which is the top half of 376.0 and reads as
+        // a mystery integer.
+        var o: i32 = -back + @mod(-back, 4);
+        while (o <= fwd) : (o += 4) {
+            const w: u32 = @bitCast(ld32(image, mask, a +% o));
+            const fv: f32 = @bitCast(w);
+            // Everything is printed, zeros included: for an idle player most of the struct IS
+            // zero, and "runs of zeros around here" is what distinguishes padding from a field
+            // that merely holds a small value.  The float column is blanked when the bits are
+            // not a plausible float so an integer field does not read as a tiny number.
+            const sane = fv == fv and @abs(fv) < 1.0e7 and @abs(fv) > 1.0e-6;
+            if (sane) {
+                std.debug.print("   {d:>5}: {x:>10} {d:>14.5}\n", .{ o, w, fv });
+            } else {
+                std.debug.print("   {d:>5}: {x:>10}   (int {d})\n", .{ o, w, @as(i32, @bitCast(w)) });
+            }
+        }
+        if (hits >= 24) break;
+    }
+    std.debug.print("LOCATE done: {d} hits\n", .{hits});
+}
+
 fn dumpSyscallArgs(image: [*]u8, mask: u32, pc: u32, args: *const [16]isize) void {
     std.debug.print("  [syscall pc={x} args", .{pc});
     for (0..8) |j| {

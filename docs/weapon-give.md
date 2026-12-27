@@ -877,3 +877,46 @@ Two candidate routes, recorded so the next attempt does not re-derive them:
 Until one of those lands, the port's `fire` state is: shape exact (0 missing / 0 extra, 30/30
 shots), 18–19 value diffs, all attributable to the aim direction — with the spread term left in
 place on purpose, for the reason recorded above.
+
+## Correction: the aim does NOT move, so the offsets are a real, asymmetric spread
+
+The paragraph above is wrong, and the tool built to settle it said so. `QVMREC_FIND=<float>`
+(`VM_LocateAndDump` in `src/vm/interp.zig`) scans the data segment for a value known to be
+present and dumps its neighbourhood aligned to the hit, so `696.0` — the firingrange player's
+`origin.y`, constant all run — locates `ps`:
+
+```text
+HIT addr=18cb8 (101560)          ← origin.y; origin base = 0x18cb4 = ps + 20
+     -4:   43bc0000      376.00000     origin.x
+     +0:   442e0000      696.00000     origin.y
+     +4:   41b90000      23.12500      origin.z
+    +24:        320   (int 800)        gravity-ish int field
+   +128:   412fc800      10.98633      ← ps.viewangles[0], i.e. ps+152 ✓ the documented offset
+   +136:           0                   ps.viewangles[1] (yaw) — zero, as the cmd says
+```
+
+**Measured at the END of the `fire` run, `ps.viewangles[0]` is still exactly 10.986328125 and
+`viewangles[1]` is 0.** So the shooter's aim never moves, and the bullet offsets — pitch from
+10.986 down to 6.55, yaw ±2 — are applied to the *bullet*, not inherited from the view. Two
+consequences, and both undo something I wrote earlier:
+
+* "the offsets ARE the shooter's view angles" — false. The view is constant.
+* "this weapon takes no random spread in this config" — also false, because something must
+  produce a one-sided 4.4° pitch offset per shot. The `OP_CONST 0 / OP_MULF` site I found in
+  `func151254` is therefore not the path this rifle takes, which is exactly the caveat I
+  attached to it and then leaned on anyway.
+
+What survives: the 312-alignment negative (no single draw, and no difference of two draws inside
+each shot's 12-draw window, matches the offsets), the asymmetry (yaw symmetric, pitch bounded
+above by the aim and drifting downward), and the fact that `ps+152` is a *measured* offset now
+rather than a remembered one. So the shape to look for is a per-shot perturbation that is
+symmetric in yaw and one-sided in pitch — a spread that is biased, or a spread plus a
+recoil/kick term — with the draw it consumes not being a plain difference of two masked draws.
+The pitch bound (never above the aim) is the strongest single clue: an offset that can only be
+negative is one computed as something like `−random()·scale`, or as the vertical component of a
+direction re-normalised after a horizontal kick.
+
+`QVMREC_FIND` is worth reusing for any layout question: it takes the value, not the address, so
+it cannot be invalidated by a wrong offset, and the alignment fix in the dump (offsets taken
+modulo the hit — otherwise the print straddles two fields and shows the top half of 376.0 as
+`0x43bc`, a mystery integer) makes the struct legible in one pass.

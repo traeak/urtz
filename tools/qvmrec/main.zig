@@ -38,6 +38,7 @@ fn rngWatchToStream(ms: i64, pc: u32, addr: u32, old: u32, new: u32) void {
 // interp.zig exports these with the C ABI; extern them to call in-binary.
 extern fn VM_PrepareInterpreter(vm: *Vm, header: *t.Header) void;
 extern fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int;
+extern fn VM_LocateAndDump(vm: *Vm, want: i32, back: i32, fwd: i32) void;
 
 extern fn qvmrec_catch(
     fn_ptr: *const fn (vm: ?*anyopaque, args: [*]const c_int) callconv(.c) c_int,
@@ -1233,6 +1234,20 @@ pub fn main(init: std.process.Init) !void {
     }
 
     std.debug.print("qvmrec: wrote {d} lines to {s} (scenario {s})\n", .{ rec.seq, out_path, if (ok) "completed" else "stopped on error" });
+    // QVMREC_FIND=<float> locates a data-segment field by a value that is known to be present
+    // at the end of the run (the firingrange `fire` player's origin.y is 696.0 throughout) and
+    // prints its neighbourhood as floats, which is how ps.viewangles gets found rather than
+    // guessed.  See VM_LocateAndDump in src/vm/interp.zig for why scanning beats remembering an
+    // offset: the offsets that appear in these notes belong to whatever build was current when
+    // they were written down.
+    if (init.environ_map.get("QVMREC_FIND")) |v| {
+        const want_f: f32 = std.fmt.parseFloat(f32, v) catch 0.0;
+        const range: i32 = if (init.environ_map.get("QVMREC_FIND_RANGE")) |r|
+            std.fmt.parseInt(i32, r, 10) catch 160
+        else
+            160;
+        VM_LocateAndDump(vm, @bitCast(@as(u32, @bitCast(want_f))), range, range);
+    }
     file_writer.end() catch {};
 }
 
