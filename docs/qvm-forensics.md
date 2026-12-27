@@ -245,6 +245,22 @@ copied.  The trap traces remain the authority; see the `ET_EVENTS` note in
 `cgame.qvm.txt`).  This is the source of every `func<N>` name in these notes;
 `tools/qvm_pc.py` parses it, and its `DISASM` constant points here.
 
+## Backup exists (2026-12-27)
+
+`~/backups/urt-extracted-20261227T195411Z.tar.gz` (9.1 MB compressed, sha256 in the sibling `.sha256` file)
+holds `extracted/disasm/` (all three listings), `extracted/pk3/vm/` (the three `.qvm` files) and
+`extracted/qvm/` (the generated tables). Verified, not assumed: `gzip -t` passes, and
+`extracted/disasm/qagame.qvm.txt` was extracted from the archive and compared with `cmp` against
+the working copy — byte-identical. Recreate a lost working copy with
+
+```sh
+tar xzf ~/backups/urt-extracted-20261227T195411Z.tar.gz -C ~/master/urt
+```
+
+This does not make the situation good, only survivable: the listing is still unversioned and still
+unreproducible in-tree, so keep the archive out of `/tmp` (which this project has already wiped
+once) and consider committing `disasm/` proper if the repo host tolerates 35 MB.
+
 **It is gitignored** (`.gitignore:22 extracted/disasm/`, and `extracted/pk3/` on line 21 takes
 the `.qvm` binaries with it), and there is **no disassembler in the repo or on PATH** — I
 checked.  So this listing is a single copy on one disk, and if it is lost, every function name

@@ -22,7 +22,7 @@ regeneration and really are velocities.
 
 ## The matrix
 
-Recorded 2026-08-03, all oracles in current format. Trailing column counts value diffs that
+Recorded 2026-12-27, all oracles in current format. Trailing column counts value diffs that
 agree to within 2 f32 ulp — quantization noise rather than divergent logic.
 
 | scenario | firingrange | mandolin | abbey | austria | ulp noise seen |
