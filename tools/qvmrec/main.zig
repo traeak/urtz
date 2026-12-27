@@ -24,6 +24,17 @@ const Vm = t.Vm;
 const Engine = qvm_engine.Engine;
 const Recorder = qvm_engine.Recorder;
 
+/// Target for the in-stream RNG trace (see the QVMREC_RNGTRACE block in main).
+var rng_rec: ?*Recorder = null;
+
+fn rngWatchToStream(ms: i64, pc: u32, addr: u32, old: u32, new: u32) void {
+    const r = rng_rec orelse return;
+    r.line("00000 TRAP_RNGDRAW 0 0 0 0 0", .{});
+    r.line("    rng ms={d} pc={x} addr={x} {x} -> {x} masked={d}", .{
+        ms, pc, addr, old, new, new & 32767,
+    });
+}
+
 // interp.zig exports these with the C ABI; extern them to call in-binary.
 extern fn VM_PrepareInterpreter(vm: *Vm, header: *t.Header) void;
 extern fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int;
@@ -352,6 +363,7 @@ pub fn main(init: std.process.Init) !void {
         var it = std.mem.splitScalar(u8, wp, ',');
         interp.watch_addr = std.fmt.parseInt(i32, it.first(), 0) catch 0;
         interp.watch_len = if (it.next()) |l| std.fmt.parseInt(i32, l, 0) catch 0 else 4;
+
     }
     if (init.environ_map.get("QVMREC_CVARGLOB")) |cg| eng.cvar_glob_watch = cg;
     if (init.environ_map.get("QVMREC_LINKES")) |le| {
@@ -366,6 +378,19 @@ pub fn main(init: std.process.Init) !void {
         var wit = std.mem.splitScalar(u8, v, ',');
         harness.interp.watch_addr = std.fmt.parseInt(i32, wit.first(), 0) catch 0;
         harness.interp.watch_len = if (wit.next()) |l| std.fmt.parseInt(i32, l, 0) catch 4 else 4;
+        // QVMREC_RNGTRACE=1 also writes each watched store INTO the record stream as
+        // `TRAP_RNGDRAW`, so the writes share ordering with the traps that issued them.  On
+        // stderr they are only attributable to a rough point inside a frame — the mirrored
+        // frame_ms steps 150,100,150,100,100,200 in an 800 ms cycle, so it records where in a
+        // frame a store happened, not which frame — which is exactly what blocked pairing the
+        // game's RNG draws with its per-shot bullet directions (docs/weapon-give.md).
+        // qvmdiff treats TRAP_RNGDRAW as structural, so enabling this changes no scenario's
+        // numbers: verified by diffing a fire oracle recorded with the flag against the normal
+        // one, both giving 0 missing / 0 extra / 1 order / 18 value.
+        if (init.environ_map.get("QVMREC_RNGTRACE") != null) {
+            rng_rec = &rec;
+            harness.interp.watch_sink = &rngWatchToStream;
+        }
     }
     if (init.environ_map.get("QVMREC_WPC_HI")) |v| interp.watch_dump_hi = std.fmt.parseInt(i32, v, 0) catch 168;
     if (init.environ_map.get("QVMREC_DBGCALLS")) |v| {

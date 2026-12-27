@@ -40,6 +40,7 @@ const GAME_CONSOLE_COMMAND: c_int = 9;
 fn isStructuralTrap(name: []const u8) bool {
     const structural = [_][]const u8{
         "TRAP_MEMCPY",       "TRAP_MEMSET",              "TRAP_STRNCPY",
+        "TRAP_RNGDRAW",
         "TRAP_SIN",          "TRAP_COS",                 "TRAP_ATAN2",
         "TRAP_SQRT",         "TRAP_FLOOR",               "TRAP_CEIL",
         "TRAP_ANGLEVECTORS", "TRAP_PERPENDICULARVECTOR", "TRAP_MATRIXMULTIPLY",

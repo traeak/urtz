@@ -784,3 +784,50 @@ Until that exists, the honest position on `fire`'s 18–19 value diffs is: the o
 their shape is drift-plus-symmetric-jitter, the port's ±3.07° placeholder is unsupported, the
 game's draws are recoverable but not attributable — and nothing here justifies editing the
 weapon code.
+
+## Stream-ordered RNG records, and the definitive negative
+
+### The harness change (reusable)
+
+`QVMREC_WATCH=<addr>` prints to stderr, which cannot be tied to a position in the trap stream.
+`QVMREC_RNGTRACE=1` now additionally writes each watched store into the record file as a
+`TRAP_RNGDRAW` record annotated `rng ms=… pc=… addr=… old -> new masked=…`, via
+`interp.watch_sink` — so the writes share ordering with the traps that issued them. `qvmdiff`
+lists `TRAP_RNGDRAW` as structural, and that was verified rather than assumed: a `fire` oracle
+recorded with the flag on diffs identically to the normal one (0 missing / 0 extra / 1 order /
+18 value, both).
+
+With ordering available, the shot windows became measurable: **12 draws precede each shot**
+steady-state (86 before the first, 36 before the third — init and event bursts), which also
+explains why every index- and clock-based grouping failed earlier.
+
+### The negative, this time with the right data
+
+Fitted each shot's yaw offset, and its pitch offset after removing the linear drift, against the
+draws in its own window — singles and all ordered pairs, raw 32-bit state and `& 32767` masked:
+**312 alignments evaluated**. Best rms 0.554° where a true law gives ~1e-4.
+
+So, on the fire path in this config, the bullet's angular offsets are produced by no single draw
+and no difference of two draws anywhere in the preceding window. Read together with the
+`OP_CONST 0 / OP_MULF` scaling found in `func151254`, the conclusion is that **this weapon takes no
+random spread here at all**, and the offsets are the shooter's actual view angles:
+
+* **pitch** — consistent with that: after removing a linear drift of −0.10993°/shot the residual
+  has zero correlation with shot index (0.000) and is symmetric (−1.63/+1.71, 16/14 sign split),
+  i.e. the drift model fits and there is nothing left needing a random term.
+* **yaw** — ±2°, with corr(|yaw|, i) = +0.32 (weak growth) and corr(yaw, i) = +0.14 (no trend).
+
+That yaw is the open question, and it points somewhere specific: ioq3's `pmove()` does
+`VectorCopy(pm.cmd->angles, pm.ps->viewangles)`, and the harness sends zero angles throughout
+`fire`, so a *port-shaped* model of the view would put every bullet on exactly the spawn
+direction. The game does not — it holds the spawn pitch (10.986328125 at shot 0, the short-angle
+2000) and relaxes it, and it swings ±2° in yaw. That is URT's delta-angle view model, the same
+thing the ragdoll notes had to work around by hardcoding the pitch for the gib, and now it is the
+thing standing between `fire` and value parity.
+
+Consequently: do **not** delete the port's ±3.07° spread term as a follow-up to this. With no
+view model behind it, removing it would put every port bullet on a constant direction against an
+oracle that spans 4° in yaw and 4.4° in pitch — fewer traps differing, worse numbers. The order
+is: read URT's view-angle update in `extracted/disasm/qagame.qvm.txt` (start from the
+`delta_angles` consumers in pmove), implement it, then re-derive whether any spread term remains
+at all from the residuals that are left.

@@ -86,6 +86,13 @@ var brk_scan_done: bool = false;
 pub var dump_all_breakable: bool = false;
 pub var watch_addr: i32 = 0;
 pub var watch_len: i32 = 0;
+/// Optional sink for watchpoint hits.  The stderr print cannot be attributed to a position in
+/// the trap stream (its `frame_ms` mirror records where *within* a frame a store happened, not
+/// which frame: on the `fire` run the stamps step 150,100,150,100,100,200 in an 800 ms cycle),
+/// so pairing RNG writes with the traps that consumed them was impossible.  A driver that sets
+/// this gets the same values in stream order, which makes "which draws precede this G_TRACE" a
+/// lookup instead of an inference.
+pub var watch_sink: ?*const fn (ms: i64, pc: u32, addr: u32, old: u32, new: u32) void = null;
 /// When true every OP_STORE4 prints pc+addr (write-histogram forensics).
 pub var store_trace_on: bool = false;
 
@@ -330,7 +337,10 @@ export fn VM_CallInterpreted(vm: *Vm, args: [*]const c_int) c_int {
                         }
                     }
                     if (watch_len > 0 and r1 >= watch_addr and r1 < watch_addr +% watch_len) {
-                        std.debug.print("W ms={d} pc={x} addr={x} {x} -> {x}\n", .{ frame_ms, pc, r1, ld32(image, mask, r1), r0 });
+                        const old_word: u32 = @bitCast(ld32(image, mask, r1));
+                        const new_word: u32 = @bitCast(r0);
+                        std.debug.print("W ms={d} pc={x} addr={x} {x} -> {x}\n", .{ frame_ms, pc, r1, old_word, new_word });
+                        if (watch_sink) |sink| sink(frame_ms, pc, @bitCast(r1), old_word, new_word);
                     }
                     st32(image, mask, r1, r0);
                     sp -%= 2;
