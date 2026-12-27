@@ -66,6 +66,7 @@ const shader_q3_frag = ShaderCode.of("q3.frag", "fsMain");
 /// q3.frag's, and fades close to the map
 const shader_q3_soft = ShaderCode.of("q3_soft.frag", "fsSoft");
 const shader_q3_solid = ShaderCode.of("q3_solid.frag", "fsSolid");
+const shader_q3_plain = ShaderCode.of("q3_plain.frag", "fsPlain");
 const shader_clear_vert = ShaderCode.of("clear.vert", "vsMain");
 const shader_clear_frag = ShaderCode.of("clear.frag", "fsMain");
 const shader_present_vert = ShaderCode.of("present.vert", "vsMain");
@@ -197,6 +198,8 @@ const image_format = c.SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 /// Of what is drawn into: ten bits a colour if the device can, as r_gamma
 /// makes the dark steps of eight big enough to see, but UrtGpu_KeepAlpha
 var scene_format: c.SDL_GPUTextureFormat = image_format;
+/// UrtGpu_KeepAlpha's
+var keep_alpha = false;
 const scene_usage = c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER;
 /// UrtGpu_TestDepth's target, made on first use
 var probe_tex: ?*c.SDL_GPUTexture = null;
@@ -209,6 +212,29 @@ var shot_pipe: ?*c.SDL_GPUGraphicsPipeline = null;
 var scene_fresh = true;
 /// What is in the window's scene has been shown, and isn't needed any more
 var scene_shown = false;
+
+/// With nothing to be done to the picture, frames are drawn straight into the
+/// window's image instead of the scene, which would have to be copied there: on
+/// a slow graphics card that is much of a frame.  Which of them is decided for
+/// each (goesStraight); here is what the last one was drawn from, if it was.
+var straight: struct {
+    frame: Parcel = .{},
+    /// `frame` is what the window shows, and the scene has something older
+    last: bool = false,
+    /// so many more frames go by the scene, as the picture was read lately: a
+    /// video reads every one
+    by_scene: u32 = 0,
+    /// frames so far, and how many of them went straight; for r_rhiStats
+    frames: u32 = 0,
+    count: u32 = 0,
+
+    fn forget(s: *@This()) void {
+        s.frame.clear();
+        s.last = false;
+    }
+} = .{};
+/// The gamma ramps change nothing
+var ramp_same = true;
 
 /// r_supersample below 1: views of the world are drawn into smaller targets,
 /// with all that is done to them, then enlarged onto the window's, where the 2D
@@ -475,6 +501,7 @@ var sh_q3_vert: ?*c.SDL_GPUShader = null;
 var sh_q3_frag: ?*c.SDL_GPUShader = null;
 var sh_q3_soft: ?*c.SDL_GPUShader = null;
 var sh_q3_solid: ?*c.SDL_GPUShader = null;
+var sh_q3_plain: ?*c.SDL_GPUShader = null;
 var sh_clear_vert: ?*c.SDL_GPUShader = null;
 var sh_clear_frag: ?*c.SDL_GPUShader = null;
 var sh_present_vert: ?*c.SDL_GPUShader = null;
@@ -741,6 +768,7 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
     sh_q3_frag = createShader(shader_q3_frag, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
     sh_q3_soft = createShader(shader_q3_soft, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
     sh_q3_solid = createShader(shader_q3_solid, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
+    sh_q3_plain = createShader(shader_q3_plain, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
     sh_clear_vert = createShader(shader_clear_vert, c.SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
     sh_clear_frag = createShader(shader_clear_frag, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
     sh_present_vert = createShader(shader_present_vert, c.SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
@@ -751,7 +779,7 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
     ramp_sampler = createSampler(c.SDL_GPU_FILTER_NEAREST);
 
     white = createTexture(image_format, 1, 1, 1, c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    if (!have_targets or white == null or sh_q3_vert == null or sh_q3_frag == null or sh_q3_soft == null or sh_q3_solid == null or
+    if (!have_targets or white == null or sh_q3_vert == null or sh_q3_frag == null or sh_q3_soft == null or sh_q3_solid == null or sh_q3_plain == null or
         sh_clear_vert == null or sh_clear_frag == null or ramp == null or present_pipe == null or
         present_sampler == null or ramp_sampler == null)
     {
@@ -784,6 +812,8 @@ pub fn shutdown() void {
     // (what wasn't drawn or shown yet won't be)
     helper.stop();
     sayTrouble();
+    if (eng.cvarInt(eng.Cvar_Get("r_rhiStats", "0", 0)) != 0)
+        eng.print("GPU renderer: {d} of {d} frames went straight into the window\n", .{ straight.count, straight.frames });
     _ = c.SDL_WaitForGPUIdle(dev);
     useSmall(false);
     releaseSmall();
@@ -802,7 +832,7 @@ pub fn shutdown() void {
         if (sp.*) |x| c.SDL_ReleaseGPUSampler(dev, x);
         sp.* = null;
     }
-    for ([_]*?*c.SDL_GPUShader{ &sh_q3_vert, &sh_q3_frag, &sh_q3_soft, &sh_q3_solid, &sh_clear_vert, &sh_clear_frag, &sh_present_vert, &sh_present_frag }) |s| {
+    for ([_]*?*c.SDL_GPUShader{ &sh_q3_vert, &sh_q3_frag, &sh_q3_soft, &sh_q3_solid, &sh_q3_plain, &sh_clear_vert, &sh_clear_frag, &sh_present_vert, &sh_present_frag }) |s| {
         if (s.*) |x| c.SDL_ReleaseGPUShader(dev, x);
         s.* = null;
     }
@@ -819,6 +849,8 @@ pub fn shutdown() void {
     vbuf_cap = 0;
     ibuf_cap = 0;
     own_parcel.deinit();
+    straight.frame.deinit();
+    straight = .{};
     for (&frames) |*f| {
         for (&f.parcels) |*p| p.deinit();
         f.len = 0;
@@ -965,9 +997,41 @@ fn enlarge(a: Area) void {
 /// What is in the scene is lost if that changes.
 export fn UrtGpu_KeepAlpha(keep: c_int) void {
     const dev = device orelse return;
-    const format: c.SDL_GPUTextureFormat = if (keep != 0) image_format else sceneFormat(dev);
+    keep_alpha = keep != 0;
+    // (the window's has eight bits of alpha too)
+    if (scene_format == windowFormat(dev)) return;
+    setSceneFormat(if (keep_alpha) image_format else sceneFormat(dev));
+}
+
+/// The format of the window's images, if the scene can have it too
+fn windowFormat(dev: *c.SDL_GPUDevice) ?c.SDL_GPUTextureFormat {
+    const format = c.SDL_GetGPUSwapchainTextureFormat(dev, window);
+    if (format != image_format and format != c.SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM) return null;
+    return if (c.SDL_GPUTextureSupportsFormat(dev, format, c.SDL_GPU_TEXTURETYPE_2D, scene_usage)) format else null;
+}
+
+/// Whether the picture is seen just as it is drawn
+fn unchanged() bool {
+    return samples == c.SDL_GPU_SAMPLECOUNT_1 and dims.same() and aside == null and ramp_same and
+        setting(contrast, 0.5, 2) == 1 and setting(saturation, 0, 2) == 1;
+}
+
+/// Whether what is recorded, the whole frame, is drawn into the window's image
+fn goesStraight(dev: *c.SDL_GPUDevice) bool {
+    if (0 < straight.by_scene) {
+        straight.by_scene -= 1;
+        return false;
+    }
+    // (a job, or something drawn already, needs the scene)
+    return next.len == 0 and (scene_fresh or scene_shown) and rec.cmds.items.len != 0 and
+        rec.shadow_cmds.items.len == 0 and unchanged() and scene_format == windowFormat(dev);
+}
+
+fn setSceneFormat(format: c.SDL_GPUTextureFormat) void {
+    const dev = device orelse return;
     if (format == scene_format) return;
-    eng.print("GPU renderer: {s} bits a colour for this map\n", .{if (keep != 0) "8" else "10"});
+    eng.print("GPU renderer: {s} bits a colour for this map\n", .{if (format == c.SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM) "10" else "8"});
+    straight.forget();
     settle();
     useSmall(false);
     defer seeTargets();
@@ -1013,6 +1077,7 @@ fn releasePasses() void {
 pub fn endFrame() void {
     const dev = device orelse return;
     recordSmall(false);
+    straight.frames +%= 1;
     if (helper.running() and overlap.on) {
         put(.draw);
         presentLast();
@@ -1022,6 +1087,7 @@ pub fn endFrame() void {
         return;
     }
     presentLast();
+    if (goesStraight(dev)) return endStraight(dev);
     const start = c.SDL_GetTicksNS();
     catchUp();
     // the scene and the present go out in one submission
@@ -1033,6 +1099,45 @@ pub fn endFrame() void {
     sayTrouble();
     last_work = c.SDL_GetTicksNS() - start;
     present(cb);
+}
+
+/// The same without the scene, if the window has an image of its size
+fn endStraight(dev: *c.SDL_GPUDevice) void {
+    const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
+    const image = windowImage(cb);
+    const start = c.SDL_GetTicksNS();
+    const fits = image.tex != null and std.mem.eql(u32, &image.size, &dims.scene);
+    play = rec;
+    if (fits) {
+        // what is in `frame` is no longer needed; what is recorded goes there
+        std.mem.swap(Parcel, rec, &straight.frame);
+        rec.clear();
+        play = &straight.frame;
+        const kept = scene;
+        scene = image.tex;
+        record(cb, null, null);
+        scene = kept;
+    } else encode(cb, null, null);
+    play = &own_parcel;
+    cur_view = null;
+    sayTrouble();
+    if (!fits) if (image.tex) |to| finish(cb, present_pipe, to);
+    straight.last = fits;
+    if (fits) straight.count +%= 1;
+    scene_shown = true;
+    last_work = c.SDL_GetTicksNS() - start;
+    _ = c.SDL_SubmitGPUCommandBuffer(cb);
+    if (image.tex != null) pile.clear();
+}
+
+/// The last frame into the scene, if it went straight into the window
+fn drawStraightAgain() void {
+    if (!straight.last or next.len != 0 or rec.cmds.items.len != 0 or !scene_shown) return;
+    straight.last = false;
+    play = &straight.frame;
+    flush();
+    play = &own_parcel;
+    scene_shown = true;
 }
 
 /// The frame that the helper has, once it is done
@@ -1061,22 +1166,26 @@ pub fn wait(msec: i32) void {
     if (gone < whole) c.SDL_DelayNS(whole - gone);
 }
 
+const WindowImage = struct { tex: ?*c.SDL_GPUTexture = null, size: [2]u32 = .{ 0, 0 } };
+
+/// Where the window's next picture goes, once the card has caught up; none if
+/// it is minimised.  Only on the main thread, and only for this command buffer
+fn windowImage(cb: *c.SDL_GPUCommandBuffer) WindowImage {
+    var image: WindowImage = .{};
+    const start = c.SDL_GetTicksNS();
+    const got = c.SDL_WaitAndAcquireGPUSwapchainTexture(cb, window, &image.tex, &image.size[0], &image.size[1]);
+    overlap.saw(last_work, c.SDL_GetTicksNS() - start);
+    return if (got) image else .{};
+}
+
 /// The scene in the window
 fn present(cb: *c.SDL_GPUCommandBuffer) void {
-    var sc: ?*c.SDL_GPUTexture = null;
-    var sw: u32 = 0;
-    var sh: u32 = 0;
-    const start = c.SDL_GetTicksNS();
-    const got = c.SDL_WaitAndAcquireGPUSwapchainTexture(cb, window, &sc, &sw, &sh);
-    overlap.saw(last_work, c.SDL_GetTicksNS() - start);
-    if (got) {
-        if (sc) |swap| {
-            finish(cb, present_pipe, swap);
-        }
-    }
+    const image = windowImage(cb);
+    if (image.tex) |to| finish(cb, present_pipe, to);
+    straight.last = false;
     scene_shown = true;
     _ = c.SDL_SubmitGPUCommandBuffer(cb);
-    if (sc != null) pile.clear();
+    if (image.tex != null) pile.clear();
 }
 
 /// r_contrast and r_saturation: 1 leaves the picture as it is
@@ -1117,6 +1226,9 @@ pub fn setGamma(red: [*]const u8, green: [*]const u8, blue: [*]const u8) void {
         px[i * 4 + 3] = 255;
     }
     uploadTexture(t, 0, 256, 1, &px, false);
+    ramp_same = for (0..256) |i| {
+        if (red[i] != i or green[i] != i or blue[i] != i) break false;
+    } else true;
 }
 
 fn createSampler(filter: c.SDL_GPUFilter) ?*c.SDL_GPUSampler {
@@ -1373,7 +1485,9 @@ const Key = packed struct(u32) {
     soft: bool = false,
     /// nothing of it is cut out: no alpha test, and no mirror's plane
     solid: bool = false,
-    _pad: u6 = 0,
+    /// only textures, multiplied
+    plain: bool = false,
+    _pad: u5 = 0,
 };
 
 fn blendFactor(f: u4, alpha: bool) c.SDL_GPUBlendFactor {
@@ -1399,7 +1513,7 @@ fn blendFactor(f: u4, alpha: bool) c.SDL_GPUBlendFactor {
 fn pipeline(key: Key) ?*c.SDL_GPUGraphicsPipeline {
     const k: u32 = @bitCast(key);
     if (pipelines.get(k)) |p| return p;
-    const p = createPipeline(key, .{ .frag = if (key.soft) sh_q3_soft else if (key.solid) sh_q3_solid else sh_q3_frag, .format = scene_format, .count = samples }) orelse {
+    const p = createPipeline(key, .{ .frag = if (key.soft) sh_q3_soft else if (key.plain) sh_q3_plain else if (key.solid) sh_q3_solid else sh_q3_frag, .format = scene_format, .count = samples }) orelse {
         complain("SDL_CreateGPUGraphicsPipeline({x}) failed: {s}\n", .{ k, sdlError() });
         return null;
     };
@@ -1682,6 +1796,7 @@ const Drawer = struct {
 };
 
 fn releaseMap() void {
+    straight.forget(); // which may be drawn from it
     if (map_vbuf) |b| c.SDL_ReleaseGPUBuffer(device, b);
     map_vbuf = null;
 }
@@ -1753,6 +1868,11 @@ fn firstClear() ?pass_start.Clear {
 
 fn encode(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wanted) void {
     defer play.clear();
+    record(cb, probe, wanted);
+}
+
+/// The same, and what is played can be played again
+fn record(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wanted) void {
     if (play.cmds.items.len == 0) return;
 
     const vbytes = play.vertices.bytes();
@@ -1981,6 +2101,9 @@ fn softMode(d: *const c.gpuDraw_t) SoftMode {
 }
 
 fn drawKey(d: *const c.gpuDraw_t, fades: SoftMode) Key {
+    const solid = fades == .none and d.alphaTest == c.GPU_ATEST_NONE and !clip_on;
+    const plain = solid and d.detail == 0 and d.light[3] == 0 and
+        (d.texEnv == c.GPU_ENV_NONE or d.texEnv == c.GPU_ENV_MODULATE);
     return .{
         .src = @intCast(d.srcBlend),
         .dst = @intCast(d.dstBlend),
@@ -1997,8 +2120,9 @@ fn drawKey(d: *const c.gpuDraw_t, fades: SoftMode) Key {
         .alpha_coverage = alpha_to_coverage and d.blend == 0 and
             (d.alphaTest == c.GPU_ATEST_LT_80 or d.alphaTest == c.GPU_ATEST_GE_80),
         .soft = fades != .none,
-        // (with one sample a pixel it gains nothing, and changing shaders costs)
-        .solid = samples != c.SDL_GPU_SAMPLECOUNT_1 and fades == .none and d.alphaTest == c.GPU_ATEST_NONE and !clip_on,
+        // (with one sample a pixel it gains little, and changing shaders costs)
+        .solid = samples != c.SDL_GPU_SAMPLECOUNT_1 and solid and !plain,
+        .plain = plain,
     };
 }
 
@@ -2085,7 +2209,8 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
     cmd.stored = stored;
     cmd.map = d.map != 0;
     cmd.shine = d.shine;
-    cmd.tex = .{ d.tex[0], d.tex[1] };
+    // (none: white)
+    cmd.tex = .{ d.tex[0], if (d.texEnv == c.GPU_ENV_NONE) -1 else d.tex[1] };
     cmd.fs = .{ .mode = .{ d.texEnv, d.alphaTest, @intFromBool(key.alpha_coverage), 0 } };
     if (d.detail != 0) {
         cmd.fs.detail = d.detail;
@@ -2154,6 +2279,9 @@ export fn UrtGpu_PrepareEffects(effects: c_int) void {
     if (device == null) return;
     catchUp();
     if (in_small) return;
+    if (device) |dev| if (unchanged() and effects == 0) {
+        if (windowFormat(dev)) |format| setSceneFormat(format);
+    } else setSceneFormat(if (keep_alpha) image_format else sceneFormat(dev));
     // what is made is as large as the targets that a view of the world is
     // drawn into
     swapTargets();
@@ -3361,6 +3489,9 @@ fn probeRect(pt: c.gpuDepthTest_t) ?c.SDL_Rect {
 export fn UrtGpu_ReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, components: c_int, out: [*]u8) void {
     const dev = device orelse return;
     if (w <= 0 or h <= 0) return;
+    presentLast();
+    drawStraightAgain();
+    straight.by_scene = 3;
     settle();
     useSmall(false);
     seeTargets();

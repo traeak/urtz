@@ -2307,7 +2307,58 @@ loading (`RE_EndRegistration`), and makes them there.
   (`r_supersample`), so `UrtGpu_PrepareEffects` swaps those in; the sharpener
   works at the window's size.
 * It comes after `UrtGpu_KeepAlpha`, which throws the pipelines away, and after
-  `R_FindSun`. An effect turned on during play is made when first used.
+  `R_FindSun`. `UrtGpu_PrepareEffects` can do so too, so it is called first. An
+  effect turned on during play is made when first used.
+
+### What a slow graphics card has to do for each pixel
+
+Measured at 7680x4320 with all effects and anti-aliasing off, where the graphics
+card is the limit even on a Radeon RX 6700 XT, as a stand-in for a slow one (none
+was at hand). Milliseconds a frame in timed demos, with AMD's own Vulkan driver:
+
+| | Turnpike | Austria | Paris | Beijing | Oaks |
+|---|---|---|---|---|---|
+| before | 2.32 | 2.06 | 2.65 | 2.35 | 2.80 |
+| `fsPlain` | 2.12 | 1.85 | 2.35 | 2.14 | 2.57 |
+| and straight into the window | 1.38 | 1.25 | 1.84 | 1.41 | 2.01 |
+| Quake3e, `r_fbo 0` | 1.26 | 1.23 | 1.69 | 1.36 | 1.63 |
+
+(The last two with `r_gamma 1`; before took 0.03 to 0.10 less with it.) Where
+the processor is the limit, one core at 640x360, nothing changed on Turnpike,
+and Beijing took 0 to 2% longer.
+
+* `fsPlain` (`q3.slang`) is for what only multiplies its textures, which most of
+  a map does; `fsMain` finds out for each pixel that there is no grain, light or
+  alpha test. 8 to 12% less time on five demos. `drawKey` chooses it. One
+  texture alone is drawn with a white second one: a shader for each made for
+  more changes between them.
+* Straight into the window (`goesStraight` in `gpu.zig`): the scene is only
+  needed if something is done to the picture. Without anti-aliasing, effects,
+  `r_supersample`, `r_contrast`, `r_saturation` **and with `r_gamma 1`**, the
+  frame is drawn into the swapchain's image. The game's `default.cfg` sets
+  `r_gamma` to 1.2, so by default this doesn't happen.
+* Each frame decides for itself. The scene gets the window's format when a map
+  is loaded (`UrtGpu_PrepareEffects`), so that both take the same pipelines; if
+  the settings didn't allow it then, it starts with the next map. The other way
+  round, with `r_gamma` raised during play, the scene has eight bits a colour
+  until the next map: up to 8 of 255 off in single pixels with 1.6.
+* Only the window's thread may ask for its image, so frames that the second
+  thread hands over go by the scene. That one is off when the graphics card is
+  the limit.
+* Screenshots and videos often read the frame before the one being recorded,
+  which the scene then doesn't have. So what the last frame was drawn from is
+  kept (`straight.frame`) and drawn again if it's asked for, and the next three
+  frames go by the scene.
+* Colours differ from the way by the scene by up to 3 of 255, as that has ten
+  bits a colour. `r_rhiStats 1` says how many frames went straight.
+* The copy from the scene costs 0.5 to 0.7 ms of these. A cheaper dither or
+  `pow` instead of the ramps save at most 0.12 of that, so they were left. Not
+  drawing depth and stencil out to memory gained nothing here.
+* Tried, not in: `r_gamma` for each surface as it's drawn, so that frames can go
+  straight at 1.2 too: 1.50 and 1.41. It is exact for what is opaque or
+  multiplied, but smoke, glows and the edges of 2D pictures would look a little
+  different. `image.zig` still has the older way too, for cards without gamma
+  ramps: `r_gamma` in the textures themselves (`lightScale`). Not measured.
 
 ## Network timing
 

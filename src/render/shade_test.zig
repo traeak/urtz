@@ -532,7 +532,7 @@ test "draws that say they have the same indexes do" {
 // ---- what is made while a map loads (prepare.zig) ---------------------------
 
 const Prepared = struct {
-    const State = struct { bits: c_ulong, cull: c_int, offset: bool, fades: bool, cut: bool = false };
+    const State = struct { bits: c_ulong, cull: c_int, offset: bool, fades: bool, general: bool, cut: bool = false };
     var cut = false;
     var drawn: [300]State = undefined;
     var drawn_count: usize = 0;
@@ -543,7 +543,11 @@ const Prepared = struct {
     var effects: c_int = 0;
 
     fn stateOf(d: *const c.rhiDraw_t) State {
-        return .{ .bits = d.stateBits, .cull = d.cullType, .offset = d.polygonOffset != 0, .fades = 0 < d.soft };
+        return .{ .bits = d.stateBits, .cull = d.cullType, .offset = d.polygonOffset != 0, .fades = 0 < d.soft, .general = general(d) };
+    }
+    /// Not with gpu.zig's shader for only textures, multiplied
+    fn general(d: *const c.rhiDraw_t) bool {
+        return d.light[3] != 0 or d.detail != 0 or (d.image[1] != null and d.texEnv1 != c.GL_MODULATE);
     }
     fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
         drawn[drawn_count] = stateOf(d);
@@ -596,12 +600,17 @@ test "how a shader is drawn was prepared" {
     var faded: usize = 0;
     var flat: usize = 0;
     var mirrored: usize = 0;
+    var detailed: usize = 0;
+    var added: usize = 0;
+    defer c.r_textureDetail.*.value = 0;
     for (0..8000) |i| {
         setup(r);
         newShader(r, 1 + pick(r, 4), 0);
         if (pick(r, 4) == 0) shader.sort = c.SS_PORTAL;
         for (0..7) |k| s_cvar(cast(c_int, k), 0); // nothing for debugging
         s_cvar(@backingInt(Cvar.dlight_mode), cast(c_int, i / 3 % 2));
+        const grainy = i % 5 == 0;
+        c.r_textureDetail.*.value = if (grainy) 1 else 0;
         s_brightness(1);
         for (&dlights) |*d| {
             d.additive = 0; // the game's are few
@@ -662,15 +671,17 @@ test "how a shader is drawn was prepared" {
                 mirrored += 1;
             }
             if (s.fades) faded += 1;
+            if (s.general and s.bits != states.light(false)) (if (grainy) detailed else added) += 1;
             if (s.bits & c.GLS_DEPTHFUNC_EQUAL != 0 and s.bits & c.GLS_DSTBLEND_BITS == c.GLS_DSTBLEND_ONE) lit += 1;
         }
         if (b.fog != 0) fogged += 1;
         if (on_screen) flat += 1;
         // and not much more: each stage and the fog twice, and a light
-        const most: usize = 5 * 2 + 1;
+        const most: usize = if (grainy) 5 * 4 + 1 else 5 * 2 + 1;
         try testing.expect(Prepared.made_count <= if (mirror) 3 * most else most);
     }
     for ([_]usize{ lit, fogged, faded, flat, mirrored }) |n| try testing.expect(500 < n);
+    for ([_]usize{ detailed, added }) |n| try testing.expect(100 < n);
 }
 
 test "what is prepared for the views: the effects that are on, and what is cleared" {

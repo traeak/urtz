@@ -216,6 +216,12 @@ float4 fsMain(VSOut i) : SV_Target { return shade<1>(i); }
 [shader("fragment")]
 float4 fsSolid(VSOut i) : SV_Target { return shade<0>(i); }
 
+// What most is drawn with: one texture, or two multiplied (the second is white
+// for one), and nothing else.  Much less for a slow graphics card than the
+// above, which only finds out pixel by pixel that it has nothing to do
+[shader("fragment")]
+float4 fsPlain(VSOut i) : SV_Target { return tex0.Sample(i.st0) * i.color * tex1.Sample(i.st1); }
+
 // r_softSmoke: the depth of the map, 0 to 1 as in the depth buffer
 [[vk::binding(2, 2)]] Sampler2D depths : register(t2, space2) : register(s2, space2);
 

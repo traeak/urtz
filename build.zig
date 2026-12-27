@@ -278,8 +278,8 @@ pub fn build(b: *std.Build) void {
         const shafts = std.mem.startsWith(u8, name, "shafts");
         const occlusion = std.mem.startsWith(u8, name, "occlusion") or std.mem.startsWith(u8, name, "shine");
         const shadow = std.mem.startsWith(u8, name, "shadow");
-        for ([_][3][]const u8{ .{ "vsMain", "vertex", "vert" }, .{ "fsMain", "fragment", "frag" }, .{ "fsSoft", "fragment", "soft" }, .{ "fsSolid", "fragment", "solid" } }) |st| {
-            const variant = std.mem.eql(u8, st[2], "soft") or std.mem.eql(u8, st[2], "solid");
+        for ([_][3][]const u8{ .{ "vsMain", "vertex", "vert" }, .{ "fsMain", "fragment", "frag" }, .{ "fsSoft", "fragment", "soft" }, .{ "fsSolid", "fragment", "solid" }, .{ "fsPlain", "fragment", "plain" } }) |st| {
+            const variant = std.mem.eql(u8, st[2], "soft") or std.mem.eql(u8, st[2], "solid") or std.mem.eql(u8, st[2], "plain");
             if (variant and !std.mem.eql(u8, name, "q3")) continue;
             if ((smaa or bloom or shafts or occlusion or shadow or std.mem.eql(u8, name, "fxaa") or std.mem.eql(u8, name, "sharpen") or std.mem.eql(u8, name, "enlarge")) and std.mem.eql(u8, st[2], "vert")) continue; // present's
             const src = b.path(b.fmt("src/render/shaders/{s}.slang", .{name}));

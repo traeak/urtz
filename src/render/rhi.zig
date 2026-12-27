@@ -162,6 +162,9 @@ fn stateOf(d: *const c.rhiDraw_t) c.gpuDraw_t {
     g.cull = cull(d.cullType);
     g.polygonOffset = @intFromBool(d.polygonOffset != 0);
     g.soft = d.soft;
+    g.light = d.light;
+    g.detail = d.detail;
+    if (d.image[1] != null) g.texEnv = texEnv(d.texEnv1);
     return g;
 }
 
@@ -180,9 +183,7 @@ fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
     g.color = d.*.color;
     g.normals = d.*.normals;
     g.modelLight = d.*.modelLight;
-    g.light = d.*.light;
     g.shine = d.*.shine;
-    g.detail = d.*.detail;
     g.detailSize = d.*.detailSize;
     g.map = @intFromBool(d.*.map != 0);
     g.shadow = d.*.shadow;
@@ -196,7 +197,6 @@ fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
         g.tex[1] = texture(d.*.image[1]);
         g.st[1] = d.*.st[1];
         g.stStride[1] = d.*.stStride[1];
-        g.texEnv = texEnv(d.*.texEnv1);
     }
     c.UrtGpu_Draw(&g);
 }

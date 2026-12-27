@@ -15,8 +15,10 @@ const still = @import("still.zig");
 export fn R_PrepareDraws() void {
     if (c.tr.world == null) return;
     const shaders = c.tr.shaders[0..cast(usize, @max(c.tr.numShaders, 0))];
-    for ([_]bool{ true, false }) |world| c.rhi.PrepareClear.?(states.viewClears(world));
+    // (first: with none, what is drawn into may change, and with it all that
+    // draws into it)
     c.rhi.PrepareEffects.?(effects(shaders));
+    for ([_]bool{ true, false }) |world| c.rhi.PrepareClear.?(states.viewClears(world));
     c.rhi.SetClipPlane.?(null);
     for (shaders) |shader| prepare(shader, false);
     // behind a mirror or a portal everything is cut off at its plane, which
@@ -92,21 +94,37 @@ fn stages(shader: *const c.shader_t, flat: bool, fades: bool, swapped: bool) voi
     if (generic) d.polygonOffset = shader.polygonOffset;
     if (lightmapped) {
         d.stateBits = c.GLS_DEFAULT;
-        c.rhi.Prepare.?(&d);
+        d.texEnv1 = c.GL_MODULATE;
+        make(&d);
     } else for (shader.stages) |stage| {
         if (stage == null) break;
         d.stateBits = stage.*.stateBits;
-        c.rhi.Prepare.?(&d);
+        // (a second texture that isn't multiplied has another shader)
+        d.image[1] = if (generic) stage.*.bundle[1].image[0] else null;
+        d.texEnv1 = if (d.image[1] != null) shader.multitextureEnv else 0;
+        make(&d);
         if (!generic) break;
     }
+    d.image[1] = null;
     if (flat) return;
     if (!fades and states.takesLights(shader, if (generic) states.generic_not_lit else 0)) {
         d.stateBits = states.light(false);
+        d.light[3] = @floatFromInt(@intFromBool(c.r_dlightMode.*.integer != 0)); // (as shade.zig chooses)
         c.rhi.Prepare.?(&d);
+        d.light[3] = 0;
     }
     // (the first is for what is in none)
     if (1 < c.tr.world.*.numfogs and shader.fogPass != 0) {
         d.stateBits = states.fog(shader);
         c.rhi.Prepare.?(&d);
     }
+}
+
+/// And with the grain of r_textureDetail, which some of the map gets
+fn make(d: *c.rhiDraw_t) void {
+    c.rhi.Prepare.?(d);
+    if (!(0 < c.r_textureDetail.*.value) or d.stateBits & c.GLS_ATEST_BITS != 0 or 0 < d.soft) return;
+    d.detail = 1;
+    c.rhi.Prepare.?(d);
+    d.detail = 0;
 }
