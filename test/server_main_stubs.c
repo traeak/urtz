@@ -219,6 +219,8 @@ DEF(sv_fps) DEF(sv_netstats) DEF(sv_timeout) DEF(sv_zombietime) DEF(sv_rconPassw
 extern cvar_t *ref_sv_master[MAX_MASTER_SERVERS];
 /* src/net/netsim.zig; not called with sv_pingFloor 0: src/server/pingfloor_test.zig tests it */
 long long NetSim_Now(void) { abort(); }
+/* nor without sv_fairMode: src/server/fairmode_test.zig tests it */
+void SV_ClientThink(client_t *c, usercmd_t *u) { abort(); }
 void NetSim_HoldUntil(long long us) { abort(); }
 void NetSim_SendAll(void) { abort(); }
 static cvar_t *named(const char *n) {

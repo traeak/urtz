@@ -30,6 +30,7 @@ const builtin = @import("builtin");
 const c = @import("server_c");
 const slots = @import("slots.zig");
 const pingfloor = @import("pingfloor.zig");
+const fairmode = @import("fairmode.zig");
 const toInt = @import("num.zig").toInt;
 
 extern fn Com_Printf(fmt: [*:0]const u8, ...) void;
@@ -826,12 +827,14 @@ export fn SV_Frame(msec: c_int) void {
 
     // the game in frames of frame_msec
     while (frame_msec <= sv.timeResidual) {
+        fairmode.run();
         sv.timeResidual -= frame_msec;
         svs.time +%= frame_msec;
         sv.time +%= frame_msec;
         _ = c.VM_Call(gvm, c.GAME_RUN_FRAME, sv.time);
     }
 
+    fairmode.frame();
     if (c.com_speeds.*.integer != 0) c.time_game = milliseconds() -% start_time;
 
     SV_CheckTimeouts();

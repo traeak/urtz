@@ -25,6 +25,7 @@ const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("server_c");
 const lagcap = @import("lagcap.zig");
+const fairmode = @import("fairmode.zig");
 const slots = @import("slots.zig");
 
 extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
@@ -613,6 +614,7 @@ export fn SV_RestartGameProgs() void {
     if (c.gvm == null) return;
     _ = c.VM_Call(c.gvm, c.GAME_SHUTDOWN, @as(c_int, c.qtrue));
     lagcap.reset();
+    fairmode.reset();
     c.gvm = c.VM_Restart(c.gvm);
     if (c.gvm == null) Com_Error(c.ERR_FATAL, "VM_Restart on game failed");
     initGameVM(true);
@@ -638,6 +640,7 @@ export fn SV_InitGameProgs() void {
 
     // load the dll or bytecode
     lagcap.reset();
+    fairmode.reset();
     c.gvm = c.VM_Create("qagame", SV_GameSystemCalls, toUint(c.Cvar_VariableValue("vm_game")));
     if (c.gvm == null) Com_Error(c.ERR_FATAL, "VM_Create on game failed");
     initGameVM(false);

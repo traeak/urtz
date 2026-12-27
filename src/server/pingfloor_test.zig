@@ -12,6 +12,13 @@ export var sv_fps: [*c]c.cvar_t = &fps;
 var least: c.cvar_t = undefined;
 export var sv_pingFloor: [*c]c.cvar_t = &least;
 var clients: [3]c.client_t = undefined;
+// for sv_fairMode, which is off here: src/server/fairmode_test.zig tests it
+export var sv: c.server_t = undefined;
+export var sv_maxRewind: [*c]c.cvar_t = null;
+export var com_dedicated: [*c]c.cvar_t = null;
+export fn SV_GetClientTeam(_: c_int) c_int {
+    unreachable;
+}
 
 var now: i64 = 0;
 var until: i64 = 0;

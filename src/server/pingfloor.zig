@@ -1,4 +1,6 @@
-//! sv_pingFloor: the least ping anyone in the game has.
+//! sv_pingFloor: the least ping anyone in the game has.  With sv_fairMode
+//! (src/server/fairmode.zig), which takes its place, everyone sees the world
+//! equally late instead.
 //!
 //! What the server sends to a player whose ping is lower is held back until
 //! the way to them and back takes that long.  Only this way is made longer:
@@ -17,6 +19,7 @@
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("server_c");
+const fairmode = @import("fairmode.zig");
 
 // src/net/netsim.zig
 extern fn NetSim_Now() i64;
@@ -78,8 +81,26 @@ const Player = struct {
 };
 var players: [c.MAX_CLIENTS]Player = @splat(.{});
 
+fn used() bool {
+    return c.sv_pingFloor.*.integer != 0 or fairmode.on();
+}
+
+/// sv_fairMode: half of what the slowest's ping is higher than this one's own,
+/// as that is how much earlier this one would see everything
+fn fairHold(own: i64) i64 {
+    var slowest = own;
+    for (0..cast(usize, c.svs.numClients)) |i| {
+        const client: *const c.client_t = @ptrCast(&c.svs.clients[i]);
+        if (client.state != c.CS_ACTIVE or !fairmode.plays(i)) continue;
+        const p = playerOf(client) orelse continue;
+        slowest = @max(slowest, p.own.middle() orelse continue);
+    }
+    return @divTrunc(@min(slowest, most * 1000) - @min(own, most * 1000), 2);
+}
+
 /// The floor in microseconds, 0 if there is none
 fn floor(client: *const c.client_t) i64 {
+    if (fairmode.on()) return most * 1000;
     const ms = @min(c.sv_pingFloor.*.integer, most);
     if (ms <= 0) return 0;
     const between = @max(client.snapshotMsec, @divTrunc(1000, @max(c.sv_fps.*.integer, 1)), 1);
@@ -113,7 +134,7 @@ pub fn begin(client: *const c.client_t) void {
 
 /// It has been
 pub fn end() void {
-    if (c.sv_pingFloor.*.integer != 0) NetSim_HoldUntil(0);
+    if (used()) NetSim_HoldUntil(0);
 }
 
 /// The client has the message with this number
@@ -130,7 +151,7 @@ pub fn answer(client: *const c.client_t, sequence: c_int) void {
     p.whole.add(now - m.sent);
 
     const own = p.own.middle() orelse return;
-    const wanted = std.math.clamp(least - own, 0, least);
+    const wanted = if (fairmode.on()) fairHold(own) else std.math.clamp(least - own, 0, least);
     p.hold += std.math.clamp(wanted - p.hold, -step, step);
 }
 
@@ -146,9 +167,21 @@ pub fn ping(client: *const c.client_t) ?c_int {
     return cast(c_int, @min(@divTrunc(us + 500, 1000), 999));
 }
 
+/// From a message's making to its answer, with the hold, in milliseconds
+pub fn whole(client: *const c.client_t) ?i64 {
+    const p = playerOf(client) orelse return null;
+    return @divTrunc(p.whole.middle() orelse return null, 1000);
+}
+
+/// How long the client's messages are held, in milliseconds
+pub fn held(client: *const c.client_t) i64 {
+    const p = playerOf(client) orelse return 0;
+    return @divTrunc(p.hold, 1000);
+}
+
 /// Sends what is held, as the server is about to be busy with another map
 pub fn letGo() void {
-    if (c.sv_pingFloor.*.integer != 0) NetSim_SendAll();
+    if (used()) NetSim_SendAll();
 }
 
 /// The same, and holds nothing more, as the server is about to go

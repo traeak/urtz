@@ -938,6 +938,7 @@ export fn SV_AddOperatorCommands() void {
     c.Cmd_AddCommand("sendclientcommand", &SV_SendClientCommand_f);
     c.Cmd_AddCommand("forcecvar", &SV_ForceCvar_f);
     c.Cmd_AddCommand("spoof", &SV_Spoof_f);
+    if (!builtin.is_test) c.Cmd_AddCommand("fairstatus", &@import("fairmode.zig").status);
     if (!@hasDecl(c, "PRE_RELEASE_DEMO")) {
         c.Cmd_AddCommand("devmap", &SV_Map_f);
         c.Cmd_AddCommand("spmap", &SV_Map_f);

@@ -51,6 +51,7 @@ const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("server_c");
 const lagcap = @import("lagcap.zig");
+const fairmode = @import("fairmode.zig");
 const pingfloor = @import("pingfloor.zig");
 const slots = @import("slots.zig");
 const toInt = @import("num.zig").toInt;
@@ -1166,9 +1167,10 @@ fn userMove(client: *c.client_t, msg: *c.msg_t, delta: bool) void {
     }
     for (cmds) |*cmd| {
         if (cmds[cmds.len - 1].serverTime < cmd.serverTime) continue; // from before a map_restart
-        if (cmd.serverTime <= client.lastUsercmd.serverTime) continue; // done already
-        SV_ClientThink(client, cmd);
+        if (cmd.serverTime <= fairmode.newest(client)) continue; // done already, or waiting
+        if (!fairmode.take(client, cmd)) SV_ClientThink(client, cmd);
     }
+    fairmode.run();
 }
 
 /// In a debug build this drops the client; otherwise it's left hanging,

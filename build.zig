@@ -1401,8 +1401,16 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
-    const floor_step = b.step("test-pingfloor", "Test sv_pingFloor");
-    for ([_]*std.Build.Module{ floor_mod, netsim_mod }) |m| {
+    // Whose move counts first with sv_fairMode (src/server/fairmode.zig).
+    const fair_mod = zmod(b, .{
+        .root_source_file = b.path("src/server/fairmode_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "server_c", .module = server_c.createModule() }},
+    });
+    const floor_step = b.step("test-pingfloor", "Test sv_pingFloor and sv_fairMode");
+    for ([_]*std.Build.Module{ floor_mod, netsim_mod, fair_mod }) |m| {
         const run = b.addRunArtifact(b.addTest(.{ .root_module = m }));
         floor_step.dependOn(&run.step);
         test_step.dependOn(&run.step);
