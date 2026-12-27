@@ -501,9 +501,15 @@ Same structural-blind-spot area, frame 0–1 of `fire` (FFA):
 | oracle | `0` |
 | port | `0, 0, 0` |
 
-Two surplus unlinks of the player's own slot.  Neither side's count reaches the headline —
-`fire` says `0 extra` — and it is the likely companion to the two surplus temp entities
-(121/122) above: the same bookkeeping, seen from the release side.
+Three surplus unlinks of the player's own slot (after the firing work the histogram reads
+oracle 31 / port 34).  They still do not reach the headline — `fire` reports `0 extra` —
+because extras stop being counted once the sequence has diverged, so this is visible only in
+the per-trap table.
+
+The companion claim made above, that the port allocates two surplus temp entities (121/122),
+is **superseded**: once expired shot temporaries stopped being handed back to the free list
+(`fire` reached 0 missing / 0 extra), the allocation counts match on every map.  What survives
+of that observation is the three surplus ent-0 unlinks, still unexplained.
 
 A trial explanation was tested and rejected: that `team red` is a no-op in free for all, with
 CLIENT_BEGIN's FFA branch doing the only real spawn.  Making it a no-op took `ffa` from
@@ -530,7 +536,10 @@ So the second join (`team red`, which in FFA arrives *after* CLIENT_BEGIN alread
 player) is where the port diverges.  The game answers it with six configstring writes and a
 single relink of the existing body.  The port runs a full spawn again: an extra unlink, a
 second relink, two fresh allocations (`LOC L121`, `LOC L122`) and a relink of 120 — the
-surplus temp entities and the surplus unlinks, both from one place.
+surplus temp entities and the surplus unlinks, both from one place.  (The two fresh
+allocations no longer reproduce: after the `free_slot` fix in the firing work, expired
+temporary slots stay out of the pool and both sides allocate the same slots.  The surplus
+unlinks do still reproduce.)
 
 **This reading was tested the next turn and is WRONG.**  Implementing "a join while already
 spawned does not re-spawn" made `fire` go from 182 missing to **203**, and those 21 are logic
@@ -539,9 +548,11 @@ spawn sequence.  (`ffa` stayed exact at 2/0/1/3, so the guard was harmless there
 right, which is exactly how such a mistake survives a partial check.)
 
 What is left of the observation is bookkeeping only, and all of it structural: inside that
-sequence the port allocates temp entities 121/122 where the game stops at 120, unlinks the
-player body three times to the game's one, and writes cs[21], cs[24], cs[544] and cs[1004]
-twice.  A previous paragraph of mine described those configstrings as ones the oracle "lacks";
+sequence the port unlinks the player body three times to the game's one, and writes cs[21],
+cs[24], cs[544] and cs[1004] twice.  (The third item that used to be in this list — the port
+allocating temp entities 121/122 where the game stopped at 120 — was measured before the
+firing work and no longer reproduces; see the correction in `docs/differential-state.md`
+item 3.)  A previous paragraph of mine described those configstrings as ones the oracle "lacks";
 counting over frames 0–1 shows both sides write them at frame 0 — the port writes them
 **twice**.  Multiplicity, not presence: another place where a diff of sets instead of a diff
 of sequences flatters a wrong conclusion.
