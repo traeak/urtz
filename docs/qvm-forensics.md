@@ -272,3 +272,32 @@ Two traps that cost me hours each, three times over:
 Quick shapes worth knowing: a store to `frame+offset` reads `OP_LOCAL n / OP_CONST off /
 OP_ADD / OP_LOAD4 or OP_STORE4`, so a field write is three lines, and `OP_CONST` of a small
 integer is a struct offset far more often than it is a literal value.
+
+## Watchpoint addressing: two address spaces, and which one `QVMREC_WATCH` sees
+
+`QVMREC_WATCH=<addr>,<len>` compares against the interpreter's raw `r1` at `OP_STORE4`. That
+value is in **one of two conventions depending on how the address was formed**:
+
+| how the address arises | what `r1` holds | example |
+|---|---|---|
+| `OP_CONST <small>` global access | data-segment-relative offset | the RNG state at **21044**, which is literally the `OP_CONST 21044` in `func36717` |
+| arithmetic on a pointer received/passed through a trap | the **trap-visible** address, `0x2000000`-biased | `g_entities` at **34091368** = `0x208C008`, from `func180796`'s `(ent - 34091368) / 880` |
+
+So watching `[573448, 574328)` — i.e. `34091368 − 0x2000000`, "the same place" — catches nothing
+relevant: it is a different set of bytes in the first convention. The probe returned 96 writes
+across 96 distinct addresses and none carried the player's known origin `(376, 696, 23.125)` or
+the spawn view pitch, which is the tell that the base was wrong rather than that the field is
+never written. For a struct reached through a pointer, watch `34091368 + off`, not the
+subtract-the-bias form.
+
+Practical consequence for the next attempt at the view-angle model: locating `client->ps`
+(`viewangles` reportedly at `ps + 152`) needs the gclient array base, not the gentity base —
+`ent->client` points elsewhere, and `ent` itself is only where `r.currentOrigin` lives. Deriving
+that base from the disassembly (the `level.clients`/gclient array allocation, reachable by
+looking at what `func180796`'s callers pass as `ent`) is the cheap way; a blind wide-range watch
+is not, because a full 16 MB window over a 120-frame run is unusable noise.
+
+Also worth keeping: `OP_CONST` values that are really float bit patterns (150.0 is
+`1125515264`, 0.5 is `1056964608`, `1.0f/32767` is `939524352`) only look like large integers,
+and hand-decoding them is unreliable — I got two of five wrong. Decode with
+`struct.unpack('<f', struct.pack('<I', v))` in the same script that reads the listing.
