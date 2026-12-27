@@ -301,3 +301,39 @@ Also worth keeping: `OP_CONST` values that are really float bit patterns (150.0 
 `1125515264`, 0.5 is `1056964608`, `1.0f/32767` is `939524352`) only look like large integers,
 and hand-decoding them is unreliable — I got two of five wrong. Decode with
 `struct.unpack('<f', struct.pack('<I', v))` in the same script that reads the listing.
+
+## Instrumentation that does *not* work for the shot path (five attempts, so it is worth listing)
+
+The goal was to find which routine perturbs the bullet's direction in `fire`. The approaches
+that produced nothing, and why — recorded so the next session does not repeat them:
+
+1. **`QVMREC_WATCH` on a trap-visible struct range works** (gentity+24/+28 gave the player's
+   origin ✓), but it only sees *stores*, so it cannot reveal a field that is only ever read
+   after being written once during spawn.
+2. **`QVMREC_WPC=<pc>` produced zero `WPD` lines** for four candidate values: the byte offset of
+   a store (`0xd3538`), the same store's listing index (`291854`), and two straight-line stores
+   before the shot's conditional (`291874`, `291892`). The check at `src/vm/interp.zig:303` sits
+   at the top of the single `.store4` case, so it is the right handler; the reason it never fires
+   for this code is **not established**. Do not assume the knob works — verify it fires on some
+   path first (nothing in the current tree demonstrates it on a store in `func291641`).
+3. **`QVMREC_WB=<frame>` (which sets `store_trace_on`, printing `WS pc addr val` for every
+   `OP_STORE4`) produced zero `WS` lines** for frame 42, a frame that definitely contains a shot.
+   So either the trigger's frame comparison never matches, or the env name/parse differs from the
+   call site at `tools/qvmrec/main.zig:1003`. Unresolved; a knob that silently prints nothing is
+   worse than no knob, because it reads as "no stores happened".
+4. **`QVMREC_FIND` runs at the end of the recording only**, so it can locate only values that
+   *survive* to that moment. It succeeded for `ps` (the player's origin 376/696/23.125 is still
+   there, and `viewangles[0]` was readable and unchanged — the fact that falsified my view-model
+   claim), and failed for the muzzle point: scanning for the shot's `61.0` start z gave zero hits,
+   because the muzzle and end vectors live in a buffer that later traces overwrite. Finding a
+   transient buffer needs either a mid-run trigger or a store trace (see 2 and 3).
+5. **Reading the shot's instruction window** shows only the *consumer*: `func291641` passes its
+   vectors by address (pointer locals 152/156/160/164), so the perturbing code is elsewhere.
+
+What is left, in order of promise: make the store trace fire and use its `pc` column directly
+(that also settles the numbering question, since it prints `pc` unmodified); or read
+`func291641` end-to-end tracking which local becomes the two vector buffers, then search the
+listing for stores through those offsets; or, cheapest and most reliable, get the URT sources —
+which would end this whole class of archaeology, at the cost of only matching the shipped QVM
+where the 4.3.4 sources and the binary agree (see the pre-4.3 `bg_public.h` disagreement:
+`MASK_SHOT` and `ET_EVENTS` were both different, so sources are guidance, not truth).
