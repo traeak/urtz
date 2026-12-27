@@ -1551,3 +1551,44 @@ So hypothesis 1 is the leading candidate, and it is measurable the same way this
 `playerState_t.viewangles[0]` word (the ejection reads it at `client->ps + 152`) through the
 kill frame and compare it against the constant the port supplies. Do not touch the z formula
 first — the limb-2 sign pattern says it is not the multiplier.
+
+## What the two data points leave room for (nothing that was tried survives)
+
+Inputs are now proven identical (§ above), and the oracle's two limb velocities give two
+equations against one formula. Both come from the same law, same pitch, same yaw pipeline, same
+150 scale, differing only in the z draw:
+
+```text
+limb 1:  d2 = 32314   (d2-16384)·100/32768 = +48.6145    oracle v[2] = 240.0312   port 240.028290   Δ = +0.00291
+limb 2:  d2 =  5199   (d2-16384)·100/32768 = -34.1370    oracle v[2] = 157.2800   port 157.279880   Δ = +0.00012 ± 0.0002
+```
+
+Eliminated, each by one of those two numbers:
+
+| hypothesis | killed by |
+|---|---|
+| an extra draw before limb 1's z | draws at indices 25–28 match the port exactly |
+| 16-bit `crandom` vs 15-bit `random` | the same 15-bit values appear in the game's own state writes |
+| a wrong multiplier or divisor in the z term | limb 1's term is +48.6 and limb 2's is −34.1; a scale error moves them in **opposite** directions, and both deltas are positive |
+| a constant offset in the z term | it would move both limbs equally; limb 2 does not move |
+| the hardcoded pitch `10.986328125` | also a shared offset: 0.2 short steps predicts Δ = 0.002824, which fits limb 1 and would have to appear on limb 2 too |
+| float32 vs float64 rounding | one ulp at 48.6 is 3.8e-6; the observed gap is 2.9e-3, ~760 ulps |
+| short-angle quantization of the pitch | one short step would give Δ = 0.0141, five times the observed |
+
+So with identical inputs, identical horizontal output, and one limb off by ~0.003 while the
+other is off by ~0.0001, the vertical expression must be **limb-dependent** in a way this fitted
+law is not — for instance the z draw feeding two places, or the term being computed from
+something that also consumes the previous draw. The fitted law reproduces four maps to five
+decimals and is still wrong, which is the whole argument for reading `func217992` rather than
+adjusting constants again.
+
+Concrete targets, so the next attempt is checkable without a full diff: given `d2 = 32314` the
+function must yield `v[2] = 240.0312`, and given `d2 = 5199` it must yield `157.280`, both with
+`forward[2] = -sin(10.986328125°)` and the same `+220`. A candidate formula that misses either
+number is wrong regardless of how it scores on the aggregate metric.
+
+**Harness note, fourth occurrence of this exact mistake:** a quick matrix loop that passed
+`QVMREC_CHEATS=1` for every scenario reported `wpn 1 missing`. It was not a regression — the
+`wpn` oracle is the cheats-*off* recording, so the cheats-enabled port accepted the `give` and
+shot at a game that had refused. Re-run with per-scenario env matching gives `wpn 0/0/1/0`.
+The matrix in this file's header is measured with matched env.
