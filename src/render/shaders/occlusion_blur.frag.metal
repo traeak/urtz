@@ -12,7 +12,8 @@ struct OcclusionUniforms_0
     float2 depthTexel_0;
     float2 texel_0;
     float2 along_0;
-    float2 unused_0;
+    int each_0;
+    int smallest_0;
 };
 
 struct KernelContext_0

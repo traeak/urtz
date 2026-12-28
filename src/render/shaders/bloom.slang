@@ -5,7 +5,7 @@ struct BloomUniforms {
     float2 texel;    // 1 / the target's size
     float2 from;     // 1 / the size of what is read
     float4 view;     // left, top, right, bottom of the view, 0 to 1
-    float threshold; // what is darker doesn't glow; less than 0: all does
+    float threshold; // what is darker doesn't glow; -1: all does
     float strength;
     float2 unused;
 };

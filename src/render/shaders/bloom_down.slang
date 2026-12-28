@@ -1,5 +1,6 @@
 // Bloom, on the way down: what is read, at half the size.  The first time it is
-// the scene, of which only what is bright, and in the view, counts.
+// the scene, of which only what is bright, and in the view, counts.  For
+// reflections (threshold -2) the average of four pixels will do.
 #include "bloom.slang"
 
 float3 at(float2 uv) {
@@ -18,6 +19,7 @@ float3 at(float2 uv) {
 [shader("fragment")]
 float4 fsMain(float4 pos : SV_Position) : SV_Target {
     float2 uv = pos.xy * bloom.texel;
+    if (bloom.threshold < -1) return float4(source.SampleLevel(uv, 0).rgb, 0);
     float2 d = bloom.texel;
     float2 h = 0.5 * d;
     float3 inner = at(uv + float2(-h.x, -h.y)) + at(uv + float2(h.x, -h.y)) + at(uv + float2(-h.x, h.y)) + at(uv + float2(h.x, h.y));

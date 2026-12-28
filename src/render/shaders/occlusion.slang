@@ -10,7 +10,8 @@ struct OcclusionUniforms {
     float2 depthTexel;  // 1 / the size of the picture of depths that is read
     float2 texel;       // 1 / the target's size
     float2 along;       // the blur's direction; 1 / the occlusion's size when it is added
-    float2 unused;
+    int each;           // of how many pixels of the depths, each way, one is taken
+    int smallest;       // of the half as large depths, the last level
 };
 [[vk::binding(0, 3)]] ConstantBuffer<OcclusionUniforms> u : register(b0, space3);
 [[vk::binding(0, 2)]] Sampler2D depths : register(t0, space2) : register(s0, space2); // nearest, clamped

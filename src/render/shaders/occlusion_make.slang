@@ -4,6 +4,7 @@
 #include "occlusion.slang"
 
 static const int SAMPLES = 16;
+static const int CLOSE = 4; // up to 2 to the power of this + 1 pixels away, all of them are looked at
 static const float FADE = 1000, FAR = 2500; // no longer seen well, and fog may be there
 
 float3 place(float2 uv, float z) {
@@ -39,19 +40,30 @@ float4 fsMain(float4 pos : SV_Position) : SV_Target {
     pixels = min(pixels, most);
 
     // each pixel of four by four looks elsewhere; the blur takes them together
-    int2 cell = int2(pos.xy) & 3;
+    int2 four = int2(pos.xy) & 3;
     static const float turn[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
-    float t = (turn[cell.y * 4 + cell.x] + 0.5) / 16;
+    float t = (turn[four.y * 4 + four.x] + 0.5) / 16;
 
+    int2 all = int2(1 / u.depthTexel + 0.5);
     float sum = 0;
     float r2 = radius * radius;
     float bias = 0.25 + 0.002 * p.z;
     for (int i = 0; i < SAMPLES; i++) {
         float a = i * 2.39996323 + t * 6.2831853;
-        float2 at = uv + float2(cos(a), sin(a)) * max(pixels * (i + t) / SAMPLES, 1) * u.depthTexel;
+        float away = max(pixels * (i + t) / SAMPLES, 1);
+        float2 at = uv + float2(cos(a), sin(a)) * away * u.depthTexel;
         if (any(at < u.view.xy) || any(u.view.zw < at)) continue;
-        at = (floor(at / u.depthTexel) + 0.5) * u.depthTexel;
-        float there = depthAt(at);
+        // Far away in a smaller copy: what pixels side by side look at is all over
+        // the picture, but there it is close together, which the card reads faster
+        int level = clamp(int(log2(away)) - CLOSE, 0, u.smallest);
+        int2 size_there = max(all >> level, 1);
+        int2 cell = min(int2(at / u.depthTexel) >> level, size_there - 1);
+        at = (float2(cell << level) + 0.5) * u.depthTexel;
+#ifdef URT_SPIRV
+        float there = depths.Load(int3(cell, level)).r; // faster
+#else // (Slang gets that wrong for Direct3D)
+        float there = depths.SampleLevel((cell + 0.5) / size_there, level).r;
+#endif
         if (!counts(there)) continue;
         float3 v = place(at, there) - p;
         float d2 = dot(v, v);

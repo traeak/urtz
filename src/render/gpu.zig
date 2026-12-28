@@ -440,7 +440,7 @@ const SoftMode = enum(u2) { none, alpha, all, to_white };
 
 /// Ambient occlusion's, made when it is first used
 const Occlusion = struct {
-    /// the depths half as large
+    /// the depths half as large, and smaller and smaller
     half: ?*c.SDL_GPUTexture = null,
     /// what is left of the light, of that size; the second is for the blur
     light: [2]?*c.SDL_GPUTexture = @splat(null),
@@ -453,6 +453,11 @@ const Occlusion = struct {
     fn size() [2]u32 {
         const m = dims.mask();
         return .{ (m[0] + 1) / 2, (m[1] + 1) / 2 };
+    }
+
+    fn levels() u32 {
+        const s = size();
+        return @min(5, std.math.log2_int(u32, @min(s[0], s[1])) + 1);
     }
 };
 var occlusion: Occlusion = .{};
@@ -487,7 +492,8 @@ const OcclusionUniforms = extern struct {
     depth_texel: [2]f32,
     texel: [2]f32,
     along: [2]f32 = @splat(0),
-    unused: [2]f32 = @splat(0),
+    each: i32 = 0,
+    smallest: i32 = 0,
 };
 
 /// For r_playerShadows, made when they are first used
@@ -1333,6 +1339,7 @@ fn createSampler(filter: c.SDL_GPUFilter) ?*c.SDL_GPUSampler {
     info.address_mode_u = c.SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     info.address_mode_v = c.SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     info.address_mode_w = c.SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    info.max_lod = 1000; // (no level is read that isn't asked for)
     return c.SDL_CreateGPUSampler(device, &info);
 }
 
@@ -3012,7 +3019,7 @@ fn haveSoft() bool {
 fn createOcclusion() bool {
     const usage = c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER;
     const half = Occlusion.size();
-    occlusion.half = createTexture(depths_format, half[0], half[1], 1, usage) orelse return false;
+    occlusion.half = createTexture(depths_format, half[0], half[1], Occlusion.levels(), usage) orelse return false;
     for (&occlusion.light) |*t| t.* = createTexture(occlusion_light_format, half[0], half[1], 1, usage) orelse return false;
 
     const halve = createShader(shader_occlusion_half, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1) orelse return false;
@@ -3206,7 +3213,7 @@ fn createShine() bool {
     const half = Occlusion.size();
     const mask_format = c.SDL_GPU_TEXTUREFORMAT_R8G8_UNORM;
     const seen_format = c.SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-    const levels: u32 = @min(7, std.math.log2_int(u32, @max(half[0], half[1])) + 1);
+    const levels: u32 = @min(7, std.math.log2_int(u32, @min(half[0], half[1])) + 1);
     shine.mask = createTexture(mask_format, dims.mask()[0], dims.mask()[1], 1, usage) orelse return false;
     shine.colors = createTexture(scene_format, half[0], half[1], levels, usage) orelse return false;
     shine.seen = createTexture(seen_format, half[0], half[1], 1, usage) orelse return false;
@@ -3294,7 +3301,7 @@ fn reflectIn(cb: *c.SDL_GPUCommandBuffer, r: anytype, part: c.SDL_Rect, strength
     target.load_op = c.SDL_GPU_LOADOP_DONT_CARE;
     target.store_op = c.SDL_GPU_STOREOP_STORE;
     target.texture = shine.colors;
-    c.SDL_PushGPUFragmentUniformData(cb, 0, &BloomUniforms{ .texel = half_texel, .from = scene_texel, .view = @splat(0), .threshold = -1, .strength = 0 }, @sizeOf(BloomUniforms));
+    c.SDL_PushGPUFragmentUniformData(cb, 0, &BloomUniforms{ .texel = half_texel, .from = scene_texel, .view = @splat(0), .threshold = -2, .strength = 0 }, @sizeOf(BloomUniforms));
     smoothPass(cb, shine.shrink, &target, null, &.{.{ .texture = scene, .sampler = present_sampler }});
     c.SDL_GenerateMipmapsForGPUTexture(cb, shine.colors);
 
@@ -3523,9 +3530,15 @@ fn darken(cb: *c.SDL_GPUCommandBuffer, r: anytype, part: c.SDL_Rect, strength: f
     var target = std.mem.zeroes(c.SDL_GPUColorTargetInfo);
     target.load_op = c.SDL_GPU_LOADOP_DONT_CARE;
     target.store_op = c.SDL_GPU_STOREOP_STORE;
-    c.SDL_PushGPUFragmentUniformData(cb, 0, &u, @sizeOf(OcclusionUniforms));
     target.texture = occlusion.half;
-    smoothPass(cb, occlusion.halve, &target, null, &.{depths});
+    for (0..Occlusion.levels()) |level| {
+        u.each = @as(i32, 2) << @intCast(level);
+        u.smallest = cast(i32, level);
+        c.SDL_PushGPUFragmentUniformData(cb, 0, &u, @sizeOf(OcclusionUniforms));
+        target.mip_level = cast(u32, level);
+        smoothPass(cb, occlusion.halve, &target, null, &.{depths});
+    }
+    target.mip_level = 0;
     const half: c.SDL_GPUTextureSamplerBinding = .{ .texture = occlusion.half, .sampler = ramp_sampler };
     u.depth_texel = half_texel;
     c.SDL_PushGPUFragmentUniformData(cb, 0, &u, @sizeOf(OcclusionUniforms));

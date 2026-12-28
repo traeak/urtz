@@ -2303,6 +2303,35 @@ not averaging. The picture is the same but for a few pixels at its right and
 bottom edge; with bloom or shafts and without edge smoothing also at the edges of
 small text.
 
+Then once more, of what was left on Turnpike (each effect off saved, at 3.84:
+occlusion about 0.7, bloom 0.4, reflections 0.35, shadows 0.3, FXAA 0.25, shafts
+0.1; all of them 2.6):
+
+* Occlusion looks around in smaller copies of the depths where that is 32 or
+  more of its pixels away (the levels of `occlusion.half`), each with every other
+  pixel of the last. That is not less work, but memory that is close together:
+  about 0.15. Doing less arithmetic there saved nothing. With SPIR-V it reads
+  them with `Load`, 0.04 faster than `SampleLevel`; Slang's HLSL for that doesn't
+  compile. Walls' feet flicker as much as before while the camera turns (Austria
+  and Mykonos, `r_ssao` 1.5).
+* Bloom on the way up reads four places instead of nine for the same sum: 0.05.
+* What reflections see is made half as large with one read: 0.05.
+
+Not worth it: bloom in R11G11B10F (0.03, and its glow is up to 6 steps of 255
+off), a shader for how shiny surfaces without holes are (nothing). The HUD at one
+sample a pixel isn't measured; without it a frame takes at most 0.1 less.
+
+| | Turnpike | Paris | Austria | Beijing | Oaks |
+|---|---|---|---|---|---|
+| before | 3.84 | 3.59 | 3.11 | 3.41 | 3.58 |
+| now | 3.60 | 3.43 | 2.99 | 3.23 | 3.41 |
+
+0.3 to 3% of the pixels change by more than 1 of 255, less than 0.4% by more than
+3. A few hundred single ones change by more than 12, where FXAA then decides
+otherwise about an edge.
+
+At 1920x1080 on the RX 6500 XT below it hardly helps: Turnpike 3.45 to 3.40, Oaks 3.42 to 3.43.
+
 On a Radeon RX 6500 XT with a Ryzen 5 3600 and RADV, 1920x1080, the same
 settings: Turnpike 4.63 to 3.65, Oaks 4.54 to 3.52. With everything off none of
 this is used. Oaks seemed to take 1 to 2.6% longer there, but measured again, 4 to

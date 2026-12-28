@@ -6,12 +6,17 @@ static const float MOST = 0.5;
 
 [shader("fragment")]
 float4 fsMain(float4 pos : SV_Position) : SV_Target {
-    float2 uv = pos.xy * bloom.texel;
-    float2 d = bloom.from;
-    float3 c = 0;
-    for (int y = -1; y <= 1; y++)
-        for (int x = -1; x <= 1; x++)
-            c += source.SampleLevel(uv + d * float2(x, y), 0).rgb * ((2 - abs(x)) * (2 - abs(y)) / 16.0);
+    // Three by three places a pixel apart, the middle ones counting twice.  Read
+    // between pixels, those are four by four pixels, and four places will do: in
+    // each direction one between the first two, one between the last two
+    float2 at = pos.xy * bloom.texel / bloom.from - 0.5;
+    float2 t = frac(at);
+    float2 before = (floor(at) - 0.5 + (2 - t) / (3 - 2 * t)) * bloom.from;
+    float2 after = (floor(at) + 1.5 + t / (1 + 2 * t)) * bloom.from;
+    float2 w = (3 - 2 * t) / 4;
+    float3 c = lerp(
+        lerp(source.SampleLevel(after, 0).rgb, source.SampleLevel(float2(before.x, after.y), 0).rgb, w.x),
+        lerp(source.SampleLevel(float2(after.x, before.y), 0).rgb, source.SampleLevel(before, 0).rgb, w.x), w.y);
     c *= bloom.strength;
     if (bloom.threshold < 0) return float4(c, 0);
     // never more than MOST, or a shot in a bright room would blind
