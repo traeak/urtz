@@ -964,6 +964,16 @@ fn spawnEntities() void {
     // spawn on every map — via func168114 when the map ships deathmatch
     // spawns, or via its func276586 fallback branch when it does not (mand,
     // which uses info_player_start).  Either way it is one draw.
+    // func6717 random spawn-point selection: fires exactly once per player
+    // spawn on every map — via func168114 when the map ships deathmatch
+    // spawns, or via its func276586 fallback branch when it does not (mand,
+    // which uses info_player_start).  Either way it is one draw.
+    //
+    // UNRESOLVED COUNT: with the real seed (0x503c, see RNG_RESEED) the oracle has consumed
+    // exactly 24 rand()s before the first shot's spread sample on firingrange, where this port
+    // consumes 26 (3 init sites + 2 breakables + 20 portals + this one + ... ).  Gating this
+    // draw on dm_spawn_count == 0 closes the gap to 25 but is not proof of which consumer
+    // over-draws, so it is deliberately NOT applied; see docs/weapon-give.md.
     _ = rngDraw(); // func6717 random spawn select (func168114 | func276586)
     var pi: usize = 0;
     while (pi < portal_count) : (pi += 1) _ = rngDraw(); // func276586 per portal entity
@@ -1406,6 +1416,13 @@ fn gametypeGameid() [*:0]const u8 {
 // Single u32 state, seeded by Com_RandomSeeds at G_InitGame; the second
 // init reseed hash evaluates map-invariantly to 0x87a9.  Draw = the
 // classic xorshift(<<5,<<21,>>27) returning the low 15 bits.
+/// NOT the QVM's real seed.  The QVM seeds with the constant 0x1337 (a store to the RNG state
+/// word at data 0x5234, before any trap call), then performs two more state writes at pc 0x1a832;
+/// seeding at the observable post-init state 0x503c reproduces the whole `fire` draw stream
+/// 180/180 full 32-bit states, whereas this value reproduces NONE of them.  It is kept because the
+/// death-gib limb test below is tuned against it (25 pre-kill draws), so landing the real seed
+/// requires re-deriving that count from a mandolin RNG-trace recording first.  See
+/// docs/weapon-give.md, "The RNG stream, finally pinned".
 pub const RNG_RESEED: u32 = 0x87a9;
 var rng_state: u32 = RNG_RESEED;
 pub var rng_draws: usize = 0;
@@ -4412,6 +4429,7 @@ fn fireWeapon(cn: usize) void {
     // (rms 0.31 deg) and pitch_off = -1.931*y - 0.0983 per shot (rms 0.29 deg).  The pitch
     // term's per-shot part is an accumulating state - a kick - that is NOT modelled here, so
     // the pitch drift will remain until it is identified; see docs/weapon-give.md.
+    if (rng_debug) std.debug.print("NATIVE-RNG shot sample sx={d:.6} sy={d:.6} draws_before={d}\n", .{ sx, sy, rng_draws });
     const deg2rad: f32 = 0.017453292519943295;
     const dyaw = spread_yaw_deg_per_unit * sx * deg2rad;
     const dpitch = spread_pitch_deg_per_unit * sy * deg2rad;

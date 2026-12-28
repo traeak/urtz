@@ -1261,6 +1261,48 @@ Both are the same failure mode as the session's earlier `MASK_SHOT` grep: the me
 silently reports the old world. Before believing a null result from a rebuild, check that the binary
 changed — `ls -l zig-out/bin/` mtime is enough.
 
+## The RNG stream, finally pinned
+
+The `fire` recording with `QVMREC_RNGTRACE=1` gives the RNG state word (data `0x5234`) old→new for
+every write, which settles several things that had been guesses:
+
+- **The law the port implements is correct.** Grouping the writes by pc gives exactly three sites,
+  each executed 180 times, and each fits all 30 sampled transitions perfectly:
+  `pc 0x1a86f  x ^= x << 5`, `pc 0x1a8a1  x ^= x << 21`, `pc 0x1a8d3  x ^= x >> 27`.
+- **There is a fourth site**: `pc 0x1a832` writes the state **twice** before the first `rand()`, and
+  the game's seed constant is **`0x1337`** (4919, the classic q3 value), stored before *any* trap
+  call. So the game's stream is: seed `0x1337` → two `0x1a832` writes → `rand()` bodies.
+- **The port's seed is wrong.** `RNG_RESEED = 0x87a9` was an empirical stand-in; generating from it
+  reproduces **0 of 180** oracle draws. Generating from `0x503c` — the state observed entering
+  `rand()` #0, i.e. after the two `0x1a832` writes — reproduces **180/180 full 32-bit states**.
+- **Draws per shot is 4, not 12.** Each `rand()` writes the state three times, so a trace that
+  records state writes over-counts by 3×: the "12 draws per shot window" is 4 draws, one disc
+  attempt. The per-shot real indices are 25, 29, 41, 45, 49, … i.e. 4 per shot, with one shot at 12
+  (the three-attempt frame 13). All 30 shots' draw quadruples were located in the deduplicated
+  stream.
+- **The count still disagrees.** With the real seed the oracle had consumed **24** `rand()`s before
+  the first shot's sample; this port consumes **26** (3 init sites + 2 breakables + 20 portals +
+  spawn select + ...). Gating the func6717 draw on `dm_spawn_count == 0` brings it to 25 — closer,
+  but it is not evidence of *which* consumer over-draws, so it was reverted rather than committed:
+  an unproven adjustment that happens to reduce a discrepancy is exactly how the wrong `0x87a9` seed
+  survived this long.
+
+Why the seed fix is not landed even though it is proven: the death-gib limb test hard-codes
+"25 pre-kill draws from seed `0x87a9`", and with the real seed that count is wrong, so landing the
+seed turns the suite red — and re-tuning the count to make it green again would be fitting a number
+rather than deriving it. The right sequence is:
+
+1. record mandolin `dmg` with `QVMREC_RNGTRACE=1`, deduplicate the state writes by the three `rand()`
+   pcs, and read off the real pre-kill draw index the same way as above;
+2. land `RNG_RESEED = 0x503c` (or better, model the two `0x1a832` writes and start from `0x1337`) with
+   that derived count in the test;
+3. then re-count the pre-shot consumers on firingrange (24 is the target) — the 2-vs-1 breakable count
+   and the 20 portals are the two candidates, and both were previously "verified" against the wrong
+   seed, so neither is trustworthy;
+4. only then are the port's spread samples comparable to the oracle's, which is what `fire`'s 18–19
+   value diffs need. Until step 2 the samples differ for every shot, which is why the count has not
+   moved despite the law now being correct.
+
 ### Environment note, since it bit the session
 
 `/tmp` is a 32 GB tmpfs and hit 100 %, which surfaced as `ENOSPC` on a script write — and one
