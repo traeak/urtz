@@ -2305,9 +2305,11 @@ small text.
 
 On a Radeon RX 6500 XT with a Ryzen 5 3600 and RADV, 1920x1080, the same
 settings: Turnpike 4.63 to 3.65, Oaks 4.54 to 3.52. With everything off none of
-this is used, and yet Oaks takes 1% longer there and 2.6% on a single core, for
-the same number of instructions, while Turnpike is about 2% faster: probably
-where the code lies in memory, but that isn't shown.
+this is used. Oaks seemed to take 1 to 2.6% longer there, but measured again, 4 to
+6 runs of each in turn, it doesn't: 1.453 ms before and 1.432 now on a single core
+at 640x360, 1.171 and 1.143 on all of them at 1920x1080. The same code moved by 1
+to 4 KB in memory gives 1.430 to 1.449 and 1.133 to 1.174, so a difference of 1 to
+3% between two builds says nothing on its own.
 
 ### One bit of the depth buffer
 
