@@ -10,7 +10,11 @@
 //! "Headphones:", and "Quality:" offers 44 kHz too.
 //! The sensitivity slider of the controls menus (ui/controls.menu and
 //! ui/ingame_controls.menu) went from 1 to 30, with what players use in its
-//! first bit: it goes from 0.5 to 10.
+//! first bit: it goes from 0.5 to 10. They say again that they wait for a key
+//! once a line has been clicked: the game's code can, but the menus had it as a
+//! comment. Without it one clicks again, which makes that the mouse button's,
+//! and there is none left to fire with. In ui/controls.menu a line's words can
+//! be clicked too, not just what is right of them.
 //! The gun's page of the options menus (ui/options.menu and
 //! ui/ingame_options.menu) gets this renderer's "Gun Size:", below the game's
 //! "Smaller Gun:".
@@ -175,6 +179,68 @@ const sound_changes = [_][2][]const u8{
 const old_slider = "cvarfloat \"sensitivity\" 5 1 30";
 const new_slider = "cvarfloat \"sensitivity\" 5 0.5 10";
 
+/// What the game says of the line the mouse is on (which shows and hides this):
+/// that it can be clicked, or that it waits for a key
+const key_status =
+    \\itemDef {{
+    \\    name keyBindStatus
+    \\    rect {d} {d} {d} 15
+    \\    ownerdraw UI_KEYBINDSTATUS
+    \\    text " "
+    \\    forecolor 1 .75 0 1
+    \\    textscale .2
+    \\    textalign ITEM_ALIGN_CENTER
+    \\    textalignx {d}
+    \\    textaligny 12
+    \\    visible 0
+    \\    decoration
+    \\}}
+    \\
+;
+const Status = struct { menu: []const u8, x: u32, y: u32, w: u32 };
+const statuses = [_]Status{
+    .{ .menu = "\"control_menu\"", .x = 10, .y = 282, .w = 354 },
+    .{ .menu = "\"ingame_controls\"", .x = 20, .y = 257, .w = 335 },
+};
+
+/// The controls menu with the finer slider and what it says of its keys, which
+/// is above the window, so after it
+fn changeControls(a: Allocator, text: []const u8) !?[]u8 {
+    const finer = try std.mem.replaceOwned(u8, a, text, old_slider, new_slider);
+    const s = for (statuses) |s| {
+        if (std.mem.find(u8, text, s.menu) != null) break s;
+    } else return finer;
+    const bind = std.mem.find(u8, finer, "ITEM_TYPE_BIND") orelse return finer;
+    const at = std.mem.findLast(u8, finer[0..bind], "itemDef") orelse return finer;
+    defer a.free(finer);
+    var out: List = .empty;
+    defer out.deinit(a);
+    try out.appendSlice(a, finer[0..at]);
+    try out.print(a, key_status, .{ s.x, s.y, s.w, s.w / 2 });
+    // (each of these lines: where it is, then where in it the words end)
+    var from = at;
+    while (std.mem.findPos(u8, finer, from, "ITEM_TYPE_BIND")) |line| {
+        const end = std.mem.findPos(u8, finer, line, "itemDef") orelse finer.len;
+        const rect = std.mem.find(u8, finer[line..end], narrow[0]) orelse break;
+        const size = std.mem.find(u8, finer[line + rect .. end], narrow[1]) orelse break;
+        const words = std.mem.find(u8, finer[line + rect + size .. end], narrow[2]) orelse break;
+        const y = line + rect + narrow[0].len;
+        try out.appendSlice(a, finer[from .. line + rect]);
+        try out.appendSlice(a, wide[0]);
+        try out.appendSlice(a, finer[y .. line + rect + size]);
+        try out.appendSlice(a, wide[1]);
+        try out.appendSlice(a, finer[line + rect + size + narrow[1].len .. line + rect + size + words]);
+        try out.appendSlice(a, wide[2]);
+        from = line + rect + size + words + narrow[2].len;
+    }
+    try out.appendSlice(a, finer[from..]);
+    return try out.toOwnedSlice(a);
+}
+
+/// A line of ui/controls.menu begins 83 further left, and what is in it stays
+const narrow = [_][]const u8{ "rect 99 ", " 256 20", "textalignx 40" };
+const wide = [_][]const u8{ "rect 16 ", " 339 20", "textalignx 123" };
+
 const small_gun = "cvar \"cg_gunSize\"";
 const gun_size =
     \\itemDef {{
@@ -260,7 +326,7 @@ fn addHints(a: Allocator, text: []u8) ![]u8 {
 /// The menu changed (of allocator a); null if it isn't as in Urban Terror 4.3,
 /// or without memory
 pub fn change(a: Allocator, text: []const u8) ?[]u8 {
-    if (std.mem.count(u8, text, old_slider) == 1) return std.mem.replaceOwned(u8, a, text, old_slider, new_slider) catch null;
+    if (std.mem.count(u8, text, old_slider) == 1) return changeControls(a, text) catch null;
     if (std.mem.count(u8, text, small_gun) == 1) {
         const with_size = (addGunSize(a, text) catch null) orelse return null;
         return addHints(a, with_size) catch null;
@@ -433,6 +499,35 @@ test "the sensitivity slider is finer" {
     defer testing.allocator.free(new);
     try testing.expectEqualStrings("itemDef {\r\n\tcvarfloat \"sensitivity\" 5 0.5 10\r\n\trect 1 2 3 4\r\n}", new);
     try testing.expect(change(testing.allocator, "cvarfloat \"sensitivity\" 5 1 20") == null);
+}
+
+test "the controls say when they wait for a key" {
+    const line = "itemDef {\r\n\ttype ITEM_TYPE_BIND\r\n\tmouseenter { show keyBindStatus }\r\n}\r\n";
+    const window = "itemDef {\r\n\tname window\r\n}\r\n";
+    const slider = "itemDef {\r\n\t" ++ old_slider ++ "\r\n}\r\n";
+    inline for (statuses) |s| {
+        const head = "{ menuDef {\r\n\tname " ++ s.menu ++ "\r\n" ++ window;
+        const new = change(testing.allocator, head ++ line ++ line ++ slider ++ "} }") orelse return error.NotChanged;
+        defer testing.allocator.free(new);
+        try testing.expect(std.mem.startsWith(u8, new, head ++ "itemDef {\n    name keyBindStatus\n"));
+        try testing.expect(std.mem.endsWith(u8, new, "    decoration\n}\n" ++ line ++ line ++ comptime (window[0..11] ++ "\t" ++ new_slider ++ "\r\n}\r\n} }")));
+        try testing.expectEqual(1, std.mem.count(u8, new, "ownerdraw UI_KEYBINDSTATUS"));
+        try testing.expectEqual(std.mem.count(u8, new, "{"), std.mem.count(u8, new, "}"));
+    }
+}
+
+test "a line's words can be clicked, and it looks the same" {
+    const head = "{ menuDef {\n name \"control_menu\"\n" ++ old_slider ++ "\n";
+    const bind = "itemDef {{\n type ITEM_TYPE_BIND\n rect {s} {d} {d} 20\n textalignx {d}\n}}\n";
+    const other = "itemDef {\n type ITEM_TYPE_YESNO\n rect 99 40 256 20\n textalignx 40\n}\n";
+    const f = std.fmt.comptimePrint;
+    const new = change(testing.allocator, head ++ comptime (f(bind, .{ "99", 20, 256, 40 }) ++ other ++ f(bind, .{ "99", 60, 256, 40 })) ++ "} }") orelse return error.NotChanged;
+    defer testing.allocator.free(new);
+    try testing.expect(std.mem.endsWith(u8, new, comptime (f(bind, .{ "16", 20, 339, 123 }) ++ other ++ f(bind, .{ "16", 60, 339, 123 })) ++ "} }"));
+    // the in-game menu's have other numbers
+    const same = change(testing.allocator, "\"ingame_controls\"\n" ++ old_slider ++ comptime f(bind, .{ "0", 180, 320, 187 })) orelse return error.NotChanged;
+    defer testing.allocator.free(same);
+    try testing.expect(std.mem.endsWith(u8, same, comptime f(bind, .{ "0", 180, 320, 187 })));
 }
 
 test "the gun's page has the size" {
