@@ -754,6 +754,33 @@ test "PNG: header refusals, as LoadPNG" {
     }
 }
 
+test "PNG: a header that claims another size" {
+    var prng: std.Random.DefaultPrng = .init(12);
+    const r = prng.random();
+    for (0..60) |i| {
+        const p: Png = .{ .colour = 6, .depth = 8, .w = 1 + @as(u32, @intCast(i)), .h = 5, .stored = i % 2 == 0 };
+        const f = try makePng(r, p);
+        defer gpa.free(f);
+        // no more memory than that much data could fill
+        const room = try gpa.alloc(u8, f.len * 1100);
+        defer gpa.free(room);
+        for ([_]u32{ 5, 4, 6, 0x1FFFFFFF / p.w }) |h| {
+            std.mem.writeInt(u32, f[20..24], h, .big);
+            var scratch: std.heap.FixedBufferAllocator = .init(room);
+            var rep: common.Report = .{ .name = "height.png" };
+            const got = @import("png.zig").load(gpa, scratch.allocator(), f, &rep);
+            if (h == 5) {
+                // one row, so that what is missing is only pixels
+                const row = try makePng(r, .{ .colour = 6, .depth = 8, .w = p.w, .h = 1 });
+                defer gpa.free(row);
+                std.mem.writeInt(u32, row[16..20], p.w + 1, .big);
+                try std.testing.expectError(error.Failed, @import("png.zig").load(gpa, scratch.allocator(), row, &rep));
+            }
+            if (h == 5) gpa.free((try got).pixels) else try std.testing.expectError(error.Failed, got);
+        }
+    }
+}
+
 test "PNG: what LoadPNG got wrong" {
     var prng: std.Random.DefaultPrng = .init(12);
     const r = prng.random();

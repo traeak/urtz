@@ -27,7 +27,7 @@
 //! before the image is allocated.
 const std = @import("std");
 const cast = @import("cast").cast;
-const flate = std.compress.flate;
+const unpack = @import("inflate").inflate;
 const common = @import("common.zig");
 const Report = common.Report;
 
@@ -230,22 +230,14 @@ pub fn load(gpa: std.mem.Allocator, scratch: std.mem.Allocator, file: []const u8
 /// The inflated data, if it is exactly `size` bytes and the stream is
 /// sound to its end.
 fn inflate(scratch: std.mem.Allocator, deflated: []const u8, size: u64) common.Error![]u8 {
-    var in: std.Io.Reader = .fixed(deflated);
-    var window: [flate.max_window_len]u8 = undefined;
-    var dec: flate.Decompress = .init(&in, .raw, &window);
-    // Grow with what arrives, not with what the header claims.
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(scratch);
-    while (true) {
-        const want = @min(size + 1 - out.items.len, 1 << 16);
-        try out.ensureUnusedCapacity(scratch, cast(usize, want));
-        const n = dec.reader.readSliceShort(out.unusedCapacitySlice()[0..cast(usize, want)]) catch return error.Failed;
-        out.items.len += n;
-        if (n < want) break; // end of stream
-        if (size < out.items.len) return error.Failed;
-    }
-    if (out.items.len != size) return error.Failed;
-    return out.toOwnedSlice(scratch);
+    // The most that can come out, 258 bytes for every 2 bits: a small file
+    // can't ask for a lot of memory by what its header claims.
+    if (@as(u64, deflated.len) * 1032 < size) return error.Failed;
+    const out = try scratch.alloc(u8, cast(usize, size));
+    errdefer scratch.free(out);
+    const r = unpack(out, deflated);
+    if (r.end != .whole or r.len != out.len) return error.Failed;
+    return out;
 }
 
 fn paeth(a: u8, b: u8, c: u8) u8 {

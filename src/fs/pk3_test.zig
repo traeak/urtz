@@ -136,6 +136,8 @@ const Stats = struct {
     damaged_ok: usize = 0,
     /// and that pk3.zig reported as damaged
     damaged_refused: usize = 0,
+    /// refused in pieces, for damage after the size they should have
+    more: usize = 0,
     /// entries pk3.zig refuses and unzip.c opened
     stricter: usize = 0,
     /// archives where unzip.c read a header past the end of the file
@@ -144,9 +146,9 @@ const Stats = struct {
 
 fn report(what: []const u8, s: Stats) void {
     std.debug.print("pk3 {s}: {d} archives ({d} opened), {d} entries: {d} read as they should, " ++
-        "{d} damaged but whole, {d} reported damaged, {d} refused only by pk3.zig; " ++
+        "{d} damaged but whole, {d} reported damaged, {d} only in pieces, {d} refused only by pk3.zig; " ++
         "{d} times unzip.c read a header past the end\n", .{
-        what, s.archives, s.opened, s.entries, s.read_same, s.damaged_ok, s.damaged_refused, s.stricter, s.past_eof,
+        what, s.archives, s.opened, s.entries, s.read_same, s.damaged_ok, s.damaged_refused, s.more, s.stricter, s.past_eof,
     });
 }
 
@@ -275,12 +277,18 @@ fn compare(path: [*:0]const u8, mode: Mode, stats: *Stats) !void {
             },
         }
 
-        // rewind and read again: the same
-        f.reset();
-        const again = try readOurs(f, e.uncompressed, &.{65536});
-        defer gpa.free(again.data);
-        try testing.expectEqual(ours.ok, again.ok);
-        if (ours.ok) try testing.expectEqualSlices(u8, ours.data, again.data);
+        // rewind and read again, in pieces and whole: the same
+        for ([_]usize{ 65536, @max(1, e.uncompressed) }) |step| {
+            f.reset();
+            const again = try readOurs(f, e.uncompressed, &.{step});
+            defer gpa.free(again.data);
+            if (ours.ok != again.ok) {
+                // in pieces it is unpacked further than what is read, and
+                // damage there is found: only if there is more than should be
+                try testing.expect(again.ok and step != 65536 and try holdsMore(arc, f));
+                stats.more += 1;
+            } else if (ours.ok) try testing.expectEqualSlices(u8, ours.data, again.data);
+        }
     }
 }
 
@@ -303,6 +311,16 @@ fn untouched(orig: *pk3.Archive, arc: *pk3.Archive, f: *pk3.File, i: usize) !?[]
     const want = try readOurs(of, e.uncompressed, &.{65536});
     try testing.expect(want.ok);
     return want.data;
+}
+
+/// Whether the data goes on after the size it should have
+fn holdsMore(arc: *pk3.Archive, f: *pk3.File) !bool {
+    const from = try gpa.alloc(u8, f.entry.compressed);
+    defer gpa.free(from);
+    try testing.expect(arc.readAt(f.data, from));
+    const to = try gpa.alloc(u8, f.entry.uncompressed);
+    defer gpa.free(to);
+    return @import("inflate").inflate(to, from).end == .full;
 }
 
 fn dataPastEnd(a: *pk3.Archive, e: pk3.Entry) bool {

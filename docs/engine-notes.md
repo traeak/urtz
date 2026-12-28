@@ -185,7 +185,7 @@ TGA, BMP, PCX and PNG (`src/image/tga.zig`, `bmp.zig`, `pcx.zig`,
 `png.zig`, client only): the decoders behind `LoadTGA`, `LoadBMP`,
 `LoadPCX32` and `LoadPNG`, replacing the C ones in `tr_image.c` (now
 `test/image_ref_loaders.c`, the test's reference) and `code/qcommon/puff.c`
-(their inflate; PNG uses `std.compress.flate`). `src/render/image.zig` reads
+(their inflate; PNG uses `src/inflate.zig`). `src/render/image.zig` reads
 the file and calls `IMG_Load`; each failure still ends as it did: a bad
 TGA or BMP drops to the menu with the same message, a bad PCX or PNG
 gives no image and the next format is tried.
@@ -224,7 +224,8 @@ pk3 reading (`src/fs/pk3.zig`, through `code/qcommon/pk3.h`): replaces
 `code/qcommon/unzip.c` (unzip 0.15 with a copy of zlib 1.1.3's inflate,
 now only built as the test's reference). `files.zig` opens a pk3 once,
 parses its central directory into memory and opens a reader per file;
-inflate is `std.compress.flate`.
+a file read whole is unpacked by `src/inflate.zig`, one read in pieces by
+`std.compress.flate`.
 * The same pk3s load with the same entries, CRCs and sizes, so pure
   checksums (`sv_paks`) are unchanged: unzip.c's rules are kept, down to
   where it looks for the end record, bytes before the archive, a name
@@ -237,7 +238,7 @@ inflate is `std.compress.flate`.
 * zlib 1.1.3's double free on bad dynamic Huffman tables
   (CVE-2002-0059) was never fixed in Q3's copy: a damaged or crafted pk3,
   which a server can make a client download, freed memory twice and
-  decoded with freed tables. `std.compress.flate` reports bad data instead;
+  decoded with freed tables. Both of ours report bad data instead;
   `PK3_Read` then returns -1 and zeroes the caller's buffer, and the file
   reads as damaged from then on.
 * unzip.c read headers past the end of a truncated file as stack garbage
@@ -267,11 +268,33 @@ inflate is `std.compress.flate`.
   the dedicated server's `sv_paks` match the unzip.c build's, bots play,
   the client's screenshots match except for the clock, and the menu music
   streams from its pk3.
-* Speed: `std.compress.flate` inflates more slowly than zlib 1.1.3.
-  `PK3_BENCH=dir` reads every file of `dir/*.pk3` both ways: 2,980 MB of
-  UrT's take 11.2 s instead of 8.0 s (ReleaseFast, x86_64). Starting the
-  client and loading ut4_casa inflates about 360 MB, so that is about 0.4 s
-  more per map load.
+* Speed: `PK3_BENCH=dir` reads every file of `dir/*.pk3` both ways: 2,980 MB
+  of UrT's took unzip.c 8.0 s, `std.compress.flate` 11.2 s, and take
+  `src/inflate.zig` 4.7 s (fast, x86_64).
+
+Unpacking (`src/inflate.zig`), written from RFC 1951: memory to memory, with
+all of the packed data there, which is what makes it simple and fast. Several
+codes are looked up from 64 bits at once in tables of 2,048 and 512 entries,
+and copies go 8 or 16 bytes at a time.
+* The data can be a stranger's and a fast build has no bounds checks. So a
+  step without checks of its own is only taken while there are 16 more bytes
+  to read and room for 276; near either end each bit and byte is checked. A
+  copy from before the start is refused everywhere.
+* It accepts what `std.compress.flate` accepts. `zig build inflate-test`
+  compares the two on packed data and on streams of random codes (codes of 15
+  bits, copies from 32 KB back, codes without any distance), whole, cut off
+  at any byte and damaged, into rooms of the exact size and smaller: the same
+  verdict, and the same bytes up to the damage. `INFLATE_FUZZ=n` for more.
+* A file with damage after the size it should have can be refused when read
+  in pieces and not when read whole, as std looks further ahead.
+* A PNG gets no more memory than its data could fill (1,032 times its size).
+* Until a map is up (demo, 1280x720, all of the run from start to quit, about
+  3.6 s of which is starting): Oaks 7.36 to 6.69 s and Paris 6.96 to 6.23 s
+  with everything on, 6.48 to 5.71 and 6.12 to 5.44 s at low settings, about
+  the same on one core. On a Ryzen 5 3600 with a Radeon RX 6500 XT, low
+  settings, 0.6 s of it starting: Oaks 4.09 to 3.03 s (Quake3e 3.2) and Paris
+  3.71 to 2.65 s (2.8). What is left is mostly unpacking still (23% of the
+  samples) and JPEGs (25%).
 
 ## Network messages
 

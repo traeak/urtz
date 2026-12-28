@@ -173,6 +173,12 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{.{ .name = "vm_options", .module = vm_opts.createModule() }},
     });
+    // Unpacking what pk3s and PNGs hold (src/inflate.zig), likewise.
+    const inflate_mod = b.createModule(.{
+        .root_source_file = b.path("src/inflate.zig"),
+        .target = target,
+        .optimize = if (optimize == .debug) .safe else optimize,
+    });
     // Image decoders (src/image: JPEG, TGA, BMP, PCX, PNG), likewise
     // optimised in a Debug build: texture loading would crawl otherwise.
     // Client only.
@@ -182,6 +188,7 @@ pub fn build(b: *std.Build) void {
         .optimize = if (optimize == .debug) .safe else optimize,
         .link_libc = true,
     });
+    image_mod.addImport("inflate", inflate_mod);
     // pk3 (zip) reading (src/fs), likewise: inflate is most of map loading.
     const pk3_mod = zmod(b, .{
         .root_source_file = b.path("src/fs/pk3.zig"),
@@ -189,6 +196,7 @@ pub fn build(b: *std.Build) void {
         .optimize = if (optimize == .debug) .safe else optimize,
         .link_libc = true,
     });
+    pk3_mod.addImport("inflate", inflate_mod);
     // Network messages (src/net/msg.zig), likewise: the server encodes every
     // snapshot with it.
     const msg_mod = zmod(b, .{
@@ -623,7 +631,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
-        .imports = &.{.{ .name = "pk3", .module = pk3_mod }},
+        .imports = &.{ .{ .name = "pk3", .module = pk3_mod }, .{ .name = "inflate", .module = inflate_mod } },
     });
     image_test_mod.addCSourceFiles(.{ .files = &.{ "test/image_ref.c", "code/qcommon/puff.c" }, .flags = &c_flags });
     for (common_defines) |d| image_test_mod.addCMacro(d[0], d[1]);
@@ -1336,6 +1344,17 @@ pub fn build(b: *std.Build) void {
     for (common_defines) |d| md5_test_mod.addCMacro(d[0], d[1]);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = md5_test_mod })).step);
 
+    // Unpacking (src/inflate.zig) vs. std.compress.flate, checked as a debug
+    // build is.  INFLATE_FUZZ=n has n random streams (1,500).
+    const inflate_test_run = b.addRunArtifact(b.addTest(.{ .name = "inflate-test", .root_module = zmod(b, .{
+        .root_source_file = b.path("src/inflate_test.zig"),
+        .target = target,
+        .optimize = .safe, // the checks are what finds a read or write outside
+        .link_libc = true,
+    }) }));
+    test_step.dependOn(&inflate_test_run.step);
+    b.step("inflate-test", "Test the unpacking").dependOn(&inflate_test_run.step);
+
     // pk3 reading (src/fs/pk3.zig) vs. unzip.c, which stays in the tree
     // as the reference.  PK3_CORPUS=dir also compares dir/*.pk3.
     const pk3_test_mod = zmod(b, .{
@@ -1343,6 +1362,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
         .link_libc = true,
+        .imports = &.{.{ .name = "inflate", .module = inflate_mod }},
     });
     pk3_test_mod.addCSourceFiles(.{ .files = &.{ "code/qcommon/unzip.c", "test/pk3_ref_stubs.c" }, .flags = &c_flags });
     for (common_defines) |d| pk3_test_mod.addCMacro(d[0], d[1]);
@@ -2050,6 +2070,7 @@ pub fn build(b: *std.Build) void {
                     .target = target,
                     .optimize = optimize,
                     .link_libc = true,
+                    .imports = &.{.{ .name = "inflate", .module = inflate_mod }},
                 }) },
             },
         });

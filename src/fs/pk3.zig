@@ -7,7 +7,8 @@
 //! once; unzip.c kept one "current file" per archive, which every open file
 //! of that archive shared (opening a second one broke the first).  Readers
 //! seek before every read of the archive, so they can share its FILE.
-//! Inflate is std.compress.flate.
+//! A file read whole, as most are, is unpacked by src/inflate.zig, one read
+//! in pieces by std.compress.flate.
 //!
 //! What is accepted is what unzip.c accepted, so that the same pk3s load
 //! and the pure checksums (CRCs of the central directory entries, in order)
@@ -34,6 +35,7 @@ const cast = @import("cast").cast;
 const builtin = @import("builtin");
 const Io = std.Io;
 const flate = std.compress.flate;
+const inflate = @import("inflate").inflate;
 const alloc = std.heap.c_allocator;
 
 const FILE = opaque {};
@@ -239,6 +241,8 @@ pub const File = struct {
     /// uncompressed bytes returned so far
     out: u64,
     failed: bool,
+    /// all that the data holds has been returned, if less than it should be
+    ended: bool,
     src: Io.Reader,
     dec: flate.Decompress,
     in_buf: [16384]u8,
@@ -259,6 +263,7 @@ pub const File = struct {
         f.in_pos = 0;
         f.out = 0;
         f.failed = false;
+        f.ended = false;
         f.src = .{
             .vtable = &.{ .stream = srcStream },
             .buffer = &f.in_buf,
@@ -268,10 +273,23 @@ pub const File = struct {
         f.dec = .init(&f.src, .raw, &f.window);
     }
 
+    /// All of a file at once, which is read into memory as it is packed; null
+    /// if there is no room for that.
+    fn readWhole(f: *File, dest: []u8) ?error{Damaged}!usize {
+        const from = alloc.alloc(u8, f.entry.compressed) catch return null;
+        defer alloc.free(from);
+        if (!f.arc.readAt(f.data, from)) return error.Damaged;
+        const r = inflate(dest, from);
+        if (r.end == .damaged) return error.Damaged;
+        f.ended = true;
+        return r.len;
+    }
+
     /// Up to buf.len bytes; 0 at the end; error.Damaged when the data does
     /// not decompress or the archive cannot be read.
     pub fn read(f: *File, buf: []u8) error{Damaged}!usize {
         if (f.failed) return error.Damaged;
+        if (f.ended) return 0;
         const want: usize = cast(usize, @min(buf.len, f.entry.uncompressed - f.out));
         const dest = buf[0..want];
         const got: usize = switch (f.entry.method) {
@@ -279,9 +297,16 @@ pub const File = struct {
                 f.failed = true;
                 return error.Damaged;
             },
-            else => f.dec.reader.readSliceShort(dest) catch {
-                f.failed = true;
-                return error.Damaged;
+            else => got: {
+                const whole = f.out == 0 and f.in_pos == 0 and want == f.entry.uncompressed and want != 0;
+                if (whole) if (f.readWhole(dest)) |r| break :got r catch {
+                    f.failed = true;
+                    return error.Damaged;
+                };
+                break :got f.dec.reader.readSliceShort(dest) catch {
+                    f.failed = true;
+                    return error.Damaged;
+                };
             },
         };
         f.out += got;
