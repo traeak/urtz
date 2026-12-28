@@ -27,6 +27,10 @@ struct KernelContext_0
     (&kernelContext_0)->mask_texture_0 = mask_texture_1;
     (&kernelContext_0)->mask_sampler_0 = mask_sampler_1;
     float c_0 = ((mask_texture_1).sample((mask_sampler_1), (pos_0.xy * u_1->texel_0), level((0.0f)))).x;
+    if(1.0f <= c_0)
+    {
+        discard_fragment();
+    }
     pixelOutput_0 _S1 = { float4(c_0, c_0, c_0, 1.0f) };
     return _S1;
 }

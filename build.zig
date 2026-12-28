@@ -272,24 +272,27 @@ pub fn build(b: *std.Build) void {
     const slangc = b.option([]const u8, "slangc", "Slang compiler for `zig build shaders`") orelse "slangc";
     const shaders_step = b.step("shaders", "Regenerate GPU renderer shaders (needs slangc and libdxcompiler)");
     const update_shaders = b.addUpdateSourceFiles();
-    for ([_][]const u8{ "q3", "clear", "present", "smaa_edges", "smaa_weights", "smaa_blend", "fxaa", "sharpen", "enlarge", "bloom_down", "bloom_up", "shafts_sky", "shafts_light", "shafts_blur", "shafts_ease", "shafts_add", "occlusion_z", "occlusion_half", "occlusion_make", "occlusion_blur", "occlusion_add", "shine_mask", "shine_trace", "shine_add", "shadow_near", "shadow_first", "shadow_mask", "shadow_add" }) |name| {
+    for ([_][]const u8{ "q3", "clear", "present", "smaa_edges", "smaa_weights", "smaa_blend", "fxaa", "sharpen", "enlarge", "spread", "bloom_down", "bloom_up", "shafts_sky", "shafts_light", "shafts_blur", "shafts_ease", "shafts_add", "occlusion_z", "occlusion_half", "occlusion_make", "occlusion_blur", "occlusion_add", "shine_mask", "shine_trace", "shine_add", "shadow_near", "shadow_first", "shadow_mask", "shadow_add" }) |name| {
         const smaa = std.mem.startsWith(u8, name, "smaa");
         const bloom = std.mem.startsWith(u8, name, "bloom");
         const shafts = std.mem.startsWith(u8, name, "shafts");
         const occlusion = std.mem.startsWith(u8, name, "occlusion") or std.mem.startsWith(u8, name, "shine");
         const shadow = std.mem.startsWith(u8, name, "shadow");
-        for ([_][3][]const u8{ .{ "vsMain", "vertex", "vert" }, .{ "fsMain", "fragment", "frag" }, .{ "fsSoft", "fragment", "soft" }, .{ "fsSolid", "fragment", "solid" }, .{ "fsPlain", "fragment", "plain" }, .{ "fsGamma", "fragment", "gamma" }, .{ "fsPlainGamma", "fragment", "plain_gamma" } }) |st| {
+        for ([_][3][]const u8{ .{ "vsMain", "vertex", "vert" }, .{ "fsMain", "fragment", "frag" }, .{ "fsSoft", "fragment", "soft" }, .{ "fsSolid", "fragment", "solid" }, .{ "fsPlain", "fragment", "plain" }, .{ "fsGamma", "fragment", "gamma" }, .{ "fsPlainGamma", "fragment", "plain_gamma" }, .{ "fsBoth", "fragment", "both" }, .{ "fsBothSolid", "fragment", "both_solid" } }) |st| {
             const variant = !std.mem.eql(u8, st[2], "vert") and !std.mem.eql(u8, st[2], "frag");
-            if (variant and !std.mem.eql(u8, name, "q3")) continue;
-            if ((smaa or bloom or shafts or occlusion or shadow or std.mem.eql(u8, name, "fxaa") or std.mem.eql(u8, name, "sharpen") or std.mem.eql(u8, name, "enlarge")) and std.mem.eql(u8, st[2], "vert")) continue; // present's
+            const both = std.mem.startsWith(u8, st[2], "both");
+            const depths = std.mem.eql(u8, name, "occlusion_z") and (both or std.mem.eql(u8, st[2], "solid"));
+            if (variant and !depths and (both or !std.mem.eql(u8, name, "q3"))) continue;
+            if ((smaa or bloom or shafts or occlusion or shadow or std.mem.eql(u8, name, "fxaa") or std.mem.eql(u8, name, "sharpen") or std.mem.eql(u8, name, "enlarge") or std.mem.eql(u8, name, "spread")) and std.mem.eql(u8, st[2], "vert")) continue; // present's
             const src = b.path(b.fmt("src/render/shaders/{s}.slang", .{name}));
             const out = if (variant) b.fmt("{s}_{s}.frag", .{ name, st[2] }) else b.fmt("{s}.{s}", .{ name, st[2] });
             // { target, extra args, file extension }.  SPIR-V 1.0 = Vulkan
             // 1.0, the oldest SDL GPU accepts (Slang warns 50011 that it
-            // prefers newer); DXIL shader model 6.0 is what SDL's D3D12
+            // prefers newer, and 41012 that Gather takes more than that, which
+            // it does only with other offsets than ours); DXIL shader model 6.0 is what SDL's D3D12
             // backend asks for.
             const targets = [_]struct { []const u8, []const []const u8, []const u8 }{
-                .{ "spirv", &.{ "-profile", "spirv_1_0", "-fvk-use-entrypoint-name", "-warnings-disable", "50011", "-DURT_SPIRV" }, "spv" },
+                .{ "spirv", &.{ "-profile", "spirv_1_0", "-fvk-use-entrypoint-name", "-warnings-disable", "50011,41012", "-DURT_SPIRV" }, "spv" },
                 .{ "metal", &.{ "-line-directive-mode", "none" }, "metal" },
                 .{ "dxil", &.{ "-profile", "sm_6_0" }, "dxil" },
             };
@@ -740,6 +743,10 @@ pub fn build(b: *std.Build) void {
     // A glow along the screen's border, for the hints (src/render/glow.zig).
     const glow_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/glow.zig"), .target = target, .optimize = optimize });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = glow_test_mod })).step);
+
+    // Where the players' shadows are in the picture (src/render/shaded.zig).
+    const shaded_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/shaded.zig"), .target = target, .optimize = optimize });
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = shaded_test_mod })).step);
 
     // What a render pass clears and loads (src/render/pass_start.zig).
     const start_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/pass_start.zig"), .target = target, .optimize = optimize });

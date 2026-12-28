@@ -95,8 +95,7 @@ struct FSUniforms {
 };
 [[vk::binding(0, 3)]] ConstantBuffer<FSUniforms> fs : register(b0, space3);
 
-float corner(int3 p) {
-    uint n = uint(p.x) * 0x8da6b343u ^ uint(p.y) * 0xd8163841u ^ uint(p.z) * 0xcb1ab31fu;
+float corner(uint n) {
     n = (n ^ (n >> 15)) * 0x2c1b3c6du;
     n = (n ^ (n >> 12)) * 0x297a2d39u;
     return float((n >> 8) & 0xffffu) * (2.0 / 65535.0) - 1.0;
@@ -109,11 +108,14 @@ float grain(float3 p) {
     float3 f = p - cell;
     float3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     float3 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
-    int3 q = int3(cell);
-    float a = corner(q), b = corner(q + int3(1, 0, 0));
-    float c = corner(q + int3(0, 1, 0)), d = corner(q + int3(1, 1, 0));
-    float e = corner(q + int3(0, 0, 1)), g = corner(q + int3(1, 0, 1));
-    float h = corner(q + int3(0, 1, 1)), k = corner(q + int3(1, 1, 1));
+    // (the next whole number's product is one factor more)
+    const uint3 factor = uint3(0x8da6b343u, 0xd8163841u, 0xcb1ab31fu);
+    uint3 q = uint3(int3(cell)) * factor, r = q + factor;
+    uint near = q.x ^ q.y, right = r.x ^ q.y, up = q.x ^ r.y, both = r.x ^ r.y;
+    float a = corner(near ^ q.z), b = corner(right ^ q.z);
+    float c = corner(up ^ q.z), d = corner(both ^ q.z);
+    float e = corner(near ^ r.z), g = corner(right ^ r.z);
+    float h = corner(up ^ r.z), k = corner(both ^ r.z);
     float4 low = float4(a, b - a, c - a, a - b - c + d);
     float4 high = float4(e, g - e, h - e, e - g - h + k) - low;
     float4 z = low + high * u.z;

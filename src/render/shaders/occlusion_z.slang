@@ -19,12 +19,37 @@ struct FSUniforms { // q3.slang's
 };
 [[vk::binding(0, 3)]] ConstantBuffer<FSUniforms> fs : register(b0, space3);
 
-[shader("fragment")]
-float4 fsMain(VSOut i) : SV_Target {
+void cut(VSOut i) {
     if (i.clip < 0.0) discard;
     float a = tex0.Sample(i.st0).a * i.color.a;
     if (fs.mode.y == 1 && a <= 0.0) discard;
     if (fs.mode.y == 2 && 0.5 <= a) discard;
     if (fs.mode.y == 3 && a < 0.5) discard;
-    return float4(fs.soft.x < 0 ? 1.0 : i.pos.z, 0, 0, 1);
 }
+
+float4 ofMap(VSOut i) { return float4(fs.soft.x < 0 ? 1.0 : i.pos.z, 0, 0, 1); }
+
+[shader("fragment")]
+float4 fsMain(VSOut i) : SV_Target {
+    cut(i);
+    return ofMap(i);
+}
+
+// Where nothing is cut out, so that the GPU knows the depth before
+[shader("fragment")]
+float4 fsSolid(VSOut i) : SV_Target { return ofMap(i); }
+
+// Two pictures at once: everything's depth, and the map's
+struct Both {
+    float4 all : SV_Target0;
+    float4 map : SV_Target1;
+};
+
+[shader("fragment")]
+Both fsBoth(VSOut i) {
+    cut(i);
+    return { float4(i.pos.z, 0, 0, 1), ofMap(i) };
+}
+
+[shader("fragment")]
+Both fsBothSolid(VSOut i) { return { float4(i.pos.z, 0, 0, 1), ofMap(i) }; }

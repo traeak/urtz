@@ -46,7 +46,24 @@ float3 along(float2 uv, float z, float3 p, float2 step) {
 float4 fsMain(float4 pos : SV_Position) : SV_Target {
     float2 uv = pos.xy * u.texel;
     float z = depths.SampleLevel(uv, 0).r;
+    if (1 <= z) return 1;
     float3 p = place(uv, z);
+    float unit = 2 * u.extent / pixels; // of a pixel of the tile
+    float inside = u.extent - 4 * unit;
+    if (inside <= max(abs(p.x), abs(p.y)) || p.z <= 0 || u.depth <= p.z) return 1;
+
+    // four by four pixels of the tile, in squares of four: of each the left and
+    // the right below, then the right and the left above
+    float2 at = float2(p.x, -p.y) / unit + pixels / 2 - 0.5;
+    float2 low = floor(at), part = at - low;
+    float2 middle = low / (pixels * tiles) + u.tile; // where the first four meet
+    float4 player[4];
+    float least = 1;
+    for (int i = 0; i < 4; i++) {
+        player[i] = nearest.GatherRed(middle + float2(i & 1, i >> 1) * 2 / (pixels * tiles));
+        least = min(least, min(min(player[i].x, player[i].y), min(player[i].z, player[i].w)));
+    }
+    if (1 <= least) return 1; // the light passes by the player
 
     // which way the surface looks: towards the eye, as it is seen
     float3 n = cross(along(uv, z, p, float2(u.texel.x, 0)), along(uv, z, p, float2(0, u.texel.y)));
@@ -54,27 +71,21 @@ float4 fsMain(float4 pos : SV_Position) : SV_Target {
     if (dot(n, float3(u.across.w, u.down.w, u.away.w) - p) < 0) n = -n;
     float lit = smoothstep(0.08, 0.35, -n.z);
 
-    float unit = 2 * u.extent / pixels; // of a pixel of the tile
-    float inside = u.extent - 4 * unit;
-    if (1 <= z || lit <= 0 || inside <= max(abs(p.x), abs(p.y)) || p.z <= 0 || u.depth <= p.z) return 1;
+    if (lit <= 0) return 1;
 
     // the surface goes on like this around the point
     float2 rise = clamp(n.xy / -n.z, -8, 8);
     float slack = 0.5 + unit * (abs(rise.x) + abs(rise.y));
-    float2 at = float2(p.x, -p.y) / unit + pixels / 2 - 0.5;
-    float2 low = floor(at), part = at - low;
     float sum = 0;
-    for (int y = -1; y <= 2; y++)
-        for (int x = -1; x <= 2; x++) {
-            float2 pixel = low + float2(x, y);
-            float2 there = (pixel + 0.5) / (pixels * tiles) + u.tile;
-            float2 off = (pixel - at) * float2(unit, -unit);
-            float d = p.z + dot(rise, off);
-            float player = nearest.SampleLevel(there, 0).r;
-            float map = first.SampleLevel(there, 0).r;
-            float2 w = float2(x == -1 ? 1 - part.x : x == 2 ? part.x : 1, y == -1 ? 1 - part.y : y == 2 ? part.y : 1);
-            if (player < 1 && player * u.depth < d && d < map * u.depth + slack) sum += w.x * w.y;
-        }
+    for (int i = 0; i < 4; i++) {
+        float4 x = float4(-1, 0, 0, -1) + 2 * (i & 1), y = float4(0, 0, -1, -1) + 2 * (i >> 1);
+        float4 d = p.z + rise.x * (x - part.x) * unit - rise.y * (y - part.y) * unit;
+        float4 map = first.GatherRed(middle + float2(i & 1, i >> 1) * 2 / (pixels * tiles));
+        float4 w = select(x < 0, float4(1 - part.x), select(1 < x, float4(part.x), float4(1))) *
+            select(y < 0, float4(1 - part.y), select(1 < y, float4(part.y), float4(1)));
+        bool4 dark = player[i] < 1 && player[i] * u.depth < d && d < map * u.depth + slack;
+        sum += dot(select(dark, w, float4(0)), 1);
+    }
     float dark = sum / 9 * lit * u.strength * (1 - smoothstep(u.fade, u.depth, p.z));
     float c = 1 - dark;
     return float4(c, c, c, 1);

@@ -73,13 +73,72 @@ struct pixelOutput_0
     (&kernelContext_2)->first_sampler_0 = first_sampler_1;
     float2 uv_2 = pos_0.xy * u_1->texel_0;
     float z_2 = ((depths_texture_1).sample((depths_sampler_1), (uv_2), level((0.0f)))).x;
-    float3 _S7 = place_0(uv_2, z_2, &kernelContext_2);
-    float3 _S8 = along_0(uv_2, z_2, _S7, float2(u_1->texel_0.x, 0.0f), &kernelContext_2);
-    float3 _S9 = along_0(uv_2, z_2, _S7, float2(0.0f, u_1->texel_0.y), &kernelContext_2);
-    float3 n_0 = cross(_S8, _S9);
+    if(1.0f <= z_2)
+    {
+        pixelOutput_0 _S7 = { float4(int4(int(1)) ) };
+        return _S7;
+    }
+    float3 _S8 = place_0(uv_2, z_2, &kernelContext_2);
+    float unit_0 = 2.0f * (&kernelContext_2)->u_0->extent_0 / 512.0f;
+    float _S9 = _S8.x;
+    float _S10 = _S8.y;
+    bool _S11;
+    if(((&kernelContext_2)->u_0->extent_0 - 4.0f * unit_0) <= (max(abs(_S9), abs(_S10))))
+    {
+        _S11 = true;
+    }
+    else
+    {
+        _S11 = (_S8.z) <= 0.0f;
+    }
+    if(_S11)
+    {
+        _S11 = true;
+    }
+    else
+    {
+        _S11 = ((&kernelContext_2)->u_0->depth_0) <= (_S8.z);
+    }
+    if(_S11)
+    {
+        pixelOutput_0 _S12 = { float4(int4(int(1)) ) };
+        return _S12;
+    }
+    float2 at_0 = float2(_S9, - _S10) / float2(unit_0)  + float2(256.0f)  - float2(0.5f) ;
+    float2 low_0 = floor(at_0);
+    float2 _S13 = at_0 - low_0;
+    float2 _S14 = float2(2048.0f) ;
+    float2 _S15 = low_0 / _S14 + (&kernelContext_2)->u_0->tile_0;
+    thread array<float4, int(4)> player_0;
+    float least_0 = 1.0f;
+    int i_0 = int(0);
+    for(;;)
+    {
+        if(i_0 < int(4))
+        {
+        }
+        else
+        {
+            break;
+        }
+        float4 _S16 = (((&kernelContext_2)->nearest_texture_0).gather(((&kernelContext_2)->nearest_sampler_0), (_S15 + float2(float(i_0 & int(1)), float(i_0 >> 1U)) * float2(2.0f)  / _S14), int2(0), metal::component((int(0)))));
+        player_0[i_0] = _S16;
+        float _S17 = min(least_0, min(min(_S16.x, _S16.y), min(_S16.z, _S16.w)));
+        int _S18 = i_0 + int(1);
+        least_0 = _S17;
+        i_0 = _S18;
+    }
+    if(1.0f <= least_0)
+    {
+        pixelOutput_0 _S19 = { float4(int4(int(1)) ) };
+        return _S19;
+    }
+    float3 _S20 = along_0(uv_2, z_2, _S8, float2(u_1->texel_0.x, 0.0f), &kernelContext_2);
+    float3 _S21 = along_0(uv_2, z_2, _S8, float2(0.0f, u_1->texel_0.y), &kernelContext_2);
+    float3 n_0 = cross(_S20, _S21);
     float3 n_1 = n_0 / float3(max(length(n_0), 9.99999968265522539e-21f)) ;
     float3 n_2;
-    if((dot(n_1, float3((&kernelContext_2)->u_0->across_0.w, (&kernelContext_2)->u_0->down_0.w, (&kernelContext_2)->u_0->away_0.w) - _S7)) < 0.0f)
+    if((dot(n_1, float3((&kernelContext_2)->u_0->across_0.w, (&kernelContext_2)->u_0->down_0.w, (&kernelContext_2)->u_0->away_0.w) - _S8)) < 0.0f)
     {
         n_2 = - n_1;
     }
@@ -87,141 +146,48 @@ struct pixelOutput_0
     {
         n_2 = n_1;
     }
-    float _S10 = - n_2.z;
-    float lit_0 = smoothstep(0.079999998211860657f, 0.34999999403953552f, _S10);
-    float unit_0 = 2.0f * (&kernelContext_2)->u_0->extent_0 / 512.0f;
-    float inside_0 = (&kernelContext_2)->u_0->extent_0 - 4.0f * unit_0;
-    bool _S11;
-    if(1.0f <= z_2)
+    float _S22 = - n_2.z;
+    float lit_0 = smoothstep(0.079999998211860657f, 0.34999999403953552f, _S22);
+    if(lit_0 <= 0.0f)
     {
-        _S11 = true;
+        pixelOutput_0 _S23 = { float4(int4(int(1)) ) };
+        return _S23;
     }
-    else
-    {
-        _S11 = lit_0 <= 0.0f;
-    }
-    if(_S11)
-    {
-        _S11 = true;
-    }
-    else
-    {
-        _S11 = inside_0 <= (max(abs(_S7.x), abs(_S7.y)));
-    }
-    if(_S11)
-    {
-        _S11 = true;
-    }
-    else
-    {
-        _S11 = (_S7.z) <= 0.0f;
-    }
-    if(_S11)
-    {
-        _S11 = true;
-    }
-    else
-    {
-        _S11 = ((&kernelContext_2)->u_0->depth_0) <= (_S7.z);
-    }
-    if(_S11)
-    {
-        pixelOutput_0 _S12 = { float4(int4(int(1)) ) };
-        return _S12;
-    }
-    float2 rise_0 = clamp(n_2.xy / float2(_S10) , float2(int2(int(-8)) ), float2(int2(int(8)) ));
-    float _S13 = 0.5f + unit_0 * (abs(rise_0.x) + abs(rise_0.y));
-    float2 _S14 = float2(0.5f) ;
-    float2 at_0 = float2(_S7.x, - _S7.y) / float2(unit_0)  + float2(256.0f)  - _S14;
-    float2 low_0 = floor(at_0);
-    float2 _S15 = at_0 - low_0;
-    int y_0 = int(-1);
+    float2 rise_0 = clamp(n_2.xy / float2(_S22) , float2(int2(int(-8)) ), float2(int2(int(8)) ));
+    float _S24 = rise_0.x;
+    float _S25 = rise_0.y;
+    float _S26 = 0.5f + unit_0 * (abs(_S24) + abs(_S25));
+    i_0 = int(0);
     float sum_0 = 0.0f;
     for(;;)
     {
-        if(y_0 <= int(2))
+        if(i_0 < int(4))
         {
         }
         else
         {
             break;
         }
-        int x_0 = int(-1);
-        float sum_1 = sum_0;
-        for(;;)
-        {
-            if(x_0 <= int(2))
-            {
-            }
-            else
-            {
-                break;
-            }
-            float2 pixel_0 = low_0 + float2(float(x_0), float(y_0));
-            float2 there_0 = (pixel_0 + _S14) / float2(2048.0f)  + (&kernelContext_2)->u_0->tile_0;
-            float d_0 = _S7.z + dot(rise_0, (pixel_0 - at_0) * float2(unit_0, - unit_0));
-            float player_0 = (((&kernelContext_2)->nearest_texture_0).sample(((&kernelContext_2)->nearest_sampler_0), (there_0), level((0.0f)))).x;
-            float map_0 = (((&kernelContext_2)->first_texture_0).sample(((&kernelContext_2)->first_sampler_0), (there_0), level((0.0f)))).x;
-            float _S16;
-            if(x_0 == int(-1))
-            {
-                _S16 = 1.0f - _S15.x;
-            }
-            else
-            {
-                if(x_0 == int(2))
-                {
-                    _S16 = _S15.x;
-                }
-                else
-                {
-                    _S16 = 1.0f;
-                }
-            }
-            float _S17;
-            if(y_0 == int(-1))
-            {
-                _S17 = 1.0f - _S15.y;
-            }
-            else
-            {
-                if(y_0 == int(2))
-                {
-                    _S17 = _S15.y;
-                }
-                else
-                {
-                    _S17 = 1.0f;
-                }
-            }
-            if(player_0 < 1.0f)
-            {
-                _S11 = (player_0 * (&kernelContext_2)->u_0->depth_0) < d_0;
-            }
-            else
-            {
-                _S11 = false;
-            }
-            bool _S18;
-            if(_S11)
-            {
-                _S18 = d_0 < (map_0 * (&kernelContext_2)->u_0->depth_0 + _S13);
-            }
-            else
-            {
-                _S18 = false;
-            }
-            if(_S18)
-            {
-                sum_1 = sum_1 + _S16 * _S17;
-            }
-            x_0 = x_0 + int(1);
-        }
-        y_0 = y_0 + int(1);
+        int _S27 = i_0 & int(1);
+        float4 x_0 = float4(-1.0f, 0.0f, 0.0f, -1.0f) + float4(float(int(2) * _S27)) ;
+        int _S28 = i_0 >> 1U;
+        float4 y_0 = float4(0.0f, 0.0f, -1.0f, -1.0f) + float4(float(int(2) * _S28)) ;
+        float _S29 = _S13.x;
+        float4 _S30 = float4(_S29) ;
+        float4 _S31 = float4(unit_0) ;
+        float _S32 = _S13.y;
+        float4 _S33 = float4(_S32) ;
+        float4 d_0 = float4(_S8.z)  + float4(_S24)  * (x_0 - _S30) * _S31 - float4(_S25)  * (y_0 - _S33) * _S31;
+        float4 _S34 = (((&kernelContext_2)->first_texture_0).gather(((&kernelContext_2)->first_sampler_0), (_S15 + float2(float(_S27), float(_S28)) * float2(2.0f)  / _S14), int2(0), metal::component((int(0)))));
+        float4 _S35 = float4(0.0f) ;
+        float4 _S36 = float4(1.0f) ;
+        float4 _S37 = float4(int4(int(1)) );
+        float sum_1 = sum_0 + dot(select(float4(int4(int(0)) ), select(select(_S37, _S30, _S36 < x_0), float4((1.0f - _S29)) , x_0 < _S35) * select(select(_S37, _S33, _S36 < y_0), float4((1.0f - _S32)) , y_0 < _S35), (((player_0[i_0]) < _S36) && ((player_0[i_0] * float4((&kernelContext_2)->u_0->depth_0) ) < d_0)) && (d_0 < (_S34 * float4((&kernelContext_2)->u_0->depth_0)  + float4(_S26) ))), _S37);
+        i_0 = i_0 + int(1);
         sum_0 = sum_1;
     }
-    float c_0 = 1.0f - sum_0 / 9.0f * lit_0 * (&kernelContext_2)->u_0->strength_0 * (1.0f - smoothstep((&kernelContext_2)->u_0->fade_0, (&kernelContext_2)->u_0->depth_0, _S7.z));
-    pixelOutput_0 _S19 = { float4(c_0, c_0, c_0, 1.0f) };
-    return _S19;
+    float c_0 = 1.0f - sum_0 / 9.0f * lit_0 * (&kernelContext_2)->u_0->strength_0 * (1.0f - smoothstep((&kernelContext_2)->u_0->fade_0, (&kernelContext_2)->u_0->depth_0, _S8.z));
+    pixelOutput_0 _S38 = { float4(c_0, c_0, c_0, 1.0f) };
+    return _S38;
 }
 

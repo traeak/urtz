@@ -2239,6 +2239,49 @@ against 1086.
 Other demos with 8 samples: Paris 773 before, 829 now, Quake3e 652; Austria 1129
 before, 1315 now, Quake3e 1583. The rest of Austria is the next section.
 
+### What the effects cost
+
+With eight samples a pixel, whatever is drawn over the whole picture is done for
+all of them, unless something can do without:
+
+* Edge smoothing, sharpening, bloom and sun shafts change the finished picture.
+  They work on the average of the samples alone (`scene`), and `scene_ahead`
+  says that the samples don't have it. The next pass that goes on in the samples
+  starts with a copy of it (`spread.slang`). It reads `scene`, so it is averaged
+  into `smoothed` and the two change places: a picture can't be read and drawn
+  into in one pass. That mistake showed in no screenshot, only with
+  `VK_LAYER_KHRONOS_validation`.
+* The samples aren't averaged if the picture is drawn into again before anything
+  reads it (`scene_behind`, `average`).
+* The depths for ambient occlusion and those for soft smoke come from one pass
+  with two targets, and what has nothing cut out has a shader that reads no
+  texture.
+* The shadows of players are put on the box around them only (`shaded.zig`), and
+  the mask looks at the surface only where a player is in the way of the light.
+* `Gather` reads four pixels at once, from the corner where they meet: in x, y,
+  z, w the left and the right below, the right and the left above. Slang says
+  that it takes more than SPIR-V 1.0 has, but what it writes doesn't.
+
+Milliseconds a frame with nearly all effects on, 3440x1440, 8 samples, on a
+Radeon RX 6700 XT:
+
+| | Turnpike | Paris | Austria | Beijing | Oaks |
+|---|---|---|---|---|---|
+| before | 4.82 | 4.59 | 3.93 | 4.35 | 4.58 |
+| now | 3.84 | 3.58 | 3.10 | 3.41 | 3.59 |
+
+On Turnpike 0.30 of that is from fewer texture reads and less arithmetic for the
+grain, 0.25 from the depths, 0.22 from the effects on the average and 0.19 from
+not averaging. The picture is the same but for a few pixels at its right and
+bottom edge; with bloom or shafts and without edge smoothing also at the edges of
+small text.
+
+On a Radeon RX 6500 XT with a Ryzen 5 3600 and RADV, 1920x1080, the same
+settings: Turnpike 4.63 to 3.65, Oaks 4.54 to 3.52. With everything off none of
+this is used, and yet Oaks takes 1% longer there and 2.6% on a single core, for
+the same number of instructions, while Turnpike is about 2% faster: probably
+where the code lies in memory, but that isn't shown.
+
 ### One bit of the depth buffer
 
 SDL (3.4.22) makes every texture with `VK_IMAGE_USAGE_TRANSFER_SRC_BIT`. On a

@@ -18,10 +18,12 @@ struct OcclusionUniforms_0
 struct KernelContext_0
 {
     OcclusionUniforms_0 constant* u_0;
-    texture2d<float, access::sample> depths_texture_0;
-    sampler depths_sampler_0;
     texture2d<float, access::sample> occlusion_texture_0;
     sampler occlusion_sampler_0;
+    texture2d<float, access::sample> depths_texture_0;
+    sampler depths_sampler_0;
+    texture2d<float, access::sample> halves_texture_0;
+    sampler halves_sampler_0;
 };
 
 float depthAt_0(float2 uv_0, KernelContext_0 thread* kernelContext_0)
@@ -82,21 +84,9 @@ float2 slope_0(float2 uv_1, float z_2, KernelContext_0 thread* kernelContext_2)
     return float2(_S8, _S9);
 }
 
-float2 center_0(float2 pixel_0, KernelContext_0 thread* kernelContext_3)
+float unitsPerDepth_0(float dist_0, KernelContext_0 thread* kernelContext_3)
 {
-    return (floor(pixel_0) * float2(2.0f)  + float2(0.5f) ) * kernelContext_3->u_0->depthTexel_0;
-}
-
-float unitsPerDepth_0(float dist_0, KernelContext_0 thread* kernelContext_4)
-{
-    return 2.0f * dist_0 * dist_0 / abs(kernelContext_4->u_0->range_0.y);
-}
-
-float same_0(float off_0, float dist_1, KernelContext_0 thread* kernelContext_5)
-{
-    float _S10 = abs(off_0);
-    float _S11 = unitsPerDepth_0(dist_1, kernelContext_5);
-    return saturate(1.0f - _S10 * _S11 / (0.10000000149011612f * kernelContext_5->u_0->radius_0 + 0.0099999997764825821f * dist_1));
+    return 2.0f * dist_0 * dist_0 / abs(kernelContext_3->u_0->range_0.y);
 }
 
 struct pixelOutput_0
@@ -104,101 +94,52 @@ struct pixelOutput_0
     float4 output_0 [[color(0)]];
 };
 
-[[fragment]] pixelOutput_0 fsMain(float4 pos_0 [[position]], OcclusionUniforms_0 constant* u_1 [[buffer(0)]], texture2d<float, access::sample> depths_texture_1 [[texture(0)]], sampler depths_sampler_1 [[sampler(0)]], texture2d<float, access::sample> occlusion_texture_1 [[texture(1)]], sampler occlusion_sampler_1 [[sampler(1)]])
+[[fragment]] pixelOutput_0 fsMain(float4 pos_0 [[position]], OcclusionUniforms_0 constant* u_1 [[buffer(0)]], texture2d<float, access::sample> occlusion_texture_1 [[texture(1)]], sampler occlusion_sampler_1 [[sampler(1)]], texture2d<float, access::sample> depths_texture_1 [[texture(0)]], sampler depths_sampler_1 [[sampler(0)]], texture2d<float, access::sample> halves_texture_1 [[texture(2)]], sampler halves_sampler_1 [[sampler(2)]])
 {
-    float c_0;
-    thread KernelContext_0 kernelContext_6;
-    (&kernelContext_6)->u_0 = u_1;
-    (&kernelContext_6)->depths_texture_0 = depths_texture_1;
-    (&kernelContext_6)->depths_sampler_0 = depths_sampler_1;
-    (&kernelContext_6)->occlusion_texture_0 = occlusion_texture_1;
-    (&kernelContext_6)->occlusion_sampler_0 = occlusion_sampler_1;
+    thread KernelContext_0 kernelContext_4;
+    (&kernelContext_4)->u_0 = u_1;
+    (&kernelContext_4)->occlusion_texture_0 = occlusion_texture_1;
+    (&kernelContext_4)->occlusion_sampler_0 = occlusion_sampler_1;
+    (&kernelContext_4)->depths_texture_0 = depths_texture_1;
+    (&kernelContext_4)->depths_sampler_0 = depths_sampler_1;
+    (&kernelContext_4)->halves_texture_0 = halves_texture_1;
+    (&kernelContext_4)->halves_sampler_0 = halves_sampler_1;
     float2 uv_2 = pos_0.xy * u_1->texel_0;
-    float _S12 = depthAt_0(uv_2, &kernelContext_6);
-    if(!counts_0(_S12))
+    float2 pixel_0 = floor(uv_2 / u_1->depthTexel_0);
+    float2 _S10 = float2(2.0f) ;
+    float2 first_0 = floor(pixel_0 / _S10);
+    float2 middle_0 = (first_0 + float2(1.0f) ) * u_1->along_0;
+    float4 _S11 = ((occlusion_texture_1).gather((occlusion_sampler_1), (middle_0), int2(0), metal::component((int(0)))));
+    float4 _S12 = float4(1.0f) ;
+    if(all(_S12 <= _S11))
     {
-        pixelOutput_0 _S13 = { float4(int4(int(1)) ) };
-        return _S13;
+        discard_fragment();
     }
-    float _S14 = distanceOf_0(_S12, &kernelContext_6);
-    float2 pixel_1 = floor(uv_2 / (&kernelContext_6)->u_0->depthTexel_0);
-    float2 _S15 = float2(0.5f) ;
-    float2 _S16 = slope_0((pixel_1 + _S15) * (&kernelContext_6)->u_0->depthTexel_0, _S12, &kernelContext_6);
-    float2 _S17 = float2(2.0f) ;
-    float2 first_0 = floor(pixel_1 / _S17);
-    float2 _S18 = pixel_1 / _S17 - first_0;
-    int y_0 = int(0);
-    float sum_0 = 0.0f;
-    float all_0 = 0.0f;
-    for(;;)
+    float _S13 = depthAt_0(uv_2, &kernelContext_4);
+    if(!counts_0(_S13))
     {
-        if(y_0 < int(2))
-        {
-        }
-        else
-        {
-            break;
-        }
-        int x_0 = int(0);
-        for(;;)
-        {
-            if(x_0 < int(2))
-            {
-            }
-            else
-            {
-                break;
-            }
-            float2 cell_0 = first_0 + float2(float(x_0), float(y_0));
-            float2 _S19 = center_0(cell_0, &kernelContext_6);
-            float _S20 = depthAt_0(_S19, &kernelContext_6);
-            float2 away_0 = cell_0 * _S17 - pixel_1;
-            if(x_0 == int(0))
-            {
-                c_0 = 1.0f - _S18.x;
-            }
-            else
-            {
-                c_0 = _S18.x;
-            }
-            float _S21;
-            if(y_0 == int(0))
-            {
-                _S21 = 1.0f - _S18.y;
-            }
-            else
-            {
-                _S21 = _S18.y;
-            }
-            float w_0 = c_0 * _S21;
-            float _S22;
-            if(counts_0(_S20))
-            {
-                float _S23 = same_0(_S20 - _S12 - dot(away_0, _S16), _S14, &kernelContext_6);
-                _S22 = _S23 + 0.0010000000474974513f;
-            }
-            else
-            {
-                _S22 = 0.0f;
-            }
-            float w_1 = w_0 * _S22;
-            float sum_1 = sum_0 + w_1 * (((&kernelContext_6)->occlusion_texture_0).sample(((&kernelContext_6)->occlusion_sampler_0), ((cell_0 + _S15) * (&kernelContext_6)->u_0->along_0), level((0.0f)))).x;
-            float all_1 = all_0 + w_1;
-            x_0 = x_0 + int(1);
-            sum_0 = sum_1;
-            all_0 = all_1;
-        }
-        y_0 = y_0 + int(1);
+        discard_fragment();
     }
-    if(all_0 <= 0.0f)
+    float _S14 = distanceOf_0(_S13, &kernelContext_4);
+    float2 _S15 = slope_0((pixel_0 + float2(0.5f) ) * u_1->depthTexel_0, _S13, &kernelContext_4);
+    float2 part_0 = pixel_0 / _S10 - first_0;
+    float4 _S16 = (((&kernelContext_4)->halves_texture_0).gather(((&kernelContext_4)->halves_sampler_0), (middle_0), int2(0), metal::component((int(0)))));
+    float4 x_0 = float4(0.0f, 1.0f, 1.0f, 0.0f);
+    float4 y_0 = float4(1.0f, 1.0f, 0.0f, 0.0f);
+    float _S17 = part_0.x;
+    float _S18 = part_0.y;
+    float4 w_0 = mix(float4((1.0f - _S17)) , float4(_S17) , x_0) * mix(float4((1.0f - _S18)) , float4(_S18) , y_0);
+    float4 _S19 = float4(2.0f) ;
+    float4 _S20 = abs(_S16 - float4(_S13)  - (x_0 * _S19 - float4((_S17 * 2.0f)) ) * float4(_S15.x)  - (y_0 * _S19 - float4((_S18 * 2.0f)) ) * float4(_S15.y) );
+    float _S21 = unitsPerDepth_0(_S14, &kernelContext_4);
+    float4 w_1 = w_0 * select(float4(int4(int(0)) ), saturate(_S12 - _S20 * float4(_S21)  / float4((0.10000000149011612f * (&kernelContext_4)->u_0->radius_0 + 0.0099999997764825821f * _S14)) ) + float4(0.0010000000474974513f) , ((float4(0.30000001192092896f) ) < _S16) && (_S16 < _S12));
+    float sum_0 = dot(w_1, float4(int4(int(1)) ));
+    if(sum_0 <= 0.0f)
     {
-        c_0 = 1.0f;
+        discard_fragment();
     }
-    else
-    {
-        c_0 = sum_0 / all_0;
-    }
-    pixelOutput_0 _S24 = { float4(c_0, c_0, c_0, 1.0f) };
-    return _S24;
+    float c_0 = dot(w_1, _S11) / sum_0;
+    pixelOutput_0 _S22 = { float4(c_0, c_0, c_0, 1.0f) };
+    return _S22;
 }
 
