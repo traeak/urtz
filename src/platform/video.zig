@@ -212,6 +212,15 @@ fn start(mode: i32, fullscreen: bool) bool {
 
 fn shutdownVideo() void {
     destroyWindow();
+    // On X11 the connection stays, for the next window or until the process
+    // ends.  As libX11 (1.8.14) closes one, it goes through the events it has
+    // done with, to free what belongs to them, and those it had no use for hold
+    // whatever was in that memory before.  The graphics driver (AMDVLK,
+    // not RADV) seems to leave such events, and one in 128 of them looked like
+    // one of the mouse's: then it freed memory that wasn't its own.
+    if (c.SDL_GetCurrentVideoDriver()) |driver| {
+        if (std.mem.eql(u8, std.mem.span(driver), "x11")) return;
+    }
     if (c.SDL_WasInit(c.SDL_INIT_VIDEO) != 0) c.SDL_QuitSubSystem(c.SDL_INIT_VIDEO);
 }
 

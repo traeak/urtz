@@ -47,6 +47,7 @@ extern fn Com_Frame() void;
 extern fn NET_Init() void;
 extern fn CL_Shutdown() void;
 extern fn InitSig() void; // unix.zig
+extern fn Sys_EndIfAsked() void; // unix.zig
 extern fn Sys_SetDefaultCDPath(path: [*:0]const u8) void;
 extern fn Sys_SetDefaultInstallPath(path: [*:0]const u8) void;
 extern fn Sys_FrameSleep() void; // sys_varargs.c
@@ -287,6 +288,7 @@ export fn Sys_Main(argc: c_int, argv: [*]const [*:0]const u8) c_int {
 
     while (true) {
         Sys_FrameSleep();
+        Sys_EndIfAsked();
         Com_Frame();
     }
 }

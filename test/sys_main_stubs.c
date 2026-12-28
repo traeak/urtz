@@ -170,7 +170,9 @@ static void ending(void) {
 	if (fcntl(0, F_GETFL) & O_NONBLOCK) bad("stdin left without waiting");
 	fcntl(0, F_SETFL, fl); if (tty) tcsetattr(0, TCSANOW, &t);
 }
-void Com_Frame(void) { tf("frame"); HIT(FRAMES); if (++frames <= 3) event(); else CALL(Sys_Quit)(); }
+/* (what our Sys_Main asks before each frame, and the C had no need to) */
+static int asked; void Sys_EndIfAsked(void) { asked++; }
+void Com_Frame(void) { if (side && asked != frames + 1) _exit(97); tf("frame"); HIT(FRAMES); if (++frames <= 3) event(); else CALL(Sys_Quit)(); }
 static void init(void) {
 	signal(SIGTTIN, SIG_DFL); signal(SIGTTOU, SIG_DFL); if (side) um_init(); else ref_Sys_ConsoleInputInit();
 	tf("background %d %d", signal(SIGTTIN, SIG_IGN) == SIG_IGN, signal(SIGTTOU, SIG_IGN) == SIG_IGN); fcntl(0, F_SETFL, fcntl(0, F_GETFL) | O_NONBLOCK);

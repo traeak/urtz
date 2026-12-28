@@ -1892,7 +1892,7 @@ the file it replaces and checked against it by a differential test:
 | `src/qcommon/net_ip.zig` | `code/qcommon/net_ip.c` (the UDP socket, packets through a SOCKS5 server, the local addresses, a dedicated server's sleep until a packet comes) |
 | `src/sys/unix_main.zig`, `src/sys/terminal.zig`, `src/sys/events.zig` | `code/unix/unix_main.c` (on Linux and macOS: the start and the end, the terminal's console, commands through a pipe, the queue of events, native game modules, the clipboard; the variadic `Sys_Error` and `main` stay in C, `code/unix/sys_varargs.c`) |
 | `src/sys/windows.zig`, `windows_main.zig`, `windows_console.zig`, `win32.zig` | `code/win32/win_sys.c` (the same on Windows, with `events.zig` and `sys_varargs.c` too; what it shares with Linux and macOS is in `shared.zig` and `process.zig`). Tested under Wine: `zig build sys-windows -Dtarget=x86_64-windows-gnu -fwine` |
-| `src/sys/unix.zig` | `code/unix/unix_shared.c` and `linux_signals.c` (on Linux and macOS: the clock, the paths, what is in a directory, random bytes, an end in good order on a signal) |
+| `src/sys/unix.zig` | `code/unix/unix_shared.c` and `linux_signals.c` (on Linux and macOS: the clock, the paths, what is in a directory, random bytes, an end in good order on a signal: one that asks for it, such as SIGTERM, is only noted and the game ends between two frames, as the C, ending right in the handler, now and then waited for ever for something the graphics driver had locked; after 10 seconds it ends whatever hangs, also after a crash) |
 | `src/qcommon/q_shared.zig` | `code/qcommon/q_shared.c` (file names, the tokenizer scripts are read with, strings with limits, colour codes, info strings, byte order; the printf-like `va`, `Com_sprintf`, `COM_ParseError` and `COM_ParseWarning` stay in C, `code/qcommon/q_varargs.c`) |
 | `src/qcommon/common.zig`, `src/qcommon/memory.zig`, `src/qcommon/complete.zig` | `code/qcommon/common.c` (printing, errors, the command line, events and their journal, the CD key and config files, the start, the frame; the zone and the hunk; completing a console line; what takes printf arguments or calls `setjmp` is C still, in `code/qcommon/com_varargs.c`) |
 | `src/qcommon/files.zig` | `code/qcommon/files.c` (finding a file in the folders and pk3 files of the search path, reading and writing, lists of files and mods, pure servers and which pk3 files a client lacks; the variadic `FS_Printf` stays in C, `code/qcommon/fs_varargs.c`) |
@@ -2544,6 +2544,13 @@ Behaviour changes from the SDL 1.2 build:
 * Text input is UTF-8 based; the console key works by physical position on
   any keyboard layout.
 * Alt+Enter / `r_fullscreen` changes do a `vid_restart`.
+* On X11 SDL's video stays up once started, for `vid_restart` and at the end:
+  `XCloseDisplay` (libX11 1.8.14) could free a pointer that isn't one. Events
+  without a decoder (extension 146 with AMDVLK, probably Present's) go to its list
+  of used events half filled in, and on closing, one whose left-over bytes look
+  like XInput's is taken for a cookie with data. About 1 in 128 did, so the game
+  crashed in 1 of 100 to 300 quits. To force it: `MALLOC_PERTURB_=124
+  GLIBC_TUNABLES=glibc.malloc.tcache_count=0` (0x83 is XInput's opcode, 131).
 * With `s_sdlSpeed 0` (the default) the sound device rate comes from `s_khz`
   (default 44: 44100 Hz; 32, 24, 22 and below give 32000, 24000, 22050 and
   11025), as dmaHD documents; it was always 22050. `s_sdlSpeed` set to a

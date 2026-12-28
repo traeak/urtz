@@ -187,7 +187,12 @@ export fn Sys_DefaultHomePath() [*c]const u8 {
 
 // ---- the end ---------------------------------------------------------------------------
 
-var signal_caught = false;
+/// A crash is being dealt with, or the game ends as it was asked to
+var ending: std.atomic.Value(bool) = .init(false);
+/// The signal that asked the game to end, 0 for none
+var asked: std.atomic.Value(c_int) = .init(0);
+/// Seconds: what isn't over then never will be.  (Not const for the test.)
+export var sys_endTime: c_uint = 10;
 
 /// Not with printf: Sys_Exit may leave without writing out what it keeps
 fn say(comptime what: []const u8, sig: c_int) void {
@@ -197,25 +202,57 @@ fn say(comptime what: []const u8, sig: c_int) void {
 }
 
 /// Whatever ends the process, the screen, the demos and the players get their
-/// due; unless that fails too
-fn signalHandler(sig: c_int) callconv(.c) void {
-    if (signal_caught) {
+/// due; unless that fails too, or waits for what the crash left locked
+fn crashed(sig: c_int) callconv(.c) void {
+    if (ending.swap(true, .seq_cst)) {
         say("DOUBLE SIGNAL FAULT: Received signal", sig);
         Sys_Exit(1);
     }
-    signal_caught = true;
     say("Received signal", sig);
+    _ = alarm(sys_endTime);
+    end();
+}
+
+/// Someone wants the game to end.  It may be anywhere, such as in the graphics
+/// driver, with something locked that ending needs too: the C did all of it
+/// here, and now and then waited for ever.  So it only makes a note.
+fn askedToEnd(sig: c_int) callconv(.c) void {
+    // (`timeout` for one asks twice)
+    if (asked.swap(sig, .seq_cst) != 0 or ending.load(.seq_cst)) return;
+    say("Received signal", sig);
+    _ = alarm(sys_endTime);
+}
+
+fn tooLate(sig: c_int) callconv(.c) void {
+    say("Ending takes too long: Received signal", sig);
+    Sys_Exit(1);
+}
+
+fn end() noreturn {
     CL_Shutdown(); // (a dedicated server's does nothing)
     SV_Shutdown("Signal caught");
     Sys_Exit(0); // (not 1, which says that it failed)
 }
 
+/// Between two frames, where nothing is half done
+export fn Sys_EndIfAsked() void {
+    if (asked.load(.seq_cst) == 0) return;
+    ending.store(true, .seq_cst);
+    _ = alarm(sys_endTime); // (the frame may have taken most of it)
+    end();
+}
+
+extern "c" fn alarm(seconds: c_uint) c_uint;
 extern "c" fn signal(sig: c_int, handler: *const fn (c_int) callconv(.c) void) ?*const anyopaque;
 
 /// InitSig
 export fn InitSig() void {
     const SIG = std.c.SIG;
-    for ([_]SIG{ .HUP, .QUIT, .ILL, .TRAP, .ABRT, .BUS, .FPE, .SEGV, .TERM }) |sig| {
-        _ = signal(cast(c_int, @backingInt(sig)), signalHandler);
+    for ([_]SIG{ .ILL, .TRAP, .ABRT, .BUS, .FPE, .SEGV }) |sig| {
+        _ = signal(cast(c_int, @backingInt(sig)), crashed);
     }
+    for ([_]SIG{ .HUP, .QUIT, .TERM }) |sig| {
+        _ = signal(cast(c_int, @backingInt(sig)), askedToEnd);
+    }
+    _ = signal(cast(c_int, @backingInt(SIG.ALRM)), tooLate);
 }

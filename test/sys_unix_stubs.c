@@ -62,17 +62,37 @@ char *CopyString(const char *s) { tf("CopyString %s", s); live[side]++; return s
 int Com_FilterPath(char *f, char *n, int cs) { int r = fnmatch(f, n, 0) == 0; tf("Com_FilterPath %s %s %d = %d", f, n, cs, r); return r; }
 
 /* ---- signals, in a child ------------------------------------------------------- */
-static int again;
-void CL_Shutdown(void) { if (write(1, "CL_Shutdown\n", 12) < 0) _exit(9); if (again == 1) raise(SIGTERM); }
+static int again, hang;
+void Sys_EndIfAsked(void);
+void CL_Shutdown(void) { if (hang == 1) for (;;) pause(); if (write(1, "CL_Shutdown\n", 12) < 0) _exit(9); if (again == 1) raise(SIGTERM); }
 void SV_Shutdown(char *s) { if (write(1, "SV_Shutdown ", 12) < 0 || write(1, s, strlen(s)) < 0) _exit(9); if (again == 2) raise(SIGFPE); }
 void Sys_Exit(int code) { _exit(40 + code); }
 static void signals(void) {
 	static const int sigs[] = { SIGHUP, SIGQUIT, SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGSEGV, SIGTERM, SIGUSR1, SIGCHLD, SIGINT }; int p[2], s = sigs[rn(12)], st, n, len = 0; pid_t pid; static char out[600];
 	again = rn(3) ? 0 : 1 + rn(2); HIT(SIGNAL); if (again) HIT(TWICE);
+	/* (asked twice to end, the C gave up what it was doing) */
+	if (again == 1 && (s == SIGHUP || s == SIGQUIT)) again = 0;
+	/* (and asked while it dealt with a crash, too) */
+	if (again == 1 && s != SIGTERM) again = 2;
 	if (pipe(p)) abort(); pid = fork();
-	if (!pid) { dup2(p[1], 1); close(p[0]); close(p[1]); signal(SIGINT, SIG_DFL); CALL(InitSig)(); raise(s); _exit(77); }
+	if (!pid) { dup2(p[1], 1); close(p[0]); close(p[1]); signal(SIGINT, SIG_DFL); CALL(InitSig)(); raise(s); if (side) Sys_EndIfAsked(); _exit(77); }
 	close(p[1]); while ((n = read(p[0], out + len, sizeof(out) - 1 - len)) > 0) len += n; out[len] = 0; close(p[0]); waitpid(pid, &st, 0);
 	tf("signal %d: status %x, %s", s, st, out); if (s != SIGUSR1 && s != SIGCHLD && s != SIGINT && !strstr(out, "Received signal")) bad("nothing said of the signal");
+}
+
+/* What the C did not do: whatever hangs, the process ends.  Returns the status,
+ * or -1 if it had to be killed. */
+extern unsigned sys_endTime;
+int su_hang(int sig, int how) {
+	int st, i; pid_t pid = fork();
+	if (!pid) {
+		int fd = open("/dev/null", O_WRONLY); dup2(fd, 1); sys_endTime = 1; InitSig(); hang = how; again = 0;
+		raise(sig); if (how == 2) _exit(55); /* back from the handler: it only made a note */
+		raise(sig); if (how == 3) for (;;) pause(); /* a frame that doesn't end */
+		Sys_EndIfAsked(); _exit(77);
+	}
+	for (i = 0; i < 600; i++) { if (waitpid(pid, &st, WNOHANG) == pid) return WIFEXITED(st) ? WEXITSTATUS(st) : 1000 + WTERMSIG(st); usleep(10000); }
+	kill(pid, SIGKILL); waitpid(pid, &st, 0); return -1;
 }
 
 /* ---- the tree ----------------------------------------------------------------------- */

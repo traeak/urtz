@@ -14,6 +14,7 @@ comptime {
 }
 
 extern fn su_run(seed: u32, nops: c_int, verbose: c_int, why: [*]u8, whylen: c_int) c_int;
+extern fn su_hang(sig: c_int, how: c_int) c_int;
 extern fn su_stat_name(i: c_int) ?[*:0]const u8;
 extern var su_stats: [160]c_int;
 
@@ -23,6 +24,8 @@ fn envInt(name: [*:0]const u8, default: usize) usize {
 }
 
 test "sys/unix: Zig and C do the same" {
+    // print reads the environment the first time, which the scenarios change
+    std.debug.print("", .{});
     const runs = envInt("SU_FUZZ", 60);
     const nops = envInt("SU_OPS", 300);
     const first = envInt("SU_FIRST", 0);
@@ -50,4 +53,20 @@ test "sys/unix: Zig and C do the same" {
         if (0 < verbose) std.debug.print("{s}: {d}\n", .{ name, n });
     }
     if (missing) return error.NotCovered;
+}
+
+test "sys/unix: the game ends, whatever hangs" {
+    const SIG = std.c.SIG;
+    for ([_]SIG{ .HUP, .QUIT, .TERM }) |sig| {
+        const s = cast(c_int, @backingInt(sig));
+        try std.testing.expectEqual(40, su_hang(s, 0)); // asked twice, it ends in good order
+        try std.testing.expectEqual(55, su_hang(s, 2)); // but not before the frame is over
+        try std.testing.expectEqual(41, su_hang(s, 1)); // the driver hangs as it ends
+        try std.testing.expectEqual(41, su_hang(s, 3)); // or the frame is never over
+    }
+    for ([_]SIG{ .SEGV, .ABRT }) |sig| {
+        const s = cast(c_int, @backingInt(sig));
+        try std.testing.expectEqual(40, su_hang(s, 0));
+        try std.testing.expectEqual(41, su_hang(s, 1)); // a crash with something locked
+    }
 }
