@@ -243,6 +243,10 @@ pub const File = struct {
     failed: bool,
     /// all that the data holds has been returned, if less than it should be
     ended: bool,
+    /// the file unpacked, once that was worth it; empty before
+    ready: []u8,
+    /// that was tried
+    tried: bool,
     src: Io.Reader,
     dec: flate.Decompress,
     in_buf: [16384]u8,
@@ -273,6 +277,28 @@ pub const File = struct {
         f.dec = .init(&f.src, .raw, &f.window);
     }
 
+    /// Up to this size a file is unpacked at its first read, however little
+    /// that asks for: about 2 ms, for a file that is read in small pieces.
+    const small = 1 << 20;
+
+    /// Unpacks the file into memory if that is likely to be the cheaper way:
+    /// it is small, or a read wants most of it (a sound, after its header).
+    /// Only a file with nothing wrong is kept: any other is unpacked as it is
+    /// read, and fails where the damage is.
+    fn prepare(f: *File, want: usize) void {
+        if (f.tried or want == 0) return;
+        const size: usize = f.entry.uncompressed;
+        if (small < size and want < size - size / 4) return;
+        f.tried = true;
+        const from = alloc.alloc(u8, f.entry.compressed) catch return;
+        defer alloc.free(from);
+        if (!f.arc.readAt(f.data, from)) return;
+        const to = alloc.alloc(u8, size) catch return;
+        const r = inflate(to, from);
+        if (r.end != .whole or r.len != size) return alloc.free(to);
+        f.ready = to;
+    }
+
     /// All of a file at once, which is read into memory as it is packed; null
     /// if there is no room for that.
     fn readWhole(f: *File, dest: []u8) ?error{Damaged}!usize {
@@ -298,11 +324,16 @@ pub const File = struct {
                 return error.Damaged;
             },
             else => got: {
-                const whole = f.out == 0 and f.in_pos == 0 and want == f.entry.uncompressed and want != 0;
+                const whole = f.ready.len == 0 and f.out == 0 and f.in_pos == 0 and want == f.entry.uncompressed and want != 0;
                 if (whole) if (f.readWhole(dest)) |r| break :got r catch {
                     f.failed = true;
                     return error.Damaged;
                 };
+                f.prepare(want);
+                if (f.ready.len != 0) {
+                    @memcpy(dest, f.ready[cast(usize, f.out)..][0..want]);
+                    break :got want;
+                }
                 break :got f.dec.reader.readSliceShort(dest) catch {
                     f.failed = true;
                     return error.Damaged;
@@ -336,11 +367,14 @@ pub fn openFile(a: *Archive, index: usize) OpenError!*File {
     f.arc = a;
     f.entry = e;
     f.data = data;
+    f.ready = &.{};
+    f.tried = false;
     f.reset();
     return f;
 }
 
 pub fn closeFile(f: *File) void {
+    if (f.ready.len != 0) alloc.free(f.ready);
     alloc.destroy(f);
 }
 

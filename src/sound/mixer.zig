@@ -496,8 +496,9 @@ fn allocateSoundBuffer(samples: c_int) [*]i16 {
 
 // ---- loading and resampling ----------------------------------------------------------
 
-const GetSampleRaw = *const fn (index: c_int, samples: c_int, data: [*]const u8) c_int;
-const Interpolate = *const fn (t: f32, samples: c_int, data: [*]const u8, raw: GetSampleRaw) c_int;
+/// How the samples of a file are stored.
+const RawKind = enum { mono8, mono16, stereo8, stereo16 };
+const Interpolation = enum { none, linear, cubic, hermite };
 
 fn interpolateCubic(x0: f32, x1: f32, x2: f32, x3: f32, t: f32) f32 {
     const a0 = x3 - x2 - x0 + x1;
@@ -523,32 +524,56 @@ fn normalizeSamplePosition(t_in: f32, samples: c_int) f32 {
     return t;
 }
 
-fn wrap(index: c_int, samples: c_int) usize {
-    return cast(usize, @mod(index, samples));
-}
+/// The samples of a file, made mono.
+fn SourceSamples(comptime kind: RawKind) type {
+    return struct {
+        data: [*]const u8,
+        count: c_int,
 
-fn rawMono8(index: c_int, samples: c_int, data: [*]const u8) c_int {
-    return (@as(c_int, data[wrap(index, samples)]) - 128) * 256;
-}
+        const Self = @This();
 
-fn rawMono16(index: c_int, samples: c_int, data: [*]const u8) c_int {
-    const p: [*]align(1) const i16 = @ptrCast(data);
-    return std.mem.littleToNative(i16, p[wrap(index, samples)]);
-}
+        inline fn at(s: Self, i: usize) c_int {
+            const p: [*]align(1) const i16 = @ptrCast(s.data);
+            return switch (kind) {
+                .mono8 => (@as(c_int, s.data[i]) - 128) * 256,
+                .mono16 => std.mem.littleToNative(i16, p[i]),
+                .stereo8 => @divTrunc((@as(c_int, s.data[i * 2]) - 128) * 256 + (@as(c_int, s.data[i * 2 + 1]) - 128) * 256, 2),
+                .stereo16 => @divTrunc(@as(c_int, std.mem.littleToNative(i16, p[i * 2])) + std.mem.littleToNative(i16, p[i * 2 + 1]), 2),
+            };
+        }
 
-fn rawStereo8(index: c_int, samples: c_int, data: [*]const u8) c_int {
-    const i = wrap(index, samples);
-    const left = (@as(c_int, data[i * 2]) - 128) * 256;
-    const right = (@as(c_int, data[i * 2 + 1]) - 128) * 256;
-    return @divTrunc(left + right, 2);
-}
+        /// `n` samples from `first` on; before the start is the end, and
+        /// after the end the start.
+        inline fn some(s: Self, comptime n: usize, first: c_int) [n]c_int {
+            var out: [n]c_int = undefined;
+            if (0 <= first and first < s.count - @as(c_int, n - 1)) {
+                const i = cast(usize, first);
+                inline for (0..n) |k| out[k] = s.at(i + k);
+            } else {
+                inline for (0..n) |k| out[k] = s.at(cast(usize, @mod(first + @as(c_int, k), s.count)));
+            }
+            return out;
+        }
 
-fn rawStereo16(index: c_int, samples: c_int, data: [*]const u8) c_int {
-    const p: [*]align(1) const i16 = @ptrCast(data);
-    const i = wrap(index, samples);
-    const left: c_int = std.mem.littleToNative(i16, p[i * 2]);
-    const right: c_int = std.mem.littleToNative(i16, p[i * 2 + 1]);
-    return @divTrunc(left + right, 2);
+        /// The sound at a position between samples: as `way` makes it, and
+        /// the nearest sample.
+        inline fn between(s: Self, comptime way: Interpolation, position: f32) struct { c_int, c_int } {
+            const t = normalizeSamplePosition(position, s.count);
+            const x = toInt(t);
+            const part = decimalPart(t);
+            const p = s.some(4, x - 1);
+            const nearest = p[if (0.5 < part) 2 else 1];
+            return .{
+                switch (way) {
+                    .none => nearest,
+                    .linear => toInt(((f(p[2]) - f(p[1])) * part) + f(p[1])), // no clamp needed for linear
+                    .cubic => sampleClamp(toInt(interpolateCubic(f(p[0]), f(p[1]), f(p[2]), f(p[3]), part))),
+                    .hermite => sampleClamp(toInt(interpolateHermite4pt3oX(f(p[0]), f(p[1]), f(p[2]), f(p[3]), part))),
+                },
+                nearest,
+            };
+        }
+    };
 }
 
 /// a - (float)(int)a
@@ -556,36 +581,7 @@ fn decimalPart(a: f32) f32 {
     return a - f(toInt(a));
 }
 
-fn interpHermite(t_in: f32, samples: c_int, data: [*]const u8, raw: GetSampleRaw) c_int {
-    const t = normalizeSamplePosition(t_in, samples);
-    const x = toInt(t);
-    const val = toInt(interpolateHermite4pt3oX(f(raw(x - 1, samples, data)), f(raw(x, samples, data)), f(raw(x + 1, samples, data)), f(raw(x + 2, samples, data)), decimalPart(t)));
-    return sampleClamp(val);
-}
-
-fn interpCubic(t_in: f32, samples: c_int, data: [*]const u8, raw: GetSampleRaw) c_int {
-    const t = normalizeSamplePosition(t_in, samples);
-    const x = toInt(t);
-    const val = toInt(interpolateCubic(f(raw(x - 1, samples, data)), f(raw(x, samples, data)), f(raw(x + 1, samples, data)), f(raw(x + 2, samples, data)), decimalPart(t)));
-    return sampleClamp(val);
-}
-
-fn interpLinear(t_in: f32, samples: c_int, data: [*]const u8, raw: GetSampleRaw) c_int {
-    const t = normalizeSamplePosition(t_in, samples);
-    const x = toInt(t);
-    const c0 = f(raw(x, samples, data));
-    const c1 = f(raw(x + 1, samples, data));
-    return toInt(((c1 - c0) * decimalPart(t)) + c0); // no clamp needed for linear
-}
-
-fn interpNone(t_in: f32, samples: c_int, data: [*]const u8, raw: GetSampleRaw) c_int {
-    const t = normalizeSamplePosition(t_in, samples);
-    var x = toInt(t);
-    if (0.5 < d(decimalPart(t))) x += 1;
-    return raw(x, samples, data);
-}
-
-var getInterpolatedSample: Interpolate = interpHermite;
+var interpolation: Interpolation = .hermite;
 
 /// Resamples to the device rate: soundLength high-passed samples, then as
 /// many low-passed (the bass).
@@ -596,44 +592,51 @@ fn resampleSfx(sfx: *Sfx, channels: c_int, inrate: c_int, inwidth: c_int, data: 
     const buffer = allocateSoundBuffer(outcount *% 2);
     sfx.weaponsound = @intFromBool(std.mem.eql(u8, sfx.soundName[0..14], "sound/weapons/"));
 
-    const raw: GetSampleRaw = if (channels == 2)
-        (if (inwidth == 2) rawStereo16 else rawStereo8)
+    const kind: RawKind = if (channels == 2)
+        (if (inwidth == 2) .stereo16 else .stereo8)
     else
-        (if (inwidth == 2) rawMono16 else rawMono8);
+        (if (inwidth == 2) .mono16 else .mono8);
 
-    var idx_smp: f32 = -(stepscale * 4.0);
-    var sample: f32 = f(getInterpolatedSample(idx_smp, sfx.soundLength, data, raw));
-    var bsample: c_int = interpNone(idx_smp, sfx.soundLength, data, raw);
-    idx_smp += stepscale;
-
-    // high pass
-    var hp_last: f32 = sample;
-    var hp_lastsample: f32 = sample;
-    const hp_a: f32 = 0.95;
-    // low pass
-    var idx_lp: usize = cast(usize, @max(outcount, 0));
-    var lp_last: f32 = f(bsample);
-    const lp_a: f32 = 0.03;
-    const lp_inva: f32 = 1 - lp_a;
-
-    var idx_hp: c_int = 0;
-    while (idx_hp < outcount) : (idx_hp += 1) {
-        sample = f(getInterpolatedSample(idx_smp, sfx.soundLength, data, raw));
-        bsample = interpNone(idx_smp, sfx.soundLength, data, raw);
-        idx_smp += stepscale;
-
-        const hp_data = hp_a * (hp_last + sample - hp_lastsample);
-        buffer[cast(usize, idx_hp)] = sampleClampF(hp_data);
-        hp_last = hp_data;
-        hp_lastsample = sample;
-
-        const lp_data = lp_a * f(bsample) + lp_inva * lp_last;
-        buffer[idx_lp] = sampleClampF(lp_data);
-        idx_lp += 1;
-        lp_last = lp_data;
+    // a loop of its own for each kind and way: this is most of the time that
+    // loading sounds takes
+    switch (kind) {
+        inline else => |k| switch (interpolation) {
+            inline else => |way| resampleAs(way, SourceSamples(k){ .data = data, .count = sfx.soundLength }, stepscale, outcount, buffer),
+        },
     }
     sfx.soundData = buffer;
     sfx.soundLength = outcount;
+}
+
+fn resampleAs(comptime way: Interpolation, from: anytype, stepscale: f32, outcount: c_int, buffer: [*]i16) void {
+    var idx_smp: f32 = -(stepscale * 4.0);
+    const first = from.between(way, idx_smp);
+    idx_smp += stepscale;
+
+    // high pass
+    var hp_last: f32 = f(first[0]);
+    var hp_lastsample: f32 = hp_last;
+    const hp_a: f32 = 0.95;
+    // low pass
+    const n = cast(usize, @max(outcount, 0));
+    var lp_last: f32 = f(first[1]);
+    const lp_a: f32 = 0.03;
+    const lp_inva: f32 = 1 - lp_a;
+
+    for (buffer[0..n], buffer[n .. 2 * n]) |*high, *low| {
+        const raw, const nearest = from.between(way, idx_smp);
+        const sample = f(raw);
+        idx_smp += stepscale;
+
+        const hp_data = hp_a * (hp_last + sample - hp_lastsample);
+        high.* = sampleClampF(hp_data);
+        hp_last = hp_data;
+        hp_lastsample = sample;
+
+        const lp_data = lp_a * f(nearest) + lp_inva * lp_last;
+        low.* = sampleClampF(lp_data);
+        lp_last = lp_data;
+    }
 }
 
 /// Loads the sound, from name_dmahd.ext when there is one.
@@ -1868,11 +1871,11 @@ pub export fn S_Base_Init(si: ?*SoundInterface) c_int {
     }
     s_headphones = Cvar_Get("s_headphones", "0", CVAR_ARCHIVE);
     dmaHD_Interpolation = Cvar_Get("dmaHD_interpolation", "3", CVAR_ARCHIVE);
-    getInterpolatedSample = switch (dmaHD_Interpolation.integer) {
-        0 => interpNone,
-        1 => interpLinear,
-        2 => interpCubic,
-        else => interpHermite,
+    interpolation = switch (dmaHD_Interpolation.integer) {
+        0 => .none,
+        1 => .linear,
+        2 => .cubic,
+        else => .hermite,
     };
     initTables();
     return 1;

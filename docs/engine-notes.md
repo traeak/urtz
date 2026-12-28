@@ -180,6 +180,8 @@ test's reference) and the libjpeg glue that was in `tr_image.c`.
   AVI players take as a dropped frame.
 * Progressive and arithmetic-coded files are still refused, as jpeg-6
   was built without them.
+* Decoding works on eight or sixteen values at once (`@Vector`): all
+  3,315 JPEGs of the game take 1.9 s, 4.9 s before, with the same pixels.
 
 TGA, BMP, PCX and PNG (`src/image/tga.zig`, `bmp.zig`, `pcx.zig`,
 `png.zig`, client only): the decoders behind `LoadTGA`, `LoadBMP`,
@@ -224,8 +226,10 @@ pk3 reading (`src/fs/pk3.zig`, through `code/qcommon/pk3.h`): replaces
 `code/qcommon/unzip.c` (unzip 0.15 with a copy of zlib 1.1.3's inflate,
 now only built as the test's reference). `files.zig` opens a pk3 once,
 parses its central directory into memory and opens a reader per file;
-a file read whole is unpacked by `src/inflate.zig`, one read in pieces by
-`std.compress.flate`.
+a file read whole is unpacked by `src/inflate.zig`. So is one read in
+pieces if it is no bigger than 1 MB, or once a read asks for three quarters
+of it (a sound, after its header), and then kept until it is closed; the
+rest (music), and any file with something wrong, by `std.compress.flate`.
 * The same pk3s load with the same entries, CRCs and sizes, so pure
   checksums (`sv_paks`) are unchanged: unzip.c's rules are kept, down to
   where it looks for the end record, bytes before the archive, a name
@@ -1857,7 +1861,7 @@ the file it replaces and checked against it by a differential test:
 |----------------|------------------------|
 | `src/md4.zig`  | `code/qcommon/md4.c`   |
 | `src/md5.zig`  | `code/qcommon/md5.c`   |
-| `src/sound/mixer.zig` | `code/client/snd_dma.c`, `snd_dmahd.c`, `snd_mix.c`, `snd_mem.c`, `snd_adpcm.c`, `snd_wavelet.c` |
+| `src/sound/mixer.zig` (a loaded sound is brought to the device's rate by a loop made for each sample format and `dmaHD_interpolation`: 1.9 times as fast as through function pointers, with the same samples) | `code/client/snd_dma.c`, `snd_dmahd.c`, `snd_mix.c`, `snd_mem.c`, `snd_adpcm.c`, `snd_wavelet.c` |
 | `src/sound/codec.zig` | `code/client/snd_codec.c`, `snd_codec_wav.c`, `snd_codec_ogg.c` (WAV and Ogg Vorbis files; Ogg decoding stays in libvorbisfile) |
 | `src/sound/main.zig` | `code/client/snd_main.c` (`S_Init` and the `S_*` calls; the OpenAL backend, `snd_openal.c` and `qal.c`, is removed) |
 | `src/client/cinematic.zig` | `code/client/cl_cin.c` (RoQ cinematics) |

@@ -253,6 +253,8 @@ fn compare(path: [*:0]const u8, mode: Mode, stats: *Stats) !void {
             try testing.expect(!intact);
             continue;
         }
+        // every other one unpacked as it is read
+        f.tried = i & 1 != 0;
         const ours = try readOurs(f, e.uncompressed, steps[(i + 3) % steps.len ..]);
         defer gpa.free(ours.data);
 
@@ -277,15 +279,19 @@ fn compare(path: [*:0]const u8, mode: Mode, stats: *Stats) !void {
             },
         }
 
-        // rewind and read again, in pieces and whole: the same
-        for ([_]usize{ 65536, @max(1, e.uncompressed) }) |step| {
+        // rewind and read again, in pieces both ways and whole: the same
+        for ([_]usize{ 777, 777, @max(1, e.uncompressed) }, 0..) |step, way| {
+            const g = try pk3.openFile(arc, i);
+            defer pk3.closeFile(g);
+            g.tried = way == 0;
             f.reset();
-            const again = try readOurs(f, e.uncompressed, &.{step});
+            const again = try readOurs(if (way == 2) f else g, e.uncompressed, &.{step});
             defer gpa.free(again.data);
             if (ours.ok != again.ok) {
-                // in pieces it is unpacked further than what is read, and
-                // damage there is found: only if there is more than should be
-                try testing.expect(again.ok and step != 65536 and try holdsMore(arc, f));
+                // in pieces it is unpacked further than what is read, how far
+                // depends on their size, and damage there is found: only if
+                // there is more than should be
+                try testing.expect(g.ready.len == 0 and try holdsMore(arc, f));
                 stats.more += 1;
             } else if (ours.ok) try testing.expectEqualSlices(u8, ours.data, again.data);
         }
@@ -634,6 +640,54 @@ test "files of one archive read independently" {
     try testing.expectEqual(@as(c_int, buf.len), pk3.PK3_Read(f1, &buf, buf.len));
     try testing.expectEqualSlices(u8, want[0][0..buf.len], &buf);
     try testing.expectEqual(@as(c_int, 0), pk3.PK3_Read(f1, &buf, 0));
+}
+
+test "a big file is unpacked at once only for a read of most of it" {
+    var prng = std.Random.DefaultPrng.init(11);
+    const rng = prng.random();
+    var tmp: Tmp = .{ .dir = testing.tmpDir(.{}) };
+    defer tmp.dir.cleanup();
+    const big = try gpa.alloc(u8, (1 << 20) + 5000);
+    defer gpa.free(big);
+    for (big, 0..) |*b, i| b.* = if (i % 3 == 0) rng.int(u8) else @truncate(i >> 9);
+    const specs = [_]Spec{ .{ .name = "big", .data = big }, .{ .name = "small", .data = big[0 .. 1 << 20] } };
+    const zip = try makeZip(&specs, "", "");
+    defer gpa.free(zip);
+    const arc = pk3.open(try tmp.write("big.zip", zip)).?;
+    defer pk3.close(arc);
+    const buf = try gpa.alloc(u8, big.len);
+    defer gpa.free(buf);
+
+    // a stream: never kept
+    const music = try pk3.openFile(arc, 0);
+    defer pk3.closeFile(music);
+    var at: usize = 0;
+    while (at < big.len) {
+        const n = try music.read(buf[at..@min(big.len, at + 40000)]);
+        try testing.expect(n != 0 and music.ready.len == 0);
+        at += n;
+    }
+    try testing.expectEqualSlices(u8, big, buf);
+
+    // a header, then the rest; and again from the start
+    const sound = try pk3.openFile(arc, 0);
+    defer pk3.closeFile(sound);
+    for ([_]usize{ 0, big.len }) |kept| {
+        try testing.expectEqual(kept, sound.ready.len);
+        @memset(buf, 0);
+        try testing.expectEqual(44, try sound.read(buf[0..44]));
+        try testing.expectEqual(big.len - 144, try sound.read(buf[44 .. big.len - 100]));
+        try testing.expectEqual(100, try sound.read(buf[big.len - 100 ..]));
+        try testing.expectEqual(0, try sound.read(buf[0..1]));
+        try testing.expectEqualSlices(u8, big, buf);
+        sound.reset();
+    }
+
+    // a small one: at the first read
+    const small = try pk3.openFile(arc, 1);
+    defer pk3.closeFile(small);
+    try testing.expectEqual(1, try small.read(buf[0..1]));
+    try testing.expectEqual(1 << 20, small.ready.len);
 }
 
 test "damaged deflate data reads as an error, zeroed" {
