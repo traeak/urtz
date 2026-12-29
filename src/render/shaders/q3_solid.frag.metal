@@ -28,109 +28,101 @@ struct KernelContext_0
     texture2d<float, access::sample> tex0_texture_0;
     sampler tex0_sampler_0;
     FSUniforms_0 constant* fs_0;
+    texture2d<float, access::sample> third_texture_0;
+    sampler third_sampler_0;
     texture2d<float, access::sample> tex1_texture_0;
     sampler tex1_sampler_0;
 };
 
-float corner_0(uint n_0)
-{
-    uint _S1 = (n_0 ^ (n_0 >> 15U)) * 739982445U;
-    return float((((_S1 ^ (_S1 >> 12U)) * 695872825U) >> 8U) & 65535U) * 3.0518043786287308e-05f - 1.0f;
-}
-
-float grain_0(float3 p_0)
+float grain_0(float3 p_0, KernelContext_0 thread* kernelContext_0)
 {
     float3 cell_0 = floor(p_0);
     float3 f_0 = p_0 - cell_0;
     float3 u_0 = f_0 * f_0 * f_0 * (f_0 * (f_0 * float3(6.0f)  - float3(15.0f) ) + float3(10.0f) );
-    uint3 factor_0 = uint3(2376512323U, 3625334849U, 3407524639U);
-    uint3 q_0 = uint3(int3(cell_0)) * factor_0;
-    uint3 r_0 = q_0 + factor_0;
-    uint _S2 = q_0.x;
-    uint _S3 = q_0.y;
-    uint near_0 = _S2 ^ _S3;
-    uint _S4 = r_0.x;
-    uint right_0 = _S4 ^ _S3;
-    uint _S5 = r_0.y;
-    uint up_0 = _S2 ^ _S5;
-    uint both_0 = _S4 ^ _S5;
-    uint _S6 = q_0.z;
-    float a_0 = corner_0(near_0 ^ _S6);
-    float b_0 = corner_0(right_0 ^ _S6);
-    float c_0 = corner_0(up_0 ^ _S6);
-    uint _S7 = r_0.z;
-    float e_0 = corner_0(near_0 ^ _S7);
-    float g_0 = corner_0(right_0 ^ _S7);
-    float h_0 = corner_0(up_0 ^ _S7);
-    float4 low_0 = float4(a_0, b_0 - a_0, c_0 - a_0, a_0 - b_0 - c_0 + corner_0(both_0 ^ _S6));
-    float4 high_0 = float4(e_0, g_0 - e_0, h_0 - e_0, e_0 - g_0 - h_0 + corner_0(both_0 ^ _S7)) - low_0;
+    float3 du_0 = float3(30.0f)  * f_0 * f_0 * (f_0 * (f_0 - float3(2.0f) ) + float3(1.0f) );
+    float2 at_0 = fract((cell_0.xy + float2(37.0f, 17.0f) * float2(cell_0.z)  + float2(1.0f) ) / float2(256.0f) );
+    float4 _S1 = ((kernelContext_0->third_texture_0).gather((kernelContext_0->third_sampler_0), (at_0), int2(0), metal::component((int(0)))));
+    float4 _S2 = float4(2.0f) ;
+    float4 _S3 = float4(1.0f) ;
+    float4 l_0 = _S1 * _S2 - _S3;
+    float4 _S4 = ((kernelContext_0->third_texture_0).gather((kernelContext_0->third_sampler_0), (at_0), int2(0), metal::component((int(1)))));
+    float4 h_0 = _S4 * _S2 - _S3;
+    float _S5 = l_0.w;
+    float _S6 = l_0.z;
+    float _S7 = l_0.x;
+    float4 low_0 = float4(_S5, _S6 - _S5, _S7 - _S5, _S5 - _S6 - _S7 + l_0.y);
+    float _S8 = h_0.w;
+    float _S9 = h_0.z;
+    float _S10 = h_0.x;
+    float4 high_0 = float4(_S8, _S9 - _S8, _S10 - _S8, _S8 - _S9 - _S10 + h_0.y) - low_0;
     float4 z_0 = low_0 + high_0 * float4(u_0.z) ;
-    float _S8 = z_0.y;
-    float _S9 = u_0.x;
-    float _S10 = z_0.z;
-    float _S11 = u_0.y;
-    float _S12 = z_0.w;
-    float _S13 = _S12 * _S9;
-    return 0.5f * (z_0.x + _S8 * _S9 + _S10 * _S11 + _S13 * _S11) + 0.30000001192092896f * dot(float3(_S8 + _S12 * _S11, _S10 + _S13, high_0.x + high_0.y * _S9 + high_0.z * _S11 + high_0.w * _S9 * _S11) * (float3(30.0f)  * f_0 * f_0 * (f_0 * (f_0 - float3(2.0f) ) + float3(1.0f) )), float3(0.44999998807907104f, 0.30000001192092896f, 0.8399999737739563f));
+    float _S11 = z_0.y;
+    float _S12 = u_0.x;
+    float _S13 = z_0.z;
+    float _S14 = u_0.y;
+    float _S15 = z_0.w;
+    float _S16 = _S15 * _S12;
+    return 0.5f * (z_0.x + _S11 * _S12 + _S13 * _S14 + _S16 * _S14) + 0.30000001192092896f * dot(float3(_S11 + _S15 * _S14, _S13 + _S16, high_0.x + high_0.y * _S12 + high_0.z * _S14 + high_0.w * _S12 * _S14) * du_0, float3(0.44999998807907104f, 0.30000001192092896f, 0.8399999737739563f));
 }
 
-float grainOf_0(float3 place_0, float2 st_0, KernelContext_0 thread* kernelContext_0)
+float grainOf_0(float3 place_0, float2 st_0, KernelContext_0 thread* kernelContext_1)
 {
     float3 dx_0 = dfdx(place_0);
     float3 dy_0 = dfdy(place_0);
     float pixel_0 = sqrt(max(dot(dx_0, dx_0), dot(dy_0, dy_0)));
-    float2 size_0 = float2(float((kernelContext_0->fs_0->detailSize_0) >> 16U), float((kernelContext_0->fs_0->detailSize_0) & 65535U));
+    float2 size_0 = float2(float((kernelContext_1->fs_0->detailSize_0) >> 16U), float((kernelContext_1->fs_0->detailSize_0) & 65535U));
     float2 tx_0 = dfdx(st_0) * size_0;
     float2 ty_0 = dfdy(st_0) * size_0;
-    float _S14 = pixel_0 / max(sqrt(max(dot(tx_0, tx_0), dot(ty_0, ty_0))), 9.99999997475242708e-07f);
-    int n_1 = int(0);
+    float _S17 = pixel_0 / max(sqrt(max(dot(tx_0, tx_0), dot(ty_0, ty_0))), 9.99999997475242708e-07f);
+    int n_0 = int(0);
     float wide_0 = 1.6000000238418579f;
     float sum_0 = 0.0f;
     for(;;)
     {
-        if(n_1 < int(4))
+        if(n_0 < int(4))
         {
         }
         else
         {
             break;
         }
-        float _S15 = saturate(wide_0 / max(pixel_0, 9.99999997475242708e-07f) * 0.5f - 1.0f) * saturate(2.0f * _S14 / wide_0 - 0.5f);
-        if(_S15 > 0.0f)
+        float _S18 = saturate(wide_0 / max(pixel_0, 9.99999997475242708e-07f) * 0.5f - 1.0f) * saturate(2.0f * _S17 / wide_0 - 0.5f);
+        if(_S18 > 0.0f)
         {
-            sum_0 = sum_0 + _S15 * grain_0(place_0 / float3(wide_0)  + float3((float(n_1) * 17.299999237060547f)) );
+            float _S19 = grain_0(place_0 / float3(wide_0)  + float3((float(n_0) * 17.299999237060547f)) , kernelContext_1);
+            sum_0 = sum_0 + _S18 * _S19;
         }
         float wide_1 = wide_0 * 0.44999998807907104f;
-        n_1 = n_1 + int(1);
+        n_0 = n_0 + int(1);
         wide_0 = wide_1;
     }
     return sum_0;
 }
 
-float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_1)
+float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_2)
 {
-    float2 _S16 = i_0->st0_0;
+    float2 _S20 = i_0->st0_0;
     ;
-    float4 _S17 = i_0->color_0;
-    thread float4 c_1 = ((kernelContext_1->tex0_texture_0).sample((kernelContext_1->tex0_sampler_0), (_S16))) * i_0->color_0;
-    if((kernelContext_1->fs_0->detail_0) > 0.0f)
+    float4 _S21 = i_0->color_0;
+    thread float4 c_0 = ((kernelContext_2->tex0_texture_0).sample((kernelContext_2->tex0_sampler_0), (_S20))) * i_0->color_0;
+    if((kernelContext_2->fs_0->detail_0) > 0.0f)
     {
-        float3 _S18 = c_1.xyz;
-        float _S19 = kernelContext_1->fs_0->detail_0;
-        float _S20 = grainOf_0(i_0->local_0, _S16, kernelContext_1);
-        c_1.xyz = _S18 * float3(max(1.0f + _S19 * _S20, 0.0f)) ;
+        float3 _S22 = c_0.xyz;
+        float _S23 = kernelContext_2->fs_0->detail_0;
+        float _S24 = grainOf_0(i_0->local_0, _S20, kernelContext_2);
+        c_0.xyz = _S22 * float3(max(1.0f + _S23 * _S24, 0.0f)) ;
     }
-    if((kernelContext_1->fs_0->mode_0.w) != int(0))
+    if((kernelContext_2->fs_0->mode_0.w) != int(0))
     {
-        float3 to_0 = kernelContext_1->fs_0->light_0.xyz - i_0->local_0;
-        float3 _S21 = float3(1.0f) ;
-        float3 normal_0 = _S17.xyz * float3(2.0f)  - _S21;
+        float3 to_0 = kernelContext_2->fs_0->light_0.xyz - i_0->local_0;
+        float3 _S25 = float3(1.0f) ;
+        float3 normal_0 = _S21.xyz * float3(2.0f)  - _S25;
         float d2_0 = dot(to_0, to_0);
         float length2_0 = dot(normal_0, normal_0);
         float height_0 = dot(normal_0, to_0) / sqrt(max(length2_0, 0.25f));
         float facing_0 = 0.60000002384185791f + 0.40000000596046448f * saturate(abs(height_0) / sqrt(max(d2_0, 9.99999997475242708e-07f)));
         float facing_1;
-        if((kernelContext_1->fs_0->mode_0.w) == int(1))
+        if((kernelContext_2->fs_0->mode_0.w) == int(1))
         {
             facing_1 = facing_0 * saturate(1.0f + height_0 / 32.0f);
         }
@@ -142,12 +134,12 @@ float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_
         {
             facing_1 = 0.80000001192092896f;
         }
-        float near_1 = saturate(1.0f - d2_0 * kernelContext_1->fs_0->light_0.w * kernelContext_1->fs_0->light_0.w);
-        float3 light_1 = kernelContext_1->fs_0->lightColor_0.xyz * float3((near_1 * near_1 * facing_1)) ;
+        float near_0 = saturate(1.0f - d2_0 * kernelContext_2->fs_0->light_0.w * kernelContext_2->fs_0->light_0.w);
+        float3 light_1 = kernelContext_2->fs_0->lightColor_0.xyz * float3((near_0 * near_0 * facing_1)) ;
         float3 light_2;
-        if((kernelContext_1->fs_0->lightColor_0.w) < 1.0f)
+        if((kernelContext_2->fs_0->lightColor_0.w) < 1.0f)
         {
-            light_2 = pow(_S21 + light_1, float3(kernelContext_1->fs_0->lightColor_0.w) ) - _S21;
+            light_2 = pow(_S25 + light_1, float3(kernelContext_2->fs_0->lightColor_0.w) ) - _S25;
         }
         else
         {
@@ -155,43 +147,43 @@ float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_
         }
         return float4(light_2, 0.0f);
     }
-    int env_0 = kernelContext_1->fs_0->mode_0.x;
+    int env_0 = kernelContext_2->fs_0->mode_0.x;
     if(env_0 != int(0))
     {
-        float2 _S22 = i_0->st1_0;
+        float2 _S26 = i_0->st1_0;
         ;
-        thread float4 t_0 = ((kernelContext_1->tex1_texture_0).sample((kernelContext_1->tex1_sampler_0), (_S22)));
-        if((kernelContext_1->fs_0->detail_0) < 0.0f)
+        thread float4 t_0 = ((kernelContext_2->tex1_texture_0).sample((kernelContext_2->tex1_sampler_0), (_S26)));
+        if((kernelContext_2->fs_0->detail_0) < 0.0f)
         {
-            float3 _S23 = t_0.xyz;
-            float _S24 = kernelContext_1->fs_0->detail_0;
-            float _S25 = grainOf_0(i_0->local_0, _S22, kernelContext_1);
-            t_0.xyz = _S23 * float3(max(1.0f - _S24 * _S25, 0.0f)) ;
+            float3 _S27 = t_0.xyz;
+            float _S28 = kernelContext_2->fs_0->detail_0;
+            float _S29 = grainOf_0(i_0->local_0, _S26, kernelContext_2);
+            t_0.xyz = _S27 * float3(max(1.0f - _S28 * _S29, 0.0f)) ;
         }
         if(env_0 == int(1))
         {
-            c_1 = c_1 * t_0;
+            c_0 = c_0 * t_0;
         }
         else
         {
             if(env_0 == int(2))
             {
-                c_1 = float4(c_1.xyz + t_0.xyz, c_1.w * t_0.w);
+                c_0 = float4(c_0.xyz + t_0.xyz, c_0.w * t_0.w);
             }
             else
             {
                 if(env_0 == int(3))
                 {
-                    c_1 = t_0;
+                    c_0 = t_0;
                 }
                 else
                 {
-                    c_1.xyz = mix(c_1.xyz, t_0.xyz, float3(t_0.w) );
+                    c_0.xyz = mix(c_0.xyz, t_0.xyz, float3(t_0.w) );
                 }
             }
         }
     }
-    return c_1;
+    return c_0;
 }
 
 struct pixelOutput_0
@@ -208,23 +200,25 @@ struct pixelInput_0
     float3 local_1 [[user(TEXCOORD_4)]];
 };
 
-[[fragment]] pixelOutput_0 fsSolid(pixelInput_0 _S26 [[stage_in]], float4 pos_1 [[position]], texture2d<float, access::sample> tex0_texture_1 [[texture(0)]], sampler tex0_sampler_1 [[sampler(0)]], FSUniforms_0 constant* fs_1 [[buffer(0)]], texture2d<float, access::sample> tex1_texture_1 [[texture(1)]], sampler tex1_sampler_1 [[sampler(1)]])
+[[fragment]] pixelOutput_0 fsSolid(pixelInput_0 _S30 [[stage_in]], float4 pos_1 [[position]], texture2d<float, access::sample> tex0_texture_1 [[texture(0)]], sampler tex0_sampler_1 [[sampler(0)]], FSUniforms_0 constant* fs_1 [[buffer(0)]], texture2d<float, access::sample> third_texture_1 [[texture(2)]], sampler third_sampler_1 [[sampler(2)]], texture2d<float, access::sample> tex1_texture_1 [[texture(1)]], sampler tex1_sampler_1 [[sampler(1)]])
 {
-    thread KernelContext_0 kernelContext_2;
-    (&kernelContext_2)->tex0_texture_0 = tex0_texture_1;
-    (&kernelContext_2)->tex0_sampler_0 = tex0_sampler_1;
-    (&kernelContext_2)->fs_0 = fs_1;
-    (&kernelContext_2)->tex1_texture_0 = tex1_texture_1;
-    (&kernelContext_2)->tex1_sampler_0 = tex1_sampler_1;
-    thread VSOut_0 _S27;
-    (&_S27)->pos_0 = pos_1;
-    (&_S27)->color_0 = _S26.color_1;
-    (&_S27)->st0_0 = _S26.st0_1;
-    (&_S27)->st1_0 = _S26.st1_1;
-    (&_S27)->clip_0 = _S26.clip_1;
-    (&_S27)->local_0 = _S26.local_1;
-    float4 _S28 = shade_0(&_S27, &kernelContext_2);
-    pixelOutput_0 _S29 = { _S28 };
-    return _S29;
+    thread KernelContext_0 kernelContext_3;
+    (&kernelContext_3)->tex0_texture_0 = tex0_texture_1;
+    (&kernelContext_3)->tex0_sampler_0 = tex0_sampler_1;
+    (&kernelContext_3)->fs_0 = fs_1;
+    (&kernelContext_3)->third_texture_0 = third_texture_1;
+    (&kernelContext_3)->third_sampler_0 = third_sampler_1;
+    (&kernelContext_3)->tex1_texture_0 = tex1_texture_1;
+    (&kernelContext_3)->tex1_sampler_0 = tex1_sampler_1;
+    thread VSOut_0 _S31;
+    (&_S31)->pos_0 = pos_1;
+    (&_S31)->color_0 = _S30.color_1;
+    (&_S31)->st0_0 = _S30.st0_1;
+    (&_S31)->st1_0 = _S30.st1_1;
+    (&_S31)->clip_0 = _S30.clip_1;
+    (&_S31)->local_0 = _S30.local_1;
+    float4 _S32 = shade_0(&_S31, &kernelContext_3);
+    pixelOutput_0 _S33 = { _S32 };
+    return _S33;
 }
 

@@ -832,6 +832,29 @@ fn drawDetail(d: [*c]const c.rhiDraw_t) callconv(.c) void {
     details_count += 1;
 }
 
+test "the grain's random numbers: each place has the next layer's too, and none stands out" {
+    const grain = @import("grain.zig");
+    const table = try testing.allocator.create([grain.size * grain.size][4]u8);
+    defer testing.allocator.destroy(table);
+    grain.fill(table);
+    var count: [256]u32 = @splat(0);
+    var sum: u64 = 0;
+    for (table, 0..) |p, i| {
+        const x = i % grain.size;
+        const y = i / grain.size;
+        try testing.expectEqual(table[(y + grain.next[1]) % grain.size * grain.size + (x + grain.next[0]) % grain.size][0], p[1]);
+        count[p[0]] += 1;
+        sum += p[0];
+    }
+    // as bright as without on the whole, to a hundredth of what the grain does
+    try testing.expectApproxEqAbs(127.5, cast(f64, sum) / cast(f64, table.len), 1.28);
+    for (count) |n| try testing.expect(170 < n and n < 350);
+    // the numbers that q3.slang has of it
+    const source = @embedFile("shaders/q3.slang");
+    try testing.expect(std.mem.find(u8, source, std.fmt.comptimePrint("float2({d}.0, {d}.0) * cell.z", .{ grain.next[0], grain.next[1] })) != null);
+    try testing.expect(std.mem.find(u8, source, std.fmt.comptimePrint("+ 1.0) / {d}.0)", .{grain.size})) != null);
+}
+
 test "grain up close: on the map's own textures, and on nothing else" {
     const What = enum { wall, second, on_lightmap, off, negative, model, door, holes, glass, glow, picture, lightmap, video, reflects, moves, menu, nothing };
     var prng: std.Random.DefaultPrng = .init(21);

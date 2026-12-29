@@ -2299,7 +2299,7 @@ all of them, unless something can do without:
   | shadows of players, now | 0.19 | 0.26 |
   | occlusion | 0.51 | 0.53 |
   | 8 samples | 0.49 | 0.37 |
-  | close-up texture detail | 0.31 | 0.26 |
+  | close-up texture detail, before `grain.zig` (measured again later: 0.24, 0.14) | 0.31 | 0.26 |
   | bloom | 0.28 | 0.27 |
   | reflections | 0.29 | 0 |
   | FXAA | 0.20 | 0.19 |
@@ -2436,6 +2436,21 @@ compares with it at 0.
 smaller copies) with noise from the place in the map (`grainOf` in
 `q3.slang`). It has four sizes, from 1.6 units down; each counts only where a
 texel is larger than it, and it is larger than a pixel.
+
+Its random numbers come from a table (`grain.zig`), 256 x 256, the third
+direction moved along in it (as in Inigo Quilez' noise). Green has the next
+layer's, so two `Gather`s get the eight corners. On the RX 6500 XT below, with
+`r_textureDetail 2`, ms that it costs:
+
+| | Oaks | Turnpike |
+|---|---|---|
+| worked out for each pixel (before) | 0.14 | 0.24 |
+| from the table | 0.08 | 0.12 |
+
+Tried there without a gain: a shader for only this, one `Gather` of whole
+numbers that hold both, and leaving out sizes that hardly show. (Walls that are all
+white are faster than without grain by 0.1 to 0.2, probably as the card packs
+them better; so a broken picture can't be timed.)
 
 ### Dynamic lights on walls in several leaves
 

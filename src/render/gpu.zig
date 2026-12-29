@@ -23,6 +23,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const cast = @import("cast").cast;
 const shaft_ease = @import("shaft_ease.zig");
+const grain = @import("grain.zig");
 const c = @import("c");
 const eng = @import("../platform/engine.zig");
 const Size = @import("supersample.zig").Size;
@@ -575,6 +576,8 @@ var ibuf: ?*c.SDL_GPUBuffer = null;
 var ibuf_cap: u32 = 0;
 
 var white: ?*c.SDL_GPUTexture = null;
+/// The random numbers of r_textureDetail (grain.zig)
+var grains: ?*c.SDL_GPUTexture = null;
 var textures: std.AutoHashMapUnmanaged(i32, Tex) = .empty;
 var samplers: std.AutoHashMapUnmanaged(u32, *c.SDL_GPUSampler) = .empty;
 var pipelines: std.AutoHashMapUnmanaged(u32, *c.SDL_GPUGraphicsPipeline) = .empty;
@@ -830,11 +833,11 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
     scene_behind = false;
 
     sh_q3_vert = createShader(shader_q3_vert, c.SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-    sh_q3_frag = createShader(shader_q3_frag, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
+    sh_q3_frag = createShader(shader_q3_frag, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
     sh_q3_soft = createShader(shader_q3_soft, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
-    sh_q3_solid = createShader(shader_q3_solid, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
+    sh_q3_solid = createShader(shader_q3_solid, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
     sh_q3_plain = createShader(shader_q3_plain, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
-    sh_q3_gamma = createShader(shader_q3_gamma, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
+    sh_q3_gamma = createShader(shader_q3_gamma, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
     sh_q3_plain_gamma = createShader(shader_q3_plain_gamma, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
     sh_clear_vert = createShader(shader_clear_vert, c.SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
     sh_clear_frag = createShader(shader_clear_frag, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
@@ -846,7 +849,8 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
     ramp_sampler = createSampler(c.SDL_GPU_FILTER_NEAREST);
 
     white = createTexture(image_format, 1, 1, 1, c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    if (!have_targets or white == null or sh_q3_vert == null or sh_q3_frag == null or sh_q3_soft == null or sh_q3_solid == null or sh_q3_plain == null or
+    grains = createGrains();
+    if (!have_targets or white == null or grains == null or sh_q3_vert == null or sh_q3_frag == null or sh_q3_soft == null or sh_q3_solid == null or sh_q3_plain == null or
         sh_q3_gamma == null or sh_q3_plain_gamma == null or
         sh_clear_vert == null or sh_clear_frag == null or ramp == null or flat_ramp == null or present_pipe == null or
         present_sampler == null or ramp_sampler == null)
@@ -906,7 +910,7 @@ pub fn shutdown() void {
         s.* = null;
     }
     releaseTargets();
-    for ([_]*?*c.SDL_GPUTexture{ &white, &ramp, &flat_ramp }) |t| {
+    for ([_]*?*c.SDL_GPUTexture{ &white, &grains, &ramp, &flat_ramp }) |t| {
         if (t.*) |x| c.SDL_ReleaseGPUTexture(dev, x);
         t.* = null;
     }
@@ -2085,6 +2089,7 @@ fn record(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
     var vs_view: ?u32 = null;
     var fs: ?FsUniforms = null;
     var tex: ?[2]i32 = null;
+    const grain_sampler = sampler(&.{ .tex = grains.?, .w = grain.size, .h = grain.size, .levels = 1 });
     for (play.cmds.items[@intFromBool(start.skip)..]) |*cmd| {
         if (bound == null or cmd.pipe_key != bound_key) {
             const p = pipeline(@bitCast(cmd.pipe_key)) orelse continue;
@@ -2115,9 +2120,14 @@ fn record(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
         }
         if (!cmd.clear and (tex == null or !std.mem.eql(i32, &tex.?, &cmd.tex))) {
             tex = cmd.tex;
-            const binds = [3]c.SDL_GPUTextureSamplerBinding{ binding(cmd.tex[0]), binding(cmd.tex[1]), .{ .texture = soft.depths, .sampler = ramp_sampler } };
-            const is_soft = @as(Key, @bitCast(cmd.pipe_key)).soft;
-            c.SDL_BindGPUFragmentSamplers(pass, 0, &binds, if (is_soft) 3 else 2);
+            // (the pipeline's: a new one binds them again)
+            const key: Key = @bitCast(cmd.pipe_key);
+            const third: c.SDL_GPUTextureSamplerBinding = if (key.soft)
+                .{ .texture = soft.depths, .sampler = ramp_sampler }
+            else
+                .{ .texture = grains, .sampler = grain_sampler };
+            const binds = [3]c.SDL_GPUTextureSamplerBinding{ binding(cmd.tex[0]), binding(cmd.tex[1]), third };
+            c.SDL_BindGPUFragmentSamplers(pass, 0, &binds, if (key.plain) 2 else 3);
         }
         drawer.draw(cmd);
     }
@@ -2517,6 +2527,15 @@ fn createSmaa() bool {
 }
 
 /// A texture with `channels` bytes for a pixel in `table`, the first red
+fn createGrains() ?*c.SDL_GPUTexture {
+    const rgba = gpa.create([grain.size * grain.size][4]u8) catch return null;
+    defer gpa.destroy(rgba);
+    grain.fill(rgba);
+    const t = createTexture(image_format, grain.size, grain.size, 1, c.SDL_GPU_TEXTUREUSAGE_SAMPLER) orelse return null;
+    uploadTexture(t, 0, grain.size, grain.size, @ptrCast(rgba), false);
+    return t;
+}
+
 fn createTable(comptime channels: usize, comptime table: []const u8, comptime size: [2]u32) ?*c.SDL_GPUTexture {
     const count = size[0] * size[1];
     comptime std.debug.assert(table.len == count * channels);

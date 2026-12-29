@@ -75,6 +75,9 @@ VSOut vsMain(VSIn i) {
 
 [[vk::binding(0, 2)]] Sampler2D tex0 : register(t0, space2) : register(s0, space2);
 [[vk::binding(1, 2)]] Sampler2D tex1 : register(t1, space2) : register(s1, space2);
+// fsSoft: the depth of the map, 0 to 1 as in the depth buffer; for the others the
+// random numbers of the grain
+[[vk::binding(2, 2)]] Sampler2D third : register(t2, space2) : register(s2, space2);
 
 struct FSUniforms {
     int4 mode;  // x: texenv (0 none 1 modulate 2 add 3 replace 4 decal)
@@ -95,12 +98,6 @@ struct FSUniforms {
 };
 [[vk::binding(0, 3)]] ConstantBuffer<FSUniforms> fs : register(b0, space3);
 
-float corner(uint n) {
-    n = (n ^ (n >> 15)) * 0x2c1b3c6du;
-    n = (n ^ (n >> 12)) * 0x297a2d39u;
-    return float((n >> 8) & 0xffffu) * (2.0 / 65535.0) - 1.0;
-}
-
 // Random from -1 to 1 at whole numbers and smooth between them; and as if lit
 // from a side, by how it rises there.  0 on average, both
 float grain(float3 p) {
@@ -108,16 +105,13 @@ float grain(float3 p) {
     float3 f = p - cell;
     float3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     float3 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
-    // (the next whole number's product is one factor more)
-    const uint3 factor = uint3(0x8da6b343u, 0xd8163841u, 0xcb1ab31fu);
-    uint3 q = uint3(int3(cell)) * factor, r = q + factor;
-    uint near = q.x ^ q.y, right = r.x ^ q.y, up = q.x ^ r.y, both = r.x ^ r.y;
-    float a = corner(near ^ q.z), b = corner(right ^ q.z);
-    float c = corner(up ^ q.z), d = corner(both ^ q.z);
-    float e = corner(near ^ r.z), g = corner(right ^ r.z);
-    float h = corner(up ^ r.z), k = corner(both ^ r.z);
-    float4 low = float4(a, b - a, c - a, a - b - c + d);
-    float4 high = float4(e, g - e, h - e, e - g - h + k) - low;
+    // the corner where the four of a layer meet; the next layer's are in green
+    // (grain.zig)
+    float2 at = frac((cell.xy + float2(37.0, 17.0) * cell.z + 1.0) / 256.0);
+    float4 l = third.GatherRed(at) * 2.0 - 1.0;
+    float4 h = third.GatherGreen(at) * 2.0 - 1.0;
+    float4 low = float4(l.w, l.z - l.w, l.x - l.w, l.w - l.z - l.x + l.y);
+    float4 high = float4(h.w, h.z - h.w, h.x - h.w, h.w - h.z - h.x + h.y) - low;
     float4 z = low + high * u.z;
     float value = z.x + z.y * u.x + z.z * u.y + z.w * u.x * u.y;
     float3 rise = float3(z.y + z.w * u.y, z.z + z.w * u.x,
@@ -148,15 +142,16 @@ float grainOf(float3 place, float2 st) {
     return sum;
 }
 
-// `cuts` is 1 for what can have parts cut out: a mirror's plane, the alpha test
-float4 shade<let cuts : int>(VSOut i) {
+// `cuts` is 1 for what can have parts cut out: a mirror's plane, the alpha test;
+// `grains` for what can have grain
+float4 shade<let cuts : int, let grains : int>(VSOut i) {
     if (cuts != 0) {
         if (i.clip < 0.0)
             discard;
     }
 
     float4 c = tex0.Sample(i.st0) * i.color;
-    if (fs.detail > 0.0)
+    if (grains != 0 && fs.detail > 0.0)
         c.rgb *= max(1.0 + fs.detail * grainOf(i.local, i.st0), 0.0);
     if (fs.mode.w != 0) {
         // the colour holds the normal
@@ -182,7 +177,7 @@ float4 shade<let cuts : int>(VSOut i) {
     int env = fs.mode.x;
     if (env != 0) {
         float4 t = tex1.Sample(i.st1);
-        if (fs.detail < 0.0)
+        if (grains != 0 && fs.detail < 0.0)
             t.rgb *= max(1.0 - fs.detail * grainOf(i.local, i.st1), 0.0);
         if (env == 1)
             c *= t;
@@ -212,13 +207,13 @@ float4 shade<let cuts : int>(VSOut i) {
 }
 
 [shader("fragment")]
-float4 fsMain(VSOut i) : SV_Target { return shade<1>(i); }
+float4 fsMain(VSOut i) : SV_Target { return shade<1, 1>(i); }
 
 // Where nothing is cut out: a shader that could discard a pixel has the GPU
 // settle the depth after it instead of before, which costs with many samples a
 // pixel
 [shader("fragment")]
-float4 fsSolid(VSOut i) : SV_Target { return shade<0>(i); }
+float4 fsSolid(VSOut i) : SV_Target { return shade<0, 1>(i); }
 
 // What most is drawn with: one texture, or two multiplied (the second is white
 // for one), and nothing else.  Much less for a slow graphics card than the
@@ -239,7 +234,7 @@ float4 fsPlainGamma(VSOut i) : SV_Target {
 // well, the result should be that of the blending without, to the power of e
 [shader("fragment")]
 float4 fsGamma(VSOut i) : SV_Target {
-    float4 c = saturate(shade<1>(i));
+    float4 c = saturate(shade<1, 1>(i));
     float e = fs.soft.x;
     switch (int(fs.soft.y)) {
     case 1:     // 2 d c
@@ -272,16 +267,14 @@ float4 fsGamma(VSOut i) : SV_Target {
     return c;
 }
 
-// r_softSmoke: the depth of the map, 0 to 1 as in the depth buffer
-[[vk::binding(2, 2)]] Sampler2D depths : register(t2, space2) : register(s2, space2);
-
+// r_softSmoke
 float distanceOf(float z) { return fs.soft.z / (2.0 * z - 1.0 + fs.soft.y); }
 
 // Smoke and the like, which fades where it comes close to the map
 [shader("fragment")]
 float4 fsSoft(VSOut i) : SV_Target {
-    float4 c = shade<1>(i);
-    float z = depths.SampleLevel(i.pos.xy * fs.texel, 0).r;
+    float4 c = shade<1, 0>(i);
+    float z = third.SampleLevel(i.pos.xy * fs.texel, 0).r;
     // (the depths have one sample a pixel: at an edge of the map what is drawn
     // can be a little behind what they say, or far behind and in the open)
     float near = saturate(abs(distanceOf(z) - distanceOf(i.pos.z)) / fs.soft.x);
