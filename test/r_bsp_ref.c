@@ -108,6 +108,11 @@ static cvar_t cv_detail;
 cvar_t *r_curveDetail = &cv_detail; /* 0, as 1: curve_test.zig has the others */
 static cvar_t cv_merge;
 cvar_t *r_mergeLightmaps = &cv_merge; /* 0, as tr_bsp.c has none; see r_merge */
+static cvar_t cv_relief;
+cvar_t *r_relief = &cv_relief; /* 0, as tr_bsp.c has none */
+image_t *R_FindImageFile( const char *name, qboolean mipmap, qboolean allowPicmip, int glWrapClampMode ) {
+	abort(); /* only with r_relief */
+}
 
 static jmp_buf r_jmp;
 static char r_err[1024];
@@ -279,6 +284,13 @@ const byte *r_lightmap_pixels( int i ) {
 	return lightmap_pics[i];
 }
 
+/* and where their light comes from, with r_relief */
+static byte *lightfrom_pics[MAX_LIGHTMAPS];
+
+const byte *r_lightfrom_pixels( int i ) {
+	return tr.lightmaps[i] && tr.lightmaps[i]->relief ? lightfrom_pics[i] : NULL;
+}
+
 /* Images: logged with a hash of their pixels. */
 image_t *R_CreateImage( const char *name, const byte *pic, int width, int height, qboolean mipmap,
 	qboolean allowPicmip, int glWrapClampMode ) {
@@ -295,6 +307,11 @@ image_t *R_CreateImage( const char *name, const byte *pic, int width, int height
 		free( lightmap_pics[i] );
 		lightmap_pics[i] = malloc( width * height * 4 );
 		memcpy( lightmap_pics[i], pic, width * height * 4 );
+	}
+	if ( sscanf( name, "*lightfrom%d", &i ) == 1 && i < MAX_LIGHTMAPS ) {
+		free( lightfrom_pics[i] );
+		lightfrom_pics[i] = malloc( width * height * 4 );
+		memcpy( lightfrom_pics[i], pic, width * height * 4 );
 	}
 	img = calloc( 1, sizeof *img );
 	Q_strncpyz( img->imgName, name, sizeof img->imgName );
@@ -342,6 +359,10 @@ void r_settings( int mapOverBrightBits, int overbrightBits, int vertexLight, int
 void r_merge( int largest ) {
 	cv_merge.integer = largest != 0;
 	glConfig.maxTextureSize = largest;
+}
+
+void r_relief_on( int on ) {
+	cv_relief.value = on;
 }
 
 void r_permedia2( int on ) {

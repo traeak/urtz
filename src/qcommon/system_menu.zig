@@ -56,6 +56,7 @@ pub const effects = [_]Setting{
     .{ .label = "Player Shadows:", .cvar = "r_playerShadows", .list = "\"Off\" 0 \"Light\" 0.5 \"Dark\" 1", .low = "0" },
     .{ .label = "Reflections:", .cvar = "r_shine", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 1.5", .low = "0" },
     .{ .label = "Dynamic Lights:", .cvar = "r_dlightMode", .list = "\"Simple\" 0 \"Per-pixel\" 1" },
+    .{ .label = "Surface Relief:", .cvar = "r_relief", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 1.5", .low = "0" },
     .{ .label = "Close-up Detail:", .cvar = "r_textureDetail", .list = "\"Off\" 0 \"Low\" 0.5 \"Mid\" 1 \"High\" 2", .low = "0" },
 };
 

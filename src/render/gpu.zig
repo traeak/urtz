@@ -73,6 +73,9 @@ const shader_q3_plain = ShaderCode.of("q3_plain.frag", "fsPlain");
 /// q3.frag's and q3_plain.frag's with r_gamma in them (r_fastGamma)
 const shader_q3_gamma = ShaderCode.of("q3_gamma.frag", "fsGamma");
 const shader_q3_plain_gamma = ShaderCode.of("q3_plain_gamma.frag", "fsPlainGamma");
+/// A texture with relief under its lightmap, and a dynamic light on one (r_relief)
+const shader_q3_relief = ShaderCode.of("q3_relief.frag", "fsRelief");
+const shader_q3_relief_light = ShaderCode.of("q3_relief_light.frag", "fsReliefLight");
 const shader_clear_vert = ShaderCode.of("clear.vert", "vsMain");
 const shader_clear_frag = ShaderCode.of("clear.frag", "fsMain");
 const shader_present_vert = ShaderCode.of("present.vert", "vsMain");
@@ -147,6 +150,7 @@ const FsUniforms = extern struct {
     /// rhiDraw_t's, and that image's size, the width in the upper half
     detail: f32 = 0,
     detail_size: u32 = 0,
+    relief: [4]f32 = @splat(0),
 };
 
 fn blendedOf(d: *const c.gpuDraw_t) surface_gamma.Blended {
@@ -173,7 +177,8 @@ const Cmd = struct {
     map: bool,
     /// how strongly it reflects, and how blurred (r_shine)
     shine: [2]f32 = .{ 0, 0 },
-    tex: [2]i32,
+    /// the last two with Key.relief
+    tex: [4]i32,
     fs: FsUniforms,
     clear_color: [4]f32,
 };
@@ -558,6 +563,8 @@ var sh_q3_solid: ?*c.SDL_GPUShader = null;
 var sh_q3_plain: ?*c.SDL_GPUShader = null;
 var sh_q3_gamma: ?*c.SDL_GPUShader = null;
 var sh_q3_plain_gamma: ?*c.SDL_GPUShader = null;
+var sh_q3_relief: ?*c.SDL_GPUShader = null;
+var sh_q3_relief_light: ?*c.SDL_GPUShader = null;
 var sh_clear_vert: ?*c.SDL_GPUShader = null;
 var sh_clear_frag: ?*c.SDL_GPUShader = null;
 var sh_present_vert: ?*c.SDL_GPUShader = null;
@@ -839,6 +846,8 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
     sh_q3_plain = createShader(shader_q3_plain, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
     sh_q3_gamma = createShader(shader_q3_gamma, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
     sh_q3_plain_gamma = createShader(shader_q3_plain_gamma, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
+    sh_q3_relief = createShader(shader_q3_relief, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 1);
+    sh_q3_relief_light = createShader(shader_q3_relief_light, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 1);
     sh_clear_vert = createShader(shader_clear_vert, c.SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
     sh_clear_frag = createShader(shader_clear_frag, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
     sh_present_frag = createShader(shader_present_frag, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
@@ -851,7 +860,7 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
     white = createTexture(image_format, 1, 1, 1, c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
     grains = createGrains();
     if (!have_targets or white == null or grains == null or sh_q3_vert == null or sh_q3_frag == null or sh_q3_soft == null or sh_q3_solid == null or sh_q3_plain == null or
-        sh_q3_gamma == null or sh_q3_plain_gamma == null or
+        sh_q3_gamma == null or sh_q3_plain_gamma == null or sh_q3_relief == null or sh_q3_relief_light == null or
         sh_clear_vert == null or sh_clear_frag == null or ramp == null or flat_ramp == null or present_pipe == null or
         present_sampler == null or ramp_sampler == null)
     {
@@ -905,7 +914,7 @@ pub fn shutdown() void {
         if (sp.*) |x| c.SDL_ReleaseGPUSampler(dev, x);
         sp.* = null;
     }
-    for ([_]*?*c.SDL_GPUShader{ &sh_q3_vert, &sh_q3_frag, &sh_q3_soft, &sh_q3_solid, &sh_q3_plain, &sh_q3_gamma, &sh_q3_plain_gamma, &sh_clear_vert, &sh_clear_frag, &sh_present_vert, &sh_present_frag }) |s| {
+    for ([_]*?*c.SDL_GPUShader{ &sh_q3_vert, &sh_q3_frag, &sh_q3_soft, &sh_q3_solid, &sh_q3_plain, &sh_q3_gamma, &sh_q3_plain_gamma, &sh_q3_relief, &sh_q3_relief_light, &sh_clear_vert, &sh_clear_frag, &sh_present_vert, &sh_present_frag }) |s| {
         if (s.*) |x| c.SDL_ReleaseGPUShader(dev, x);
         s.* = null;
     }
@@ -1602,7 +1611,22 @@ const Key = packed struct(u32) {
     plain: bool = false,
     /// with r_gamma in it
     gamma: bool = false,
-    _pad: u4 = 0,
+    /// with relief, and that for a dynamic light
+    relief: bool = false,
+    relief_light: bool = false,
+    _pad: u2 = 0,
+
+    fn shader(key: Key) ?*c.SDL_GPUShader {
+        if (key.relief) return if (key.relief_light) sh_q3_relief_light else sh_q3_relief;
+        if (key.soft) return sh_q3_soft;
+        if (key.gamma) return if (key.plain) sh_q3_plain_gamma else sh_q3_gamma;
+        return if (key.plain) sh_q3_plain else if (key.solid) sh_q3_solid else sh_q3_frag;
+    }
+
+    /// How many textures it has
+    fn textures(key: Key) u32 {
+        return if (key.relief) 5 else if (key.plain) 2 else 3;
+    }
 };
 
 fn blendFactor(f: u4, alpha: bool) c.SDL_GPUBlendFactor {
@@ -1628,7 +1652,7 @@ fn blendFactor(f: u4, alpha: bool) c.SDL_GPUBlendFactor {
 fn pipeline(key: Key) ?*c.SDL_GPUGraphicsPipeline {
     const k: u32 = @bitCast(key);
     if (pipelines.get(k)) |p| return p;
-    const p = createPipeline(key, .{ .frag = if (key.soft) sh_q3_soft else if (key.gamma) (if (key.plain) sh_q3_plain_gamma else sh_q3_gamma) else if (key.plain) sh_q3_plain else if (key.solid) sh_q3_solid else sh_q3_frag, .format = scene_format, .count = samples }) orelse {
+    const p = createPipeline(key, .{ .frag = key.shader(), .format = scene_format, .count = samples }) orelse {
         complain("SDL_CreateGPUGraphicsPipeline({x}) failed: {s}\n", .{ k, sdlError() });
         return null;
     };
@@ -2088,7 +2112,7 @@ fn record(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
     var view: ?u32 = null;
     var vs_view: ?u32 = null;
     var fs: ?FsUniforms = null;
-    var tex: ?[2]i32 = null;
+    var tex: ?[4]i32 = null;
     const grain_sampler = sampler(&.{ .tex = grains.?, .w = grain.size, .h = grain.size, .levels = 1 });
     for (play.cmds.items[@intFromBool(start.skip)..]) |*cmd| {
         if (bound == null or cmd.pipe_key != bound_key) {
@@ -2126,8 +2150,10 @@ fn record(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
                 .{ .texture = soft.depths, .sampler = ramp_sampler }
             else
                 .{ .texture = grains, .sampler = grain_sampler };
-            const binds = [3]c.SDL_GPUTextureSamplerBinding{ binding(cmd.tex[0]), binding(cmd.tex[1]), third };
-            c.SDL_BindGPUFragmentSamplers(pass, 0, &binds, if (key.plain) 2 else 3);
+            var binds: [5]c.SDL_GPUTextureSamplerBinding = undefined;
+            binds[0..3].* = .{ binding(cmd.tex[0]), binding(cmd.tex[1]), third };
+            if (key.relief) binds[3..5].* = .{ binding(cmd.tex[2]), binding(cmd.tex[3]) };
+            c.SDL_BindGPUFragmentSamplers(pass, 0, &binds, key.textures());
         }
         drawer.draw(cmd);
     }
@@ -2279,7 +2305,8 @@ fn softMode(d: *const c.gpuDraw_t) SoftMode {
 
 fn drawKey(d: *const c.gpuDraw_t, fades: SoftMode) Key {
     const solid = fades == .none and d.alphaTest == c.GPU_ATEST_NONE and !clip_on;
-    const plain = solid and d.detail == 0 and d.light[3] == 0 and
+    const rises = solid and d.relief[3] != 0;
+    const plain = solid and !rises and d.detail == 0 and d.light[3] == 0 and
         (d.texEnv == c.GPU_ENV_NONE or d.texEnv == c.GPU_ENV_MODULATE) and
         (by_surface == 1 or blendedOf(d) == .other);
     return .{
@@ -2299,9 +2326,11 @@ fn drawKey(d: *const c.gpuDraw_t, fades: SoftMode) Key {
             (d.alphaTest == c.GPU_ATEST_LT_80 or d.alphaTest == c.GPU_ATEST_GE_80),
         .soft = fades != .none,
         // (with one sample a pixel it gains little, and changing shaders costs)
-        .solid = samples != c.SDL_GPU_SAMPLECOUNT_1 and solid and !plain,
+        .solid = samples != c.SDL_GPU_SAMPLECOUNT_1 and solid and !plain and !rises,
         .plain = plain,
         .gamma = by_surface != 1 and fades == .none,
+        .relief = rises,
+        .relief_light = rises and d.light[3] != 0,
     };
 }
 
@@ -2399,9 +2428,13 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
     cmd.map = d.map != 0;
     cmd.shine = d.shine;
     // (none: white)
-    cmd.tex = .{ d.tex[0], if (d.texEnv == c.GPU_ENV_NONE) -1 else d.tex[1] };
+    cmd.tex = .{ d.tex[0], if (d.texEnv == c.GPU_ENV_NONE) -1 else d.tex[1], -1, -1 };
     cmd.fs = .{ .mode = .{ d.texEnv, d.alphaTest, @intFromBool(key.alpha_coverage), 0 } };
     if (key.gamma) cmd.fs.soft = .{ by_surface, @floatFromInt(@backingInt(blendedOf(d))), 0, 0 };
+    if (key.relief) {
+        cmd.tex[2..4].* = d.reliefTex;
+        cmd.fs.relief = d.relief;
+    }
     if (d.detail != 0) {
         cmd.fs.detail = d.detail;
         cmd.fs.detail_size = cast(u32, d.detailSize[0]) << 16 | cast(u32, d.detailSize[1]);
@@ -3671,7 +3704,7 @@ export fn UrtGpu_TestDepth(count: c_int, points: [*]const c.gpuDepthTest_t, visi
             .first_index = first,
             .num_indices = 3,
             .vertex_offset = cast(i32, base),
-            .tex = .{ -1, -1 },
+            .tex = @splat(-1),
             .fs = .{},
             .clear_color = .{ 0, 0, 0, 0 },
         }) catch return;

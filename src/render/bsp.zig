@@ -27,6 +27,7 @@ const stitch = @import("stitch.zig");
 const c = @import("renderer_c");
 const sway = @import("sway.zig");
 const light_pages = @import("light_pages.zig");
+const relief = @import("relief.zig");
 
 const vec3 = [3]f32;
 
@@ -391,6 +392,9 @@ const Loader = struct {
     bad_lightmaps: u32 = 0,
     /// The file from the first lightmap on
     lightmap_data: []const u8 = &.{},
+    /// 2: after each comes one of where its light comes from (relief.zig), and
+    /// the numbers here are those of the pairs
+    every: usize = 1,
     max_intensity: f32 = 0,
     /// r_mergeLightmaps
     merged: ?Merged = null,
@@ -435,8 +439,9 @@ const Loader = struct {
         const buf = l.lump(.lightmaps);
         if (buf.len == 0) return;
         const size = LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3;
-        var n: c_int = count(buf.len / size);
-        if (n == 1) {
+        if (relief.directed(l.lump(.entities), buf.len / size) and l.inPairs()) l.every = 2;
+        var n: c_int = count(buf.len / size / l.every);
+        if (n == 1 and l.every == 1) {
             //FIXME: HACK: maps with only one lightmap turn up fullbright for some reason.
             //this avoids this, but isn't the correct solution.
             n += 1;
@@ -452,7 +457,7 @@ const Loader = struct {
         if (l.settings.vertexLight) return;
 
         l.lightmap_data = l.file.data[@intFromPtr(buf.ptr) - @intFromPtr(l.file.data.ptr) ..];
-        if (c.r_mergeLightmaps.*.integer == 0 or !l.mergeLightmaps(buf.len / size)) {
+        if (c.r_mergeLightmaps.*.integer == 0 or !l.mergeLightmaps(buf.len / size / l.every)) {
             for (0..cast(usize, n)) |i| l.ownLightmap(i, i);
         }
         if (l.settings.lightmapMode == 2) {
@@ -460,11 +465,39 @@ const Loader = struct {
         }
     }
 
+    /// Whether surfaces have only the first of each two lightmaps
+    fn inPairs(l: *Loader) bool {
+        const all = l.table(bsp.Surface, .surfaces);
+        for (0..all.len()) |i| {
+            const lm = all.get(i).lightmap_num;
+            if (0 < lm and @rem(lm, 2) != 0) return false;
+        }
+        return true;
+    }
+
+    /// A surface's lightmap
+    fn lightmapOf(l: *const Loader, ds: bsp.Surface) i32 {
+        return if (0 < ds.lightmap_num) @divTrunc(ds.lightmap_num, cast(i32, l.every)) else ds.lightmap_num;
+    }
+
+    /// Where the light of tr.lightmaps[to] comes from, for r_relief
+    fn directions(l: *Loader, to: usize, pixels: []light_pages.Pixel, width: usize, height: usize) void {
+        if (!l.wantsDirections() or c.tr.lightmaps[to] == null) return;
+        c.tr.lightmaps[to].*.relief = c.R_CreateImage(c.va(@constCast("*lightfrom%d"), cast(c_int, to)), @ptrCast(pixels.ptr), cast(c_int, width), cast(c_int, height), c.qfalse, c.qfalse, c.GL_CLAMP);
+    }
+
+    fn wantsDirections(l: *const Loader) bool {
+        return l.every == 2 and 0 < c.r_relief.*.value;
+    }
+
     /// The file's `i`th lightmap as an image of its own, tr.lightmaps[to]
     fn ownLightmap(l: *Loader, i: usize, to: usize) void {
         var image: light_pages.Tile = undefined;
         l.lightmapPixels(i, &image);
         c.tr.lightmaps[to] = c.R_CreateImage(c.va(@constCast("*lightmap%d"), cast(c_int, to)), @ptrCast(&image), LIGHTMAP_SIZE, LIGHTMAP_SIZE, c.qfalse, c.qfalse, c.GL_CLAMP);
+        if (!l.wantsDirections()) return;
+        l.directionPixels(i, &image);
+        l.directions(to, &image, LIGHTMAP_SIZE, LIGHTMAP_SIZE);
     }
 
     /// r_mergeLightmaps: all on a few pages, the first of tr.lightmaps.  The
@@ -487,10 +520,25 @@ const Loader = struct {
                 layout.put(page, i, &image);
             }
             c.tr.lightmaps[p] = c.R_CreateImage(c.va(@constCast("*lightmap%d"), cast(c_int, p)), @ptrCast(page.ptr), cast(c_int, layout.width), cast(c_int, layout.height), c.qfalse, c.qfalse, c.GL_CLAMP);
+            if (!l.wantsDirections()) continue;
+            @memset(page, .{ 128, 128, 128, 255 });
+            for (first..@min(first + layout.room(), n)) |i| {
+                var image: light_pages.Tile = undefined;
+                l.directionPixels(i, &image);
+                layout.put(page, i, &image);
+            }
+            l.directions(p, page, layout.width, layout.height);
         }
         c.tr.numLightmaps = cast(c_int, pages + n);
         l.merged = .{ .layout = layout, .pages = pages, .n = n };
         return true;
+    }
+
+    /// Where the light of the `i`th comes from
+    fn directionPixels(l: *Loader, i: usize, image: *light_pages.Tile) void {
+        const size = LIGHTMAP_SIZE * LIGHTMAP_SIZE * 3;
+        const src = l.lightmap_data[(2 * i + 1) * size ..][0..size]; // (within the lump: directed)
+        for (image, 0..) |*to, j| to.* = src[j * 3 ..][0..3].* ++ [1]u8{255};
     }
 
     fn lightmapPixels(l: *Loader, i: usize, image: *light_pages.Tile) void {
@@ -499,7 +547,7 @@ const Loader = struct {
         // follows it in the file, and zeros past the file's end.
         var src: [size]u8 = @splat(0);
         const data = l.lightmap_data;
-        const from = @min(i * size, data.len);
+        const from = @min(i * l.every * size, data.len);
         const avail = data[from..][0..@min(size, data.len - from)];
         @memcpy(src[0..avail.len], avail);
         for (image, 0..) |*to, j| {
@@ -627,7 +675,7 @@ const Loader = struct {
 
     /// The shader of a surface with a lightmap, and where that is
     fn litShader(l: *Loader, ds: bsp.Surface, verts: bsp.Table(DrawVert)) Lit {
-        const lm = ds.lightmap_num;
+        const lm = l.lightmapOf(ds);
         const m = l.merged orelse return .{ .shader = l.shader(ds.shader_num, lm), .at = null };
         if (lm < 0) return .{ .shader = l.shader(ds.shader_num, lm), .at = null };
         const number = cast(usize, lm);
@@ -1153,6 +1201,7 @@ export fn RE_LoadWorldMap(map_name: [*:0]const u8) void {
     l.planes();
     l.fogs();
     l.surfaces();
+    relief.load();
     l.marksurfaces();
     l.nodesAndLeafs();
     l.submodels();

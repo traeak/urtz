@@ -25,6 +25,7 @@ struct FSUniforms_0
     float2 texel_0;
     float detail_0;
     uint detailSize_0;
+    float4 relief_0;
 };
 
 struct KernelContext_0

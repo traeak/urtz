@@ -7,6 +7,7 @@
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
+const relief = @import("relief.zig");
 const states = @import("states.zig");
 const still = @import("still.zig");
 
@@ -92,10 +93,12 @@ fn stages(shader: *const c.shader_t, flat: bool, fades: bool, swapped: bool) voi
     const lightmapped = shader.optimalStageIteratorFunc == &c.RB_StageIteratorLightmappedMultitexture;
     const generic = !lightmapped and shader.optimalStageIteratorFunc != &c.RB_StageIteratorVertexLitTexture;
     if (generic) d.polygonOffset = shader.polygonOffset;
+    const rises = 0 < c.r_relief.*.value and relief.of(shader) != null;
     if (lightmapped) {
         d.stateBits = c.GLS_DEFAULT;
         d.texEnv1 = c.GL_MODULATE;
         make(&d);
+        if (rises) risen(&d);
     } else for (shader.stages) |stage| {
         if (stage == null) break;
         d.stateBits = stage.*.stateBits;
@@ -103,6 +106,7 @@ fn stages(shader: *const c.shader_t, flat: bool, fades: bool, swapped: bool) voi
         d.image[1] = if (generic) stage.*.bundle[1].image[0] else null;
         d.texEnv1 = if (d.image[1] != null) shader.multitextureEnv else 0;
         make(&d);
+        if (rises and d.image[1] != null and relief.takes(&d)) risen(&d);
         if (!generic) break;
     }
     d.image[1] = null;
@@ -111,6 +115,7 @@ fn stages(shader: *const c.shader_t, flat: bool, fades: bool, swapped: bool) voi
         d.stateBits = states.light(false);
         d.light[3] = @floatFromInt(@intFromBool(c.r_dlightMode.*.integer != 0)); // (as shade.zig chooses)
         c.rhi.Prepare.?(&d);
+        if (rises and d.light[3] != 0) risen(&d);
         d.light[3] = 0;
     }
     // (the first is for what is in none)
@@ -118,6 +123,13 @@ fn stages(shader: *const c.shader_t, flat: bool, fades: bool, swapped: bool) voi
         d.stateBits = states.fog(shader);
         c.rhi.Prepare.?(&d);
     }
+}
+
+/// With the depth of r_relief
+fn risen(d: *c.rhiDraw_t) void {
+    d.relief[3] = 1;
+    c.rhi.Prepare.?(d);
+    d.relief[3] = 0;
 }
 
 /// And with the grain of r_textureDetail, which some of the map gets

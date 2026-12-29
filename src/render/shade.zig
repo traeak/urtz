@@ -8,6 +8,7 @@ const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
 const calc = @import("shade_calc.zig");
+const relief = @import("relief.zig");
 const soft = @import("soft.zig");
 const still = @import("still.zig");
 const states = @import("states.zig");
@@ -283,6 +284,7 @@ fn drawStored() void {
         }
         still.from(&d, i);
         setDetail(&d, stage);
+        relief.set(&d, stage);
         draw(&d);
     }
 }
@@ -326,6 +328,7 @@ fn drawStages() void {
             setModelLight(&d, &light);
         }
         setDetail(&d, stage);
+        relief.set(&d, stage);
         draw(&d);
 
         // allow skipping out to show just lightmaps during development
@@ -471,6 +474,7 @@ fn drawPixelDlights() void {
         d.color = color ++ [1]f32{1 / cast(f32, times)};
         d.light = dl.transformed ++ [1]f32{1 / reach};
         setTexture(&d, 0, c.tr.whiteImage, &no_coords, 0);
+        relief.setLight(&d, tess.shader, &tess.texCoords[0][0], @sizeOf([2][2]f32));
         d.stateBits = states.light(dl.additive != 0);
         for (0..cast(usize, times)) |_| draw(&d);
         c.backEnd.pc.c_totalIndexes +%= d.numIndexes * times;
@@ -544,6 +548,7 @@ export fn RB_StageIteratorLightmappedMultitexture() void {
     d.texEnv1 = if (c.r_lightmap.*.integer != 0) c.GL_REPLACE else c.GL_MODULATE;
     if (still.on) still.from(&d, 0);
     setDetail(&d, stage);
+    relief.set(&d, stage);
     draw(&d);
     drawLightsAndFog(0);
 }

@@ -78,6 +78,8 @@ typedef struct {
 	float			shine[2];		/* as rhiDraw_t's */
 	float			detail;			/* as rhiDraw_t's */
 	int				detailSize[2];	/* that image's width and height */
+	float			relief[4];		/* as rhiDraw_t's */
+	int				reliefTex[2];
 	int				shadow;			/* as rhiDraw_t's */
 	int				entity;			/* as rhiDraw_t's */
 	int				entityIndexes;

@@ -164,6 +164,7 @@ fn stateOf(d: *const c.rhiDraw_t) c.gpuDraw_t {
     g.soft = d.soft;
     g.light = d.light;
     g.detail = d.detail;
+    g.relief = d.relief;
     if (d.image[1] != null) g.texEnv = texEnv(d.texEnv1);
     return g;
 }
@@ -185,6 +186,9 @@ fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
     g.modelLight = d.*.modelLight;
     g.shine = d.*.shine;
     g.detailSize = d.*.detailSize;
+    if (d.*.relief[3] != 0) for (&g.reliefTex, d.*.reliefImage) |*to, image| {
+        to.* = if (image == null) -1 else texture(image);
+    };
     g.map = @intFromBool(d.*.map != 0);
     g.shadow = d.*.shadow;
     g.entity = d.*.entity;

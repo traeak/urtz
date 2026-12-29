@@ -33,6 +33,7 @@ const list = std.StaticStringMapWithEql(Shine, std.ascii.eqlIgnoreCase).initComp
     .{ "textures/egypt/ivorybrown", floor },
     .{ "textures/walls/rosaferula", floor },
     .{ "textures/ut_turnpike/golgotha_wount", floor },
+    .{ "textures/ut_turnpike2/golgotha_wount", floor },
     .{ "textures/ut4_suburbs/wood_vert", floor },
     .{ "textures/bbq/tilefloor2", floor },
     .{ "textures/ut4_firingrange/mainwood", floor },

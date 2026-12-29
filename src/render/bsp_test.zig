@@ -32,6 +32,8 @@ extern fn r_permedia2(on: c_int) void;
 extern fn r_merge(largest: c_int) void;
 extern fn r_lightmap_pixels(i: c_int) ?[*]const light_pages.Pixel;
 extern fn r_num_lightmaps() c_int;
+extern fn r_lightfrom_pixels(i: c_int) ?[*]const light_pages.Pixel;
+extern fn r_relief_on(on: c_int) void;
 extern fn r_loaded_already(on: c_int) void;
 extern fn r_set_vis(vis: ?[*]const u8) void;
 extern fn r_reset() void;
@@ -637,6 +639,127 @@ test "generated maps load as tr_bsp.c loads them, under varied settings" {
 
 fn lightmapOf(s: *const r.Surface) c_int {
     return @as(*const c_.shader_t, @ptrCast(@alignCast(s.shader.?))).lightmapIndex;
+}
+
+test {
+    _ = @import("relief.zig");
+}
+
+test "r_relief: a map with where its light comes from has the same light, and that too" {
+    defer defaultSettings();
+    defer r_merge(0);
+    defer r_relief_on(0);
+    const size = 128 * 128 * 3;
+    var maps: usize = 0;
+    var odd: usize = 0;
+    var merged: usize = 0;
+    for (0..300) |seed| {
+        errdefer std.debug.print("map {d}\n", .{seed});
+        var prng: std.Random.DefaultPrng = .init(seed);
+        const rr = prng.random();
+        var g: Gen = .{ .r = rr };
+        defer g.deinit();
+        try g.generate();
+        const n = cast(usize, g.num_lightmaps);
+        if (n < 2) continue;
+        maps += 1;
+        r_settings(rr.intRangeAtMost(c_int, 0, 2), 0, 0, 0, 0, 0, 4, 1024);
+        const pages: usize = if (rr.boolean()) 1 else 0;
+        if (pages != 0) merged += 1;
+        r_merge(if (pages != 0) 2048 else 0);
+
+        // without: what each surface has, and the light itself
+        const map = try g.bytes();
+        defer gpa.free(map);
+        r_reset();
+        r_hunk_reset();
+        try testing.expectEqual(0, r_try_load(0, "maps/test.bsp", map.ptr, cast(c_int, map.len)));
+        const total = cast(usize, r_num_lightmaps());
+        try testing.expectEqual(pages + n, total);
+        const surfaces = try gpa.alloc(c_int, cast(usize, w.numsurfaces));
+        defer gpa.free(surfaces);
+        for (surfaces, w.surfaces.?) |*to, *s| to.* = lightmapOf(s);
+        const layout = light_pages.Layout.init(n, 2048).?;
+        const page = layout.width * layout.height;
+        const light = try gpa.alloc(light_pages.Pixel, page + n * 128 * 128);
+        defer gpa.free(light);
+        if (pages != 0) @memcpy(light[0..page], r_lightmap_pixels(0).?);
+        // (with pages, those of single lightmaps are only made for the surfaces that need them)
+        var has: [8]bool = @splat(false);
+        for (surfaces) |lm| if (cast(c_int, pages) <= lm and lm < cast(c_int, total)) {
+            const k = cast(usize, lm) - pages;
+            has[k] = true;
+            @memcpy(light[page + k * 128 * 128 ..][0 .. 128 * 128], r_lightmap_pixels(lm).?);
+        };
+
+        // the same map with a second one after each
+        const from = try gpa.alloc(u8, n * size);
+        defer gpa.free(from);
+        rr.bytes(from);
+        const alone = try gpa.dupe(u8, g.lightmaps.items[0 .. n * size]);
+        defer gpa.free(alone);
+        g.lightmaps.clearRetainingCapacity();
+        for (0..n) |i| {
+            try g.lightmaps.appendSlice(gpa, alone[i * size ..][0..size]);
+            try g.lightmaps.appendSlice(gpa, from[i * size ..][0..size]);
+        }
+        for (g.surfaces.items) |*s| if (0 < s.lightmap_num) {
+            s.lightmap_num *= 2;
+        };
+        try g.entities.insertSlice(gpa, 2, "\"_q3map2_cmdline\" \"-light -fast -deluxe\"\n");
+        const both = try g.bytes();
+        defer gpa.free(both);
+        for ([_]c_int{ 0, 1 }) |on| {
+            r_reset();
+            r_hunk_reset();
+            r_relief_on(on);
+            try testing.expectEqual(0, r_try_load(0, "maps/test.bsp", both.ptr, cast(c_int, both.len)));
+            r_relief_on(0);
+            try testing.expectEqual(total, cast(usize, r_num_lightmaps()));
+            for (surfaces, w.surfaces.?) |lm, *s| try testing.expectEqual(lm, lightmapOf(s));
+            if (pages != 0) {
+                try testing.expectEqualSlices(light_pages.Pixel, light[0..page], r_lightmap_pixels(0).?[0..page]);
+                if (on == 0) try testing.expectEqual(null, r_lightfrom_pixels(0)) else {
+                    const want = try gpa.alloc(light_pages.Pixel, page);
+                    defer gpa.free(want);
+                    @memset(want, .{ 128, 128, 128, 255 });
+                    for (0..n) |i| {
+                        const t = tileOf(from[i * size ..][0..size]);
+                        layout.put(want, i, &t);
+                    }
+                    try testing.expectEqualSlices(light_pages.Pixel, want, r_lightfrom_pixels(0).?[0..page]);
+                }
+            }
+            for (has[0..n], 0..) |used, i| if (used) {
+                const lm = cast(c_int, pages + i);
+                try testing.expectEqualSlices(light_pages.Pixel, light[page + i * 128 * 128 ..][0 .. 128 * 128], r_lightmap_pixels(lm).?[0 .. 128 * 128]);
+                if (on == 0) try testing.expectEqual(null, r_lightfrom_pixels(lm)) else {
+                    const t = tileOf(from[i * size ..][0..size]);
+                    try testing.expectEqualSlices(light_pages.Pixel, &t, r_lightfrom_pixels(lm).?[0 .. 128 * 128]);
+                }
+            };
+        }
+        // a surface with one of the second: they aren't pairs, and all are light
+        for (g.surfaces.items) |*s| if (0 <= s.lightmap_num) {
+            s.lightmap_num = 1;
+            const other = try g.bytes();
+            defer gpa.free(other);
+            r_reset();
+            r_hunk_reset();
+            try testing.expectEqual(0, r_try_load(0, "maps/test.bsp", other.ptr, cast(c_int, other.len)));
+            try testing.expectEqual(pages + 2 * n, cast(usize, r_num_lightmaps()));
+            odd += 1;
+            break;
+        };
+    }
+    std.debug.print("maps with where their light comes from: {d}, {d} of them on pages, {d} not in pairs\n", .{ maps, merged, odd });
+    try testing.expect(30 < maps and 10 < merged and 10 < odd);
+}
+
+fn tileOf(rgb: *const [128 * 128 * 3]u8) light_pages.Tile {
+    var out: light_pages.Tile = undefined;
+    for (&out, 0..) |*to, i| to.* = rgb[i * 3 ..][0..3].* ++ [1]u8{255};
+    return out;
 }
 
 test "r_mergeLightmaps: the same light, from larger pages" {

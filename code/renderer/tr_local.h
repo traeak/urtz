@@ -106,6 +106,7 @@ typedef struct image_s {
 	int			wrapClampMode;		// GL_CLAMP or GL_REPEAT
 
 	struct image_s*	next;
+	struct image_s*	relief;			// r_relief: how this texture rises, or where this lightmap's light comes from; or NULL
 } image_t;
 
 //===============================================================================
@@ -1055,6 +1056,7 @@ extern	cvar_t	*r_singleShader;				// make most world faces use default shader
 extern	cvar_t	*r_roundImagesDown;
 extern	cvar_t	*r_exactTextures;			// not in tr_image.c, only in image.zig
 extern	cvar_t	*r_textureDetail;			// grain up close (only src/render/shade.zig)
+extern	cvar_t	*r_relief;				// depth in textures that come with it (only src/render/relief.zig)
 extern	cvar_t	*r_colorMipLevels;				// development aid to see texture mip usage
 extern	cvar_t	*r_picmip;						// controls picmip values
 extern	cvar_t	*r_swapInterval;

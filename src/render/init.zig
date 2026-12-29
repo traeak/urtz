@@ -51,6 +51,7 @@ pub const cvars = [_]Cvar{
     .{ .name = "r_roundImagesDown", .default = "1", .flags = archive | latch },
     .{ .name = "r_exactTextures", .default = "1", .flags = archive | latch },
     .{ .name = "r_textureDetail", .default = "0", .flags = archive },
+    .{ .name = "r_relief", .default = "0", .flags = archive },
     .{ .name = "r_colorMipLevels", .default = "0", .flags = latch },
     .{ .name = "r_detailtextures", .default = "1", .flags = archive | latch, .pointer = "r_detailTextures" },
     .{ .name = "r_texturebits", .default = "0", .flags = archive | latch },

@@ -101,6 +101,10 @@ typedef struct {
 	float			shine[2];		/* r_shine: how strongly it reflects, 0 to 1, and how blurred */
 	float			detail;			/* r_textureDetail: how much grain image[0] gets up close; below 0: image[1] */
 	int				detailSize[2];	/* that image's width and height */
+	/* relief[3] != 0: r_relief, how much of its relief image[0] gets (or, with 'light', what has its
+	   coordinates); below 0: image[1].  Before it where the eye is, in the space of xyz */
+	float			relief[4];
+	struct image_s	*reliefImage[2];	/* how it rises, and with the lightmap's coordinates where the light comes from */
 
 	/* != 0: not to be seen, but in the light's picture of a player's shadow (Shadows): 1 + 2 * its
 	   number for the player, 2 + 2 * its number for the map near them */

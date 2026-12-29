@@ -21,6 +21,7 @@ struct FSUniforms_0
     float2 texel_0;
     float detail_0;
     uint detailSize_0;
+    float4 relief_0;
 };
 
 struct KernelContext_0
@@ -267,6 +268,56 @@ float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_
     return c_0;
 }
 
+float4 withGamma_0(float4 c_1, KernelContext_0 thread* kernelContext_3)
+{
+    thread float4 _S31 = saturate(c_1);
+    float e_0 = kernelContext_3->fs_0->soft_0.x;
+    switch(int(kernelContext_3->fs_0->soft_0.y))
+    {
+    case int(1):
+        {
+            _S31.xyz = pow(float3(2.0f)  * _S31.xyz, float3(e_0) ) * float3(0.5f) ;
+            break;
+        }
+    case int(2):
+        {
+            float3 _S32 = float3(1.0f) ;
+            _S31.xyz = pow(_S32 + _S31.xyz, float3(e_0) ) - _S32;
+            break;
+        }
+    case int(3):
+        {
+            float3 _S33 = float3(1.0f) ;
+            _S31.xyz = _S33 - pow(_S33 - _S31.xyz, float3(e_0) );
+            break;
+        }
+    case int(4):
+        {
+            float light_3 = (_S31.x + _S31.y + _S31.z) / 3.0f;
+            _S31.xyz = pow(_S31.xyz, float3(e_0) );
+            _S31.w = mix(1.0f - pow(1.0f - _S31.w, e_0), pow(_S31.w, e_0), light_3);
+            break;
+        }
+    case int(5):
+        {
+            _S31.xyz = pow(_S31.xyz * float3(_S31.w)  + float3(0.15000000596046448f) , float3(e_0) ) - float3(pow(0.15000000596046448f, e_0)) ;
+            _S31.w = 1.0f;
+            break;
+        }
+    case int(6):
+        {
+            _S31.xyz = pow(_S31.xyz + float3(0.15000000596046448f) , float3(e_0) ) - float3(pow(0.15000000596046448f, e_0)) ;
+            break;
+        }
+    default:
+        {
+            _S31.xyz = pow(_S31.xyz, float3(e_0) );
+            break;
+        }
+    }
+    return _S31;
+}
+
 struct pixelOutput_0
 {
     float4 output_0 [[color(0)]];
@@ -281,70 +332,26 @@ struct pixelInput_0
     float3 local_1 [[user(TEXCOORD_4)]];
 };
 
-[[fragment]] pixelOutput_0 fsGamma(pixelInput_0 _S31 [[stage_in]], float4 pos_1 [[position]], texture2d<float, access::sample> tex0_texture_1 [[texture(0)]], sampler tex0_sampler_1 [[sampler(0)]], FSUniforms_0 constant* fs_1 [[buffer(0)]], texture2d<float, access::sample> third_texture_1 [[texture(2)]], sampler third_sampler_1 [[sampler(2)]], texture2d<float, access::sample> tex1_texture_1 [[texture(1)]], sampler tex1_sampler_1 [[sampler(1)]])
+[[fragment]] pixelOutput_0 fsGamma(pixelInput_0 _S34 [[stage_in]], float4 pos_1 [[position]], texture2d<float, access::sample> tex0_texture_1 [[texture(0)]], sampler tex0_sampler_1 [[sampler(0)]], FSUniforms_0 constant* fs_1 [[buffer(0)]], texture2d<float, access::sample> third_texture_1 [[texture(2)]], sampler third_sampler_1 [[sampler(2)]], texture2d<float, access::sample> tex1_texture_1 [[texture(1)]], sampler tex1_sampler_1 [[sampler(1)]])
 {
-    thread KernelContext_0 kernelContext_3;
-    (&kernelContext_3)->tex0_texture_0 = tex0_texture_1;
-    (&kernelContext_3)->tex0_sampler_0 = tex0_sampler_1;
-    (&kernelContext_3)->fs_0 = fs_1;
-    (&kernelContext_3)->third_texture_0 = third_texture_1;
-    (&kernelContext_3)->third_sampler_0 = third_sampler_1;
-    (&kernelContext_3)->tex1_texture_0 = tex1_texture_1;
-    (&kernelContext_3)->tex1_sampler_0 = tex1_sampler_1;
-    thread VSOut_0 _S32;
-    (&_S32)->pos_0 = pos_1;
-    (&_S32)->color_0 = _S31.color_1;
-    (&_S32)->st0_0 = _S31.st0_1;
-    (&_S32)->st1_0 = _S31.st1_1;
-    (&_S32)->clip_0 = _S31.clip_1;
-    (&_S32)->local_0 = _S31.local_1;
-    float4 _S33 = shade_0(&_S32, &kernelContext_3);
-    thread float4 c_1 = saturate(_S33);
-    float e_0 = (&kernelContext_3)->fs_0->soft_0.x;
-    switch(int((&kernelContext_3)->fs_0->soft_0.y))
-    {
-    case int(1):
-        {
-            c_1.xyz = pow(float3(2.0f)  * c_1.xyz, float3(e_0) ) * float3(0.5f) ;
-            break;
-        }
-    case int(2):
-        {
-            float3 _S34 = float3(1.0f) ;
-            c_1.xyz = pow(_S34 + c_1.xyz, float3(e_0) ) - _S34;
-            break;
-        }
-    case int(3):
-        {
-            float3 _S35 = float3(1.0f) ;
-            c_1.xyz = _S35 - pow(_S35 - c_1.xyz, float3(e_0) );
-            break;
-        }
-    case int(4):
-        {
-            float light_3 = (c_1.x + c_1.y + c_1.z) / 3.0f;
-            c_1.xyz = pow(c_1.xyz, float3(e_0) );
-            c_1.w = mix(1.0f - pow(1.0f - c_1.w, e_0), pow(c_1.w, e_0), light_3);
-            break;
-        }
-    case int(5):
-        {
-            c_1.xyz = pow(c_1.xyz * float3(c_1.w)  + float3(0.15000000596046448f) , float3(e_0) ) - float3(pow(0.15000000596046448f, e_0)) ;
-            c_1.w = 1.0f;
-            break;
-        }
-    case int(6):
-        {
-            c_1.xyz = pow(c_1.xyz + float3(0.15000000596046448f) , float3(e_0) ) - float3(pow(0.15000000596046448f, e_0)) ;
-            break;
-        }
-    default:
-        {
-            c_1.xyz = pow(c_1.xyz, float3(e_0) );
-            break;
-        }
-    }
-    pixelOutput_0 _S36 = { c_1 };
-    return _S36;
+    thread KernelContext_0 kernelContext_4;
+    (&kernelContext_4)->tex0_texture_0 = tex0_texture_1;
+    (&kernelContext_4)->tex0_sampler_0 = tex0_sampler_1;
+    (&kernelContext_4)->fs_0 = fs_1;
+    (&kernelContext_4)->third_texture_0 = third_texture_1;
+    (&kernelContext_4)->third_sampler_0 = third_sampler_1;
+    (&kernelContext_4)->tex1_texture_0 = tex1_texture_1;
+    (&kernelContext_4)->tex1_sampler_0 = tex1_sampler_1;
+    thread VSOut_0 _S35;
+    (&_S35)->pos_0 = pos_1;
+    (&_S35)->color_0 = _S34.color_1;
+    (&_S35)->st0_0 = _S34.st0_1;
+    (&_S35)->st1_0 = _S34.st1_1;
+    (&_S35)->clip_0 = _S34.clip_1;
+    (&_S35)->local_0 = _S34.local_1;
+    float4 _S36 = shade_0(&_S35, &kernelContext_4);
+    float4 _S37 = withGamma_0(_S36, &kernelContext_4);
+    pixelOutput_0 _S38 = { _S37 };
+    return _S38;
 }
 

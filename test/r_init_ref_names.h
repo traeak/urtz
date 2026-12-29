@@ -103,6 +103,7 @@
 #define r_roundImagesDown ref_r_roundImagesDown
 #define r_exactTextures ref_r_exactTextures
 #define r_textureDetail ref_r_textureDetail
+#define r_relief ref_r_relief
 #define r_saveFontData ref_r_saveFontData
 #define r_shadows ref_r_shadows
 #define r_showImages ref_r_showImages

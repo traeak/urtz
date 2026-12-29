@@ -532,7 +532,7 @@ test "draws that say they have the same indexes do" {
 // ---- what is made while a map loads (prepare.zig) ---------------------------
 
 const Prepared = struct {
-    const State = struct { bits: c_ulong, cull: c_int, offset: bool, fades: bool, general: bool, cut: bool = false };
+    const State = struct { bits: c_ulong, cull: c_int, offset: bool, fades: bool, general: bool, rises: bool, cut: bool = false };
     var cut = false;
     var drawn: [300]State = undefined;
     var drawn_count: usize = 0;
@@ -543,10 +543,11 @@ const Prepared = struct {
     var effects: c_int = 0;
 
     fn stateOf(d: *const c.rhiDraw_t) State {
-        return .{ .bits = d.stateBits, .cull = d.cullType, .offset = d.polygonOffset != 0, .fades = 0 < d.soft, .general = general(d) };
+        return .{ .bits = d.stateBits, .cull = d.cullType, .offset = d.polygonOffset != 0, .fades = 0 < d.soft, .general = general(d), .rises = d.relief[3] != 0 };
     }
     /// Not with gpu.zig's shader for only textures, multiplied
     fn general(d: *const c.rhiDraw_t) bool {
+        if (d.relief[3] != 0) return d.light[3] != 0; // (one shader for the rest)
         return d.light[3] != 0 or d.detail != 0 or (d.image[1] != null and d.texEnv1 != c.GL_MODULATE);
     }
     fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
@@ -602,7 +603,12 @@ test "how a shader is drawn was prepared" {
     var mirrored: usize = 0;
     var detailed: usize = 0;
     var added: usize = 0;
+    var risen: [2]usize = .{ 0, 0 };
     defer c.r_textureDetail.*.value = 0;
+    defer c.r_relief.*.value = 0;
+    defer for (&images) |*im| {
+        im.relief = null;
+    };
     for (0..8000) |i| {
         setup(r);
         newShader(r, 1 + pick(r, 4), 0);
@@ -611,6 +617,9 @@ test "how a shader is drawn was prepared" {
         s_cvar(@backingInt(Cvar.dlight_mode), cast(c_int, i / 3 % 2));
         const grainy = i % 5 == 0;
         c.r_textureDetail.*.value = if (grainy) 1 else 0;
+        const deep = i % 7 < 3;
+        c.r_relief.*.value = if (deep) 1 else 0;
+        for (&images) |*im| im.relief = if (deep) &images[5] else null;
         s_brightness(1);
         for (&dlights) |*d| {
             d.additive = 0; // the game's are few
@@ -621,6 +630,19 @@ test "how a shader is drawn was prepared" {
             s.rgbGen = c.CGEN_IDENTITY;
             s.alphaGen = c.AGEN_IDENTITY;
             for (&s.bundle) |*bundle| bundle.numTexMods = 0;
+        }
+        // a wall as most are: a texture and its lightmap, multiplied
+        if (deep and r.boolean()) {
+            const s = &stages[0];
+            s.stateBits = c.GLS_DEPTHMASK_TRUE;
+            shader.multitextureEnv = c.GL_MODULATE;
+            for (&s.bundle, images[0..2], 0..) |*bundle, *image, k| {
+                bundle.image[0] = image;
+                bundle.numImageAnimations = 1;
+                bundle.isVideoMap = 0;
+                bundle.isLightmap = @intCast(k);
+                bundle.tcGen = if (k == 0) c.TCGEN_TEXTURE else c.TCGEN_LIGHTMAP;
+            }
         }
         entity.e.renderfx = 0; // no RF_SWAPCULL
         c.tr.worldEntity.e.renderfx = 0;
@@ -670,6 +692,7 @@ test "how a shader is drawn was prepared" {
                 try testing.expect(Prepared.has(behind));
                 mirrored += 1;
             }
+            if (s.rises) risen[@intFromBool(s.general)] += 1;
             if (s.fades) faded += 1;
             if (s.general and s.bits != states.light(false)) (if (grainy) detailed else added) += 1;
             if (s.bits & c.GLS_DEPTHFUNC_EQUAL != 0 and s.bits & c.GLS_DSTBLEND_BITS == c.GLS_DSTBLEND_ONE) lit += 1;
@@ -677,11 +700,12 @@ test "how a shader is drawn was prepared" {
         if (b.fog != 0) fogged += 1;
         if (on_screen) flat += 1;
         // and not much more: each stage and the fog twice, and a light
-        const most: usize = if (grainy) 5 * 4 + 1 else 5 * 2 + 1;
+        const most: usize = (if (grainy) @as(usize, 5 * 4 + 1) else 5 * 2 + 1) + if (deep) @as(usize, 5) else 0;
         try testing.expect(Prepared.made_count <= if (mirror) 3 * most else most);
     }
     for ([_]usize{ lit, fogged, faded, flat, mirrored }) |n| try testing.expect(500 < n);
-    for ([_]usize{ detailed, added }) |n| try testing.expect(100 < n);
+    std.debug.print("shaders prepared: {d} draws with relief, {d} lights on it\n", .{ risen[0], risen[1] });
+    for ([_]usize{ detailed, added, risen[0], risen[1] }) |n| try testing.expect(100 < n);
 }
 
 test "what is prepared for the views: the effects that are on, and what is cleared" {
@@ -949,6 +973,142 @@ test "grain up close: on the map's own textures, and on nothing else" {
         };
         for (details[1..details_count]) |d| try testing.expectEqual(0, d);
     };
+}
+
+// ---- walls with depth (r_relief) --------------------------------------------
+
+const Relief = struct {
+    const Drawn = struct { amount: f32, eye: [3]f32, own: ?*c.image_t, from: ?*c.image_t, st: [*c]const [2]f32, dlight: bool };
+    var drawn: [80]Drawn = undefined;
+    var count: usize = 0;
+    fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
+        drawn[count] = .{ .amount = d.*.relief[3], .eye = d.*.relief[0..3].*, .own = d.*.reliefImage[0], .from = d.*.reliefImage[1], .st = @ptrCast(d.*.st[0]), .dlight = d.*.light[3] != 0 };
+        count += 1;
+    }
+};
+
+test "relief: only where the map has the picture of it and where the light comes from" {
+    const What = enum { wall, second, off, negative, much, no_picture, no_directions, portal, model, holes, glass, glow, lightmap_alone, moves, animated };
+    var prng: std.Random.DefaultPrng = .init(33);
+    const r = prng.random();
+    const old = c.rhi.Draw;
+    defer c.rhi.Draw = old;
+    defer c.r_relief.*.value = 0;
+    defer s_cvar(@backingInt(Cvar.dlight_mode), 0);
+    var lit: usize = 0;
+    for (0..300) |_| for (std.enums.values(What)) |what| for ([_]c_int{ 0, 2 }) |iterator| {
+        setup(r);
+        newShader(r, 1, 0);
+        for (0..8) |k| s_cvar(cast(c_int, k), 0);
+        s_cvar(@backingInt(Cvar.dlight_mode), 1);
+        shader.sort = c.SS_OPAQUE;
+        shader.lightmapIndex = 0;
+        const s = &stages[0];
+        s.* = std.mem.zeroes(c.shaderStage_t);
+        s.active = 1;
+        s.rgbGen = c.CGEN_IDENTITY;
+        s.alphaGen = c.AGEN_IDENTITY;
+        for (&s.bundle, images[0..2]) |*bundle, *image| {
+            bundle.image[0] = image;
+            bundle.numImageAnimations = 1;
+            bundle.tcGen = c.TCGEN_TEXTURE;
+            image.mipmap = 1;
+        }
+        images[1].mipmap = 0;
+        s.bundle[1].tcGen = c.TCGEN_LIGHTMAP;
+        s.bundle[1].isLightmap = 1;
+        s.stateBits = c.GLS_DEPTHMASK_TRUE;
+        shader.multitextureEnv = c.GL_MODULATE;
+        images[0].relief = &images[5];
+        images[1].relief = &images[6];
+        c.backEnd.currentEntity = &c.tr.worldEntity;
+        c.backEnd.projection2D = 0;
+        c.backEnd.viewParms.isPortal = 0;
+        for (&c.backEnd.@"or".viewOrigin) |*v| v.* = @floatFromInt(pick(r, 5000));
+        c.r_relief.*.value = 1.5;
+        var want: f32 = 1.5;
+        switch (what) {
+            .wall => {},
+            .second => {
+                std.mem.swap(c.textureBundle_t, &s.bundle[0], &s.bundle[1]);
+                want = -1.5;
+            },
+            .much => {
+                c.r_relief.*.value = 50;
+                want = 2;
+            },
+            else => {
+                want = 0;
+                switch (what) {
+                    .off => c.r_relief.*.value = 0,
+                    .negative => c.r_relief.*.value = -1,
+                    .no_picture => images[0].relief = null,
+                    .no_directions => images[1].relief = null,
+                    .portal => c.backEnd.viewParms.isPortal = 1,
+                    .model => {
+                        c.backEnd.currentEntity = &entity;
+                        entity.e.reType = c.RT_MODEL;
+                        entity.e.hModel = 0;
+                    },
+                    .holes => s.stateBits |= c.GLS_ATEST_GE_80,
+                    .glass => s.stateBits = c.GLS_SRCBLEND_SRC_ALPHA | c.GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA,
+                    .glow => s.stateBits = c.GLS_SRCBLEND_ONE | c.GLS_DSTBLEND_ONE,
+                    .lightmap_alone => s.bundle[1].image[0] = null,
+                    .moves => {
+                        s.bundle[0].numTexMods = 1;
+                        mods[0][0][0].type = c.TMOD_SCROLL;
+                        s.bundle[0].texMods = &mods[0][0];
+                    },
+                    .animated => {
+                        s.bundle[0].image[1] = &images[2];
+                        s.bundle[0].numImageAnimations = 2;
+                        s.bundle[0].imageAnimationSpeed = 10;
+                    },
+                    else => unreachable,
+                }
+            },
+        }
+        // (the short way is only for two pictures as they are)
+        if (iterator == 2) switch (what) {
+            .holes, .glass, .glow, .lightmap_alone, .moves, .animated => continue,
+            else => {},
+        };
+        for (&dlights) |*d| {
+            d.additive = 0;
+            d.transformed = tess.xyz[0][0..3].*;
+        }
+        var b = fill(r, false);
+        b.iterator = iterator;
+        b.fog = 0;
+        b.dlights = -1;
+        c.rhi.Draw = &Relief.draw;
+        Relief.count = 0;
+        _ = one(0, b);
+        try testing.expect(0 < Relief.count);
+        errdefer std.debug.print("{t}, iterator {d}\n", .{ what, iterator });
+        const first = Relief.drawn[0];
+        try testing.expectEqual(want, first.amount);
+        if (want != 0) {
+            try testing.expectEqual(c.backEnd.@"or".viewOrigin, first.eye);
+            try testing.expectEqual(@as(?*c.image_t, &images[5]), first.own);
+            try testing.expectEqual(@as(?*c.image_t, &images[6]), first.from);
+        }
+        for (Relief.drawn[1..Relief.count]) |d| {
+            if (!d.dlight) continue;
+            // a light needs no directions, but the picture
+            const rises = switch (what) {
+                .off, .negative, .no_picture, .portal, .model, .moves, .animated => false,
+                else => true,
+            };
+            try testing.expectEqual(if (rises) @abs(if (what == .much) @as(f32, 2) else 1.5) else 0, d.amount);
+            if (!rises) continue;
+            lit += 1;
+            try testing.expectEqual(@as(?*c.image_t, &images[5]), d.own);
+            try testing.expectEqual(null, d.from);
+            try testing.expectEqual(@as([*c]const [2]f32, @ptrCast(&tess.texCoords[0][0])), d.st);
+        }
+    };
+    try testing.expect(1000 < lit);
 }
 
 // ---- the light on models, by the GPU (r_modelLight) ------------------------

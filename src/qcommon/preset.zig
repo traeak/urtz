@@ -187,5 +187,5 @@ test "each low value is one that its row of the menu shows" {
             return error.NotInMenu;
         }
     }
-    try testing.expectEqual(18, n);
+    try testing.expectEqual(19, n);
 }

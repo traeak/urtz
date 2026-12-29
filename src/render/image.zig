@@ -19,6 +19,7 @@
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
+const relief = @import("relief.zig");
 
 const Pixel = [4]u8;
 
@@ -379,7 +380,8 @@ fn upload(image: *c.image_t, pic: [*]Pixel, lightmap: bool) void {
             height = @max(height >> 1, 1);
         }
         @memcpy(scaled[0 .. width * height], data[0 .. width * height]);
-        lightScale(scaled[0 .. w * h], !mipmap);
+        // (the numbers of a relief are no colours)
+        if (!std.mem.endsWith(u8, std.mem.sliceTo(&image.imgName, 0), relief.ending)) lightScale(scaled[0 .. w * h], !mipmap);
         sendLevel(image, 0, w, h, scaled);
 
         var level: usize = 0;

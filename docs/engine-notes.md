@@ -2452,6 +2452,28 @@ numbers that hold both, and leaving out sizes that hardly show. (Walls that are 
 white are faster than without grain by 0.1 to 0.2, probably as the card packs
 them better; so a broken picture can't be timed.)
 
+### Walls with depth
+
+`r_relief` (`src/render/relief.zig`, `fsRelief` in `q3.slang`) needs two things
+from a map, and leaves alone what lacks either:
+
+* `name_relief.png` beside a texture: red and green are the normal (to the
+  right and up in the picture, 128 is flat), blue how high each place is (255
+  is the surface itself, 0 two units deep), alpha how much light gets into it. A flat
+  one, (128, 128, 255, 255), changes nothing;
+* where the light of each place of the lightmaps comes from. `q3map2 -light
+  -deluxe` writes that as a second lightmap after each one, in the map's own
+  axes, and says so only in the world's `_q3map2_cmdline`. `directed` reads
+  that, and surfaces must have only even numbers. Such maps are loaded in pairs
+  whether `r_relief` is on or not; before, half of their lightmaps' memory was
+  spent on pictures that nothing drew.
+
+The shader finds the texture's axes from how its coordinates change between
+pixels, so that no vertices grow. Up to 300 units away it looks for the place
+that the eye sees in three steps (parallax), then less, and none from 600 on. A
+dynamic light (`fsReliefLight`) uses the same picture without directions.
+Neither is drawn in portals and mirrors.
+
 ### Dynamic lights on walls in several leaves
 
 A wall in several leaves of the map only got the dynamic lights of the leaf that

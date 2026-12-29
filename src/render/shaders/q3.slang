@@ -78,6 +78,12 @@ VSOut vsMain(VSIn i) {
 // fsSoft: the depth of the map, 0 to 1 as in the depth buffer; for the others the
 // random numbers of the grain
 [[vk::binding(2, 2)]] Sampler2D third : register(t2, space2) : register(s2, space2);
+// r_relief (relief.zig).  How a texture rises: red and green its normal, to the
+// right and up, blue 1 where it is highest and 0 at 'deepest' below that, alpha
+// how much light gets in
+[[vk::binding(3, 2)]] Sampler2D rises : register(t3, space2) : register(s3, space2);
+// and with the coordinates of the lightmap, where most of the light comes from
+[[vk::binding(4, 2)]] Sampler2D from : register(t4, space2) : register(s4, space2);
 
 struct FSUniforms {
     int4 mode;  // x: texenv (0 none 1 modulate 2 add 3 replace 4 decal)
@@ -95,6 +101,8 @@ struct FSUniforms {
     float detail;       // r_textureDetail: how much grain the first texture
                         // gets up close, or below 0 the second
     uint detailSize;    // and that one's width << 16 | height
+    float4 relief;      // where the eye is, and r_relief: how much of its relief
+                        // the first texture gets, or below 0 the second
 };
 [[vk::binding(0, 3)]] ConstantBuffer<FSUniforms> fs : register(b0, space3);
 
@@ -209,6 +217,58 @@ float4 shade<let cuts : int, let grains : int>(VSOut i) {
 [shader("fragment")]
 float4 fsMain(VSOut i) : SV_Target { return shade<1, 1>(i); }
 
+// How far below its highest a texture can be, in the game's units
+static const float deepest = 2.0;
+
+struct Relief {
+    float2 st;          // where the texture is seen, for what lies deeper
+    float3 normal;
+    float open;         // how much light gets in
+};
+
+// 'flat': the surface's own normal
+Relief reliefOf(float3 place, float2 st, float3 flat, float amount) {
+    float3 dx = ddx(place), dy = ddy(place);
+    float2 sx = ddx(st), sy = ddy(st);
+    // which way, and how fast, each coordinate rises along the surface
+    float3 a = cross(dy, flat), b = cross(flat, dx);
+    float area = dot(dx, a);
+    area = abs(area) < 1e-12 ? 1e-12 : area;
+    float3 s = (a * sx.x + b * sy.x) / area;
+    float3 t = (a * sx.y + b * sy.y) / area;
+
+    float3 eye = fs.relief.xyz - place;
+    float away = length(eye);
+    eye /= max(away, 0.001);
+    // what the eye sees 1 further down is so far along the surface
+    float2 slide = float2(dot(s, eye), dot(t, eye)) / max(dot(flat, eye), 0.3);
+    float reach = deepest * amount * saturate(2.0 - away / 300.0);
+
+    Relief r;
+    r.st = st;
+    if (reach > 0.0) {
+        float down = 0.0;
+        for (int n = 0; n < 3; n++) {
+            down = lerp(down, (1.0 - rises.SampleGrad(r.st, sx, sy).b) * reach, 0.7);
+            r.st = st - slide * down;
+        }
+    }
+    float4 at = rises.SampleGrad(r.st, sx, sy);
+    float2 lean = (at.rg * 255.0 - 128.0) / 127.0;      // (128 is level)
+    float up = sqrt(saturate(1.0 - dot(lean, lean)));
+    lean *= amount;
+    r.normal = normalize(normalize(s + 1e-20) * lean.x - normalize(t + 1e-20) * lean.y + flat * max(up, 0.05));
+    r.open = lerp(1.0, at.a, min(amount, 1.0));
+    return r;
+}
+
+// How much brighter light from 'to' makes what leans like this than what
+// doesn't: 1 where it is level
+float leaning(float3 normal, float3 flat, float3 to) {
+    float level = dot(flat, to);
+    return clamp(1.0 + (dot(normal, to) - level) / max(level, 0.35), 0.0, 2.0);
+}
+
 // Where nothing is cut out: a shader that could discard a pixel has the GPU
 // settle the depth after it instead of before, which costs with many samples a
 // pixel
@@ -232,9 +292,8 @@ float4 fsPlainGamma(VSOut i) : SV_Target {
 
 // The same for the rest.  With what is there already, d, to the power of e as
 // well, the result should be that of the blending without, to the power of e
-[shader("fragment")]
-float4 fsGamma(VSOut i) : SV_Target {
-    float4 c = saturate(shade<1, 1>(i));
+float4 withGamma(float4 c) {
+    c = saturate(c);
     float e = fs.soft.x;
     switch (int(fs.soft.y)) {
     case 1:     // 2 d c
@@ -265,6 +324,50 @@ float4 fsGamma(VSOut i) : SV_Target {
         c.rgb = pow(c.rgb, e);
     }
     return c;
+}
+
+[shader("fragment")]
+float4 fsGamma(VSOut i) : SV_Target { return withGamma(shade<1, 1>(i)); }
+
+// A texture with relief, multiplied by its lightmap
+[shader("fragment")]
+float4 fsRelief(VSOut i) : SV_Target {
+    float amount = abs(fs.relief.w);
+    bool second = fs.relief.w < 0.0;
+    float2 st = second ? i.st1 : i.st0;
+    float2 at = second ? i.st0 : i.st1;
+
+    float3 flat = normalize(cross(ddx(i.local), ddy(i.local)) + 1e-20);
+    if (dot(flat, fs.relief.xyz - i.local) < 0.0) flat = -flat;
+    Relief r = reliefOf(i.local, st, flat, amount);
+
+    float2 sx = ddx(st), sy = ddy(st);
+    float4 c = second ? tex1.SampleGrad(r.st, sx, sy) : tex0.SampleGrad(r.st, sx, sy);
+    c *= i.color * (second ? tex0.Sample(at) : tex1.Sample(at));
+    if (fs.detail != 0.0)
+        c.rgb *= max(1.0 + abs(fs.detail) * grainOf(i.local, st), 0.0);
+
+    float3 to = from.Sample(at).rgb * 2.0 - 1.0;
+    float far = length(to);
+    if (far > 0.25)     // (0 where no light comes)
+        c.rgb *= leaning(r.normal, flat, to / far);
+    c.rgb *= r.open;
+    if (fs.soft.x > 0.0) c.rgb = pow(saturate(c.rgb), fs.soft.x);
+    return c;
+}
+
+// The light of a dynamic light on one
+[shader("fragment")]
+float4 fsReliefLight(VSOut i) : SV_Target {
+    float4 c = shade<0, 0>(i);
+    float3 flat = i.color.xyz * 2.0 - 1.0;
+    float length2 = dot(flat, flat);
+    if (length2 >= 0.25) {
+        flat /= sqrt(length2);
+        Relief r = reliefOf(i.local, i.st0, flat, abs(fs.relief.w));
+        c.rgb *= leaning(r.normal, flat, normalize(fs.light.xyz - i.local + 1e-20));
+    }
+    return fs.soft.x > 0.0 ? withGamma(c) : c;
 }
 
 // r_softSmoke
