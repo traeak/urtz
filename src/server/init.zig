@@ -636,6 +636,7 @@ export fn SV_Init() void {
     // tests against the C, which doesn't have it
     if (!@import("builtin").is_test) _ = c.Cvar_Get("sv_soundHints", "1", archive | server_info);
     if (!@import("builtin").is_test) @import("view.zig").cvar = c.Cvar_Get("sv_antiWallhackView", "0", c.CVAR_CHEAT);
+    if (!@import("builtin").is_test) @import("botaid.zig").cvar = c.Cvar_Get("bot_smarter", "7", archive);
     if (!@import("builtin").is_test) {
         const fairmode = @import("fairmode.zig");
         fairmode.cvar = c.Cvar_Get("sv_fairMode", "0", archive);

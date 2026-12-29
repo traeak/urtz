@@ -24,6 +24,7 @@
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("server_c");
+const botaid = @import("botaid.zig");
 const lagcap = @import("lagcap.zig");
 const fairmode = @import("fairmode.zig");
 const slots = @import("slots.zig");
@@ -422,7 +423,15 @@ export fn SV_GameSystemCalls(a: Args) callconv(.c) isize {
         c.BOTLIB_SHUTDOWN => return c.SV_BotLibShutdown(),
         c.BOTLIB_GET_SNAPSHOT_ENTITY => return c.SV_BotGetSnapshotEntity(int(a, 1), int(a, 2)),
         c.BOTLIB_GET_CONSOLE_MESSAGE => return c.SV_BotGetConsoleMessage(int(a, 1), chars(a, 2, a[3]), int(a, 3)),
-        c.BOTLIB_USER_COMMAND => c.SV_ClientThink(clientNum(int(a, 1)).?, typed(c.usercmd_t, a, 2)),
+        c.BOTLIB_USER_COMMAND => {
+            const client = clientNum(int(a, 1)).?;
+            if (botaid.helpsMoves()) {
+                // (a copy: the game's own stays as it is)
+                var cmd = typed(c.usercmd_t, a, 2).*;
+                botaid.think(int(a, 1), &cmd);
+                c.SV_ClientThink(client, &cmd);
+            } else c.SV_ClientThink(client, typed(c.usercmd_t, a, 2));
+        },
 
         else => {
             if (use_auth) switch (a[0]) {
@@ -456,7 +465,10 @@ fn botlibCall(a: Args) isize {
         c.BOTLIB_PC_FREE_SOURCE => return bl.PC_FreeSourceHandle.?(int(a, 1)),
         c.BOTLIB_PC_READ_TOKEN => return bl.PC_ReadTokenHandle.?(int(a, 1), typed(c.pc_token_t, a, 2)),
         c.BOTLIB_START_FRAME => return bl.BotLibStartFrame.?(flt(a, 1)),
-        c.BOTLIB_LOAD_MAP => return bl.BotLibLoadMap.?(str(a, 1)),
+        c.BOTLIB_LOAD_MAP => {
+            botaid.forget();
+            return bl.BotLibLoadMap.?(str(a, 1));
+        },
         c.BOTLIB_UPDATENTITY => return bl.BotLibUpdateEntity.?(int(a, 1), typed(c.bot_entitystate_t, a, 2)),
         c.BOTLIB_TEST => return bl.Test.?(int(a, 1), str(a, 2), vec(a, 3), vec(a, 4)),
         c.BOTLIB_AAS_BBOX_AREAS => return bl.aas.AAS_BBoxAreas.?(vec(a, 1), vec(a, 2), array(c_int, a, 3, a[4]), int(a, 4)),
@@ -477,7 +489,10 @@ fn botlibCall(a: Args) isize {
         c.BOTLIB_AAS_INT_FOR_BSP_EPAIR_KEY => return bl.aas.AAS_IntForBSPEpairKey.?(int(a, 1), str(a, 2), typed(c_int, a, 3)),
         c.BOTLIB_AAS_AREA_REACHABILITY => return bl.aas.AAS_AreaReachability.?(int(a, 1)),
         c.BOTLIB_AAS_AREA_TRAVEL_TIME_TO_GOAL_AREA => return bl.aas.AAS_AreaTravelTimeToGoalArea.?(int(a, 1), vec(a, 2), int(a, 3), int(a, 4)),
-        c.BOTLIB_AAS_ENABLE_ROUTING_AREA => return bl.aas.AAS_EnableRoutingArea.?(int(a, 1), int(a, 2)),
+        c.BOTLIB_AAS_ENABLE_ROUTING_AREA => {
+            botaid.enabled(int(a, 1), int(a, 2));
+            return bl.aas.AAS_EnableRoutingArea.?(int(a, 1), int(a, 2));
+        },
         c.BOTLIB_AAS_PREDICT_ROUTE => return bl.aas.AAS_PredictRoute.?(typed(c.aas_predictroute_t, a, 1), int(a, 2), vec(a, 3), int(a, 4), int(a, 5), int(a, 6), int(a, 7), int(a, 8), int(a, 9), int(a, 10), int(a, 11)),
         c.BOTLIB_AAS_SWIMMING => return bl.aas.AAS_Swimming.?(vec(a, 1)),
         c.BOTLIB_AAS_PREDICT_CLIENT_MOVEMENT => return bl.aas.AAS_PredictClientMovement.?(typed(c.aas_clientmove_t, a, 1), int(a, 2), vec(a, 3), int(a, 4), int(a, 5), vec(a, 6), vec(a, 7), int(a, 8), int(a, 9), flt(a, 10), int(a, 11), int(a, 12), int(a, 13)),

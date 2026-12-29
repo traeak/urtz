@@ -26,6 +26,7 @@ const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("server_c");
 const slots = @import("slots.zig");
+const botaid = @import("botaid.zig");
 
 extern fn Com_Error(level: c_int, fmt: [*:0]const u8, ...) noreturn;
 extern fn Com_Printf(fmt: [*:0]const u8, ...) void;
@@ -89,6 +90,7 @@ export fn SV_BotFrame(time: c_int) void {
     if (bot_enable == 0) return;
     // NOTE: maybe the game is already shutdown
     if (c.gvm == null) return;
+    if (botlib_export) |bl| if (bl.aas.AAS_EnableRoutingArea) |enable| botaid.frame(enable);
     _ = c.VM_Call(c.gvm, c.BOTAI_START_FRAME, time);
 }
 
@@ -304,6 +306,7 @@ export fn SV_BotLibSetup() c_int {
 /// SV_BotLibShutdown: the server ends, or changes to another game directory
 export fn SV_BotLibShutdown() c_int {
     const bl = botlib_export orelse return -1;
+    botaid.forget();
     return bl.BotLibShutdown.?();
 }
 
