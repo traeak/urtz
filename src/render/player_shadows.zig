@@ -7,6 +7,7 @@
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
+const smooth = @import("smooth.zig");
 
 const Vec3 = [3]f32;
 const backEnd = &c.backEnd;
@@ -179,6 +180,15 @@ fn fromEye(dir: Vec3, middle: f32) [4]f32 {
     return row;
 }
 
+/// Has the range from `lo` to `hi`, of a view from -1 to 1, reach this place too
+fn see(lo: *[2]f32, hi: *[2]f32, p: *const [16]f32, eye: Vec3) void {
+    const at = [2]f32{ (p[0] * eye[0] + p[8] * eye[2]) / -eye[2], (p[5] * eye[1] + p[9] * eye[2]) / -eye[2] };
+    for (lo, hi, at) |*a, *b, x| {
+        a.* = @min(a.*, x);
+        b.* = @max(b.*, x);
+    }
+}
+
 /// The part of the window in which the shadow can be; false if none
 fn place(s: *c.gpuShadow_t, light: *const Light, middle: Vec3) bool {
     const view = &backEnd.viewParms;
@@ -186,29 +196,26 @@ fn place(s: *c.gpuShadow_t, light: *const Light, middle: Vec3) bool {
     const p = &view.projectionMatrix;
     var lo: [2]f32 = @splat(1);
     var hi: [2]f32 = @splat(-1);
-    var behind: usize = 0;
-    for (0..8) |i| {
+    var eyes: [8]Vec3 = undefined;
+    for (&eyes, 0..) |*eye, i| {
         var world: Vec3 = @splat(0);
         world = along(world, middle[0] + (if (i & 1 == 0) -s.extent else s.extent), light.across);
         world = along(world, middle[1] + (if (i & 2 == 0) -s.extent else s.extent), light.down);
         world = along(world, middle[2] + (if (i & 4 == 0) 0 else s.depth), light.away);
-        var eye: Vec3 = undefined;
-        for (&eye, 0..) |*x, k| x.* = m[k] * world[0] + m[4 + k] * world[1] + m[8 + k] * world[2] + m[12 + k];
-        const w = -eye[2];
-        if (w < 4) {
-            behind += 1;
-            continue;
-        }
-        const at = [2]f32{ (p[0] * eye[0] + p[8] * eye[2]) / w, (p[5] * eye[1] + p[9] * eye[2]) / w };
-        for (&lo, &hi, at) |*a, *b, x| {
-            a.* = @min(a.*, x);
-            b.* = @max(b.*, x);
-        }
+        for (eye, 0..) |*x, k| x.* = m[k] * world[0] + m[4 + k] * world[1] + m[8 + k] * world[2] + m[12 + k];
     }
-    if (behind == 8) return false;
-    if (behind != 0) {
-        lo = @splat(-1);
-        hi = @splat(1);
+    // the corners in front of the eye, and where the edges to those behind it
+    // come through
+    const ahead = 4;
+    for (&eyes, 0..) |*eye, i| {
+        if (-eye[2] < ahead) continue;
+        see(&lo, &hi, p, eye.*);
+        for ([_]usize{ 1, 2, 4 }) |bit| {
+            const other = &eyes[i ^ bit];
+            if (ahead <= -other[2]) continue;
+            const part = (ahead + eye[2]) / (eye[2] - other[2]);
+            see(&lo, &hi, p, .{ eye[0] + (other[0] - eye[0]) * part, eye[1] + (other[1] - eye[1]) * part, -ahead });
+        }
     }
     const size = [2]f32{ cast(f32, view.viewportWidth), cast(f32, view.viewportHeight) };
     var from: [2]c_int = undefined;
@@ -225,6 +232,16 @@ fn place(s: *c.gpuShadow_t, light: *const Light, middle: Vec3) bool {
     s.w = to[0] - from[0];
     s.h = to[1] - from[1];
     return true;
+}
+
+/// How large the light's picture of a player is: at least a pixel for each that
+/// it would have on the screen, as large as it is to be sharp up close
+fn pixelsFor(extent: f32, distance: f32) c_int {
+    const view = &backEnd.viewParms;
+    const seen = extent * view.projectionMatrix[5] * cast(f32, view.viewportHeight) / @max(distance, 1);
+    var pixels: c_int = c.GPU_SHADOW_PIXELS;
+    while (128 < pixels and seen <= cast(f32, pixels) / 2) pixels = @divExact(pixels, 2);
+    return pixels;
 }
 
 /// How dark: as much as the light there comes from one side.  Where the map
@@ -287,11 +304,32 @@ fn enter(ent: *Entity) void {
     c.rhi.SetModelView.?(&backEnd.@"or".modelMatrix);
 }
 
+/// How many indexes each of a model's levels of detail has
+fn sizesOf(model: *const c.model_t) [c.MD3_MAX_LODS]c_int {
+    var sizes: [c.MD3_MAX_LODS]c_int = @splat(0);
+    for (&sizes, model.md3) |*size, level| {
+        const header: *align(1) const c.md3Header_t = @ptrCast(level orelse break);
+        const bytes: [*]const u8 = @ptrCast(header);
+        var off = cast(usize, header.ofsSurfaces);
+        for (0..cast(usize, header.numSurfaces)) |_| {
+            const surf: *align(1) const c.md3Surface_t = @ptrCast(bytes + off);
+            size.* += 3 * surf.numTriangles;
+            off += cast(usize, surf.ofsEnd);
+        }
+    }
+    return sizes;
+}
+
 fn drawPlayer(p: *const Player, number: c_int) void {
     const refdef = &backEnd.refdef;
-    for (refdef.entities[0..cast(usize, refdef.num_entities)]) |*ent| {
+    for (refdef.entities[0..cast(usize, refdef.num_entities)], 1..) |*ent, entity| {
         if (!isPart(&ent.e) or !std.meta.eql(ent.e.lightingOrigin, p.at)) continue;
         const header = md3Of(&ent.e) orelse continue;
+        // as it was drawn, if it was
+        const sizes = sizesOf(c.R_GetModelByHandle(ent.e.hModel));
+        if (c.rhi.ShadowOf.?(cast(c_int, entity), 1 + 2 * number, &sizes, sizes.len) != 0) continue;
+        smooth.not_now = true;
+        defer smooth.not_now = false;
         enter(ent);
         begin(1 + 2 * number);
         const bytes: [*]const u8 = @ptrCast(header);
@@ -442,7 +480,8 @@ pub export fn RB_PlayerShadows() void {
         const width = @max(seen.maxs[0] - seen.mins[0], seen.maxs[1] - seen.mins[1]);
         s.extent = @min(@ceil((width / 2 + 6) / 16) * 16, max_extent);
         // whole pixels of the picture, or the edges would swim
-        const pixel = 2 * s.extent / 512;
+        s.pixels = pixelsFor(s.extent, p.distance);
+        const pixel = 2 * s.extent / cast(f32, s.pixels);
         const middle: Vec3 = .{
             @round((seen.mins[0] + seen.maxs[0]) / 2 / pixel) * pixel,
             @round((seen.mins[1] + seen.maxs[1]) / 2 / pixel) * pixel,

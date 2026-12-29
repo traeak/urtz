@@ -47,6 +47,18 @@ fn initDraw(polygon_offset: c.qboolean) void {
     base.shine = tess.shader.*.shine;
     base.map = @intFromBool(ent == &c.tr.worldEntity or
         (ent.*.e.reType == c.RT_MODEL and c.R_GetModelByHandle(ent.*.e.hModel).*.type == c.MOD_BRUSH));
+    base.entity = castsShadow(ent);
+    base.entityIndexes = still.model_indexes;
+}
+
+/// 1 + the number of the entity, if it has a player's shadow and nothing else
+/// is in the batch; 0 if not
+fn castsShadow(ent: *const c.trRefEntity_t) c_int {
+    if (!(0 < c.r_playerShadows.*.value) or tess.shader.*.entityMergable != 0) return 0;
+    if (ent == &c.tr.worldEntity or ent.e.reType != c.RT_MODEL or ent.e.renderfx & c.RF_LIGHTING_ORIGIN == 0) return 0;
+    const refdef = &c.backEnd.refdef;
+    const n = (@intFromPtr(ent) -% @intFromPtr(refdef.entities)) / @sizeOf(c.trRefEntity_t);
+    return if (n < cast(usize, @max(refdef.num_entities, 0))) cast(c_int, n + 1) else 0;
 }
 
 fn setTexture(d: *c.rhiDraw_t, unit: usize, image: [*c]c.image_t, st: *const [2]f32, stride: c_int) void {
@@ -386,6 +398,7 @@ fn drawDlights() void {
 
         var d = base;
         d.source = c.RHI_SRC_DLIGHT;
+        d.entity = 0;
         d.numIndexes = cast(c_int, num);
         d.indexes = &hit;
         d.sameIndexes = newIndexes();
@@ -447,6 +460,7 @@ fn drawPixelDlights() void {
 
         var d = base;
         d.source = c.RHI_SRC_DLIGHT;
+        d.entity = 0;
         d.numIndexes = cast(c_int, num);
         d.indexes = &hit;
         d.sameIndexes = newIndexes();
@@ -471,6 +485,7 @@ fn drawFog() void {
 
     var d = base;
     d.source = c.RHI_SRC_FOG;
+    d.entity = 0; // (it is there without)
     d.colors = &tess.svars.colors[0];
     setTexture(&d, 0, c.tr.fogImage, &tess.svars.texcoords[0][0], @sizeOf([2]f32));
     d.stateBits = states.fog(tess.shader);

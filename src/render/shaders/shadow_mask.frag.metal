@@ -16,7 +16,7 @@ struct ShadowUniforms_0
     float depth_0;
     float fade_0;
     float strength_0;
-    float2 unused_0;
+    float pixels_0;
 };
 
 struct KernelContext_0
@@ -79,7 +79,7 @@ struct pixelOutput_0
         return _S7;
     }
     float3 _S8 = place_0(uv_2, z_2, &kernelContext_2);
-    float unit_0 = 2.0f * (&kernelContext_2)->u_0->extent_0 / 512.0f;
+    float unit_0 = 2.0f * (&kernelContext_2)->u_0->extent_0 / (&kernelContext_2)->u_0->pixels_0;
     float _S9 = _S8.x;
     float _S10 = _S8.y;
     bool _S11;
@@ -104,7 +104,7 @@ struct pixelOutput_0
         pixelOutput_0 _S12 = { float4(int4(int(1)) ) };
         return _S12;
     }
-    float2 at_0 = float2(_S9, - _S10) / float2(unit_0)  + float2(256.0f)  - float2(0.5f) ;
+    float2 at_0 = float2(_S9, - _S10) / float2(unit_0)  + float2(((&kernelContext_2)->u_0->pixels_0 / 2.0f))  - float2(0.5f) ;
     float2 low_0 = floor(at_0);
     float2 _S13 = at_0 - low_0;
     float2 _S14 = float2(2048.0f) ;

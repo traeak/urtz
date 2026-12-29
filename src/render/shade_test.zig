@@ -737,6 +737,90 @@ test "what is prepared for the views: the effects that are on, and what is clear
     try testing.expectEqual(0, Prepared.clear_count + Prepared.made_count);
 }
 
+const Of = struct {
+    var stages_of: c_int = 0;
+    var indexes_of: c_int = 0;
+    var others: usize = 0; // lights and fog that say they are of an entity
+    var lights: usize = 0;
+    var fogs_drawn: usize = 0;
+    var count: usize = 0;
+    fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
+        if (d.*.source == c.RHI_SRC_DLIGHT or d.*.source == c.RHI_SRC_FOG) {
+            others += @intFromBool(d.*.entity != 0);
+            if (d.*.source == c.RHI_SRC_FOG) fogs_drawn += 1 else lights += 1;
+        } else {
+            stages_of = d.*.entity;
+            indexes_of = d.*.entityIndexes;
+            count += 1;
+        }
+    }
+};
+
+test "what is drawn of a player says of which, for their shadow" {
+    const What = enum { player, second, off, negative, nan, thing, sprite, map, merged, outside, menu };
+    const player_shadows = 6; // in `more` of r_shade_ref.c
+    var prng: std.Random.DefaultPrng = .init(23);
+    const r = prng.random();
+    const old = c.rhi.Draw;
+    defer c.rhi.Draw = old;
+    defer s_more(player_shadows, 0);
+    const refdef = &c.backEnd.refdef;
+    defer refdef.num_entities = 0;
+    var all: [3]c.trRefEntity_t = undefined;
+    for (0..200) |_| for (std.enums.values(What)) |what| for ([_]c_int{ 0, 1, 2 }) |iterator| {
+        setup(r);
+        newShader(r, 1, 0);
+        stages[0] = std.mem.zeroes(c.shaderStage_t);
+        stages[0].active = 1;
+        stages[0].rgbGen = c.CGEN_IDENTITY;
+        stages[0].alphaGen = c.AGEN_IDENTITY;
+        for (&stages[0].bundle, images[0..2]) |*bundle, *image| {
+            bundle.image[0] = image;
+            bundle.numImageAnimations = 1;
+            bundle.tcGen = c.TCGEN_TEXTURE;
+        }
+        for (0..8) |k| s_cvar(cast(c_int, k), 0);
+        s_more(player_shadows, switch (what) {
+            .off => 0,
+            .negative => -1,
+            .nan => std.math.nan(f32),
+            else => 1,
+        });
+        for (&all) |*e| {
+            e.* = entity;
+            e.e.reType = if (what == .sprite) c.RT_SPRITE else c.RT_MODEL;
+            e.e.renderfx = if (what == .thing) 0 else c.RF_LIGHTING_ORIGIN;
+        }
+        refdef.entities = &all;
+        refdef.num_entities = if (what == .outside) 1 else all.len;
+        const number: usize = if (what == .second) 1 else 2;
+        c.backEnd.currentEntity = if (what == .map) &c.tr.worldEntity else &all[number];
+        shader.entityMergable = @intFromBool(what == .merged);
+        c.backEnd.projection2D = @intFromBool(what == .menu);
+        var b = fill(r, false);
+        b.iterator = iterator;
+        // some with lights and fog on them
+        shader.sort = c.SS_OPAQUE;
+        shader.surfaceFlags = 0;
+        shader.fogPass = c.FP_LE;
+        b.fog = cast(c_int, pick(r, 4));
+        b.dlights = -1;
+        s_cvar(@backingInt(Cvar.dlight_mode), cast(c_int, pick(r, 2)));
+        c.rhi.Draw = &Of.draw;
+        Of.count = 0;
+        _ = one(0, b);
+        try testing.expect(0 < Of.count);
+        const want: usize = if (what == .player or what == .second) number + 1 else 0;
+        testing.expectEqual(cast(c_int, want), Of.stages_of) catch |e| {
+            std.debug.print("{t}, iterator {d}\n", .{ what, iterator });
+            return e;
+        };
+        try testing.expectEqual(0, Of.others);
+    };
+    try testing.expect(1000 < Of.lights and 1000 < Of.fogs_drawn);
+    s_cvar(@backingInt(Cvar.dlight_mode), 0);
+}
+
 var details: [80]f32 = undefined; // (there can be many lights)
 var details_count: usize = 0;
 fn drawDetail(d: [*c]const c.rhiDraw_t) callconv(.c) void {

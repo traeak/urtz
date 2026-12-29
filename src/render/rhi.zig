@@ -187,6 +187,8 @@ fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
     g.detailSize = d.*.detailSize;
     g.map = @intFromBool(d.*.map != 0);
     g.shadow = d.*.shadow;
+    g.entity = d.*.entity;
+    g.entityIndexes = d.*.entityIndexes;
     g.stored = @intFromBool(d.*.stored != 0);
     g.storedFirst = d.*.storedFirst;
 
@@ -251,6 +253,10 @@ fn bloom(x: c_int, y: c_int, w: c_int, h: c_int, strength: f32, threshold: f32) 
 fn shafts(x: c_int, y: c_int, w: c_int, h: c_int, sun: [*c]const f32, slope: [*c]const f32, camera: [*c]const c.gpuCamera_t, strength: f32) callconv(.c) void {
     count(c.RHI_CALL_SHAFTS);
     c.UrtGpu_Shafts(x, y, w, h, sun, slope, camera, strength);
+}
+
+fn shadowOf(entity: c_int, shadow: c_int, sizes: [*c]const c_int, num: c_int) callconv(.c) c.qboolean {
+    return @intFromBool(c.UrtGpu_ShadowOf(entity, shadow, sizes, num) != 0);
 }
 
 fn shadows(num: c_int, list: [*c]const c.gpuShadow_t) callconv(.c) void {
@@ -320,6 +326,7 @@ pub export fn RHI_InitGPU() void {
         .Sharpen = &sharpen,
         .Bloom = &bloom,
         .Shafts = &shafts,
+        .ShadowOf = &shadowOf,
         .Shadows = &shadows,
         .Occlude = &occlude,
         .ImageLevel = &imageLevel,

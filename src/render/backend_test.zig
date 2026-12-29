@@ -129,6 +129,8 @@ fn newDraw(r: std.Random) c.rhiDraw_t {
     if (chance(r, 2)) d.sameIndexes = r.int(c_uint);
     if (chance(r, 3)) d.shine = .{ num(r, 1), num(r, 1) };
     if (chance(r, 5)) d.shadow = cast(c_int, pick(r, 33));
+    if (chance(r, 3)) d.entity = cast(c_int, pick(r, 900));
+    if (chance(r, 3)) d.entityIndexes = cast(c_int, pick(r, 9000));
     if (!chance(r, 5)) d.image[0] = &images[pick(r, image_count)];
     if (chance(r, 3)) d.image[1] = &images[pick(r, image_count)];
     d.texEnv1 = if (chance(r, 300)) 0 else ([_]c_int{ c.GL_MODULATE, c.GL_ADD, c.GL_REPLACE, c.GL_DECAL })[pick(r, 4)];
@@ -344,6 +346,10 @@ const Game = struct {
                 api.ImageWrap.?(image, if (r.boolean()) c.GL_REPEAT else c.GL_CLAMP);
                 api.ImageSetFilter.?(image, c.GL_LINEAR, c.GL_NEAREST);
                 api.ReadPixels.?(1, 2, 3, 4, 3, &pixels);
+                const sizes = [_]c_int{ 300, 200, 100 };
+                const entity = cast(c_int, pick(r, 8));
+                const found = api.ShadowOf.?(entity, 3, &sizes, cast(c_int, pick(r, 4)));
+                testing.expectEqual(@intFromBool(entity & 2 != 0), found) catch unreachable; // (r_backend_ref.c)
                 api.Clear.?(cast(c_int, ([_]usize{ 0, 1, c.GL_STENCIL_BUFFER_BIT, 0xffff })[pick(r, 4)]), &[4]f32{ 1, 2, 3, 4 });
                 pixels[0] = 1;
             },

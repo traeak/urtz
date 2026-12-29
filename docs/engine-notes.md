@@ -2283,6 +2283,30 @@ all of them, unless something can do without:
 * The depths for ambient occlusion and those for soft smoke come from one pass
   with two targets, and what has nothing cut out has a shader that reads no
   texture.
+* A player's shadow is drawn from the vertexes that were sent for the view
+  (`ShadowOf`; `UrtGpu_Draw` notes each batch of one entity, `rhiDraw_t.entity`),
+  if all of the model is there: the triangles of its batches, before
+  `smooth.zig` makes more, are as many as a level of detail has. The player's own
+  body and players out of view are still sent, but not smoothed. Sending them was
+  half of what shadows cost on a Radeon RX 6500 XT. The light's picture of a player
+  has 512, 256 or 128 pixels across, a pixel for each on the screen or more.
+* What each of the user's settings costs on that card (Ryzen 5 3600, RADV,
+  1920x1080, 8 samples, frames of 3.4 ms), as ms less without it:
+
+  | | Turnpike | Oaks |
+  |---|---|---|
+  | shadows of players, before the above | 0.35 | 0.61 |
+  | shadows of players, now | 0.19 | 0.26 |
+  | occlusion | 0.51 | 0.53 |
+  | 8 samples | 0.49 | 0.37 |
+  | close-up texture detail | 0.31 | 0.26 |
+  | bloom | 0.28 | 0.27 |
+  | reflections | 0.29 | 0 |
+  | FXAA | 0.20 | 0.19 |
+  | sun shafts | 0.11 | 0 |
+  | sharpening | 0.09 | 0.09 |
+
+  Soft smoke, sway, finer curves and filtering cost nothing that shows.
 * The shadows of players are put on the box around them only (`shaded.zig`), and
   the mask looks at the surface only where a player is in the way of the light.
 * `Gather` reads four pixels at once, from the corner where they meet: in x, y,

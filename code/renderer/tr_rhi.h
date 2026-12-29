@@ -106,6 +106,10 @@ typedef struct {
 	   number for the player, 2 + 2 * its number for the map near them */
 	int				shadow;
 
+	/* != 0: only this entity of the refdef's is drawn, 1 + its number: ShadowOf can have it again */
+	int				entity;
+	int				entityIndexes;	/* how many indexes that is of its model (r_smoothModels draws more) */
+
 	/* the vertexes are StoreMap's, from storedFirst on, and not the arrays above */
 	qboolean		stored;
 	int				storedFirst;
@@ -167,6 +171,10 @@ typedef struct {
 	   each view of the world; slope: how far right and up the view goes, one ahead */
 	void	(*Shafts)( int x, int y, int w, int h, const float sun[3], const float slope[2], const gpuCamera_t *camera, float strength );
 
+	/* r_playerShadows: draws what has been drawn of this entity in this view, as with 'shadow' (see
+	   rhiDraw_t).  Only if that is all of a model, by 'entityIndexes': one of the numbers in 'sizes'.
+	   False if not */
+	qboolean	(*ShadowOf)( int entity, int shadow, const int *sizes, int count );
 	/* r_playerShadows: the shadows that the next Occlude puts on the map; after what is drawn for
 	   them */
 	void	(*Shadows)( int count, const gpuShadow_t *shadows );

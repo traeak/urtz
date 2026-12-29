@@ -15,6 +15,9 @@ pub const Vertex = [4]i16;
 const Vec3 = [3]f32;
 const gpa = std.heap.c_allocator;
 
+/// Set around what doesn't need it: a player who only casts a shadow
+pub var not_now = false;
+
 /// A new vertex, between two old ones
 pub const Middle = struct {
     a: u16,

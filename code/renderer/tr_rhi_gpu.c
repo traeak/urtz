@@ -177,6 +177,8 @@ static void GPUR_Draw( const rhiDraw_t *d ) {
 	g.shine[1] = d->shine[1];
 	g.map = d->map != 0;
 	g.shadow = d->shadow;
+	g.entity = d->entity;
+	g.entityIndexes = d->entityIndexes;
 
 	g.tex[0] = GPUR_Texnum( d->image[0] );
 	g.st[0] = d->st[0];
@@ -209,6 +211,10 @@ static void GPUR_Bloom( int x, int y, int w, int h, float strength, float thresh
 static void GPUR_Shafts( int x, int y, int w, int h, const float sun[3], const float slope[2], const gpuCamera_t *camera, float strength ) {
 	COUNT(SHAFTS);
 	UrtGpu_Shafts( x, y, w, h, sun, slope, camera, strength );
+}
+
+static qboolean GPUR_ShadowOf( int entity, int shadow, const int *sizes, int count ) {
+	return UrtGpu_ShadowOf( entity, shadow, sizes, count ) != 0;
 }
 
 static void GPUR_Shadows( int count, const gpuShadow_t *shadows ) {
@@ -299,6 +305,7 @@ void RHI_InitGPU( void ) {
 	rhi.Sharpen = GPUR_Sharpen;
 	rhi.Bloom = GPUR_Bloom;
 	rhi.Shafts = GPUR_Shafts;
+	rhi.ShadowOf = GPUR_ShadowOf;
 	rhi.Shadows = GPUR_Shadows;
 	rhi.Occlude = GPUR_Occlude;
 	rhi.ImageLevel = GPUR_ImageLevel;

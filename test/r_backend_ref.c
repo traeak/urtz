@@ -301,7 +301,7 @@ void UrtGpu_Draw( const gpuDraw_t *d ) {
 		d->colors ? hash( d->colors, d->numVertexes * 4 ) : 1, hash( d->color, 16 ), d->numIndexes, hash( d->indexes, d->numIndexes > 0 ? d->numIndexes * 4 : 0 ) );
 	if ( d->stored ) logf_( " stored from %d\n", d->storedFirst );
 	logf_( " same indexes %u normals %d light %x\n", d->sameIndexes, d->normals ? (int)d->normals[0] : -1, d->modelLight ? hash( d->modelLight, sizeof( *d->modelLight ) ) : 1 );
-	logf_( " light %x soft %g map %d shadow %d shine %g %g\n", hash( d->light, 16 ), d->soft, d->map, d->shadow, d->shine[0], d->shine[1] );
+	logf_( " light %x soft %g map %d shadow %d entity %d %d shine %g %g\n", hash( d->light, 16 ), d->soft, d->map, d->shadow, d->entity, d->entityIndexes, d->shine[0], d->shine[1] );
 	for ( i = 0; i < 2; i++ ) {
 		logf_( " texture %d stride %d %x\n", d->tex[i], d->stStride[i], d->st[i] && d->numVertexes > 0 ? hash( d->st[i], ( d->numVertexes - 1 ) * d->stStride[i] + 8 ) : 1 );
 	}
@@ -328,6 +328,10 @@ void UrtGpu_Shafts( int x, int y, int w, int h, const float sun[3], const float 
 	logf_( "shafts %d %d %d %d sun %g %g %g slope %g %g strength %g\n", x, y, w, h, same_nan( sun[0] ), same_nan( sun[1] ), same_nan( sun[2] ),
 		same_nan( slope[0] ), same_nan( slope[1] ), strength );
 	logf_( " camera %x %x %d\n", hash( camera->axis, sizeof( camera->axis ) ), hash( camera->origin, sizeof( camera->origin ) ), camera->time );
+}
+int UrtGpu_ShadowOf( int entity, int shadow, const int *sizes, int count ) {
+	logf_( "shadow of %d %d %x\n", entity, shadow, hash( sizes, count * sizeof( *sizes ) ) );
+	return entity & 2; /* not only 0 and 1 */
 }
 void UrtGpu_Shadows( int count, const gpuShadow_t *list ) { logf_( "shadows %d %x\n", count, hash( list, count * sizeof( *list ) ) ); }
 void RB_PlayerShadows( void ) {

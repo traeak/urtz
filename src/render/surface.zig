@@ -251,6 +251,8 @@ inline fn first3(v: @Vector(4, f32)) Vec3 {
 
 /// An MD3's surface, between two frames.  (Its parts need not be aligned.)
 fn mesh(surface: *align(1) const c.md3Surface_t) void {
+    // (once it's all there: it can be more than a batch)
+    defer still.model_indexes +%= surface.numTriangles *% 3;
     if (smoothMesh(surface)) return;
     RB_CheckOverflow(surface.numVerts, surface.numTriangles *% 3);
 
@@ -298,7 +300,7 @@ fn roundness() f32 {
     const wanted = c.r_smoothModels.*.value;
     if (!(0 < wanted)) return 0;
     // the volume of a shadow is made of a whole model in one batch
-    if (tess.shader == c.tr.shadowShader) return 0;
+    if (tess.shader == c.tr.shadowShader or smooth.not_now) return 0;
     const eye = c.backEnd.@"or".viewOrigin;
     const zoom = c.backEnd.viewParms.projectionMatrix[0];
     const distance = @sqrt(dot(eye, eye)) / @max(zoom, 0.01);

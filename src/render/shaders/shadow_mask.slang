@@ -12,15 +12,14 @@ struct ShadowUniforms {
     float depth;     // how far it reaches
     float fade;      // from how far on the shadow gets weaker
     float strength;
-    float2 unused;
+    float pixels;    // of the player's tile, of its width
 };
 [[vk::binding(0, 3)]] ConstantBuffer<ShadowUniforms> u : register(b0, space3);
 [[vk::binding(0, 2)]] Sampler2D depths : register(t0, space2) : register(s0, space2);  // the map's, 1 where something else is in front
 [[vk::binding(1, 2)]] Sampler2D nearest : register(t1, space2) : register(s1, space2); // the player's, as the light sees them
 [[vk::binding(2, 2)]] Sampler2D first : register(t2, space2) : register(s2, space2);   // the map's behind the player
 
-static const float tiles = 4;       // in a row of the pictures
-static const float pixels = 512;    // of a tile
+static const float size = 2048;     // of the pictures
 
 // Where the point at `uv` is for the light
 float3 place(float2 uv, float z) {
@@ -48,19 +47,19 @@ float4 fsMain(float4 pos : SV_Position) : SV_Target {
     float z = depths.SampleLevel(uv, 0).r;
     if (1 <= z) return 1;
     float3 p = place(uv, z);
-    float unit = 2 * u.extent / pixels; // of a pixel of the tile
+    float unit = 2 * u.extent / u.pixels; // of a pixel of the tile
     float inside = u.extent - 4 * unit;
     if (inside <= max(abs(p.x), abs(p.y)) || p.z <= 0 || u.depth <= p.z) return 1;
 
     // four by four pixels of the tile, in squares of four: of each the left and
     // the right below, then the right and the left above
-    float2 at = float2(p.x, -p.y) / unit + pixels / 2 - 0.5;
+    float2 at = float2(p.x, -p.y) / unit + u.pixels / 2 - 0.5;
     float2 low = floor(at), part = at - low;
-    float2 middle = low / (pixels * tiles) + u.tile; // where the first four meet
+    float2 middle = low / size + u.tile; // where the first four meet
     float4 player[4];
     float least = 1;
     for (int i = 0; i < 4; i++) {
-        player[i] = nearest.GatherRed(middle + float2(i & 1, i >> 1) * 2 / (pixels * tiles));
+        player[i] = nearest.GatherRed(middle + float2(i & 1, i >> 1) * 2 / size);
         least = min(least, min(min(player[i].x, player[i].y), min(player[i].z, player[i].w)));
     }
     if (1 <= least) return 1; // the light passes by the player
@@ -80,7 +79,7 @@ float4 fsMain(float4 pos : SV_Position) : SV_Target {
     for (int i = 0; i < 4; i++) {
         float4 x = float4(-1, 0, 0, -1) + 2 * (i & 1), y = float4(0, 0, -1, -1) + 2 * (i >> 1);
         float4 d = p.z + rise.x * (x - part.x) * unit - rise.y * (y - part.y) * unit;
-        float4 map = first.GatherRed(middle + float2(i & 1, i >> 1) * 2 / (pixels * tiles));
+        float4 map = first.GatherRed(middle + float2(i & 1, i >> 1) * 2 / size);
         float4 w = select(x < 0, float4(1 - part.x), select(1 < x, float4(part.x), float4(1))) *
             select(y < 0, float4(1 - part.y), select(1 < y, float4(part.y), float4(1)));
         bool4 dark = player[i] < 1 && player[i] * u.depth < d && d < map * u.depth + slack;

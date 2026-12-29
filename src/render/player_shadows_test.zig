@@ -6,6 +6,7 @@ const c = @import("renderer_c");
 const cast = @import("cast").cast;
 const testing = std.testing;
 const player_shadows = @import("player_shadows.zig");
+const smooth = @import("smooth.zig");
 
 // ---- what it needs of the renderer ------------------------------------------
 
@@ -23,7 +24,7 @@ var door: c.bmodel_t = undefined;
 var ambient: f32 = 0;
 var directed: f32 = 1;
 
-const Draw = struct { shadow: c_int, surfaces: usize };
+const Draw = struct { shadow: c_int, surfaces: usize, smooth: bool = true };
 var draws: [256]Draw = undefined;
 var draw_count: usize = 0;
 var shadows: [c.GPU_SHADOWS_MAX]c.gpuShadow_t = undefined;
@@ -31,8 +32,10 @@ var shadow_count: usize = 0;
 var shadow_calls: usize = 0;
 var in_batch: usize = 0;
 
+var smooth_drawn = false;
 fn drawn(_: ?*anyopaque) callconv(.c) void {
     in_batch += 1;
+    smooth_drawn = !smooth.not_now;
 }
 export fn RB_BeginSurface(shader: [*c]c.shader_t, _: c_int) void {
     tess.shader = shader;
@@ -55,13 +58,23 @@ export fn R_LightForPoint(_: [*]f32, a: *[3]f32, d: *[3]f32, dir: *[3]f32) c_int
     return 1;
 }
 fn onDraw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
-    draws[draw_count] = .{ .shadow = d.*.shadow, .surfaces = in_batch };
+    draws[draw_count] = .{ .shadow = d.*.shadow, .surfaces = in_batch, .smooth = smooth_drawn };
     draw_count += 1;
 }
 fn onShadows(n: c_int, list: [*c]const c.gpuShadow_t) callconv(.c) void {
     shadow_calls += 1;
     shadow_count = cast(usize, n);
     @memcpy(shadows[0..shadow_count], list[0..shadow_count]);
+}
+/// The entity that has been drawn in the view, and what was asked of it
+var there: c_int = 0;
+var asked: [40]struct { entity: c_int, shadow: c_int, sizes: [c.MD3_MAX_LODS]c_int } = undefined;
+var asked_count: usize = 0;
+fn onShadowOf(entity: c_int, shadow: c_int, sizes: [*c]const c_int, n: c_int) callconv(.c) c.qboolean {
+    asked[asked_count] = .{ .entity = entity, .shadow = shadow, .sizes = @splat(0) };
+    @memcpy(asked[asked_count].sizes[0..cast(usize, n)], sizes[0..cast(usize, n)]);
+    asked_count += 1;
+    return @intFromBool(entity == there);
 }
 fn onModelView(_: [*c]const f32) callconv(.c) void {}
 
@@ -84,6 +97,9 @@ fn setUp() void {
     rhi = std.mem.zeroes(c.rhiApi_t);
     rhi.Draw = &onDraw;
     rhi.Shadows = &onShadows;
+    rhi.ShadowOf = &onShadowOf;
+    there = 0;
+    asked_count = 0;
     rhi.SetModelView = &onModelView;
     cvar = std.mem.zeroes(c.cvar_t);
     cvar.value = 1;
@@ -193,6 +209,82 @@ test "a player's parts are in one shadow, with the map near them once" {
     // and as it was
     try testing.expectEqual([3]f32{ 1, 2, 3 }, backEnd.@"or".origin);
     try testing.expect(backEnd.currentEntity == &tr.worldEntity);
+}
+
+test "a part that the view has isn't sent again" {
+    setUp();
+    mesh.surface.numTriangles = 7;
+    var coarse = mesh;
+    coarse.surface.numTriangles = 3;
+    models[1].md3[1] = &coarse.header;
+    _ = add(.{ 200, 0, 0 }, 2, 0); // (a door, the first entity)
+    _ = add(.{ 200, 0, 0 }, 1, body);
+    const head = add(.{ 200, 0, 40 }, 1, body);
+    head.e.lightingOrigin = .{ 200, 0, 0 };
+    there = 3;
+    player_shadows.RB_PlayerShadows();
+    try testing.expectEqual(2, asked_count);
+    for (asked[0..2], [_]c_int{ 2, 3 }) |a, entity| {
+        try testing.expectEqual(entity, a.entity);
+        try testing.expectEqual(1, a.shadow);
+        try testing.expectEqualSlices(c_int, &.{ 21, 9, 0 }, a.sizes[0..3]);
+    }
+    try testing.expectEqual(1, drawsFor(1)); // the other one is, and as it is: smoother is for the eye
+    try testing.expect(!draws[0].smooth and draws[1].smooth);
+    try testing.expect(!smooth.not_now);
+    try testing.expectEqual(1, shadow_count);
+}
+
+/// Where in the window a place in the shadow's own space is; null if not ahead
+fn windowOf(s: *const c.gpuShadow_t, at: [3]f32) ?[2]f32 {
+    var eye: [3]f32 = @splat(0);
+    for ([_]*const [4]f32{ &s.across, &s.down, &s.away }, at) |row, x| {
+        for (&eye, row[0..3]) |*e, r| e.* += r * (x - row[3]);
+    }
+    if (-eye[2] < 4) return null;
+    return .{ 10 + 800 * (1 + eye[0] / -eye[2]) / 2, 20 + 600 * (1 + eye[1] / -eye[2]) / 2 };
+}
+
+test "all of a shadow is in its part of the window, also with some of it behind the eye" {
+    var random = std.Random.DefaultPrng.init(7);
+    const r = random.random();
+    var some_behind: usize = 0;
+    var smaller: usize = 0;
+    for (0..4000) |_| {
+        setUp();
+        tr.sunDirection = .{ r.float(f32) - 0.5, r.float(f32) - 0.5, r.float(f32) };
+        _ = add(.{ r.float(f32) * 500 - 200, r.float(f32) * 600 - 300, r.float(f32) * 600 - 300 }, 1, body);
+        player_shadows.RB_PlayerShadows();
+        if (shadow_count == 0) continue;
+        const s = &shadows[0];
+        var behind = false;
+        for (0..200) |_| {
+            const at = windowOf(s, .{ (r.float(f32) * 2 - 1) * s.extent, (r.float(f32) * 2 - 1) * s.extent, r.float(f32) * s.depth }) orelse {
+                behind = true;
+                continue;
+            };
+            if (at[0] < 10 or 810 < at[0] or at[1] < 20 or 620 < at[1]) continue;
+            try testing.expect(cast(f32, s.x) - 0.1 <= at[0] and at[0] <= cast(f32, s.x + s.w) + 0.1);
+            try testing.expect(cast(f32, s.y) - 0.1 <= at[1] and at[1] <= cast(f32, s.y + s.h) + 0.1);
+        }
+        if (!behind) continue;
+        some_behind += 1;
+        if (s.w < 800 or s.h < 600) smaller += 1;
+    }
+    try testing.expect(200 < some_behind);
+    try testing.expect(some_behind / 4 < smaller);
+}
+
+test "the light's picture is as large as the player is on the screen" {
+    var last: c_int = c.GPU_SHADOW_PIXELS;
+    for ([_]struct { x: f32, pixels: c_int }{ .{ .x = 60, .pixels = 512 }, .{ .x = 200, .pixels = 128 }, .{ .x = 1900, .pixels = 128 } }) |t| {
+        setUp();
+        _ = add(.{ t.x, 0, 0 }, 1, body);
+        player_shadows.RB_PlayerShadows();
+        try testing.expectEqual(t.pixels, shadows[0].pixels);
+        try testing.expect(shadows[0].pixels <= last);
+        last = shadows[0].pixels;
+    }
 }
 
 test "the place of a shadow is that of its player" {

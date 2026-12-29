@@ -31,10 +31,15 @@ var allowed = false;
 /// the vertexes there were in such batches, for r_speeds
 var in_batch: c_int = 0;
 
+/// How many indexes the models in the batch have, of their own: smooth.zig
+/// makes more (surface.zig counts)
+pub var model_indexes: c_int = 0;
+
 /// For RB_BeginSurface, once the shader and fog are in `tess`
 pub fn begin() void {
     on = false;
     in_batch = 0;
+    model_indexes = 0;
     const shader = tess.shader;
     allowed = shader.*.stillVerts != 0 and tess.fogNum == 0 and !sway.on() and
         c.r_showtris.*.integer == 0 and c.r_shownormals.*.integer == 0 and c.r_lightmap.*.integer == 0;

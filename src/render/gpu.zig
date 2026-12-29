@@ -513,7 +513,7 @@ const Shadows = struct {
 
     // (the shaders have these too)
     const row = 4;
-    const tile = 512;
+    const tile = c.GPU_SHADOW_PIXELS;
     comptime {
         std.debug.assert(c.GPU_SHADOWS_MAX == row * row);
     }
@@ -526,6 +526,8 @@ var shadows: Shadows = .{};
 /// Those of the next UrtGpu_Occlude, and what is drawn for their pictures
 var shadow_list: [c.GPU_SHADOWS_MAX]c.gpuShadow_t = undefined;
 var shadow_count: usize = 0;
+/// What was drawn of a player, for ShadowOf: `indexes` of its model
+const Drawn = struct { entity: c_int, indexes: c_int, from: ShadowCmd };
 const ShadowCmd = struct { shadow: u32, view: u32, first_index: u32, num_indices: u32, vertex_offset: i32, stored: bool };
 /// (of the Occlude that is played)
 var cast_now: []const c.gpuShadow_t = &.{};
@@ -544,7 +546,8 @@ const ShadowUniforms = extern struct {
     depth: f32,
     fade: f32,
     strength: f32,
-    unused: [2]f32 = @splat(0),
+    pixels: f32,
+    unused: f32 = 0,
 };
 
 var sh_q3_vert: ?*c.SDL_GPUShader = null;
@@ -587,6 +590,8 @@ const Parcel = struct {
     views: std.ArrayListUnmanaged(View) = .empty,
     /// for the pictures of shadows
     shadow_cmds: std.ArrayListUnmanaged(ShadowCmd) = .empty,
+    /// the players' parts that have been drawn in this view
+    drawn: std.ArrayListUnmanaged(Drawn) = .empty,
 
     fn clear(p: *Parcel) void {
         p.vertices.clear();
@@ -594,6 +599,7 @@ const Parcel = struct {
         p.known_indexes = .{};
         p.cmds.clearRetainingCapacity();
         p.shadow_cmds.clearRetainingCapacity();
+        p.drawn.clearRetainingCapacity();
         p.views.clearRetainingCapacity();
     }
 
@@ -602,6 +608,7 @@ const Parcel = struct {
         p.indices.deinit();
         p.cmds.clearAndFree(gpa);
         p.shadow_cmds.clearAndFree(gpa);
+        p.drawn.clearAndFree(gpa);
         p.views.clearAndFree(gpa);
         p.* = .{};
     }
@@ -2199,7 +2206,10 @@ export fn UrtGpu_SetClipPlane(plane: ?[*]const f64) void {
 
 export fn UrtGpu_Clear(bits: c_int, color: ?[*]const f32) void {
     if (device == null) return;
-    if (bits & c.GPU_CLEAR_DEPTH != 0) soft.ready = false; // another view
+    if (bits & c.GPU_CLEAR_DEPTH != 0) { // another view
+        soft.ready = false;
+        rec.drawn.clearRetainingCapacity();
+    }
     const base: u32 = rec.vertices.len;
     const first: u32 = rec.indices.len;
     const tri = [_][2]f32{ .{ -1, -1 }, .{ 3, -1 }, .{ -1, 3 } };
@@ -2336,7 +2346,8 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
         });
     }
     // the stages of a shader have the same triangles
-    if (d.sameIndexes == 0 or d.sameIndexes != rec.known_indexes.number) {
+    const is_new = d.sameIndexes == 0 or d.sameIndexes != rec.known_indexes.number;
+    if (is_new) {
         const at = rec.indices.len;
         if (!rec.indices.append(d.indexes[0..cast(usize, d.numIndexes)])) return;
         rec.known_indexes = .{ .number = d.sameIndexes, .first = at };
@@ -2358,6 +2369,15 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
     const fades = if (soft.ready and 0 < d.soft) softMode(d) else .none;
     const key = drawKey(d, fades);
     const view_index = viewIndex() orelse return;
+    // (without memory it is drawn again)
+    if (is_new and d.entity != 0) rec.drawn.append(gpa, .{ .entity = d.entity, .indexes = d.entityIndexes, .from = .{
+        .shadow = 0,
+        .view = view_index,
+        .first_index = first,
+        .num_indices = cast(u32, d.numIndexes),
+        .vertex_offset = base,
+        .stored = stored,
+    } }) catch {};
     var cmd: Cmd = undefined;
     cmd.clear = false;
     cmd.pipe_key = @bitCast(key);
@@ -3326,6 +3346,32 @@ export fn UrtGpu_Shadows(count: c_int, list: [*]const c.gpuShadow_t) void {
     @memcpy(shadow_list[0..shadow_count], list[0..shadow_count]);
 }
 
+/// The same vertexes again, for a shadow, instead of another copy of them: a
+/// player has thousands.  1 if all of the entity's model is there, which can have
+/// any of these numbers of indexes
+export fn UrtGpu_ShadowOf(entity: c_int, shadow: c_int, sizes: [*]const c_int, count: c_int) c_int {
+    if (device == null) return 0;
+    var all: c_int = 0;
+    for (rec.drawn.items) |*d| {
+        if (d.entity == entity) all +%= d.indexes;
+    }
+    if (all == 0) return 0;
+    for (sizes[0..cast(usize, @max(count, 0))]) |size| {
+        if (size == all) break;
+    } else return 0;
+    const before = rec.shadow_cmds.items.len;
+    for (rec.drawn.items) |*d| {
+        if (d.entity != entity) continue;
+        var cmd = d.from;
+        cmd.shadow = cast(u32, shadow);
+        rec.shadow_cmds.append(gpa, cmd) catch {
+            rec.shadow_cmds.shrinkRetainingCapacity(before);
+            return 0;
+        };
+    }
+    return 1;
+}
+
 fn createShadows() bool {
     const size = Shadows.row * Shadows.tile;
     const usage = c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER;
@@ -3413,8 +3459,9 @@ fn drawShadowPictures(cb: *c.SDL_GPUCommandBuffer) void {
             const i = (cmd.shadow - 1) / 2;
             if ((cmd.shadow - 1) % 2 != which or cast_now.len <= i) continue;
             const at = Shadows.corner(i);
-            c.SDL_SetGPUViewport(pass, &.{ .x = cast(f32, at[0]), .y = cast(f32, at[1]), .w = Shadows.tile, .h = Shadows.tile, .min_depth = 0, .max_depth = 1 });
-            c.SDL_SetGPUScissor(pass, &.{ .x = cast(c_int, at[0]), .y = cast(c_int, at[1]), .w = Shadows.tile, .h = Shadows.tile });
+            const size = std.math.clamp(cast_now[i].pixels, 1, Shadows.tile);
+            c.SDL_SetGPUViewport(pass, &.{ .x = cast(f32, at[0]), .y = cast(f32, at[1]), .w = cast(f32, size), .h = cast(f32, size), .min_depth = 0, .max_depth = 1 });
+            c.SDL_SetGPUScissor(pass, &.{ .x = cast(c_int, at[0]), .y = cast(c_int, at[1]), .w = size, .h = size });
             const vs: VsUniforms = .{ .proj = lightProjection(&cast_now[i]), .modelview = play.views.items[cmd.view].vs.modelview, .clip_plane = @splat(0), .flags = @splat(0) };
             c.SDL_PushGPUVertexUniformData(cb, 0, &vs, @sizeOf(VsUniforms));
             drawer.draw(cmd);
@@ -3484,6 +3531,7 @@ fn shadeMap(cb: *c.SDL_GPUCommandBuffer, r: anytype, part: c.SDL_Rect, lens: *co
                 .depth = s.depth,
                 .fade = s.fade,
                 .strength = s.strength,
+                .pixels = cast(f32, std.math.clamp(s.pixels, 1, Shadows.tile)),
             };
             c.SDL_PushGPUFragmentUniformData(cb, 0, &u, @sizeOf(ShadowUniforms));
             c.SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);

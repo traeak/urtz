@@ -79,17 +79,21 @@ typedef struct {
 	float			detail;			/* as rhiDraw_t's */
 	int				detailSize[2];	/* that image's width and height */
 	int				shadow;			/* as rhiDraw_t's */
+	int				entity;			/* as rhiDraw_t's */
+	int				entityIndexes;
 	unsigned char	stored;			/* as rhiDraw_t's */
 	int				storedFirst;
 } gpuDraw_t;
 
 /* r_playerShadows: one player's, for UrtGpu_Shadows */
 #define GPU_SHADOWS_MAX	16
+#define GPU_SHADOW_PIXELS	512
 typedef struct gpuShadow_s {
 	/* from the eye's space to the light's, in the game's units: across the light,
 	   0 in the middle, and away from it, 0 where the shadow's reach begins */
 	float	across[4], down[4], away[4];
 	float	extent;			/* half of how much is looked at across */
+	int		pixels;			/* the size of the light's picture of them, GPU_SHADOW_PIXELS or less */
 	float	depth;			/* how far it reaches */
 	float	fade;			/* from how far on it gets weaker */
 	float	strength;		/* 0 to 1 */
@@ -141,6 +145,7 @@ void	UrtGpu_Smooth( int mode, int x, int y, int w, int h );
 void	UrtGpu_Sharpen( int x, int y, int w, int h, float amount );
 void	UrtGpu_Bloom( int x, int y, int w, int h, float strength, float threshold );
 void	UrtGpu_Shafts( int x, int y, int w, int h, const float sun[3], const float slope[2], const gpuCamera_t *camera, float strength );	/* sun can be NULL */
+int		UrtGpu_ShadowOf( int entity, int shadow, const int *sizes, int count );
 void	UrtGpu_Shadows( int count, const gpuShadow_t *shadows );
 void	UrtGpu_Occlude( int x, int y, int w, int h, float strength, float radius, int soft, float shine );
 void	UrtGpu_TestDepth( int count, const gpuDepthTest_t *points, int *visible );

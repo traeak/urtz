@@ -9,6 +9,7 @@ const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
 const surface = @import("surface.zig");
+const still = @import("still.zig");
 
 const testing = std.testing;
 const tess = &c.tess;
@@ -474,7 +475,10 @@ test "near models are rounder if that is on (r_smoothModels), and in several bat
         const before = 7;
         tess.numVertexes = before;
         tess.numIndexes = 3;
+        still.model_indexes = 5;
         _ = u_surface(0, c.SF_MD3, s);
+        // as many as the model has, however many are drawn
+        try testing.expectEqual(cast(c_int, 5 + 6 * sides), still.model_indexes);
         const rounder = on != 0 and distance < 400 and sides < 256; // of so many sides none bends to be seen
         const n = cast(usize, tess.numVertexes) - before;
         try testing.expectEqual(sides * if (rounder) @as(usize, 3) else 2, n);
