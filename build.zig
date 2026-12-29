@@ -1425,6 +1425,17 @@ pub fn build(b: *std.Build) void {
     const lagcap_run = b.addRunArtifact(b.addTest(.{ .root_module = lagcap_mod }));
     b.step("test-lagcap", "Test sv_maxRewind").dependOn(&lagcap_run.step);
     test_step.dependOn(&lagcap_run.step);
+    // What the game's bots are helped with (src/server/botaid.zig).
+    const botaid_mod = zmod(b, .{
+        .root_source_file = b.path("src/server/botaid_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "server_c", .module = server_c.createModule() }},
+    });
+    const botaid_run = b.addRunArtifact(b.addTest(.{ .root_module = botaid_mod }));
+    b.step("test-botaid", "Test bot_smarter").dependOn(&botaid_run.step);
+    test_step.dependOn(&botaid_run.step);
     // Who is held back to a least ping (src/server/pingfloor.zig), and the
     // packets that wait (src/net/netsim.zig).
     const floor_mod = zmod(b, .{
