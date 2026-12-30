@@ -726,10 +726,34 @@ fn sdlError() [*:0]const u8 {
 // ---- lifetime (called from src/platform/video.zig) -------------------------
 
 /// src/platform/vulkan_helper.zig, which SDL is told to load as Vulkan if it's in
-/// the program's folder: depth buffers with several samples are faster with it
+/// the program's folder: depth buffers with several samples are faster with it, and
+/// where the graphics card has the processor's memory it draws a frame from where
+/// that was written
 const vulkan_helper = struct {
     const name = if (builtin.os.tag == .windows) "urt-vulkan.dll" else "liburt-vulkan.so";
     var loaded = false;
+    var library: ?*c.SDL_SharedObject = null;
+    var straight_: ?*const fn (c_int) callconv(.c) c_int = null;
+    var counts: ?*const fn (*[2]u32) callconv(.c) void = null;
+
+    /// What is uploaded from here on is only drawn from, and in the same command
+    /// buffer, until this says otherwise
+    fn drawnFrom(on: bool) void {
+        if (straight_) |say| _ = say(@intFromBool(on));
+    }
+
+    fn find(path: [*:0]const u8) void {
+        library = c.SDL_LoadObject(path) orelse return;
+        straight_ = @ptrCast(c.SDL_LoadFunction(library, "urt_vulkan_straight"));
+        counts = @ptrCast(c.SDL_LoadFunction(library, "urt_vulkan_counts"));
+    }
+
+    fn lose() void {
+        straight_ = null;
+        counts = null;
+        if (library) |l| c.SDL_UnloadObject(l);
+        library = null;
+    }
 
     fn load() void {
         if (loaded or (builtin.os.tag != .linux and builtin.os.tag != .windows)) return;
@@ -746,6 +770,7 @@ const vulkan_helper = struct {
         unloadAll(); // what a start that failed left behind
         loaded = c.SDL_Vulkan_LoadLibrary(path.ptr);
         if (loaded) {
+            find(path.ptr);
             eng.print("GPU renderer: Vulkan through {s}\n", .{name});
         } else {
             eng.print("GPU renderer: without {s}, which makes r_ext_multisample faster on some cards: {s}\n", .{ name, sdlError() });
@@ -753,12 +778,14 @@ const vulkan_helper = struct {
     }
 
     fn unload() void {
+        lose();
         if (loaded) c.SDL_Vulkan_UnloadLibrary();
         loaded = false;
     }
 
     /// Without a device: SDL (3.4.22) loads it more often than it unloads it
     fn unloadAll() void {
+        lose();
         while (c.SDL_Vulkan_GetVkGetInstanceProcAddr() != null) c.SDL_Vulkan_UnloadLibrary();
         loaded = false;
     }
@@ -902,6 +929,11 @@ pub fn shutdown() void {
     sayTrouble();
     if (eng.cvarInt(eng.Cvar_Get("r_rhiStats", "0", 0)) != 0) {
         eng.print("GPU renderer: {d} of {d} frames went straight into the window\n", .{ straight.count, straight.frames });
+        if (vulkan_helper.counts) |get| {
+            var n: [2]u32 = undefined;
+            get(&n);
+            eng.print("GPU renderer: {d} uploads were drawn from where they were written, {d} astray\n", .{ n[0], n[1] });
+        }
         eng.print("GPU renderer: the helper had {d}, after {d} changes\n", .{ tally.frames[1], tally.changes });
         for (tally.frames, tally.work, tally.waited, [_][]const u8{ "without", "with" }) |n, work, waited, name| if (n != 0)
             eng.print("GPU renderer: {s} it {d} us of work, {d} us of waiting a frame\n", .{ name, work / n / 1000, waited / n / 1000 });
@@ -2156,9 +2188,11 @@ fn record(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
     play.indices.finish();
 
     const copy = c.SDL_BeginGPUCopyPass(cb);
+    vulkan_helper.drawnFrom(true);
     // (none if all that is drawn is the map's)
     if (vbytes != 0) c.SDL_UploadToGPUBuffer(copy, &.{ .transfer_buffer = play.vertices.buffer, .offset = 0 }, &.{ .buffer = vbuf, .offset = 0, .size = vbytes }, true);
     c.SDL_UploadToGPUBuffer(copy, &.{ .transfer_buffer = play.indices.buffer, .offset = 0 }, &.{ .buffer = ibuf, .offset = 0, .size = ibytes }, true);
+    vulkan_helper.drawnFrom(false);
     c.SDL_EndGPUCopyPass(copy);
 
     var color = std.mem.zeroes(c.SDL_GPUColorTargetInfo);

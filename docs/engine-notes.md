@@ -2507,6 +2507,47 @@ Tried for the rest without anti-aliasing: gamma as arithmetic instead of three
 reads of a table in the last pass. It gained nothing measurable; a last pass that
 does nothing at all would gain about 4% on Austria.
 
+### No copy where the card has the processor's memory
+
+What a frame draws is written into memory of the processor's, and SDL has the card
+copy it into its own before it draws. An Intel HD 5500 has none of its own. The
+copy was why the engine took 0.5 to 0.8 ms longer a frame there than Quake3e, which
+draws from where it wrote: about 1.35 MB of vertexes and 0.27 MB of indexes a frame.
+Copying them three times instead of once took 1.2 ms more; four more copies of 16
+bytes took nothing, so it is the bytes. A smaller vertex shader gained nothing.
+
+SDL has no way to draw from a transfer buffer, but the helper has. Between two calls
+of `urt_vulkan_straight` around the frame's upload in `gpu.zig` it notes the copy
+instead of passing it on, and binds the one buffer for the other when it is drawn
+from. For that, buffers that are only for copies are also made for drawing. Only on
+cards that Vulkan calls integrated, or on the processor; others keep the copy,
+which is faster for them than reading over the bus for each pass. The upload may
+then only be used in the command buffer it is in. At the end `r_rhiStats 1` says how
+many copies were left out, and how often something was drawn from elsewhere
+("astray"), which must be 0.
+
+Milliseconds a frame on the HD 5500, plain settings, the middle or mean of 2 to 4
+runs (leaving out a round in which the computer was busy):
+
+| demo, size | before | now | Quake3e |
+|---|---|---|---|
+| Turnpike 640x360 | 3.03 | 2.34 | 2.62 |
+| Turnpike 1280x720 | 4.38 | 3.76 | 3.82 |
+| Turnpike 1920x1080 | 6.26 | 5.75 | 5.65 |
+| Oaks 640x360 | 4.61 | 3.42 | 4.20 |
+| Oaks 1280x720 | 6.17 | 5.13 | 5.34 |
+| Oaks 1920x1080 | 8.46 | 7.45 | 7.64 |
+
+With most effects on the effects are what takes the time, and it gains 1 to 2% there.
+On a Radeon RX 6500 XT, which has memory of its own, no copy is left out and
+nothing changed.
+
+Should a later SDL ask for functions that bind buffers in ways the helper doesn't
+know (`vkCmdBindVertexBuffers2` and the like), it makes the copies again.
+
+To look at it under the validation layer on a card with memory of its own, set
+`shared` to true in `vkCreateDevice`.
+
 ### Not too many uploads at a time
 
 SDL (3.4.22, Vulkan) clears away what the card is done with only when a frame is
