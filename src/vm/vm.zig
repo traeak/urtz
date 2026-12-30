@@ -66,6 +66,9 @@ const STACK_SIZE = 0x20000;
 
 export var currentVM: ?*Vm = null;
 export var vm_debugLevel: c_int = 0;
+/// Set around VM_Create by who wants to put something right in a .qvm's code
+/// before it is compiled
+export var vm_codeFix: ?*const fn (code: [*]u8, len: c_int) callconv(.c) void = null;
 var lastVM: ?*Vm = null;
 var vmTable: [MAX_VM]Vm = std.mem.zeroes([MAX_VM]Vm);
 
@@ -361,6 +364,7 @@ export fn VM_Create(module: ?[*:0]const u8, systemCalls: ?t.SystemCall, interpre
     }
 
     const header = loadQvm(vm, true) orelse return null;
+    if (vm_codeFix) |fix| fix(@as([*]u8, @ptrCast(header)) + cast(usize, header.codeOffset), header.codeLength);
 
     // jump targets, filled in by the compile/prepare functions
     vm.instructionPointersLength = header.instructionCount * 4;

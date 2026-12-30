@@ -567,7 +567,12 @@ fn botlibCall(a: Args) isize {
         c.BOTLIB_AI_GET_TOP_GOAL => return bl.ai.BotGetTopGoal.?(int(a, 1), typed(c.bot_goal_t, a, 2)),
         c.BOTLIB_AI_GET_SECOND_GOAL => return bl.ai.BotGetSecondGoal.?(int(a, 1), typed(c.bot_goal_t, a, 2)),
         c.BOTLIB_AI_CHOOSE_LTG_ITEM => return bl.ai.BotChooseLTGItem.?(int(a, 1), vec(a, 2), array(c_int, a, 3, bot_inventory), int(a, 4)),
-        c.BOTLIB_AI_CHOOSE_NBG_ITEM => return bl.ai.BotChooseNBGItem.?(int(a, 1), vec(a, 2), array(c_int, a, 3, bot_inventory), int(a, 4), typed(c.bot_goal_t, a, 5), flt(a, 6)),
+        c.BOTLIB_AI_CHOOSE_NBG_ITEM => {
+            const from = vec(a, 2);
+            const has = array(c_int, a, 3, bot_inventory);
+            if (botaid.hurries(has)) return 0;
+            return bl.ai.BotChooseNBGItem.?(int(a, 1), from, has, int(a, 4), typed(c.bot_goal_t, a, 5), flt(a, 6));
+        },
         c.BOTLIB_AI_TOUCHING_GOAL => return bl.ai.BotTouchingGoal.?(vec(a, 1), typed(c.bot_goal_t, a, 2)),
         c.BOTLIB_AI_ITEM_GOAL_IN_VIS_BUT_NOT_VISIBLE => return bl.ai.BotItemGoalInVisButNotVisible.?(int(a, 1), vec(a, 2), vec(a, 3), typed(c.bot_goal_t, a, 4)),
         c.BOTLIB_AI_GET_LEVEL_ITEM_GOAL => return bl.ai.BotGetLevelItemGoal.?(int(a, 1), str(a, 2), typed(c.bot_goal_t, a, 3)),
@@ -648,6 +653,11 @@ fn toUint(f: f32) c_uint {
     return @truncate(@as(u64, @bitCast(v)));
 }
 
+extern var vm_codeFix: ?*const fn ([*]u8, c_int) callconv(.c) void; // src/vm/vm.zig
+fn fixGame(code: [*]u8, len: c_int) callconv(.c) void {
+    if (botaid.fixGame(code[0..cast(usize, len)])) c.Com_Printf("bot_smarter: the bots of the red team will know when they have the flag\n");
+}
+
 /// SV_InitGameProgs: on a map change, not on a map_restart
 export fn SV_InitGameProgs() void {
     const enable = c.Cvar_Get("bot_enable", "1", c.CVAR_LATCH);
@@ -661,7 +671,10 @@ export fn SV_InitGameProgs() void {
     // load the dll or bytecode
     lagcap.reset();
     fairmode.reset();
+    botaid.flags_known = false;
+    if (!@import("builtin").is_test) vm_codeFix = fixGame;
     c.gvm = c.VM_Create("qagame", SV_GameSystemCalls, toUint(c.Cvar_VariableValue("vm_game")));
+    if (!@import("builtin").is_test) vm_codeFix = null;
     if (c.gvm == null) Com_Error(c.ERR_FATAL, "VM_Create on game failed");
     initGameVM(false);
 }

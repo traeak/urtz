@@ -7,6 +7,11 @@
 //! them again, so in time bots know no way to half the map.  Here they open
 //! again after five seconds, or later if they are soon shut again.
 //!
+//! Flags: a slip in the game's code hides from the red team's bots that they
+//! carry the blue flag, so they don't bring it home. That is put right in the
+//! copy in memory when the game is loaded, unless bot_smarter is 0. Those who
+//! carry a flag also no longer turn aside for things that lie about.
+//!
 //! Keys: the game never sprints, and hardly ever bandages.  Both are only
 //! added to a bot's command, while no enemy can be seen.  A player sprints only
 //! straight ahead, so the bot is turned to where it is going.
@@ -21,6 +26,54 @@ const Help = enum(c_int) { ways = 1, sprint = 2, bandage = 4 };
 
 fn helps(what: Help) bool {
     return cvar != null and cvar.*.integer & @backingInt(what) != 0;
+}
+
+// ---- flags -----------------------------------------------------------------------
+
+/// A number in the code of one known version of the game
+pub const Fix = struct {
+    crc: u32,
+    /// of the OP_CONST with the number, from the code's start
+    at: usize,
+    was: u32,
+    is: u32,
+
+    const op_const = 8;
+
+    pub fn apply(fix: Fix, code: []u8) bool {
+        if (code.len < fix.at + 5 or std.hash.Crc32.hash(code) != fix.crc) return false;
+        const number = code[fix.at + 1 ..][0..4];
+        if (code[fix.at] != op_const or std.mem.readInt(u32, number, .little) != fix.was) return false;
+        std.mem.writeInt(u32, number, fix.is, .little);
+        return true;
+    }
+};
+
+/// Urban Terror 4.3.4: to fill in what a bot carries, it asks three times for
+/// item 1, the red flag, and not for 2, the blue one, and 3, the neutral one.
+/// (The third changes nothing in the game types there are.)
+const blue_flag: Fix = .{ .crc = 0x5a001c44, .at = 271088, .was = 1, .is = 2 };
+
+/// The game's code, before it is compiled; whether it was changed
+pub fn fixGame(code: []u8) bool {
+    flags_known = cvar != null and cvar.*.integer != 0 and blue_flag.apply(code);
+    return flags_known;
+}
+
+/// The game now loaded is that version, put right. To be cleared before another
+/// is loaded: a native one has no code to look at.
+pub var flags_known = false;
+
+/// where that version has them in what it says a bot has (its botfiles/inv.h)
+pub const inventory = struct {
+    pub const red_flag = 3;
+    pub const blue_flag = 4;
+};
+
+/// Whether a bot with this in its hands leaves what lies near its way
+pub fn hurries(has: [*c]const c_int) bool {
+    return flags_known and cvar != null and cvar.*.integer != 0 and has != null and
+        (has[inventory.red_flag] != 0 or has[inventory.blue_flag] != 0);
 }
 
 // ---- ways ------------------------------------------------------------------------

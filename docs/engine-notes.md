@@ -2093,6 +2093,32 @@ except `r_ext_texture_filter_anisotropic`, `r_ext_max_anisotropy` and
 * Gone with OpenGL: `r_measureOverdraw`, stereo, drawing to the front
   buffer, the GL call log.
 
+### Flags: a slip in the game's code
+
+Urban Terror 4.3.4's bots fill in what they carry in one function
+(`func92227` in the disassembly), which asks for item 1, the red flag, three
+times: for the red flag's place, the blue one's and the neutral one's. Everywhere
+else the game asks for 1, 2 and 3. So bots of the red team never learned that
+they had the blue flag, and went after items or back to the empty stand. When
+the server loads the game it changes that one number, the second 1 into a 2
+(`src/server/botaid.zig`), in memory, before the code is compiled or prepared
+for the interpreter (`vm_codeFix` in `src/vm/vm.zig`). Only if the code's CRC is
+that version's, and not with `bot_smarter 0`. A `map_restart` keeps the code it
+has. A native module (`vm_game 0`) isn't touched.
+
+Bots with a flag also get no "nearby goal" from the bot library any more: a
+third of the time they were after dropped weapons.
+
+Matches of 5 minutes on eight maps, 4 against 4, both with the route files
+below. How often the way home was the goal of those with a flag, red and blue:
+1% and 64% before, 62% and 68% with the slip put right (16 matches each). Flags
+brought home of those taken: 6 of 74 before; 6 of 63 and 13 of 88 with only that, 24 of 75 without the
+detours too (16 matches each). Sprinting with enemies in sight made no clear
+difference (11 of 61, and 26 of 75 without detours) and was left out. The
+finished change against the server before it, 16 other matches each: 22 of 71
+against 6 of 59; by team, red 19 of 42 against 0 of 35, blue 3 of 29 against 6 of
+24.
+
 ### Route files for walls that aren't always there
 
 A `func_wall` (or another `func_*`) with a `gametype` is only there in those

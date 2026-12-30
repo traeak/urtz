@@ -32,6 +32,63 @@ export fn SV_Trace(tr: *c.trace_t, start: [*c]f32, mins: [*c]f32, _: [*c]f32, en
     }
 }
 
+test "a number is only changed in the code it is meant for" {
+    var code = [_]u8{ 1, 2, 8, 1, 0, 0, 0, 33, 12 };
+    const was = code;
+    const fix: botaid.Fix = .{ .crc = std.hash.Crc32.hash(&code), .at = 2, .was = 1, .is = 2 };
+    // another version of the game
+    code[8] = 13;
+    try testing.expect(!fix.apply(&code));
+    code[8] = 12;
+    // the wrong place, another number there, or past the end
+    for ([_]botaid.Fix{
+        .{ .crc = fix.crc, .at = 1, .was = 1, .is = 2 },
+        .{ .crc = fix.crc, .at = 1, .was = 0x108, .is = 2 },
+        .{ .crc = fix.crc, .at = 2, .was = 3, .is = 2 },
+        .{ .crc = fix.crc, .at = 5, .was = 0, .is = 2 },
+        .{ .crc = fix.crc, .at = 100, .was = 1, .is = 2 },
+    }) |wrong| try testing.expect(!wrong.apply(&code));
+    try testing.expectEqualSlices(u8, &was, &code);
+
+    try testing.expect(fix.apply(&code));
+    try testing.expectEqualSlices(u8, &.{ 1, 2, 8, 2, 0, 0, 0, 33, 12 }, &code);
+    // (not twice)
+    try testing.expect(!fix.apply(&code));
+
+    // nor any other game, whatever bot_smarter is
+    begin(7);
+    try testing.expect(!botaid.fixGame(&code));
+}
+
+test "who has a flag hurries home" {
+    begin(7);
+    var has: [256]c_int = @splat(1);
+    has[botaid.inventory.red_flag] = 0;
+    has[botaid.inventory.blue_flag] = 0;
+    botaid.flags_known = true;
+    try testing.expect(!botaid.hurries(&has));
+    try testing.expect(!botaid.hurries(null));
+    for ([_]usize{ 3, 4 }) |flag| {
+        has[flag] = 1;
+        defer has[flag] = 0;
+        begin(7);
+        try testing.expect(botaid.hurries(&has));
+        // whichever help is on, but not as the game has it
+        begin(1);
+        try testing.expect(botaid.hurries(&has));
+        begin(0);
+        try testing.expect(!botaid.hurries(&has));
+        // another game may have other things there
+        begin(7);
+        botaid.flags_known = false;
+        try testing.expect(!botaid.hurries(&has));
+        botaid.flags_known = true;
+    }
+    var other = [_]u8{ 8, 1, 0, 0, 0 };
+    try testing.expect(!botaid.fixGame(&other));
+    try testing.expect(!botaid.flags_known);
+}
+
 fn begin(helps: c_int) void {
     svs = std.mem.zeroes(c.serverStatic_t);
     clients = @splat(std.mem.zeroes(c.client_t));
