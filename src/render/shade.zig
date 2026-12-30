@@ -72,7 +72,7 @@ fn setTexture(d: *c.rhiDraw_t, unit: usize, image: [*c]c.image_t, st: *const [2]
 /// draws, if it is one that stays in place and isn't seen through
 fn setDetail(d: *c.rhiDraw_t, stage: *const c.shaderStage_t) void {
     const amount = c.r_textureDetail.*.value * 0.12; // (1 is meant to look right)
-    if (!(0 < amount) or d.map == 0 or d.stateBits & c.GLS_ATEST_BITS != 0) return;
+    if (!(0 < amount) or d.map == 0 or d.stateBits & c.GLS_ATEST_BITS != 0 or tess.shader.*.noGrain != 0) return;
     switch (d.stateBits & (c.GLS_SRCBLEND_BITS | c.GLS_DSTBLEND_BITS)) {
         0, c.GLS_SRCBLEND_ONE | c.GLS_DSTBLEND_ZERO => {},
         // onto a lightmap drawn before it

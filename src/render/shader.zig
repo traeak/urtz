@@ -165,6 +165,8 @@ pub const Shader = extern struct {
     /// asked for with a lightmap, but LIGHTMAP_NONE since: -1 if it is the same
     /// with any, else one more than that lightmap; otherwise 0
     askedLightmap: c_int,
+    /// r_textureDetail leaves it alone (pictures.zig)
+    noGrain: c_int,
 };
 
 // shaderSort_t
@@ -1521,6 +1523,27 @@ fn generatePermanentShader() *Shader {
     const hash = hashValue(cstr(&new.name), FILE_HASH_SIZE);
     new.next = hash_table[hash];
     hash_table[hash] = new;
+    return new;
+}
+
+/// One like it that r_textureDetail leaves alone, for some of a map's surfaces;
+/// itself if there is no room.  It isn't found by its name before the first, but
+/// is there for R_RemapShader, which takes all of that name
+export fn R_ShaderWithoutGrain(like: *Shader) *Shader {
+    const count = &c.tr.numShaders;
+    if (count.* == MAX_SHADERS) return like;
+    const new = &alloc(Shader, 1)[0];
+    new.* = like.*;
+    new.noGrain = 1;
+    like.next = new;
+
+    const n: usize = cast(usize, count.*);
+    allShaders()[n] = new;
+    sortedShaders()[n] = new;
+    new.index = count.*;
+    new.sortedIndex = count.*;
+    count.* += 1;
+    sortNewShader();
     return new;
 }
 

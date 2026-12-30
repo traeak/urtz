@@ -2460,6 +2460,17 @@ smaller copies) with noise from the place in the map (`grainOf` in
 `q3.slang`). It has four sizes, from 1.6 units down; each counts only where a
 texel is larger than it, and it is larger than a pixel.
 
+Pictures (posters, signs, doors, the sides of boxes) go without: noise on a face
+or on letters looks like a fault. `pictures.zig` finds them once a map is loaded,
+by how its surfaces use a texture: at least half of them show all of it, and at
+most two in five repeat it. The faces of a box (`_front`, `_side`, `_top` and so
+on in their names) are also counted together, so that none stands out. That is
+up to 4% of a map's area, but 17% on Swim, for its trees. A poster that is blended over a wall shows the wall's
+grain through it, so a flat piece of wall that such pictures (`polygonOffset`)
+cover by a twentieth or more goes without too, with a copy of its shader
+(`R_ShaderWithoutGrain`). On Orbital's poster `r_textureDetail 2` and 0 then give
+the same picture.
+
 Its random numbers come from a table (`grain.zig`), 256 x 256, the third
 direction moved along in it (as in Inigo Quilez' noise). Green has the next
 layer's, so two `Gather`s get the eight corners. On the RX 6500 XT below, with

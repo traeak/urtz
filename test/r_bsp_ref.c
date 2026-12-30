@@ -231,6 +231,10 @@ typedef struct sh_s {
 static sh_t *shaders;
 static shader_t default_shader;
 
+shader_t *R_ShaderWithoutGrain( shader_t *like ) {
+	return like;
+}
+
 shader_t *R_FindShader( const char *name, int lightmapIndex, qboolean mipRawImage ) {
 	sh_t *p;
 	unsigned h = 0;

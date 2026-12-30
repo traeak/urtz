@@ -1410,3 +1410,7 @@ test "corpus (BSP_CORPUS=dir of pk3s)" {
     }
     std.debug.print("corpus: {d} maps\n", .{maps});
 }
+
+test {
+    _ = @import("pictures.zig");
+}

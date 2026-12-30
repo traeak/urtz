@@ -424,6 +424,7 @@ typedef struct shader_s {
 	// asked for with a lightmap, but LIGHTMAP_NONE since: -1 if it is the same with any,
 	// else one more than that lightmap; otherwise 0
 	int			askedLightmap;
+	int			noGrain;			// r_textureDetail leaves it alone (src/render/pictures.zig: the C doesn't have it)
 } shader_t;
 
 typedef struct shaderState_s {
@@ -1244,6 +1245,7 @@ shader_t	*R_GetShaderByState( int index, long *cycleTime );
 shader_t *R_FindShaderByName( const char *name );
 void		R_InitShaders( void );
 void		R_ShaderList_f( void );
+shader_t	*R_ShaderWithoutGrain( shader_t *like );	// src/render/shader.zig
 void    R_RemapShader(const char *oldShader, const char *newShader, const char *timeOffset);
 
 /*
