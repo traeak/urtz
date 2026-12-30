@@ -10,7 +10,8 @@
 //! Flags: a slip in the game's code hides from the red team's bots that they
 //! carry the blue flag, so they don't bring it home. That is put right in the
 //! copy in memory when the game is loaded, unless bot_smarter is 0. Those who
-//! carry a flag also no longer turn aside for things that lie about.
+//! carry a flag also no longer turn aside for things that lie about, and the
+//! nearest of their team go with them.
 //!
 //! Keys: the game never sprints, and hardly ever bandages.  Both are only
 //! added to a bot's command, while no enemy can be seen.  A player sprints only
@@ -76,6 +77,136 @@ pub fn hurries(has: [*c]const c_int) bool {
         (has[inventory.red_flag] != 0 or has[inventory.blue_flag] != 0);
 }
 
+// ---- escorts ---------------------------------------------------------------------
+
+/// Where that version of the game keeps what each of its bots has in mind
+/// (Quake 3's bot_state_t), in its own memory
+pub const mind = struct {
+    pub const first = 35145324;
+    pub const size = 9108;
+    /// the game's clock, in seconds
+    pub const clock = 35728236;
+    pub const game_type = 35139456;
+
+    // from the start of a bot's
+    pub const in_use = 0;
+    pub const client = 8;
+    pub const arrived = 6172;
+    pub const job = 6600;
+    pub const mate = 6604;
+    pub const decided_by = 6608;
+    pub const ordered = 6612;
+    pub const next_decision = 6620;
+    pub const say_at = 6740;
+    pub const job_until = 6744;
+    pub const mate_seen = 6748;
+    /// whether a flag is away, as far as the bot has heard
+    pub const red_away = 6952;
+    pub const blue_away = 6956;
+    pub const distance = 7012;
+};
+/// two of its jobs: Quake 3's LTG_TEAMACCOMPANY and LTG_RETURNFLAG
+pub const accompany = 2;
+pub const bring_back = 6;
+/// the bits of entityState_t.powerups for the red, the blue and the neutral flag
+pub const flag_bits = 2 | 4 | 8;
+
+/// how many go with one who has a flag, and from how far they come
+const escorts_most = 2;
+const escorts_from = 2000;
+const escorts_every = 500;
+var escorted: c_int = 0;
+
+fn word(comptime T: type, at: c_int) ?*align(1) T {
+    return @ptrCast(c.VM_ExplicitArgPtr(c.gvm, at));
+}
+
+fn mindOf(comptime T: type, num: usize, what: c_int) ?*align(1) T {
+    return word(T, mind.first + mind.size * cast(c_int, num) + what);
+}
+
+/// Alive, on a team
+fn plays(num: usize) ?*const c.playerState_t {
+    if (c.svs.clients[num].state != c.CS_ACTIVE) return null;
+    const ps: *const c.playerState_t = c.SV_GameClientNum(cast(c_int, num));
+    const team = ps.persistant[c.PERS_TEAM];
+    if (team != c.TEAM_RED and team != c.TEAM_BLUE) return null;
+    return if (ps.pm_type == c.PM_NORMAL and 0 < ps.stats[stat.health]) ps else null;
+}
+
+fn hasFlag(num: usize) bool {
+    return c.SV_GentityNum(cast(c_int, num)).*.s.powerups & flag_bits != 0;
+}
+
+fn distance2(a: *const c.playerState_t, b: *const c.playerState_t) f32 {
+    var sum: f32 = 0;
+    for (a.origin, b.origin) |x, y| sum += (x - y) * (x - y);
+    return sum;
+}
+
+/// The nearest of a flag carrier's team go with them.  The game's bots do that
+/// by themselves only once they happen to see the carrier.
+fn escorts() void {
+    if (0 <= since(escorted) and since(escorted) < escorts_every) return;
+    escorted = c.svs.time;
+    const count = @min(cast(usize, c.svs.numClients), c.MAX_CLIENTS);
+    for (0..count) |carrier| {
+        const ps = plays(carrier) orelse continue;
+        if (hasFlag(carrier)) escort(carrier, ps, count);
+    }
+}
+
+fn escort(carrier: usize, to: *const c.playerState_t, count: usize) void {
+    // (only there does the game end the job)
+    if ((word(c_int, mind.game_type) orelse return).* != c.GT_CTF) return;
+    const clock = word(f32, mind.clock).?.*;
+    const own_away: c_int = if (to.persistant[c.PERS_TEAM] == c.TEAM_RED) mind.red_away else mind.blue_away;
+    // so close they stand still: a carrier on the run would leave them behind
+    const runs = 100 * 100 < to.velocity[0] * to.velocity[0] + to.velocity[1] * to.velocity[1];
+    const keep: f32 = if (runs) 0 else 3.5 * 32;
+    const Free = struct { num: usize, far: f32 };
+    var free: [escorts_most]Free = @splat(.{ .num = 0, .far = escorts_from * escorts_from });
+    var going: usize = 0;
+    for (0..count) |num| {
+        const ps = plays(num) orelse continue;
+        if (ps.persistant[c.PERS_TEAM] != to.persistant[c.PERS_TEAM] or hasFlag(num)) continue; // (nor the carrier)
+        const in_use = mindOf(c_int, num, mind.in_use) orelse return;
+        // (a player's place has none)
+        if (in_use.* == 0 or mindOf(c_int, num, mind.client).?.* != num) continue;
+        // what a player told it to do comes first
+        const ordered = mindOf(c_int, num, mind.ordered).?.* != 0;
+        if (mindOf(c_int, num, mind.job).?.* == accompany) {
+            if (mindOf(c_int, num, mind.mate).?.* != carrier) continue;
+            going += 1;
+            if (ordered) continue;
+            // it would give up after ten seconds without a look at the carrier
+            mindOf(f32, num, mind.mate_seen).?.* = clock;
+            mindOf(f32, num, mind.distance).?.* = keep;
+            continue;
+        }
+        if (ordered) continue;
+        // without their own flag they can't score: who is after that goes on
+        if (mindOf(c_int, num, mind.job).?.* == bring_back and mindOf(c_int, num, own_away).?.* != 0) continue;
+        var one: Free = .{ .num = num, .far = distance2(ps, to) };
+        for (&free) |*f| if (one.far < f.far) std.mem.swap(Free, f, &one);
+    }
+    for (free) |f| {
+        if (escorts_most <= going or escorts_from * escorts_from <= f.far) return;
+        going += 1;
+        // as the game does it when one sees the carrier
+        mindOf(c_int, f.num, mind.decided_by).?.* = cast(c_int, f.num);
+        mindOf(c_int, f.num, mind.ordered).?.* = 0;
+        mindOf(c_int, f.num, mind.mate).?.* = cast(c_int, carrier);
+        mindOf(f32, f.num, mind.mate_seen).?.* = clock;
+        mindOf(f32, f.num, mind.say_at).?.* = 0;
+        mindOf(f32, f.num, mind.arrived).?.* = 1;
+        mindOf(f32, f.num, mind.job_until).?.* = clock + 600;
+        mindOf(f32, f.num, mind.distance).?.* = keep;
+        mindOf(c_int, f.num, mind.next_decision).?.* = @intFromFloat(clock + 5);
+        mindOf(c_int, f.num, mind.job).?.* = accompany;
+    }
+}
+
 // ---- ways ------------------------------------------------------------------------
 
 /// milliseconds a way stays shut, at first and at most
@@ -126,11 +257,13 @@ pub fn enabled(area: c_int, enable: c_int) void {
 pub fn forget() void {
     ways = @splat(.{});
     looked = 0;
+    escorted = 0;
     bots = @splat(.{});
 }
 
 /// Before the bots think.  `enable` is AAS_EnableRoutingArea.
 pub fn frame(enable: *const fn (c_int, c_int) callconv(.c) c_int) void {
+    if (flags_known and cvar != null and cvar.*.integer != 0) escorts();
     if (!helps(.ways) or 0 <= since(looked) and since(looked) < look_every) return;
     looked = c.svs.time;
     for (&ways) |*w| {

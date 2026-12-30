@@ -8,10 +8,34 @@ const botaid = @import("botaid.zig");
 
 export var svs: c.serverStatic_t = undefined;
 var smarter: c.cvar_t = undefined;
-var clients: [3]c.client_t = undefined;
-var states: [3]c.playerState_t = undefined;
+var clients: [4]c.client_t = undefined;
+var states: [4]c.playerState_t = undefined;
 export fn SV_GameClientNum(n: c_int) [*c]c.playerState_t {
     return &states[cast(usize, n)];
+}
+
+var entities: [4]c.sharedEntity_t = undefined;
+export fn SV_GentityNum(n: c_int) [*c]c.sharedEntity_t {
+    return &entities[cast(usize, n)];
+}
+
+/// The game's memory: its clock, and what its bots have in mind
+export var gvm: ?*c.vm_t = null;
+const mind = botaid.mind;
+var clock: f32 = undefined;
+var game_type: c_int = undefined;
+var minds: [4][mind.size / 4]c_int = undefined;
+export fn VM_ExplicitArgPtr(_: ?*c.vm_t, at: isize) ?*anyopaque {
+    if (at == mind.clock) return &clock;
+    if (at == mind.game_type) return &game_type;
+    const from = cast(usize, at - mind.first);
+    return &minds[from / mind.size][from % mind.size / 4];
+}
+fn has(num: usize, what: usize) *c_int {
+    return &minds[num][what / 4];
+}
+fn hasTime(num: usize, what: usize) f32 {
+    return @bitCast(has(num, what).*);
 }
 
 /// The world: a floor at 0 up to `ledge`, a wall at `wall` (both along x), and
@@ -62,26 +86,26 @@ test "a number is only changed in the code it is meant for" {
 
 test "who has a flag hurries home" {
     begin(7);
-    var has: [256]c_int = @splat(1);
-    has[botaid.inventory.red_flag] = 0;
-    has[botaid.inventory.blue_flag] = 0;
+    var inv: [256]c_int = @splat(1);
+    inv[botaid.inventory.red_flag] = 0;
+    inv[botaid.inventory.blue_flag] = 0;
     botaid.flags_known = true;
-    try testing.expect(!botaid.hurries(&has));
+    try testing.expect(!botaid.hurries(&inv));
     try testing.expect(!botaid.hurries(null));
     for ([_]usize{ 3, 4 }) |flag| {
-        has[flag] = 1;
-        defer has[flag] = 0;
+        inv[flag] = 1;
+        defer inv[flag] = 0;
         begin(7);
-        try testing.expect(botaid.hurries(&has));
-        // whichever help is on, but not as the game has it
+        try testing.expect(botaid.hurries(&inv));
+        // whichever help is on, but not as the game inv it
         begin(1);
-        try testing.expect(botaid.hurries(&has));
+        try testing.expect(botaid.hurries(&inv));
         begin(0);
-        try testing.expect(!botaid.hurries(&has));
+        try testing.expect(!botaid.hurries(&inv));
         // another game may have other things there
         begin(7);
         botaid.flags_known = false;
-        try testing.expect(!botaid.hurries(&has));
+        try testing.expect(!botaid.hurries(&inv));
         botaid.flags_known = true;
     }
     var other = [_]u8{ 8, 1, 0, 0, 0 };
@@ -89,7 +113,155 @@ test "who has a flag hurries home" {
     try testing.expect(!botaid.flags_known);
 }
 
+/// All four on the red team, 0 has the blue flag; what 1 and 2 do half a second later
+fn escorting() [2]bool {
+    svs.time += 500;
+    clock += 0.5;
+    botaid.frame(enable);
+    var goes: [2]bool = undefined;
+    for (&goes, 1..) |*g, i| g.* = has(i, mind.job).* == botaid.accompany and has(i, mind.mate).* == 0;
+    return goes;
+}
+fn beginEscort() void {
+    begin(7);
+    botaid.flags_known = true;
+    for (&states, 0..) |*ps, i| {
+        ps.persistant[c.PERS_TEAM] = c.TEAM_RED;
+        ps.origin[0] = @floatFromInt(500 * i);
+    }
+    entities[0].s.powerups = 0x10 | 4;
+}
+
+test "the nearest friends go with who has a flag, as if they had seen them" {
+    beginEscort();
+    defer botaid.flags_known = false;
+    // whatever they were doing by themselves
+    has(1, mind.job).* = 3;
+    has(1, mind.say_at).* = 5;
+    try testing.expectEqual([2]bool{ true, true }, escorting());
+    try testing.expectEqual(1, has(1, mind.decided_by).*);
+    try testing.expectEqual(0, has(1, mind.say_at).*);
+    try testing.expectEqual(1, hasTime(1, mind.arrived));
+    try testing.expectEqual(clock, hasTime(1, mind.mate_seen));
+    try testing.expectEqual(clock + 600, hasTime(1, mind.job_until));
+    try testing.expectEqual(55, has(1, mind.next_decision).*);
+    try testing.expectEqual(112, hasTime(1, mind.distance));
+    // they don't lose sight of the carrier, and keep going while the carrier does
+    states[0].velocity = .{ 90, -90, 0 };
+    for (0..100) |_| try testing.expectEqual([2]bool{ true, true }, escorting());
+    // two are enough, until one of them is gone
+    try testing.expectEqual(0, has(3, mind.job).*);
+    states[2].stats[botaid.stat.health] = 0;
+    _ = escorting();
+    try testing.expectEqual(botaid.accompany, has(3, mind.job).*);
+    try testing.expectEqual(clock, hasTime(1, mind.mate_seen));
+    try testing.expectEqual(0, hasTime(1, mind.distance));
+    states[0].velocity = .{ 0, 0, 300 };
+    _ = escorting();
+    try testing.expectEqual(112, hasTime(1, mind.distance));
+    // (the job is given once: the rest is the game's)
+    try testing.expectEqual(650.5, hasTime(1, mind.job_until));
+}
+
+test "who doesn't go with a flag carrier" {
+    defer botaid.flags_known = false;
+    const no: [2]bool = .{ false, true };
+    // told by a player to do something else
+    beginEscort();
+    has(1, mind.ordered).* = 1;
+    has(1, mind.job).* = 4;
+    try testing.expectEqual(no, escorting());
+    // told by the carrier to come along: it does that as it was told
+    beginEscort();
+    states[0].velocity = .{ 300, 0, 0 };
+    has(1, mind.ordered).* = 1;
+    has(1, mind.job).* = botaid.accompany;
+    has(1, mind.distance).* = 77;
+    try testing.expectEqual([2]bool{ true, true }, escorting());
+    try testing.expectEqual(77, has(1, mind.distance).*);
+    try testing.expectEqual(0, has(1, mind.mate_seen).*);
+    // after their own flag, while that is away (the other one always is)
+    beginEscort();
+    has(1, mind.job).* = botaid.bring_back;
+    has(1, mind.red_away).* = 1;
+    try testing.expectEqual(no, escorting());
+    beginEscort();
+    has(1, mind.job).* = botaid.bring_back;
+    has(1, mind.blue_away).* = 1;
+    try testing.expectEqual([2]bool{ true, true }, escorting());
+    beginEscort();
+    has(1, mind.job).* = 4;
+    has(1, mind.red_away).* = 1;
+    try testing.expectEqual([2]bool{ true, true }, escorting());
+    // with someone else already
+    beginEscort();
+    has(1, mind.job).* = botaid.accompany;
+    has(1, mind.mate).* = 2;
+    try testing.expectEqual(no, escorting());
+    try testing.expectEqual(0, hasTime(1, mind.mate_seen));
+    // an enemy, one who is dead, watches, has left, or has a flag too
+    beginEscort();
+    states[1].persistant[c.PERS_TEAM] = c.TEAM_BLUE;
+    try testing.expectEqual(no, escorting());
+    beginEscort();
+    states[1].stats[botaid.stat.health] = 0;
+    try testing.expectEqual(no, escorting());
+    beginEscort();
+    states[1].pm_type = c.PM_SPECTATOR;
+    try testing.expectEqual(no, escorting());
+    beginEscort();
+    clients[1].state = c.CS_FREE;
+    try testing.expectEqual(no, escorting());
+    beginEscort();
+    entities[1].s.powerups = 8;
+    try testing.expect(!escorting()[0]);
+    // a player, or a place that isn't this one's
+    beginEscort();
+    has(1, mind.in_use).* = 0;
+    try testing.expectEqual(no, escorting());
+    beginEscort();
+    has(1, mind.client).* = 2;
+    try testing.expectEqual(no, escorting());
+    // too far away
+    beginEscort();
+    states[1].origin[0] = 2001;
+    states[3].origin[0] = 5000;
+    try testing.expectEqual(no, escorting());
+}
+
+test "nobody goes when there is no flag to bring home, or the game isn't the one known" {
+    defer botaid.flags_known = false;
+    const none: [2]bool = .{ false, false };
+    beginEscort();
+    entities[0].s.powerups = 0x170;
+    try testing.expectEqual(none, escorting());
+    beginEscort();
+    states[0].stats[botaid.stat.health] = 0;
+    try testing.expectEqual(none, escorting());
+    beginEscort();
+    botaid.flags_known = false;
+    try testing.expectEqual(none, escorting());
+    beginEscort();
+    smarter.integer = 0;
+    try testing.expectEqual(none, escorting());
+    beginEscort();
+    game_type = 8;
+    try testing.expectEqual(none, escorting());
+    // whichever help is on
+    beginEscort();
+    smarter.integer = 2;
+    try testing.expectEqual([2]bool{ true, true }, escorting());
+}
+
 fn begin(helps: c_int) void {
+    clock = 50;
+    game_type = 7;
+    minds = @splat(@splat(0));
+    entities = @splat(std.mem.zeroes(c.sharedEntity_t));
+    for (0..minds.len) |i| {
+        has(i, mind.in_use).* = 1;
+        has(i, mind.client).* = cast(c_int, i);
+    }
     svs = std.mem.zeroes(c.serverStatic_t);
     clients = @splat(std.mem.zeroes(c.client_t));
     states = @splat(std.mem.zeroes(c.playerState_t));

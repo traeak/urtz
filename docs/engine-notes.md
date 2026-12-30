@@ -2119,6 +2119,35 @@ finished change against the server before it, 16 other matches each: 22 of 71
 against 6 of 59; by team, red 19 of 42 against 0 of 35, blue 3 of 29 against 6 of
 24.
 
+### Going with who has a flag
+
+The game has Quake 3's code for this (`func86914`, its `BotCTFSeekGoals`), and
+it works, but a bot must happen to see the carrier (`func96843`), and one that
+is after the flag itself isn't asked. In matches of eight bots, teammates went
+along in 18% of the looks (two a second), while the nearest was about 600 units
+away when the flag was taken.
+
+So twice a second `src/server/botaid.zig` gives the two nearest of a carrier's
+team, up to 2000 units away, the job as the game itself does it, by writing the
+same numbers into the bot's state (`mind`: offsets in `bot_state_t`, which is
+9108 bytes a player from 35145324 in the game's memory). It also keeps the job
+from ending after ten seconds without a look at the carrier, and lets the bots
+stand still near the carrier only while the carrier does: they were left behind.
+Bots with orders from a player are left alone. The places are those of 4.3.4, so
+this too is only done if the code's CRC is that version's. The carrier may be a
+player.
+
+Only in capture the flag: nowhere else does the game end the job. Bots that are
+after their own team's stolen flag go on with that, as without it their team
+can't score. One that dies on the way still counts as one of the two.
+
+Matches of 5 1/2 minutes on eight maps, 4 against 4, one team helped, each team
+in turn. In this form (16 matches) teammates went along in 71% of the looks, 19%
+in the other team; 13 of 27 flags taken were brought home, and 8 of 37 without.
+With three rounds of earlier forms (64 matches in all): 39 of 97, and 33 of 132.
+So more of the flags get home, but fewer are taken, and the gain in captures
+themselves is small and may be chance.
+
 ### Route files for walls that aren't always there
 
 A `func_wall` (or another `func_*`) with a `gametype` is only there in those

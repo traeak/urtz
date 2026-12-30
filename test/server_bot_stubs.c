@@ -109,6 +109,9 @@ void SV_SendServerCommandString(client_t *c, const char *s) { bad("SV_SendServer
 void SV_LogPrintString(const char *s) { bad("SV_LogPrintf"); }
 int FS_FOpenFileByMode(const char *n, fileHandle_t *f, fsMode_t m) { return 0; } int FS_Read2(void *b, int len, fileHandle_t f) { return 0; } int FS_Write(const void *b, int len, fileHandle_t f) { return 0; }
 void FS_FCloseFile(fileHandle_t f) {} int FS_Seek(fileHandle_t f, long o, int from) { return 0; }
+/* (only for the flag carriers of a game that is known: src/server/botaid_test.zig) */
+playerState_t *SV_GameClientNum(int n) { bad("a player asked for"); return 0; }
+void *VM_ExplicitArgPtr(vm_t *vm, intptr_t at) { bad("the game's memory looked at"); return 0; }
 intptr_t QDECL VM_Call(vm_t *vm, int call, ...) { va_list ap; int a; va_start(ap, call); a = va_arg(ap, int); va_end(ap); TF("VM_Call %d %d", call, a); if (vm != *GVM || !vm) bad("not this game"); HIT(FRAME); return 0; }
 
 /* ---- the bot library ------------------------------------------------------------ */
