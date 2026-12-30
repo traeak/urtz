@@ -919,6 +919,7 @@ void CL_Shutdown( void );
 void CL_Frame( int msec );
 qboolean CL_IsDownloading(void);
 qboolean CL_TimingDemo(void);
+void CL_FrameDue(void);
 qboolean CL_GameCommand( void );
 void CL_KeyEvent (int key, qboolean down, unsigned time);
 

@@ -267,6 +267,8 @@ qboolean CL_TimingDemo(void) {
 	HIT(H_TIMING); note("times a demo");
 	return qtrue;
 }
+/* (not in the C: src/client/fpslog.zig) */
+void CL_FrameDue(void) { }
 /* (the clock goes on in Sys_GetEvent) */
 void Sys_Wait(int msec) {
 	notef("wait %d", msec); HIT(H_WAIT);

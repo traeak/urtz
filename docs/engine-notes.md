@@ -2617,6 +2617,26 @@ loading (`RE_EndRegistration`), and makes them there.
   `R_FindSun`. `UrtGpu_PrepareEffects` can do so too, so it is called first. An
   effect turned on during play is made when first used.
 
+### A log of the frame rate
+
+`cl_fpsLog 1` (`src/client/fpslog.zig`) adds a line to `fps.csv` for each map
+played. With `com_maxfps` all maps run at the same rate, so two more times are
+kept. `work_ms` is the main thread's, from when Com_Frame has waited for the
+limit to the end of the client's frame. `card_ms` is the card's (`Card` in
+`src/render/gpu.zig`): from the first command buffer of a frame to the fence of
+its last, which is looked for every 0.1 ms while the main thread waits for the
+limit. If the frame isn't done by then, or the one before still wasn't when it
+was handed over, it isn't known; a line has it if it is of half of the frames.
+
+A card with little to do lowers its clock: the Turnpike demo at 3440x1440 with 8
+samples and `r_supersample 1.5` took 3.9 ms a frame flat out (`timedemo`), but
+6.9 ms at 100 frames a second. So `card_ms` compares maps, and isn't the rate
+that could be had without a limit; `timedemo` tells that.
+
+A line ends with the cgame, so `vid_restart` begins a new one, as the settings
+may have changed. Nothing is written while the map is played. With the log on,
+timedemo's result was the same within 1%, and so were the slowest frames.
+
 ### What a slow graphics card has to do for each pixel
 
 Measured at 7680x4320 with all effects and anti-aliasing off, where the graphics

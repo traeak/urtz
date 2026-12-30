@@ -48,6 +48,9 @@ qboolean CL_TimingDemo(void) {
     return qfalse;
 }
 
+void CL_FrameDue(void) {
+}
+
 void CL_PacketEvent( netadr_t from, msg_t *msg ) {
 }
 

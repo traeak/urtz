@@ -23,6 +23,7 @@ const cast = @import("cast").cast;
 const c = @import("client_c");
 const hints = @import("hints.zig");
 const hideview = @import("hideview.zig");
+const fpslog = @import("fpslog.zig");
 /// (not in the tests against the C, which has no hints)
 const with_hints = !@import("builtin").is_test;
 
@@ -324,6 +325,7 @@ export fn SCR_Init() void {
     cl_demoBlink = c.Cvar_Get("cl_demoBlink", "1", c.CVAR_ARCHIVE);
     cl_drawSpree = c.Cvar_Get("cl_drawSpree", "1", c.CVAR_ARCHIVE);
     if (with_hints) hints.init();
+    if (with_hints) fpslog.init();
     scr_initialized = c.qtrue;
 }
 

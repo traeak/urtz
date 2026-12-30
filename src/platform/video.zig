@@ -46,9 +46,15 @@ fn initVideo() bool {
 export fn Plat_FrameSleep() void {
     const w = window orelse return;
     const flags = c.SDL_GetWindowFlags(w);
-    if (flags & (c.SDL_WINDOW_INPUT_FOCUS | c.SDL_WINDOW_MOUSE_FOCUS) == 0) c.SDL_Delay(16);
-    if (flags & (c.SDL_WINDOW_MINIMIZED | c.SDL_WINDOW_OCCLUDED) != 0) c.SDL_Delay(32);
+    const away = flags & (c.SDL_WINDOW_INPUT_FOCUS | c.SDL_WINDOW_MOUSE_FOCUS) == 0;
+    const unseen = flags & (c.SDL_WINDOW_MINIMIZED | c.SDL_WINDOW_OCCLUDED) != 0;
+    if (away) c.SDL_Delay(16);
+    if (unseen) c.SDL_Delay(32);
+    plat_idle = @intFromBool(away or unseen);
 }
+
+/// Whether it did so for the last frame (src/client/fpslog.zig)
+export var plat_idle: c_int = 0;
 
 /// Sleeps, but for what the graphics have to do in between.  (SDL sees to it
 /// that Windows does so by the millisecond.)

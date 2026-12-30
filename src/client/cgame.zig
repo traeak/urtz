@@ -564,6 +564,7 @@ export fn CL_InitCGame() void {
 
 /// CL_ShutdownCGame
 export fn CL_ShutdownCGame() void {
+    if (!@import("builtin").is_test) @import("fpslog.zig").end();
     c.cls.keyCatchers &= ~c.KEYCATCH_CGAME;
     c.cls.cgameStarted = 0;
     if (c.cgvm == null) return;

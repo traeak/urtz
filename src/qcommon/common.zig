@@ -971,6 +971,7 @@ export fn Com_FrameBody() void {
         // to see to packets and keys in between.
         if (yield_cpu.*.integer != 0 and 1 < least - msec) Sys_Wait(1);
     }
+    c.CL_FrameDue();
     c.Cbuf_Execute();
 
     if (com_altivec.*.modified != 0) {

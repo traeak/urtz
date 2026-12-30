@@ -271,6 +271,10 @@ fn drawArc(arc: Arc, middle: [2]f32) void {
 
 const testing = std.testing;
 
+test {
+    _ = @import("fpslog.zig"); // (its tests run with these)
+}
+
 fn degrees(v: [2]f32) f32 {
     return @mod(std.math.atan2(v[1], v[0]) * std.math.deg_per_rad, 360);
 }

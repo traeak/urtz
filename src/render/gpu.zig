@@ -695,6 +695,7 @@ var idle: u64 = 0;
 /// for r_rhiStats: frames the helper had, changes to and fro, and the time that
 /// jobs took and that was waited, without it and with it
 var tally: struct { changes: u32 = 0, frames: [2]u64 = @splat(0), work: [2]u64 = @splat(0), waited: [2]u64 = @splat(0) } = .{};
+var card: Card = .{};
 /// something went wrong while jobs were done, which only the main thread can say
 var trouble: [256]u8 = undefined;
 var trouble_len: usize = 0;
@@ -906,6 +907,8 @@ pub fn shutdown() void {
             eng.print("GPU renderer: {s} it {d} us of work, {d} us of waiting a frame\n", .{ name, work / n / 1000, waited / n / 1000 });
     }
     _ = c.SDL_WaitForGPUIdle(dev);
+    card.forget();
+    card = .{};
     useSmall(false);
     releaseSmall();
     aside = null;
@@ -1085,7 +1088,7 @@ fn enlarge(a: Area) void {
         .texel = texelOf(from_size),
     }, @sizeOf(EnlargeUniforms));
     smoothPass(cb, enlarger, &target, part, &.{.{ .texture = from, .sampler = present_sampler }});
-    _ = c.SDL_SubmitGPUCommandBuffer(cb);
+    card.submit(cb);
 }
 
 /// Whether what is drawn next uses the alpha of what was drawn before it: ten
@@ -1254,7 +1257,7 @@ fn endStraight(dev: *c.SDL_GPUDevice) void {
     if (fits) straight.count +%= 1;
     scene_shown = true;
     last_work = c.SDL_GetTicksNS() - start;
-    _ = c.SDL_SubmitGPUCommandBuffer(cb);
+    card.submitLast(cb);
     if (image.tex != null) pile.clear();
 }
 
@@ -1296,8 +1299,81 @@ pub fn wait(msec: i32) void {
     }
     const gone = c.SDL_GetTicksNS() - start;
     if (whole <= gone) return;
-    c.SDL_DelayNS(whole - gone);
+    card.sleep(whole - gone);
     idle += whole - gone;
+}
+
+/// How long the card works on a frame, for src/client/fpslog.zig: from when it
+/// is first given some of it until its fence is signalled, which is looked for
+/// while the main thread has nothing to do.  Not known of a frame that was over
+/// at another time, or for which it had to finish the one before.
+const Card = struct {
+    /// how often it is looked for, and how late that may be
+    const every = 100 * std.time.ns_per_us;
+    const latest = 4 * every;
+
+    wanted: bool = false,
+    /// when it got the first of the frame that is drawn now
+    first: u64 = 0,
+    // the one before, while it is at it
+    fence: ?*c.SDL_GPUFence = null,
+    began: u64 = 0,
+    looked: u64 = 0,
+    /// the last that is known, until it is asked for
+    taken: u64 = 0,
+
+    /// (also on the helper's thread, which the main thread waits for before
+    /// it shows the frame)
+    fn submit(x: *Card, cb: *c.SDL_GPUCommandBuffer) void {
+        _ = c.SDL_SubmitGPUCommandBuffer(cb);
+        if (x.wanted and x.first == 0) x.first = c.SDL_GetTicksNS();
+    }
+
+    fn submitLast(x: *Card, cb: *c.SDL_GPUCommandBuffer) void {
+        defer x.first = 0;
+        x.look();
+        if (!x.wanted or x.fence != null) return x.submit(cb);
+        x.fence = c.SDL_SubmitGPUCommandBufferAndAcquireFence(cb);
+        x.looked = c.SDL_GetTicksNS();
+        x.began = if (x.first == 0) x.looked else x.first;
+    }
+
+    fn look(x: *Card) void {
+        const fence = x.fence orelse return;
+        const now = c.SDL_GetTicksNS();
+        if (c.SDL_QueryGPUFence(device, fence)) {
+            if (now - x.looked < latest) x.taken = now - x.began;
+            x.forget();
+        }
+        x.looked = now;
+    }
+
+    fn forget(x: *Card) void {
+        if (x.fence) |f| c.SDL_ReleaseGPUFence(device, f);
+        x.fence = null;
+    }
+
+    fn sleep(x: *Card, ns: u64) void {
+        const until = c.SDL_GetTicksNS() + ns;
+        x.look();
+        while (x.fence != null) {
+            const now = c.SDL_GetTicksNS();
+            if (until <= now) return;
+            c.SDL_DelayNS(@min(every, until - now));
+            x.look();
+        }
+        c.SDL_DelayNS(until -| c.SDL_GetTicksNS());
+    }
+};
+
+/// How long the card took for a frame, in nanoseconds, 0 if there is no new one.
+/// `wanted`: whether to go on
+export fn UrtGpu_CardTime(wanted: c_int) u64 {
+    if (device == null) return 0;
+    card.wanted = wanted != 0;
+    if (!card.wanted) card.forget();
+    defer card.taken = 0;
+    return card.taken;
 }
 
 const WindowImage = struct { tex: ?*c.SDL_GPUTexture = null, size: [2]u32 = .{ 0, 0 } };
@@ -1325,7 +1401,7 @@ fn present(cb: *c.SDL_GPUCommandBuffer) void {
     if (image.tex) |to| finish(cb, present_pipe, to);
     straight.last = false;
     scene_shown = true;
-    _ = c.SDL_SubmitGPUCommandBuffer(cb);
+    card.submitLast(cb);
     if (image.tex != null) pile.clear();
 }
 
@@ -2005,7 +2081,7 @@ fn replay(probe: ?*c.SDL_GPUTexture) void {
     if (play.cmds.items.len == 0 and !scene_behind) return;
     const cb = c.SDL_AcquireGPUCommandBuffer(device orelse return) orelse return;
     encode(cb, probe, null);
-    _ = c.SDL_SubmitGPUCommandBuffer(cb);
+    card.submit(cb);
 }
 
 /// The depths to draw too, of the commands from `first` on: of all, for ambient
@@ -2699,7 +2775,7 @@ fn smooth(mode: c_int, a: Area) void {
         .{ .texture = scene, .sampler = present_sampler },
         .{ .texture = smaa.weights, .sampler = present_sampler },
     });
-    _ = c.SDL_SubmitGPUCommandBuffer(cb);
+    card.submit(cb);
 }
 
 /// Draws the whole scene anew, from itself: `smoothed` takes its place
@@ -2746,7 +2822,7 @@ fn sharpen(a: Area, amount: f32) void {
         .amount = std.math.clamp(amount, 0, 1),
     }, @sizeOf(SharpenUniforms));
     replaceScene(cb, sharpener.pipe, &.{.{ .texture = scene, .sampler = present_sampler }});
-    _ = c.SDL_SubmitGPUCommandBuffer(cb);
+    card.submit(cb);
 }
 
 // ---- a glow around what is bright (bloom) ------------------------------------
@@ -2848,7 +2924,7 @@ fn addBloom(a: Area, strength: f32, threshold: f32) void {
         .strength = strength / cast(f32, bloom.count),
     }, @sizeOf(BloomUniforms));
     smoothPass(cb, bloom.add, &target, part, &.{.{ .texture = bloom.copies[0], .sampler = present_sampler }});
-    _ = c.SDL_SubmitGPUCommandBuffer(cb);
+    card.submit(cb);
 }
 
 // ---- light from the sun, past what hides it (r_sunShafts) ---------------------
@@ -2998,7 +3074,7 @@ fn addShafts(a: Area, sun_seen: *const ?[3]f32, slope: *const [2]f32, camera: *c
         shafts.last = null;
         return;
     };
-    defer _ = c.SDL_SubmitGPUCommandBuffer(cb);
+    defer card.submit(cb);
     const scene_texel = texelOf(dims.scene);
     var u: ShaftUniforms = .{
         .view = .{
@@ -3283,7 +3359,7 @@ fn occlude(o: *const Occlude) void {
     defer cast_now = &.{};
 
     const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
-    defer _ = c.SDL_SubmitGPUCommandBuffer(cb);
+    defer card.submit(cb);
     const in_shade = if (o.shade) shadedPart(part) else null;
     encode(cb, null, .{ .first = o.first, .all = o.dark or o.shines, .map = o.map, .shadows = in_shade != null, .shine = o.shines, .resolve = o.shines and !o.dark and in_shade == null });
     if (scene_ahead) return; // that couldn't be drawn

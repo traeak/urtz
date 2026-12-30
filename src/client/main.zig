@@ -371,6 +371,7 @@ export fn CL_Frame(frame_msec: c_int) void {
     c.SCR_RunCinematic(); // local effects for the next frame
     c.Con_RunConsole();
     cls.framecount +%= 1;
+    if (!@import("builtin").is_test) @import("fpslog.zig").frame();
 }
 
 /// CL_ShutdownRef
