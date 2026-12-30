@@ -25,6 +25,7 @@ const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("server_c");
 const botaid = @import("botaid.zig");
+const botroutes = @import("botroutes.zig");
 const lagcap = @import("lagcap.zig");
 const fairmode = @import("fairmode.zig");
 const slots = @import("slots.zig");
@@ -467,7 +468,11 @@ fn botlibCall(a: Args) isize {
         c.BOTLIB_START_FRAME => return bl.BotLibStartFrame.?(flt(a, 1)),
         c.BOTLIB_LOAD_MAP => {
             botaid.forget();
-            return bl.BotLibLoadMap.?(str(a, 1));
+            const map = str(a, 1);
+            const routes = botroutes.forMap(map);
+            const err = bl.BotLibLoadMap.?(routes);
+            // one that isn't for this map, or broken
+            return if (err != 0 and routes != map) bl.BotLibLoadMap.?(map) else err;
         },
         c.BOTLIB_UPDATENTITY => return bl.BotLibUpdateEntity.?(int(a, 1), typed(c.bot_entitystate_t, a, 2)),
         c.BOTLIB_TEST => return bl.Test.?(int(a, 1), str(a, 2), vec(a, 3), vec(a, 4)),

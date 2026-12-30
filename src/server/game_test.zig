@@ -11,6 +11,12 @@ comptime {
     _ = @import("game.zig");
 }
 
+const botroutes = @import("botroutes.zig");
+
+fn noEntities() callconv(.c) [*c]u8 {
+    return null;
+}
+
 extern fn game_run(seed: c_uint, ops: c_int, verbose: c_int, why: [*]u8, why_len: c_int) c_int;
 extern fn game_stat_name(i: c_int) ?[*:0]const u8;
 extern fn game_uncovered() ?[*:0]const u8;
@@ -27,6 +33,7 @@ test "sv_game: Zig and C do the same" {
     const first = envInt("SV_FIRST", 0);
     const verbose = envInt("SV_VERBOSE", 0);
     var why: [512]u8 = @splat(0);
+    botroutes.entities = noEntities; // (the C doesn't look for other route files)
     for (first..runs) |run| {
         if (0 < verbose) std.debug.print("scenario {d}\n", .{run});
         const r = game_run(cast(c_uint, run * 7919 + 1), cast(c_int, nops), cast(c_int, verbose), &why, why.len);
@@ -48,4 +55,8 @@ test "sv_game: Zig and C do the same" {
         std.debug.print("never answered: {s}\n", .{name});
         return error.NotCovered;
     };
+}
+
+test {
+    _ = botroutes;
 }

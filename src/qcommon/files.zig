@@ -661,9 +661,9 @@ fn openInPack(pack: *Pack, entry: *const PakFile) ?*Pk3File {
 }
 
 /// Notes what a pk3 is used for: clients must have it then.  Not for what is
-/// loaded from all pk3s.
+/// loaded from all pk3s, nor for the bots' routes (.aas), which only the server uses.
 fn reference(pack: *Pack, name: [*:0]const u8) void {
-    if (!endsWithAny(name, &.{ ".shader", ".txt", ".cfg", ".config", ".bot", ".arena", ".menu" }) and !contains(name, "levelshots")) pack.referenced |= c.FS_GENERAL_REF;
+    if (!endsWithAny(name, &.{ ".shader", ".txt", ".cfg", ".config", ".bot", ".arena", ".menu", ".aas" }) and !contains(name, "levelshots")) pack.referenced |= c.FS_GENERAL_REF;
     if (contains(name, "qagame.qvm")) pack.referenced |= c.FS_QAGAME_REF;
     if (contains(name, "cgame.qvm")) pack.referenced |= c.FS_CGAME_REF;
     if (contains(name, "ui.qvm")) pack.referenced |= c.FS_UI_REF;

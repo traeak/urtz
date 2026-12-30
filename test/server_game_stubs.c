@@ -827,3 +827,8 @@ int game_run(unsigned s, int nops, int verb, char *why, int whylen) {
 	}
 	return failed ? i : 0; /* (the loop has counted on) */
 }
+
+// (src/server/botroutes.zig: no route file but the map's own)
+int FS_ReadFile( const char *qpath, void **buffer ) {
+	return -1;
+}

@@ -2093,6 +2093,30 @@ except `r_ext_texture_filter_anisotropic`, `r_ext_max_anisotropy` and
 * Gone with OpenGL: `r_measureOverdraw`, stereo, drawing to the front
   buffer, the GL call log.
 
+### Route files for walls that aren't always there
+
+A `func_wall` (or another `func_*`) with a `gametype` is only there in those
+game types, but the shipped `.aas` files have all of them always solid. In the
+other game types a map falls apart for the bots: on Sanctuary in capture the flag
+29% of the spawns' pairs had a way between them, and no bot moved.
+
+`src/server/botroutes.zig` looks at the map's entities and at what the game has
+spawned, which it has before it loads the routes. (Not at the keys: the game has
+rules of its own, such as team survivor's walls in freeze tag.) The numbers of
+the missing walls' models, in the map's order and each followed by a space, make
+an FNV-1a hash of 32 bits: `maps/ut4_sanc_walls_053d16f5.aas`. If that file is
+there, the bot library is told that this is the map's name, so its route cache
+has a file of its own as well. If it doesn't load, as after a change of the map,
+the map's own is loaded.
+
+To make one: in a copy of the `.bsp` rename the classname of the missing walls to
+something of the same length that isn't known (`none_wall`), run bspc
+(https://github.com/TTimo/bspc, its `Q3_MAX_MAP_*` raised to 0x40000 for the
+bigger maps) with `-bsp2aas map.bsp -forcesidesvisible -optimize`, and copy bytes
+8 to 11, the map's checksum, from the shipped `.aas`: the copy's isn't the map's.
+
+A pk3 isn't marked as needed by clients for an `.aas` in it.
+
 ### Rounder players and weapons
 
 `r_smoothModels` (`src/render/smooth.zig`, `smoothMesh` in `surface.zig`) puts a new
