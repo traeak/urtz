@@ -2217,6 +2217,29 @@ the main thread do the jobs while the wait is the longer one. Then the delay is
 the same as without the helper. Where the processor is the limit it can be a
 little longer (at 640x360 with all effects 2.9 ms instead of 1.7).
 
+A frame that the helper has can't go straight into the window, as SDL gives the
+window's image only to the window's thread; it needs a copy, which on a slow card
+costs more than the helper saves. So where frames could go straight, the main
+thread takes the jobs back as soon as they fit into all the time that it has
+nothing to do, also that spent waiting for the helper; and each time the helper
+didn't last, it is tried again only after twice as long. On an Intel HD 5500,
+with `r_gamma 1` and no effects or anti-aliasing, ms a frame of timed demos,
+means of three or four runs:
+
+| | helper's rule before | now | `r_gpuThread 0` |
+|---|---|---|---|
+| Oaks, 1920x1080 | 8.99 | 8.42 | 8.34 |
+| Turnpike, 1920x1080 | 6.31 | 6.24 | 6.13 |
+| Oaks, 640x360 | 4.50 | 4.52 | |
+| Turnpike, 640x360 | 2.96 | 2.99 | |
+
+Runs of the same differ by up to 0.3. `r_rhiStats 1` says at the end how many
+frames the helper had.
+
+(A trap for such comparisons: with a new profile `Glue_GPU_FinishInit` sets
+`r_picmip 1` and a cheaper texture filter, unless `r_lastValidRenderer` is
+already "SDL GPU (vulkan)".)
+
 * A frame is a list of jobs. Each has what was recorded since the one before (a
   `Parcel`: vertexes, indexes, commands, views) and says what is done with it:
   draw it, or draw it and then blur, darken, sharpen and so on. There are two

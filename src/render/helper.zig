@@ -94,21 +94,47 @@ pub const Helper = struct {
 /// graphics card, or the screen, frames only queue up for it, and what the
 /// player does is seen a frame later for nothing.
 pub const Overlap = struct {
-    on: bool = true,
+    on: bool = false,
+    /// how long the work takes without the helper, on average; 0: not known yet.
+    /// The helper's own time says less: it also waits for the card in the middle
+    alone: u64 = 0,
     /// so many frames, one odd one in a few aside, spoke for a change
     streak: u32 = 0,
+    /// so many times longer than usual before the helper is tried again
+    caution: u32 = 1,
+    /// frames since the last change
+    since: u32 = 0,
 
     const patience = 20;
+    const most_caution = 64;
 
     /// A frame's work took so long, and then the card or the screen was waited
-    /// for so long
-    pub fn saw(o: *Overlap, work: u64, waited: u64) void {
-        // without the helper, its work would fit into the wait, and leave some
-        // of it; that some is what keeps it from going to and fro
-        const change = if (o.on) work + work / 4 <= waited else waited < work / 8;
+    /// for so long.  `idle`: how long the main thread had nothing to do before
+    /// that, as it waited for the helper or for the next frame's time.
+    /// `straight`: without the helper the card has less to do for a frame, as
+    /// that can go straight into the window
+    pub fn saw(o: *Overlap, work: u64, waited: u64, idle: u64, straight: bool) void {
+        o.since +|= 1;
+        if (!o.on) o.alone = if (o.alone == 0) work else (o.alone * 15 + work) / 16;
+        // Without the helper, its work would fit into the wait, and leave some
+        // of it; that some is what keeps it from going to and fro.  If the card
+        // gains by it too, fitting is enough, and into all that the main thread
+        // waits.  Going to and fro is then up to `caution`: how much more the
+        // card has to do with the helper shows only once it is tried, so what
+        // didn't last is tried again ever later.
+        const unused = if (straight) waited + idle else waited;
+        // (three quarters: on small computers the two threads and the card share
+        // more than this knows of)
+        const change = if (!o.on)
+            unused < if (straight) work / 4 else work / 8
+        else if (straight and o.alone != 0) o.alone / 4 * 3 <= unused else work + work / 4 <= unused;
         o.streak = if (change) o.streak + 1 else o.streak -| 2;
-        if (o.streak < patience) return;
-        o.* = .{ .on = !o.on };
+        if (o.streak < if (o.on or !straight) patience else patience * o.caution) return;
+        const lasted = patience * 50 <= o.since;
+        const caution = if (!o.on) o.caution else if (lasted) 1 else @min(o.caution * 2, most_caution);
+        // (first worked out: what is assigned here is written field by field)
+        const on = !o.on;
+        o.* = .{ .on = on, .alone = o.alone, .caution = caution };
     }
 };
 
@@ -131,11 +157,39 @@ test "frames overlap only if the processor is the limit" {
             // now and then a frame that is unlike the others
             const slow: u64 = if (i % 15 == 0) 3000 else 0;
             const busy = if (o.on) @max(own, work) else own + work;
-            o.saw(work, (card + slow) -| busy);
+            o.saw(work, (card + slow) -| busy, 0, false);
             changes += @intFromBool(before != o.on);
         }
         try std.testing.expect(changes <= 1);
         if (case[1]) |want| try std.testing.expectEqual(want, o.on);
+    };
+}
+
+test "frames that can go straight into the window seldom get the helper for nothing" {
+    // main thread, helper's work, graphics card without and with the copy, how
+    // long the helper waits for the card; whether the helper is better
+    const cases = [_]struct { [5]u64, bool }{
+        .{ .{ 5000, 3000, 8300, 9100, 0 }, false }, // the card is the limit
+        .{ .{ 5000, 3300, 8250, 9100, 0 }, false }, // both are
+        .{ .{ 5000, 1800, 8300, 9100, 2400 }, false }, // Oaks on an Intel HD 5500
+        .{ .{ 5000, 3000, 2000, 2700, 0 }, true }, // the processor is
+        .{ .{ 5000, 3000, 6000, 6700, 0 }, true },
+    };
+    for (cases) |case| for ([_]bool{ true, false }) |first| {
+        const own, const work, const card, const more, const stuck = case[0];
+        var o: Overlap = .{ .on = first, .alone = if (first) work else 0 };
+        var helped: u32 = 0;
+        const frames = 20000;
+        for (0..frames) |i| {
+            const slow: u64 = if (i % 15 == 0) 3000 else 0;
+            const took = if (o.on) work + stuck else work;
+            helped += @intFromBool(o.on);
+            if (o.on) {
+                const helper = took -| own;
+                o.saw(took, (more + slow) -| @max(own, took), helper, true);
+            } else o.saw(took, (card + slow) -| (own + work), 0, true);
+        }
+        if (case[1]) try std.testing.expect(frames * 9 / 10 < helped) else try std.testing.expect(helped < frames / 10);
     };
 }
 

@@ -690,6 +690,11 @@ var overlap: Overlap = .{};
 var pile: Pile = .{};
 /// how long the last frame's jobs took, in nanoseconds
 var last_work: u64 = 0;
+/// how long the main thread had nothing to do since the last frame was shown
+var idle: u64 = 0;
+/// for r_rhiStats: frames the helper had, changes to and fro, and the time that
+/// jobs took and that was waited, without it and with it
+var tally: struct { changes: u32 = 0, frames: [2]u64 = @splat(0), work: [2]u64 = @splat(0), waited: [2]u64 = @splat(0) } = .{};
 /// something went wrong while jobs were done, which only the main thread can say
 var trouble: [256]u8 = undefined;
 var trouble_len: usize = 0;
@@ -894,8 +899,12 @@ pub fn shutdown() void {
     // (what wasn't drawn or shown yet won't be)
     helper.stop();
     sayTrouble();
-    if (eng.cvarInt(eng.Cvar_Get("r_rhiStats", "0", 0)) != 0)
+    if (eng.cvarInt(eng.Cvar_Get("r_rhiStats", "0", 0)) != 0) {
         eng.print("GPU renderer: {d} of {d} frames went straight into the window\n", .{ straight.count, straight.frames });
+        eng.print("GPU renderer: the helper had {d}, after {d} changes\n", .{ tally.frames[1], tally.changes });
+        for (tally.frames, tally.work, tally.waited, [_][]const u8{ "without", "with" }) |n, work, waited, name| if (n != 0)
+            eng.print("GPU renderer: {s} it {d} us of work, {d} us of waiting a frame\n", .{ name, work / n / 1000, waited / n / 1000 });
+    }
     _ = c.SDL_WaitForGPUIdle(dev);
     useSmall(false);
     releaseSmall();
@@ -1126,6 +1135,12 @@ fn chooseGamma() void {
     by_surface = wanted;
 }
 
+/// Whether frames go straight into the window if the helper doesn't have them
+fn couldGoStraight() bool {
+    const dev = device orelse return false;
+    return straight.by_scene == 0 and unchanged() and scene_format == windowFormat(dev);
+}
+
 /// Whether what is recorded, the whole frame, is drawn into the window's image
 fn goesStraight(dev: *c.SDL_GPUDevice) bool {
     if (0 < straight.by_scene) {
@@ -1256,7 +1271,9 @@ fn drawStraightAgain() void {
 /// The frame that the helper has, once it is done
 fn presentLast() void {
     if (!helper.given) return;
+    const start = c.SDL_GetTicksNS();
     helper.wait();
+    idle += c.SDL_GetTicksNS() - start;
     sayTrouble();
     present(c.SDL_AcquireGPUCommandBuffer(device) orelse return);
 }
@@ -1271,12 +1288,16 @@ pub fn wait(msec: i32) void {
     const start = c.SDL_GetTicksNS();
     const whole = cast(u64, msec) * std.time.ns_per_ms;
     if (helper.given) {
-        if (!helper.waitFor(msec)) return;
+        const done = helper.waitFor(msec);
+        idle += c.SDL_GetTicksNS() - start;
+        if (!done) return;
         sayTrouble();
         if (c.SDL_AcquireGPUCommandBuffer(device)) |cb| present(cb);
     }
     const gone = c.SDL_GetTicksNS() - start;
-    if (gone < whole) c.SDL_DelayNS(whole - gone);
+    if (whole <= gone) return;
+    c.SDL_DelayNS(whole - gone);
+    idle += whole - gone;
 }
 
 const WindowImage = struct { tex: ?*c.SDL_GPUTexture = null, size: [2]u32 = .{ 0, 0 } };
@@ -1287,7 +1308,14 @@ fn windowImage(cb: *c.SDL_GPUCommandBuffer) WindowImage {
     var image: WindowImage = .{};
     const start = c.SDL_GetTicksNS();
     const got = c.SDL_WaitAndAcquireGPUSwapchainTexture(cb, window, &image.tex, &image.size[0], &image.size[1]);
-    overlap.saw(last_work, c.SDL_GetTicksNS() - start);
+    const waited = c.SDL_GetTicksNS() - start;
+    const on = helper.running() and overlap.on;
+    tally.frames[@intFromBool(on)] += 1;
+    tally.work[@intFromBool(on)] += last_work;
+    tally.waited[@intFromBool(on)] += waited;
+    overlap.saw(last_work, waited, idle, couldGoStraight());
+    idle = 0;
+    tally.changes += @intFromBool(on != (helper.running() and overlap.on));
     return if (got) image else .{};
 }
 
