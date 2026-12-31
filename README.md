@@ -184,17 +184,20 @@ named `Quake3-UrT.<arch>` / `Quake3-UrT-Ded.<arch>` (`x86_64`, `arm64`;
   `+set use_defaultHomePath 0` restores that). Both are console programs for now.
 * **arm64** (Apple Silicon, arm64 Linux, Windows on ARM): QVMs are
   JIT-compiled here too (`src/vm/jit_a64.zig`, see the [engine notes](docs/engine-notes.md)).
-* Status: the macOS and Windows builds (x86_64, arm64) compile and link,
+* Status: the macOS build runs on an Apple M4 Pro, built there with
+  `-Doptimize=fast`: a map loads and plays, and the picture has no visible
+  faults with the effects on (Metal). Its speed hasn't been measured, nor have
+  sound, the mouse and downloads been checked. The x86_64 macOS build and the
+  Windows builds (x86_64, arm64) compile and link,
   checked by cross-compiling from Linux against stand-in libraries. The
   Windows x86_64 builds have run under Wine (not yet on real Windows): the
   dedicated server (ut4_casa, game QVM interpreted and JIT-compiled,
   console input, default paths) with a Linux client connected and playing, and the client on
   Vulkan, whose screenshots match the Linux client's apart from the HUD
   clock. Not exercised there: sound, mouse grab,
-  fullscreen, downloads. Not yet run: any macOS build, any arm64 build
-  other than the static Linux dedicated server under qemu (QVM layer);
-  the Metal shaders have not been compiled; the Homebrew steps are
-  untested.
+  fullscreen, downloads. Not yet run: the x86_64 macOS
+  build, and of the arm64 builds for Linux and Windows any but the static
+  Linux dedicated server under qemu (QVM layer).
 * Cross-compiling a macOS client needs macOS builds of SDL3/vorbis to
   link against (`-Ddeps`); the dedicated server cross-compiles with no
   extra files.
