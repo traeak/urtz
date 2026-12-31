@@ -128,6 +128,7 @@ typedef struct {
 typedef struct {
 	int		x, y;
 	float	depth;		/* 0 near .. 1 far */
+	unsigned	id;		/* the same for the same thing in each frame, and for nothing else */
 } rhiDepthTest_t;
 
 typedef struct {
@@ -161,8 +162,9 @@ typedef struct {
 	void	(*PrepareClear)( int bits );
 	void	(*PrepareEffects)( int effects );
 	/* For each point (window x, y, as in ReadPixels, and window depth):
-	   is what has been drawn there at that depth or further away?  Waits
-	   for the GPU, so ask for all points of a view in one call. */
+	   is what has been drawn there at that depth or further away?  Doesn't
+	   wait for the GPU: it says what was so a frame or two ago for the same
+	   id, and no if that isn't known.  Ask for all points of a view in one call. */
 	void	(*TestDepth)( int count, const rhiDepthTest_t *points, qboolean *visible );
 
 	/* r_supersample below 1: a view of the world is drawn with fewer pixels from here on, if

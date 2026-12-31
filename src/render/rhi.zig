@@ -225,7 +225,7 @@ fn testDepth(num: c_int, points: [*c]const c.rhiDepthTest_t, visible: [*c]c.qboo
         const n: usize = @min(all - done, at_once);
         var p: [at_once]c.gpuDepthTest_t = undefined;
         var v: [at_once]c_int = undefined;
-        for (p[0..n], points[done..][0..n]) |*to, from| to.* = .{ .x = from.x, .y = from.y, .depth = from.depth };
+        for (p[0..n], points[done..][0..n]) |*to, from| to.* = .{ .x = from.x, .y = from.y, .depth = from.depth, .id = from.id };
         c.UrtGpu_TestDepth(cast(c_int, n), &p, &v);
         for (visible[done..][0..n], v[0..n]) |*to, seen| to.* = @intFromBool(seen != 0);
         done += n;

@@ -39,6 +39,14 @@ const Flare = struct {
         return f.scene == view.frameSceneNum and f.in_portal == view.isPortal;
     }
 
+    /// For the depth test, whose answers come some frames later: by then it may
+    /// have been taken out and made again, as each one is that isn't seen
+    fn id(f: *const Flare) u32 {
+        const Of = extern struct { surface: usize, scene: c_int, in_portal: c.qboolean };
+        const of: Of = .{ .surface = @intFromPtr(f.surface), .scene = f.scene, .in_portal = f.in_portal };
+        return @truncate(std.hash.Wyhash.hash(0, std.mem.asBytes(&of)));
+    }
+
     /// The surface isn't there any more
     fn old(f: *const Flare) bool {
         return f.added_frame < backEnd.viewParms.frameCount -% 1;
@@ -135,8 +143,8 @@ fn create(surface: ?*anyopaque) ?*Flare {
     return f;
 }
 
-/// Finds out which flares of this view have something in front of them.  All
-/// at once, as each answer has to wait for the GPU
+/// Finds out which flares of this view have something in front of them, or had
+/// a frame or two ago.  All at once, as each time is a pass of its own
 fn testDepth() void {
     const m = &backEnd.viewParms.projectionMatrix;
     var tested: [max_flares]*Flare = undefined;
@@ -151,7 +159,7 @@ fn testDepth() void {
         if (dist <= 0) continue;
         const depth = ((m[14] - m[10] * dist) / dist + 1) * 0.5;
         if (depth <= 0) continue; // nothing is drawn that close
-        places[n] = .{ .x = f.window[0], .y = f.window[1], .depth = if (depth < 1) depth else 1 };
+        places[n] = .{ .x = f.window[0], .y = f.window[1], .depth = if (depth < 1) depth else 1, .id = f.id() };
         tested[n] = f;
         n += 1;
     }

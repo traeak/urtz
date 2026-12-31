@@ -252,6 +252,7 @@ void RB_RenderFlares( void ) {
 		p[i].x = i * 3;
 		p[i].y = u_flares - i;
 		p[i].depth = i / 200.0f;
+		p[i].id = i * 7 + 1;
 	}
 	rhi.TestDepth( u_flares, p, v );
 	logf_( "visible %x\n", hash( v, u_flares * sizeof( v[0] ) ) );

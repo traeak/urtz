@@ -240,6 +240,7 @@ static void GPUR_TestDepth( int count, const rhiDepthTest_t *points, qboolean *v
 			p[i].x = points[i].x;
 			p[i].y = points[i].y;
 			p[i].depth = points[i].depth;
+			p[i].id = points[i].id;
 		}
 		UrtGpu_TestDepth( n, p, v );
 		for ( i = 0 ; i < n ; i++ ) {

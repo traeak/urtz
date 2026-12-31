@@ -123,6 +123,7 @@ typedef struct {
 typedef struct {
 	int		x, y;
 	float	depth;
+	unsigned	id;		/* rhiDepthTest_t's */
 } gpuDepthTest_t;
 
 /* implemented in Zig (src/render/gpu.zig) */

@@ -45,6 +45,7 @@ void u_cvar( int i, float value ) { cvars[i].value = value; cvars[i].integer = (
 static char log_buf[1 << 20];
 static size_t log_len;
 static int quiet;
+static int testing_c;
 
 static void logf_( const char *fmt, ... ) {
 	va_list ap;
@@ -221,9 +222,18 @@ static void g_Draw( const rhiDraw_t *d ) {
 		d->st[0] ? hash( d->st[0], d->numVertexes * d->stStride[0] ) : 0, d->numIndexes, hash( d->indexes, d->numIndexes * sizeof( glIndex_t ) ) );
 }
 static void g_TestDepth( int count, const rhiDepthTest_t *points, qboolean *visible ) {
-	int i;
-	logf_( "test %d %x\n", count, hash( points, count * sizeof( *points ) ) );
+	int i, k;
+	logf_( "test %d\n", count );
 	for ( i = 0; i < count; i++ ) {
+		/* (the C has no ids) */
+		logf_( " %x\n", hash( &points[i], offsetof( rhiDepthTest_t, id ) ) );
+		if ( !testing_c ) {
+			for ( k = 0; k < i; k++ ) {
+				if ( points[k].id == points[i].id ) {
+					logf_( "the same id twice\n" );
+				}
+			}
+		}
 		/* for some frames each */
 		visible[i] = ( ( points[i].x * 7 + points[i].y + backEnd.viewParms.frameCount / 4 ) & 3 ) != 0;
 	}
@@ -232,6 +242,7 @@ static void g_TestDepth( int count, const rhiDepthTest_t *points, qboolean *visi
 /* a side starts */
 void u_start( int ref, unsigned seed ) {
 	log_len = 0;
+	testing_c = ref;
 	junk = ( seed * 2 + ref ) * 2654435761u | 1;
 	memset( &tr, 0, sizeof( tr ) );
 	memset( &backEnd, 0, sizeof( backEnd ) );

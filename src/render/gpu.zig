@@ -671,6 +671,8 @@ const Job = struct {
         bloom: struct { area: Area, strength: f32, threshold: f32 },
         shafts: struct { area: Area, sun: ?[3]f32, slope: [2]f32, camera: c.gpuCamera_t, strength: f32 },
         occlude: Occlude,
+        /// which of `probes`
+        probe: usize,
     };
 };
 /// in GL window coordinates
@@ -972,6 +974,7 @@ pub fn shutdown() void {
     card.forget();
     card = .{};
     useSmall(false);
+    probes.deinit();
     releaseSmall();
     aside = null;
     releaseImages();
@@ -1993,6 +1996,7 @@ fn perform(job: *const Job) void {
         .bloom => |*j| addBloom(j.area, j.strength, j.threshold),
         .shafts => |*j| addShafts(j.area, &j.sun, &j.slope, &j.camera, j.strength),
         .occlude => |*o| occlude(o),
+        .probe => |k| doProbe(&probes.asks[k]),
     }
 }
 
@@ -3924,44 +3928,44 @@ fn darken(cb: *c.SDL_GPUCommandBuffer, r: anytype, part: c.SDL_Rect, strength: f
     smoothPass(cb, occlusion.add, &ontoScene(read), part, &.{ depths, .{ .texture = occlusion.light[0], .sampler = ramp_sampler }, half });
 }
 
-/// Is the depth buffer at each point at `depth` or beyond?  Depth textures
-/// can't be downloaded portably, so this draws one white pixel per point at
-/// that depth into a texture of its own and downloads those pixels.
+/// Whether the depth buffer at each point is at `depth` or beyond, as far as is
+/// known: the answer comes when the card is done with it, a frame or two later,
+/// for who asks with the same id.  Until then it is no.  Depth textures can't be
+/// downloaded portably, so this draws one white pixel per point at that depth
+/// into a texture of its own and downloads those pixels.
 export fn UrtGpu_TestDepth(count: c_int, points: [*]const c.gpuDepthTest_t, visible: [*]c_int) void {
     const n: usize = cast(usize, @max(count, 0));
     @memset(visible[0..n], 0);
-    const dev = device orelse return;
-    if (n == 0) return;
-    settle();
-    if (probe_tex == null) probe_tex = createTexture(scene_format, dims.scene[0], dims.scene[1], 1, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
-    // as many samples as the depth buffer it is tested against
-    if (samples != c.SDL_GPU_SAMPLECOUNT_1 and probe_ms == null) probe_ms = createTarget(scene_format, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
-    if (samples != c.SDL_GPU_SAMPLECOUNT_1 and probe_ms == null) return;
-    const target = probe_tex orelse return;
+    if (device == null) return;
+    probes.collect();
+    for (points[0..n], visible[0..n]) |pt, *v| v.* = @intFromBool(probes.known(pt.id));
+    var from: usize = 0;
+    while (from < n) : (from += Probes.at_once) ask(points[from..@min(n, from + Probes.at_once)]);
+}
 
-    var tinfo = std.mem.zeroes(c.SDL_GPUTransferBufferCreateInfo);
-    tinfo.usage = c.SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
-    tinfo.size = cast(u32, n * 4);
-    const tb = c.SDL_CreateGPUTransferBuffer(dev, &tinfo) orelse return;
-    defer c.SDL_ReleaseGPUTransferBuffer(dev, tb);
-
+fn ask(points: []const c.gpuDepthTest_t) void {
+    const k = probes.unused() orelse return; // the card is behind: what is known has to do
+    const a = &probes.asks[k];
+    a.len = 0;
+    // on its own, after what was drawn before it
+    if (rec.cmds.items.len != 0) put(.draw);
     const key: Key = .{ .depth_test = true };
-    for (points[0..n]) |pt| {
-        const s = probeRect(pt) orelse continue;
-        const base: u32 = play.vertices.len;
-        const first: u32 = play.indices.len;
+    for (points) |pt| {
+        const p = rec_dims.pixel(pt.x, pt.y) orelse continue;
+        const base: u32 = rec.vertices.len;
+        const first: u32 = rec.indices.len;
         const z = pt.depth * 2 - 1; // the shader maps it back to 0..1
-        const out = play.vertices.add(3) orelse return;
-        for (out, [_][2]f32{ .{ -1, -1 }, .{ 3, -1 }, .{ -1, 3 } }) |*v, p|
-            v.* = .{ .pos = .{ p[0], p[1], z }, .color = .{ 255, 255, 255, 255 }, .st0 = .{ 0, 0 }, .st1 = .{ 0, 0 } };
-        if (!play.indices.append(&.{ 0, 1, 2 })) return;
-        const view: u32 = cast(u32, play.views.items.len);
-        play.views.append(gpa, .{
-            .viewport = .{ .x = 0, .y = 0, .w = cast(f32, dims.scene[0]), .h = cast(f32, dims.scene[1]), .min_depth = 0, .max_depth = 1 },
-            .scissor = s,
+        const out = rec.vertices.add(3) orelse break;
+        for (out, [_][2]f32{ .{ -1, -1 }, .{ 3, -1 }, .{ -1, 3 } }) |*v, xy|
+            v.* = .{ .pos = .{ xy[0], xy[1], z }, .color = .{ 255, 255, 255, 255 }, .st0 = .{ 0, 0 }, .st1 = .{ 0, 0 } };
+        if (!rec.indices.append(&.{ 0, 1, 2 })) break;
+        const view: u32 = cast(u32, rec.views.items.len);
+        rec.views.append(gpa, .{
+            .viewport = .{ .x = 0, .y = 0, .w = cast(f32, rec_dims.scene[0]), .h = cast(f32, rec_dims.scene[1]), .min_depth = 0, .max_depth = 1 },
+            .scissor = .{ .x = p[0], .y = p[1], .w = 1, .h = 1 },
             .vs = .{ .proj = identity, .modelview = identity, .clip_plane = .{ 0, 0, 0, 0 }, .flags = .{ 0, 0, 0, 0 } },
-        }) catch return;
-        play.cmds.append(gpa, .{
+        }) catch break;
+        rec.cmds.append(gpa, .{
             .clear = false,
             .map = false,
             .pipe_key = @bitCast(key),
@@ -3972,41 +3976,129 @@ export fn UrtGpu_TestDepth(count: c_int, points: [*]const c.gpuDepthTest_t, visi
             .tex = @splat(-1),
             .fs = .{},
             .clear_color = .{ 0, 0, 0, 0 },
-        }) catch return;
+        }) catch break;
+        a.ids[a.len] = pt.id;
+        a.places[a.len] = .{ cast(u32, p[0]), cast(u32, p[1]) };
+        a.len += 1;
     }
-    if (play.cmds.items.len == 0) return;
-    replay(target);
+    if (a.len == 0) return;
+    a.time = c.SDL_GetTicks();
+    a.state.store(.asked, .release);
+    put(.{ .probe = k });
+}
 
-    const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
+/// The job: draws the pixels, and has the card copy them
+fn doProbe(a: *Probes.Ask) void {
+    a.state.store(if (probed(a)) .drawn else .unused, .release);
+}
+
+fn probed(a: *Probes.Ask) bool {
+    const dev = device orelse return false;
+    if (probe_tex == null) probe_tex = createTexture(scene_format, dims.scene[0], dims.scene[1], 1, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+    // as many samples as the depth buffer it is tested against
+    if (samples != c.SDL_GPU_SAMPLECOUNT_1 and probe_ms == null) probe_ms = createTarget(scene_format, c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+    if (samples != c.SDL_GPU_SAMPLECOUNT_1 and probe_ms == null) return false;
+    const target = probe_tex orelse return false;
+    if (a.buffer == null) {
+        var tinfo = std.mem.zeroes(c.SDL_GPUTransferBufferCreateInfo);
+        tinfo.usage = c.SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+        tinfo.size = Probes.at_once * 4;
+        a.buffer = c.SDL_CreateGPUTransferBuffer(dev, &tinfo) orelse return false;
+    }
+    const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return false;
+    encode(cb, target, null);
     const copy = c.SDL_BeginGPUCopyPass(cb);
-    for (points[0..n], 0..) |pt, i| {
-        const s = probeRect(pt) orelse continue;
+    for (a.places[0..a.len], 0..) |p, i| {
         var src = std.mem.zeroes(c.SDL_GPUTextureRegion);
         src.texture = target;
-        src.x = cast(u32, s.x);
-        src.y = cast(u32, s.y);
+        src.x = p[0];
+        src.y = p[1];
         src.w = 1;
         src.h = 1;
         src.d = 1;
-        c.SDL_DownloadFromGPUTexture(copy, &src, &.{ .transfer_buffer = tb, .offset = cast(u32, i * 4) });
+        c.SDL_DownloadFromGPUTexture(copy, &src, &.{ .transfer_buffer = a.buffer, .offset = cast(u32, i * 4) });
     }
     c.SDL_EndGPUCopyPass(copy);
-    const fence = c.SDL_SubmitGPUCommandBufferAndAcquireFence(cb) orelse return;
-    _ = c.SDL_WaitForGPUFences(dev, true, &fence, 1);
-    c.SDL_ReleaseGPUFence(dev, fence);
+    a.fence = c.SDL_SubmitGPUCommandBufferAndAcquireFence(cb) orelse return false;
+    return true;
+}
 
-    const map: [*]const u8 = @ptrCast(c.SDL_MapGPUTransferBuffer(dev, tb, false) orelse return);
-    defer c.SDL_UnmapGPUTransferBuffer(dev, tb);
-    for (points[0..n], 0..) |pt, i| {
-        if (probeRect(pt) != null) visible[i] = @intFromBool(map[i * 4] != 0);
+/// What UrtGpu_TestDepth has asked the card, and what it said
+const Probes = struct {
+    const at_once = 64;
+    /// milliseconds that an answer is good for, at least; at most twice that
+    const good_for = 1000;
+
+    const State = enum(u8) { unused, asked, drawn };
+    const Ask = struct {
+        /// `asked` until its job is done, by the helper perhaps
+        state: std.atomic.Value(State) = .init(.unused),
+        buffer: ?*c.SDL_GPUTransferBuffer = null,
+        fence: ?*c.SDL_GPUFence = null,
+        time: u64 = 0,
+        len: usize = 0,
+        ids: [at_once]u32 = undefined,
+        places: [at_once][2]u32 = undefined,
+    };
+    const Answer = struct { seen: bool, time: u64 };
+
+    /// (a view has one or two, and the card may be three frames behind)
+    asks: [16]Ask = @splat(.{}),
+    /// By id.  The older ones are thrown away now and then
+    answers: [2]std.AutoHashMapUnmanaged(u32, Answer) = @splat(.empty),
+    since: u64 = 0,
+
+    fn unused(x: *Probes) ?usize {
+        for (&x.asks, 0..) |*a, k| if (a.state.load(.acquire) == .unused) return k;
+        return null;
     }
-}
 
-/// The scene's pixel for a point of the window; null when outside.
-fn probeRect(pt: c.gpuDepthTest_t) ?c.SDL_Rect {
-    const p = dims.pixel(pt.x, pt.y) orelse return null;
-    return .{ .x = p[0], .y = p[1], .w = 1, .h = 1 };
-}
+    fn known(x: *const Probes, id: u32) bool {
+        const answer = x.answers[0].get(id) orelse x.answers[1].get(id) orelse return false;
+        return answer.seen;
+    }
+
+    /// Reads what the card is done with
+    fn collect(x: *Probes) void {
+        const now = c.SDL_GetTicks();
+        if (good_for <= now - x.since) {
+            // (after a longer time without any, both are too old)
+            if (2 * good_for <= now - x.since) x.answers[0].clearRetainingCapacity();
+            std.mem.swap(std.AutoHashMapUnmanaged(u32, Answer), &x.answers[0], &x.answers[1]);
+            x.answers[0].clearRetainingCapacity();
+            x.since = now;
+        }
+        for (&x.asks) |*a| {
+            if (a.state.load(.acquire) != .drawn or !c.SDL_QueryGPUFence(device, a.fence)) continue;
+            if (now - a.time < good_for) x.read(a);
+            c.SDL_ReleaseGPUFence(device, a.fence);
+            a.fence = null;
+            a.state.store(.unused, .release);
+        }
+    }
+
+    fn read(x: *Probes, a: *const Ask) void {
+        const map: [*]const u8 = @ptrCast(c.SDL_MapGPUTransferBuffer(device, a.buffer, false) orelse return);
+        defer c.SDL_UnmapGPUTransferBuffer(device, a.buffer);
+        for (a.ids[0..a.len], 0..) |id, i| {
+            const entry = x.answers[0].getOrPut(gpa, id) catch return;
+            // (they aren't read in the order they were asked)
+            if (entry.found_existing and a.time < entry.value_ptr.time) continue;
+            entry.value_ptr.* = .{ .seen = map[i * 4] != 0, .time = a.time };
+        }
+    }
+
+    /// No jobs are left, and the card is idle
+    fn deinit(x: *Probes) void {
+        for (&x.asks) |*a| {
+            if (a.fence) |f| c.SDL_ReleaseGPUFence(device, f);
+            if (a.buffer) |b| c.SDL_ReleaseGPUTransferBuffer(device, b);
+        }
+        for (&x.answers) |*m| m.deinit(gpa);
+        x.* = .{};
+    }
+};
+var probes: Probes = .{};
 
 /// What the window shows: gamma, contrast and all.  As glReadPixels has it:
 /// rows bottom-up, RGB rows padded to 4 bytes.

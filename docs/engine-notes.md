@@ -2085,8 +2085,13 @@ except `r_ext_texture_filter_anisotropic`, `r_ext_max_anisotropy` and
 * Flares need to know whether something is in front of them. OpenGL read
   the depth buffer back one flare at a time; the GPU path draws one test
   pixel per flare at its depth and downloads those, once per view
-  (`UrtGpu_TestDepth`). It still waits for the GPU, so `r_flares 1` costs
-  frames on maps that have them.
+  (`UrtGpu_TestDepth`). It doesn't wait for the answers: they are used when they
+  come, a frame or two later, found again by an id made of the light's surface
+  and its view, and are good for a second or two. A flare lives only while it is
+  seen, so the answers can't be kept with it. On ut4_sands (236 flares, Radeon RX
+  6700 XT, 640x360 and 1920x1080) waiting took 0.7 ms a frame: about 850 frames
+  a second with `r_flares 1`, 1600 to 2280 now, 1770 to 2630 without flares. None
+  of the game's own maps have any.
 * Two of these can't be seen in the game as it is: UrT 4.3 sets
   `cg_shadows` back to 0, and the call that draws the sun is compiled out
   (`RB_RenderDrawSurfList`), as in the original Quake 3 source.
@@ -2354,8 +2359,8 @@ already "SDL GPU (vulkan)".)
   has to call `catchUp` (all jobs are done) or `settle` (all that was recorded
   is drawn too). That is slow, so nothing should need it in each frame: at first
   the sun shafts did as long as the sun hadn't been seen, which took all of the
-  gain on two maps out of three. Flares (`UrtGpu_TestDepth`) and videos in the
-  menus do need it.
+  gain on two maps out of three. Videos in the menus
+  do need it.
 * The helper mustn't print or read settings: `complain` keeps what it has to say
   for the main thread.
 
