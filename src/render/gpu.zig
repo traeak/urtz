@@ -32,6 +32,7 @@ const pass_start = @import("pass_start.zig");
 const shaded = @import("shaded.zig");
 const surface_gamma = @import("surface_gamma.zig");
 const Pile = @import("pile.zig").Pile;
+const blocks = @import("blocks.zig");
 const Helper = @import("helper.zig").Helper;
 const Overlap = @import("helper.zig").Overlap;
 
@@ -198,6 +199,7 @@ const Tex = struct {
     w: u32,
     h: u32,
     levels: u32,
+    format: c.SDL_GPUTextureFormat = image_format,
     min_filter: i32 = 0x2601, // GL_LINEAR
     mag_filter: i32 = 0x2601,
     aniso: i32 = 0,
@@ -1032,6 +1034,7 @@ pub fn shutdown() void {
     c.SDL_DestroyGPUDevice(dev);
     vulkan_helper.unload();
     device = null;
+    blocks_ready = null; // (the next can be another card, or driver)
     window = null;
 }
 
@@ -1695,8 +1698,11 @@ fn uploadTexture(tex: *c.SDL_GPUTexture, level: u32, w: u32, h: u32, rgba: [*]co
         while (i < size) : (i += 4) map[i] = 255;
     }
     c.SDL_UnmapGPUTransferBuffer(dev, tb);
+    sendLevel(tex, level, w, h, tb, size);
+}
 
-    const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse return;
+fn sendLevel(tex: *c.SDL_GPUTexture, level: u32, w: u32, h: u32, tb: *c.SDL_GPUTransferBuffer, size: u32) void {
+    const cb = c.SDL_AcquireGPUCommandBuffer(device) orelse return;
     const copy = c.SDL_BeginGPUCopyPass(cb);
     var src = std.mem.zeroes(c.SDL_GPUTextureTransferInfo);
     src.transfer_buffer = tb;
@@ -1717,6 +1723,48 @@ fn submitUpload(cb: *c.SDL_GPUCommandBuffer, bytes: u32) void {
     if (!pile.high()) return;
     _ = c.SDL_WaitForGPUIdle(device);
     pile.clear();
+}
+
+/// Whether the next pictures are kept in blocks (blocks.zig), if they can be
+var in_blocks = false;
+var blocks_ready: ?bool = null;
+var packed_images: struct { count: u32 = 0, from: u64 = 0, to: u64 = 0, ns: u64 = 0 } = .{};
+
+export fn UrtGpu_ImageBlocks(on: c_int) void {
+    in_blocks = on != 0;
+}
+
+fn blockFormat(alpha: bool) c.SDL_GPUTextureFormat {
+    return if (alpha) c.SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM else c.SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM;
+}
+
+fn blocksWork() bool {
+    if (blocks_ready == null) {
+        blocks_ready = for ([_]bool{ false, true }) |alpha| {
+            if (!c.SDL_GPUTextureSupportsFormat(device, blockFormat(alpha), c.SDL_GPU_TEXTURETYPE_2D, c.SDL_GPU_TEXTUREUSAGE_SAMPLER)) break false;
+        } else true;
+        if (!blocks_ready.?) eng.print("GPU renderer: r_compressTextures 0: the device can't\n", .{});
+    }
+    return blocks_ready.?;
+}
+
+/// uploadTexture for a texture in blocks
+fn uploadBlocks(tex: *c.SDL_GPUTexture, level: u32, w: u32, h: u32, rgba: [*]const u8, alpha: bool) void {
+    const dev = device orelse return;
+    const bytes = cast(u32, blocks.size(w, h, alpha));
+    var tinfo = std.mem.zeroes(c.SDL_GPUTransferBufferCreateInfo);
+    tinfo.usage = c.SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tinfo.size = bytes;
+    const tb = c.SDL_CreateGPUTransferBuffer(dev, &tinfo) orelse return;
+    defer c.SDL_ReleaseGPUTransferBuffer(dev, tb);
+    const map: [*]u8 = @ptrCast(c.SDL_MapGPUTransferBuffer(dev, tb, false) orelse return);
+    const start = c.SDL_GetTicksNS();
+    blocks.encode(map[0..bytes], rgba, w, h, alpha);
+    packed_images.ns += c.SDL_GetTicksNS() - start;
+    packed_images.from += w * h * 4;
+    packed_images.to += bytes;
+    c.SDL_UnmapGPUTransferBuffer(dev, tb);
+    sendLevel(tex, level, w, h, tb, bytes);
 }
 
 fn releaseImages() void {
@@ -4220,16 +4268,19 @@ export fn UrtGpu_ImageLevel(texnum: c_int, mipmapped: c_int, level: c_int, rgb_o
     const uw: u32 = cast(u32, w);
     const uh: u32 = cast(u32, h);
     if (level == 0) {
-        const levels: u32 = if (mipmapped != 0) mipLevels(uw, uh) else 1;
+        const alpha = rgb_only == 0;
+        const as_blocks = in_blocks and mipmapped != 0 and blocks.fits(uw, uh) and blocksWork();
+        const format = if (as_blocks) blockFormat(alpha) else image_format;
+        const levels: u32 = if (as_blocks) blocks.levels(uw, uh) else if (mipmapped != 0) mipLevels(uw, uh) else 1;
         const gop = textures.getOrPut(gpa, texnum) catch return;
         if (gop.found_existing) {
-            if (gop.value_ptr.w == uw and gop.value_ptr.h == uh and gop.value_ptr.levels == levels) {
-                uploadTexture(gop.value_ptr.tex, 0, uw, uh, rgba, rgb_only != 0);
+            if (gop.value_ptr.w == uw and gop.value_ptr.h == uh and gop.value_ptr.levels == levels and gop.value_ptr.format == format) {
+                uploadLevel(gop.value_ptr, 0, uw, uh, rgba, !alpha);
                 return;
             }
             c.SDL_ReleaseGPUTexture(device, gop.value_ptr.tex);
         }
-        const t = createTexture(image_format, uw, uh, levels, c.SDL_GPU_TEXTUREUSAGE_SAMPLER) orelse {
+        const t = createTexture(format, uw, uh, levels, c.SDL_GPU_TEXTUREUSAGE_SAMPLER) orelse {
             _ = textures.remove(texnum);
             eng.print("GPU: texture {d} ({d}x{d}) failed: {s}\n", .{ texnum, uw, uh, sdlError() });
             return;
@@ -4240,18 +4291,25 @@ export fn UrtGpu_ImageLevel(texnum: c_int, mipmapped: c_int, level: c_int, rgb_o
         gop.value_ptr.w = uw;
         gop.value_ptr.h = uh;
         gop.value_ptr.levels = levels;
+        gop.value_ptr.format = format;
         gop.value_ptr.known = null;
-        uploadTexture(t, 0, uw, uh, rgba, rgb_only != 0);
+        if (as_blocks) packed_images.count += 1;
+        uploadLevel(gop.value_ptr, 0, uw, uh, rgba, !alpha);
         return;
     }
     const t = textures.getPtr(texnum) orelse return;
     if (t.levels <= cast(u32, level)) return;
-    uploadTexture(t.tex, cast(u32, level), uw, uh, rgba, rgb_only != 0);
+    uploadLevel(t, cast(u32, level), uw, uh, rgba, rgb_only != 0);
+}
+
+fn uploadLevel(t: *const Tex, level: u32, w: u32, h: u32, rgba: [*]const u8, rgb_only: bool) void {
+    if (t.format == image_format) uploadTexture(t.tex, level, w, h, rgba, rgb_only) else uploadBlocks(t.tex, level, w, h, rgba, t.format == blockFormat(true));
 }
 
 export fn UrtGpu_ImageSubLevel(texnum: c_int, rgb_only: c_int, w: c_int, h: c_int, rgba: [*]const u8) void {
     catchUp();
     const t = textures.getPtr(texnum) orelse return;
+    if (t.format != image_format) return; // (only what has no smaller levels is changed)
     if (w <= 0 or h <= 0 or t.w < cast(u32, w) or t.h < cast(u32, h)) return;
     uploadTexture(t.tex, 0, cast(u32, w), cast(u32, h), rgba, rgb_only != 0);
 }
@@ -4274,6 +4332,8 @@ export fn UrtGpu_ImageWrap(texnum: c_int, clamp: c_int) void {
 
 export fn UrtGpu_DeleteAllImages() void {
     if (device == null) return;
+    if (0 < packed_images.count) eng.dprint("{d} pictures in blocks: {d} MB instead of {d}, {d} ms\n", .{ packed_images.count, packed_images.to >> 20, packed_images.from >> 20, packed_images.ns / 1_000_000 });
+    packed_images = .{};
     settle();
     releaseImages();
     releaseMap();

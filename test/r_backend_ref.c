@@ -51,8 +51,8 @@ shaderCommands_t	tess;
 volatile qboolean	renderThreadActive;
 int					u_ref;
 
-static cvar_t cvars[19];
-cvar_t *r_shadows = &cvars[0], *r_fastsky = &cvars[1], *r_speeds = &cvars[2], *r_clear = &cvars[3], *r_showImages = &cvars[4],
+static cvar_t cvars[20];
+cvar_t *r_compressTextures = &cvars[19], *r_shadows = &cvars[0], *r_fastsky = &cvars[1], *r_speeds = &cvars[2], *r_clear = &cvars[3], *r_showImages = &cvars[4],
 	*r_smp = &cvars[5], *r_offsetFactor = &cvars[6], *r_offsetUnits = &cvars[7], *r_edgeAA = &cvars[8], *r_bloom = &cvars[9], *r_bloomThreshold = &cvars[10], *r_ssao = &cvars[11], *r_ssaoRadius = &cvars[12], *r_gunScale = &cvars[13], *r_softSmoke = &cvars[14], *r_playerShadows = &cvars[15], *r_sharpen = &cvars[16], *r_sunShafts = &cvars[17], *r_shine = &cvars[18];
 void u_cvar( int i, float value ) { cvars[i].value = value; cvars[i].integer = (int)value; }
 
@@ -350,6 +350,7 @@ void UrtGpu_TestDepth( int count, const gpuDepthTest_t *points, int *visible ) {
 		visible[i] = ( points[i].x % 5 ) * 2;	/* not 0 is seen */
 	}
 }
+void UrtGpu_ImageBlocks( int on ) { (void)on; }	/* (tr_rhi_gpu.c hasn't it) */
 void UrtGpu_ImageLevel( int texnum, int mipmapped, int level, int rgbOnly, int w, int h, const unsigned char *rgba ) { logf_( "image %d mip %d level %d rgb %d %d x %d %d\n", texnum, mipmapped, level, rgbOnly, w, h, rgba ? rgba[0] : -1 ); }
 void UrtGpu_ImageSubLevel( int texnum, int rgbOnly, int w, int h, const unsigned char *rgba ) { logf_( "sub image %d rgb %d %d x %d %d\n", texnum, rgbOnly, w, h, rgba ? rgba[0] : -1 ); }
 void UrtGpu_ImageFilter( int texnum, int min, int mag, int aniso ) { logf_( "filter %d %d %d %d\n", texnum, min, mag, aniso ); }

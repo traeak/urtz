@@ -768,6 +768,11 @@ pub fn build(b: *std.Build) void {
     const gamma_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/surface_gamma.zig"), .target = target, .optimize = optimize });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = gamma_test_mod })).step);
 
+    // Pictures in the blocks that graphics cards read (src/render/blocks.zig).
+    const blocks_test_run = b.addRunArtifact(b.addTest(.{ .root_module = zmod(b, .{ .root_source_file = b.path("src/render/blocks.zig"), .target = target, .optimize = optimize }) }));
+    test_step.dependOn(&blocks_test_run.step);
+    b.step("render-blocks-test", "Test the compressed pictures").dependOn(&blocks_test_run.step);
+
     // How many uploads the graphics card is given at a time (src/render/pile.zig).
     const pile_test_mod = zmod(b, .{ .root_source_file = b.path("src/render/pile.zig"), .target = target, .optimize = optimize });
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = pile_test_mod })).step);

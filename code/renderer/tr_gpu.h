@@ -156,6 +156,8 @@ int		UrtGpu_ShadowOf( int entity, int shadow, const int *sizes, int count );
 void	UrtGpu_Shadows( int count, const gpuShadow_t *shadows );
 void	UrtGpu_Occlude( int x, int y, int w, int h, float strength, float radius, int soft, float shine );
 void	UrtGpu_TestDepth( int count, const gpuDepthTest_t *points, int *visible );
+/* whether the images made from here on may be kept compressed (r_compressTextures) */
+void	UrtGpu_ImageBlocks( int on );
 void	UrtGpu_ImageLevel( int texnum, int mipmapped, int level, int rgbOnly, int w, int h, const unsigned char *rgba );
 void	UrtGpu_ImageSubLevel( int texnum, int rgbOnly, int w, int h, const unsigned char *rgba );
 void	UrtGpu_ImageFilter( int texnum, int minFilter, int magFilter, int anisotropy );

@@ -5,6 +5,7 @@
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
+const relief = @import("relief.zig");
 
 pub export var rhi: c.rhiApi_t = std.mem.zeroes(c.rhiApi_t);
 
@@ -278,7 +279,16 @@ fn occlude(x: c_int, y: c_int, w: c_int, h: c_int, strength: f32, radius: f32, s
 
 fn imageLevel(image: [*c]c.image_t, level: c_int, internal_format: c_int, w: c_int, h: c_int, rgba: [*c]const u8) callconv(.c) void {
     count(c.RHI_CALL_IMAGELEVEL);
+    if (level == 0) c.UrtGpu_ImageBlocks(@intFromBool(c.r_compressTextures.*.integer != 0 and forBlocks(image)));
     c.UrtGpu_ImageLevel(number(image), cast(c_int, image.*.mipmap), level, @intFromBool(isRgb(internal_format)), w, h, rgba);
+}
+
+/// Whether a picture may be kept in blocks: not the renderer's own, nor a
+/// relief's numbers.  Nor what isn't repeated, which skies are: in their
+/// smooth colours the blocks can be seen.
+fn forBlocks(image: *const c.image_t) bool {
+    const name = std.mem.sliceTo(&image.imgName, 0);
+    return image.wrapClampMode == c.GL_REPEAT and !std.mem.startsWith(u8, name, "*") and !std.mem.endsWith(u8, name, relief.ending);
 }
 
 /// Only cinematics change an image, and they have no alpha

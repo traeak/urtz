@@ -2630,6 +2630,33 @@ and the game also ran with a limit of 256. Maps load as fast as before (Turnpike
 Austria and Paris on a Radeon RX 6700 XT), and the most memory the game takes is
 45 to 67 MB less.
 
+### Textures in blocks
+
+The card fetches a texture's pixels from its memory, and a slow one waits for
+that: a map whose textures had been redrawn at 4 to 64 times the pixels took
+10% longer a frame on an HD 5500, nearly all of it for their size and next to
+nothing for 38,000 more triangles. With `r_compressTextures` 1 (the default)
+textures are kept as BC1, or BC3 with an alpha channel: an eighth or a quarter
+of the bytes (`src/render/blocks.zig`).
+* `image.zig` sends the same pixels as before; `rhi.zig` says which images may
+  be in blocks, and `UrtGpu_ImageLevel` makes them. Not the renderer's own
+  images, reliefs (numbers, not colours), what has no mip levels (menus,
+  lightmaps, cinematics) or isn't repeated (skies: the blocks show in smooth
+  colours, as a first colour has only 5, 6 and 5 bits).
+* Only sides of 64, 128, 256 and so on, with levels down to 4 pixels: Direct3D
+  12 wants whole blocks, and SDL passes the size of a level on as it is.
+* In BC1 the first colour has to be the larger number, or the fourth step is a
+  hole. Blocks of one colour have only first steps.
+* The blocks are made while the map loads, by all processors for levels of
+  256x256 and more. `developer 1` prints how many, their size and the time.
+* On an i7-5500U with HD 5500 (1920x1080, Turnpike's demo): the map with large
+  textures 6.06 to 5.60 ms, with all effects 23.6 to 21.5; stock Turnpike 5.57
+  to 5.34 and 21.4 to 20.9. Their memory 453 to 63 MB, and 216 to 33. Making
+  the blocks takes 2.4 and 1.1 s there, most of which sending less saves again:
+  loading takes 0.8 s longer, and as long as before. On an RX 6700 XT at
+  3840x2160 with all effects 1.86 to 1.73 ms, and no difference to speak of.
+* `zig build render-blocks-test` reads the blocks back as a card does.
+
 ### Textures in their own size, and grain up close
 
 Quake 3 resized every picture to powers of two, down by default
