@@ -46,8 +46,10 @@ fn gridIsCulled(grid: *c.srfGridMesh_t) bool {
 }
 
 /// Faces that face away, and what is out of view
-fn isCulled(surface: [*c]c.surfaceType_t, shader: *const c.shader_t) bool {
+fn isCulled(surf: *const c.msurface_t) bool {
     if (c.r_nocull.*.integer != 0) return false;
+    if (surf.face != 0) return facesAway(surf.shader, surf.normal, surf.dist);
+    const surface = surf.data;
     switch (surface.*) {
         c.SF_GRID => return gridIsCulled(@ptrCast(@alignCast(surface))),
         c.SF_TRIANGLES => {
@@ -57,17 +59,21 @@ fn isCulled(surface: [*c]c.surfaceType_t, shader: *const c.shader_t) bool {
         c.SF_FACE => {},
         else => return false,
     }
-    if (shader.cullType == c.CT_TWO_SIDED or c.r_facePlaneCull.*.integer == 0) return false;
     const plane = &@as(*const c.srfSurfaceFace_t, @ptrCast(@alignCast(surface))).plane;
-    const d = dot(c.tr.@"or".viewOrigin, plane.normal);
+    return facesAway(surf.shader, plane.normal, plane.dist);
+}
+
+fn facesAway(shader: *const c.shader_t, normal: Vec3, dist: f32) bool {
+    if (shader.cullType == c.CT_TWO_SIDED or c.r_facePlaneCull.*.integer == 0) return false;
+    const d = dot(c.tr.@"or".viewOrigin, normal);
     // not right at the plane: rounding on the way would leave gaps
-    return if (shader.cullType == c.CT_FRONT_SIDED) d < plane.dist - 8 else plane.dist + 8 < d;
+    return if (shader.cullType == c.CT_FRONT_SIDED) d < dist - 8 else dist + 8 < d;
 }
 
 // ---- lights ----------------------------------------------------------------
 
 /// The lights of `bits` that reach the surface
-fn surfaceDlights(surf: *const c.msurface_t, bits: c_int) c_int {
+fn surfaceDlights(surf: *c.msurface_t, bits: c_int) c_int {
     const to = light.surfaceLights(surf.data) orelse return 0;
     var left: u32 = @bitCast(bits);
     // the parts of the map that move have them in their own space
@@ -97,7 +103,7 @@ fn surfaceDlights(surf: *const c.msurface_t, bits: c_int) c_int {
     const reach: c_int = @bitCast(left);
     // (a surface of the world can be in several leaves, each with lights of
     // its own)
-    to.* = if (local) reach else to.* | reach;
+    light.setLights(surf, if (local) reach else to.* | reach);
     return reach;
 }
 
@@ -115,11 +121,9 @@ fn addSurface(surf: *c.msurface_t, dlight_bits: c_int) void {
         return;
     }
     // not the lights of the last frame
-    if (of_world and surf.viewCount < first_view) if (light.surfaceLights(surf.data)) |to| {
-        if (to.* != 0) to.* = 0;
-    };
+    if (of_world and surf.viewCount < first_view) light.setLights(surf, 0);
     surf.viewCount = c.tr.viewCount;
-    if (isCulled(surf.data, surf.shader)) return;
+    if (isCulled(surf)) return;
     const lit = dlight_bits != 0 and surfaceDlights(surf, dlight_bits) != 0;
     c.R_AddDrawSurf(surf.data, surf.shader, surf.fogIndex, @intFromBool(lit));
 }

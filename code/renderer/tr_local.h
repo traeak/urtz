@@ -664,10 +664,14 @@ BRUSH MODELS
 
 typedef struct msurface_s {
 	int					viewCount;		// if == tr.viewCount, already added
+	int					face;			// normal and dist are data's, an SF_FACE (src/render/at_hand.zig, with those below: the C doesn't have them)
 	struct shader_s		*shader;
 	int					fogIndex;
+	int					lit;			// for a face: in which of data's dlightBits there are any, a bit for each
 
 	surfaceType_t		*data;			// any of srf*_t
+	vec3_t				normal;
+	float				dist;
 } msurface_t;
 
 

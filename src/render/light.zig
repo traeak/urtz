@@ -67,9 +67,19 @@ pub fn dlightBmodel(bmodel: *const c.bmodel_t) c_int {
     c.tr.currentEntity.*.needDlights = @intFromBool(mask != 0);
 
     if (0 < bmodel.numSurfaces) for (bmodel.firstSurface[0..cast(usize, bmodel.numSurfaces)]) |*surf| {
-        if (surfaceLights(surf.data)) |to| to.* = bits;
+        setLights(surf, bits);
     };
     return bits;
+}
+
+/// Gives a surface these lights, if it can be lit.  One that has none and gets
+/// none isn't looked at, if that is known of it (at_hand.zig)
+pub fn setLights(surf: *c.msurface_t, bits: c_int) void {
+    const mark = @as(c_int, 1) << @intCast(c.tr.smpFrame);
+    if (surf.face != 0 and bits == 0 and surf.lit & mark == 0) return;
+    const to = surfaceLights(surf.data) orelse return;
+    if (to.* != bits) to.* = bits;
+    surf.lit = if (bits != 0) surf.lit | mark else surf.lit & ~mark;
 }
 
 /// Where a surface has its lights, if it can be lit

@@ -9,6 +9,7 @@ const cast = @import("cast").cast;
 const c = @import("renderer_c");
 const world_zig = @import("world.zig");
 const light = @import("light.zig");
+const at_hand = @import("at_hand.zig");
 
 const testing = std.testing;
 const tr = &c.tr;
@@ -163,8 +164,20 @@ fn both(step: Step) ![]const u8 {
     try testing.expectEqualStrings(last.items, logged());
     try testing.expectEqual(failed, port_failed);
     try sameBytes("tr", &after_ref.tr, &after.tr);
+    // the C doesn't know what is kept of the lights: it has to be true
+    for (&map.surfs, &after.map.surfs, &after_ref.map.surfs) |*surf, *a, *b| {
+        if (surf.face != 0) for (faceOf(surf).dlightBits, 0..) |bits, frame| {
+            try testing.expectEqual(bits != 0, surf.lit >> @intCast(frame) & 1 != 0);
+        };
+        a.lit = 0;
+        b.lit = 0;
+    }
     inline for (@typeInfo(Map).@"struct".field_names) |f| try sameBytes(f, std.mem.asBytes(&@field(after_ref.map, f)), std.mem.asBytes(&@field(after.map, f)));
     return logged();
+}
+
+fn faceOf(s: *const c.msurface_t) *const c.srfSurfaceFace_t {
+    return @ptrCast(@alignCast(s.data));
 }
 
 fn has(log: []const u8, what: []const u8) !void {
@@ -330,6 +343,8 @@ fn setup(r: std.Random) void {
             else => &map.faces[i].surfaceType,
         };
     }
+    // of most maps what is needed is at hand
+    if (!chance(r, 4)) at_hand.keep(&map.surfs);
     const first = pick(r, max_surfs);
     map.bmodel = .{ .bounds = box(r, 600), .firstSurface = &map.surfs[first], .numSurfaces = cast(c_int, pick(r, max_surfs - first + 1)) };
     u_model = std.mem.zeroes(c.model_t);
@@ -435,6 +450,10 @@ test "every number of lights reaches the map, all 32 too" {
 }
 
 test "a wall in two rooms has the lights of both, and none of the last frame" {
+    for ([_]bool{ false, true }) |kept| try twoRooms(kept);
+}
+
+fn twoRooms(kept: bool) !void {
     var prng = std.Random.DefaultPrng.init(9);
     plain(prng.random());
     // two leaves, on either side of x = 0, that share a floor
@@ -454,6 +473,7 @@ test "a wall in two rooms has the lights of both, and none of the last frame" {
     map.dlights[1].origin = .{ -200, 0, 10 };
     const bits = &map.faces[0].dlightBits[cast(usize, tr.smpFrame)];
     bits.* = 0b100;
+    if (kept) at_hand.keep(map.surfs[0..1]);
     tr.frameCount += 1;
     tr.viewCount += 1;
     _ = try both(.world);

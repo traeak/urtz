@@ -29,6 +29,7 @@ const pictures = @import("pictures.zig");
 const sway = @import("sway.zig");
 const light_pages = @import("light_pages.zig");
 const relief = @import("relief.zig");
+const at_hand = @import("at_hand.zig");
 
 const vec3 = [3]f32;
 
@@ -93,9 +94,14 @@ pub const GridMesh = curve.GridMesh;
 
 pub const Surface = extern struct {
     viewCount: c_int,
+    /// (at_hand.zig, with those below)
+    face: c_int = 0,
     shader: ?*anyopaque,
     fogIndex: c_int,
+    lit: c_int = 0,
     data: ?*c_int,
+    normal: vec3 = @splat(0),
+    dist: f32 = 0,
 };
 
 pub const CONTENTS_NODE = -1;
@@ -1219,6 +1225,7 @@ export fn RE_LoadWorldMap(map_name: [*:0]const u8) void {
     if (s_worldData.surfaces) |all| {
         pictures.find(all[0..cast(usize, s_worldData.numsurfaces)]);
         sway.findFeet(@ptrCast(all[0..cast(usize, s_worldData.numsurfaces)]));
+        at_hand.keep(@ptrCast(all[0..cast(usize, s_worldData.numsurfaces)]));
     }
 
     file_buffer = null;
