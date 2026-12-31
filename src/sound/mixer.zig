@@ -1400,6 +1400,32 @@ fn dmaHD_Respatialize(entityNum: c_int, head: *const vec3, axis: *const [3]vec3,
 
 // ---- painting --------------------------------------------------------------------------
 
+// The channels are added up with left and right apart, which the processor
+// does many samples at a time; joinSides adds them to the paint buffer.
+var left_side: [PAINTBUFFER_SIZE]c_int = undefined;
+var right_side: [PAINTBUFFER_SIZE]c_int = undefined;
+
+/// Adds samples at a volume (256 is all of it) to one side.
+fn addSamples(out: []c_int, samples: [*]const i16, vol: c_int) void {
+    const N = 8;
+    const V = @Vector(N, c_int);
+    const by: V = @splat(vol);
+    var i: usize = 0;
+    while (i + N <= out.len) : (i += N) {
+        const x: @Vector(N, i16) = samples[i..][0..N].*;
+        const sum: V = out[i..][0..N].*;
+        out[i..][0..N].* = sum +% ((@as(V, x) *% by) >> @splat(8));
+    }
+    while (i < out.len) : (i += 1) out[i] +%= (@as(c_int, samples[i]) *% vol) >> 8;
+}
+
+fn joinSides(span: usize) void {
+    for (paintbuffer[0..span], left_side[0..span], right_side[0..span]) |*pair, l, r| {
+        pair.left +%= l;
+        pair.right +%= r;
+    }
+}
+
 /// One ear's treble and bass (mixers 10, 11).
 fn paintHHRTF(ch: *const Channel, sc: *const Sfx, count_in: c_int, sampleOffset: c_int, bufferOffset: c_int, chan: usize) void {
     if (snd_vol <= 0) return;
@@ -1414,19 +1440,11 @@ fn paintHHRTF(ch: *const Channel, sc: *const Sfx, count_in: c_int, sampleOffset:
     if (count <= 0) return;
 
     const data = sc.soundData.?;
-    const out: [*]c_int = @ptrCast(&paintbuffer[cast(usize, bufferOffset)]);
-    const n: usize = cast(usize, count);
+    const side = if (chan == 0) &left_side else &right_side;
+    const out = side[cast(usize, bufferOffset)..][0..cast(usize, count)];
     const o: usize = cast(usize, so);
-    if (0 < chs.bassvol) {
-        const samples = data + cast(usize, sc.soundLength) + o;
-        const vol = chs.bassvol *% snd_vol;
-        for (0..n) |i| out[i * 2 + chan] +%= (@as(c_int, samples[i]) *% vol) >> 8;
-    }
-    if (0 < chs.vol) {
-        const samples = data + o;
-        const vol = chs.vol *% snd_vol;
-        for (0..n) |i| out[i * 2 + chan] +%= (@as(c_int, samples[i]) *% vol) >> 8;
-    }
+    if (0 < chs.bassvol) addSamples(out, data + cast(usize, sc.soundLength) + o, chs.bassvol *% snd_vol);
+    if (0 < chs.vol) addSamples(out, data + o, chs.vol *% snd_vol);
 }
 
 /// Mixers 20 and 21.
@@ -1442,17 +1460,15 @@ fn paintEX2(ch: *const Channel, sc: *const Sfx, count_in: c_int, sampleOffset: c
     if (count <= 0) return;
 
     const data = sc.soundData.?;
-    const out: [*]c_int = @ptrCast(&paintbuffer[cast(usize, bufferOffset)]);
+    const left = left_side[cast(usize, bufferOffset)..];
+    const right = right_side[cast(usize, bufferOffset)..];
     const len: usize = cast(usize, sc.soundLength);
 
     if (0 < ch.l.bassvol) { // the bass, at both ears
         const samples = data + len + cast(usize, so);
         const lvol = ch.l.bassvol *% snd_vol;
-        for (0..cast(usize, count)) |i| {
-            const v = (@as(c_int, samples[i]) *% lvol) >> 8;
-            out[i * 2] +%= v;
-            out[i * 2 + 1] +%= v;
-        }
+        addSamples(left[0..cast(usize, count)], samples, lvol);
+        addSamples(right[0..cast(usize, count)], samples, lvol);
     }
     if (0 < ch.l.vol or 0 < ch.r.vol) { // the treble
         const samples = data + cast(usize, so);
@@ -1461,10 +1477,8 @@ fn paintEX2(ch: *const Channel, sc: *const Sfx, count_in: c_int, sampleOffset: c
         if (ch.fixed_origin != 0 and ch.sodrot[0] < 0) { // behind the viewer?
             if (ch.l.vol < ch.r.vol) lvol = -%lvol else rvol = -%rvol;
         }
-        for (0..cast(usize, count)) |i| {
-            out[i * 2] +%= (@as(c_int, samples[i]) *% lvol) >> 8;
-            out[i * 2 + 1] +%= (@as(c_int, samples[i]) *% rvol) >> 8;
-        }
+        addSamples(left[0..cast(usize, count)], samples, lvol);
+        addSamples(right[0..cast(usize, count)], samples, rvol);
     }
     if (0 < ch.l.reverbvol or 0 < ch.r.reverbvol) { // the treble's echo
         so = sampleOffset -% ch.l.reverboffset;
@@ -1477,10 +1491,8 @@ fn paintEX2(ch: *const Channel, sc: *const Sfx, count_in: c_int, sampleOffset: c
             const samples = data + cast(usize, so);
             const lvol = ch.l.reverbvol *% snd_vol;
             const rvol = ch.r.reverbvol *% snd_vol;
-            for (0..cast(usize, count)) |i| {
-                out[i * 2] +%= (@as(c_int, samples[i]) *% lvol) >> 8;
-                out[i * 2 + 1] +%= (@as(c_int, samples[i]) *% rvol) >> 8;
-            }
+            addSamples(left[0..cast(usize, count)], samples, lvol);
+            addSamples(right[0..cast(usize, count)], samples, rvol);
         }
     }
 }
@@ -1506,11 +1518,12 @@ fn paintEX(ch: *const Channel, sc: *const Sfx, count_in: c_int, sampleOffset: c_
     if (ch.fixed_origin != 0 and ch.sodrot[0] < 0) { // behind the viewer?
         if (lvol < rvol) lvol = -%lvol else rvol = -%rvol;
     }
-    const out: [*]c_int = @ptrCast(&paintbuffer[cast(usize, bufferOffset)]);
-    for (0..cast(usize, count)) |i| {
-        out[i * 2] +%= ((@as(c_int, samples[i]) *% lvol) >> 8) +% ((@as(c_int, bsamples[i]) *% lvol) >> 8);
-        out[i * 2 + 1] +%= ((@as(c_int, samples[i]) *% rvol) >> 8) +% ((@as(c_int, bsamples[i]) *% rvol) >> 8);
-    }
+    const left = left_side[cast(usize, bufferOffset)..][0..cast(usize, count)];
+    const right = right_side[cast(usize, bufferOffset)..][0..cast(usize, count)];
+    addSamples(left, samples, lvol);
+    addSamples(left, bsamples, lvol);
+    addSamples(right, samples, rvol);
+    addSamples(right, bsamples, rvol);
 }
 
 fn paintChannel(ch: *Channel, sc: *const Sfx, count: c_int, sampleOffset: c_int, bufferOffset: c_int) void {
@@ -1539,6 +1552,17 @@ fn paintHeard(h: *Listening, sc: *const Sfx, loops: bool, at: c_int, out: []Samp
     h.before = h.now;
 }
 
+fn writeFrames(comptime channels: usize, comptime Sample: type, from: []const c_int, to: [*]u8) void {
+    const out: [*]align(1) Sample = @ptrCast(to);
+    for (0..from.len / 2 * channels) |i| {
+        const v: i16 = if (channels == 2)
+            sampleClamp(from[i] >> 8)
+        else
+            cast(i16, @divTrunc(@as(c_int, sampleClamp(from[i * 2] >> 8)) + sampleClamp(from[i * 2 + 1] >> 8), 2));
+        out[i] = if (Sample == i16) v else cast(u8, (@as(c_int, v) >> 8) + 128);
+    }
+}
+
 /// The paint buffer into the device's ring, in its format, up to endtime.
 fn transferPaintBuffer(endtime: c_int) void {
     const buf = dma.buffer orelse return;
@@ -1555,22 +1579,13 @@ fn transferPaintBuffer(endtime: c_int) void {
         const n: usize = cast(usize, count);
         const at = cast(usize, lpos) * channels * bytes;
         const out = buf + at;
-        for (0..n) |i| {
-            const l = sampleClamp(src[p] >> 8);
-            const r = sampleClamp(src[p + 1] >> 8);
-            p += 2;
-            const vals: [2]i16 = .{ l, r };
-            const mono: i16 = cast(i16, @divTrunc(@as(c_int, l) + r, 2));
-            for (0..channels) |c| {
-                const v = if (channels == 1) mono else vals[c];
-                const k = i * channels + c;
-                if (bytes == 2) {
-                    const o: [*]align(1) i16 = @ptrCast(out);
-                    o[k] = v;
-                } else {
-                    out[k] = cast(u8, (@as(c_int, v) >> 8) + 128);
-                }
-            }
+        const from = src[p..][0 .. n * 2];
+        p += n * 2;
+        switch (channels * 2 + bytes) {
+            2 + 1 => writeFrames(1, u8, from, out),
+            2 + 2 => writeFrames(1, i16, from, out),
+            4 + 1 => writeFrames(2, u8, from, out),
+            else => writeFrames(2, i16, from, out),
         }
         t +%= count;
         if (CL_VideoRecording() != 0) CL_WriteAVIAudioFrame(out, cast(c_int, n * channels * bytes));
@@ -1609,6 +1624,8 @@ fn paintChannels(endtime: c_int) void {
         }
 
         // the channels
+        @memset(left_side[0..span], 0);
+        @memset(right_side[0..span], 0);
         for (&s_channels, &heard) |*ch, *h| {
             const sc = ch.thesfx orelse continue;
             if (sc.soundData == null) continue; // freed to make room while it played
@@ -1646,6 +1663,7 @@ fn paintChannels(endtime: c_int) void {
             }
         }
 
+        joinSides(span);
         transferPaintBuffer(end);
         s_paintedtime = end;
     }

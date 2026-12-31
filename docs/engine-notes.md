@@ -1861,7 +1861,7 @@ the file it replaces and checked against it by a differential test:
 |----------------|------------------------|
 | `src/md4.zig`  | `code/qcommon/md4.c`   |
 | `src/md5.zig`  | `code/qcommon/md5.c`   |
-| `src/sound/mixer.zig` (a loaded sound is brought to the device's rate by a loop made for each sample format and `dmaHD_interpolation`: 1.9 times as fast as through function pointers, with the same samples) | `code/client/snd_dma.c`, `snd_dmahd.c`, `snd_mix.c`, `snd_mem.c`, `snd_adpcm.c`, `snd_wavelet.c` |
+| `src/sound/mixer.zig` (a loaded sound is brought to the device's rate by a loop made for each sample format and `dmaHD_interpolation`: 1.9 times as fast as through function pointers, with the same samples; left and right are mixed apart and joined at the end, many samples at a time: 0.33 -> 0.20 ms a frame with 37 sounds on an i7-5500U, with the same samples) | `code/client/snd_dma.c`, `snd_dmahd.c`, `snd_mix.c`, `snd_mem.c`, `snd_adpcm.c`, `snd_wavelet.c` |
 | `src/sound/codec.zig` | `code/client/snd_codec.c`, `snd_codec_wav.c`, `snd_codec_ogg.c` (WAV and Ogg Vorbis files; Ogg decoding stays in libvorbisfile) |
 | `src/sound/main.zig` | `code/client/snd_main.c` (`S_Init` and the `S_*` calls; the OpenAL backend, `snd_openal.c` and `qal.c`, is removed) |
 | `src/client/cinematic.zig` | `code/client/cl_cin.c` (RoQ cinematics) |
