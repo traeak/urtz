@@ -5057,7 +5057,36 @@ test "kill resets the client movement state" {
     try testing.expectEqual(@as(i32, 3), @as(i32, clients[1].state.pm_type));
 }
 
+/// The fake engine never fills in the cvars it registers, so a test that
+/// depends on `sv_cheats` has to say what it is.
+fn setFakeCheats(cvar: *VmCvar, on: bool) void {
+    cvar.* = std.mem.zeroes(VmCvar);
+    cvar.integer = @intFromBool(on);
+    cvar.value = @floatFromInt(cvar.integer);
+    sv_cheats = cvar;
+}
+
+test "give is refused with sv_cheats off" {
+    const before = sv_cheats;
+    defer sv_cheats = before;
+    var cheats: VmCvar = undefined;
+    setFakeCheats(&cheats, false);
+    record_count = 0;
+    dllEntry(fakeSyscall);
+    for (&clients) |*c| c.* = Client{};
+    const held = clients[0].state.weapon;
+    setFakeCmdline(&.{ "give", "ut_weapon_psg1" });
+    const res = handleCommand(0, false);
+    try testing.expect(res.handled);
+    try testing.expect(res.gave == null);
+    try testing.expectEqual(held, clients[0].state.weapon);
+}
+
 test "give resolves the item from the extracted weapon table" {
+    const before = sv_cheats;
+    defer sv_cheats = before;
+    var cheats: VmCvar = undefined;
+    setFakeCheats(&cheats, true);
     record_count = 0;
     dllEntry(fakeSyscall);
     setFakeCmdline(&.{ "give", "ut_weapon_knife" });
@@ -5172,6 +5201,10 @@ test "modifiers order weapons from fast to slow" {
 }
 
 test "give weapon switches the held weapon" {
+    const before = sv_cheats;
+    defer sv_cheats = before;
+    var cheats: VmCvar = undefined;
+    setFakeCheats(&cheats, true);
     record_count = 0;
     dllEntry(fakeSyscall);
     for (&clients) |*c| c.* = Client{};
