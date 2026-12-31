@@ -186,8 +186,8 @@ named `Quake3-UrT.<arch>` / `Quake3-UrT-Ded.<arch>` (`x86_64`, `arm64`;
   JIT-compiled here too (`src/vm/jit_a64.zig`, see the [engine notes](docs/engine-notes.md)).
 * Status: the macOS build runs on an Apple M4 Pro, built there with
   `-Doptimize=fast`: a map loads and plays, and the picture has no visible
-  faults with the effects on (Metal). Its speed hasn't been measured, nor have
-  sound, the mouse and downloads been checked. The x86_64 macOS build and the
+  faults with the effects on (Metal); sound and the mouse work. Its speed
+  hasn't been measured, nor have downloads been tried. The x86_64 macOS build and the
   Windows builds (x86_64, arm64) compile and link,
   checked by cross-compiling from Linux against stand-in libraries. The
   Windows x86_64 builds have run under Wine (not yet on real Windows): the
