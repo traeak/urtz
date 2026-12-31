@@ -2442,6 +2442,12 @@ all of them, unless something can do without:
 * The glow of `r_bloom` is kept in 32 bits a pixel (`R11G11B10_UFLOAT`) where the
   card can, not 64: 3% of a frame with bloom alone on that Intel, and no pixel
   differs by more than 1.
+* The glow is read once for each pixel of the scene (`onScene` in
+  `bloom_up.slang`), not at four places: its largest copy is blurred already.
+  11.7 ms a frame before, 10.8 after, with bloom alone on that Intel; without
+  this last step at all it would be 9.9. Pixels differ by up to 3, or 7 with
+  `r_bloom 4`. The first step's thirteen places cost another 1 ms, but they keep
+  small lights from flickering.
 * The depths for ambient occlusion and those for soft smoke come from one pass
   with two targets, and what has nothing cut out has a shader that reads no
   texture.

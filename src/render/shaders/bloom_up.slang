@@ -4,8 +4,22 @@
 
 static const float MOST = 0.5;
 
+// Onto the scene: the largest copy is blurred already, so one place will do
+float4 onScene(float2 pos) {
+    float3 c = source.SampleLevel(pos * bloom.texel, 0).rgb;
+    c *= bloom.strength;
+    // never more than MOST, or a shot in a bright room would blind
+    c /= 1 + max(c.r, max(c.g, c.b)) / MOST;
+    // the scene has 256 steps of brightness: uneven, so that a wide glow
+    // doesn't show them as rings, but nothing where there is no glow
+    float noise = frac(52.9829189 * frac(dot(pos, float2(0.06711056, 0.00583715)))) - 0.5;
+    c = max(c + noise / 255 * saturate(c * 255), 0);
+    return float4(c, 0); // the alpha stays
+}
+
 [shader("fragment")]
 float4 fsMain(float4 pos : SV_Position) : SV_Target {
+    if (0 <= bloom.threshold) return onScene(pos.xy);
     // Three by three places a pixel apart, the middle ones counting twice.  Read
     // between pixels, those are four by four pixels, and four places will do: in
     // each direction one between the first two, one between the last two
@@ -17,13 +31,5 @@ float4 fsMain(float4 pos : SV_Position) : SV_Target {
     float3 c = lerp(
         lerp(source.SampleLevel(after, 0).rgb, source.SampleLevel(float2(before.x, after.y), 0).rgb, w.x),
         lerp(source.SampleLevel(float2(after.x, before.y), 0).rgb, source.SampleLevel(before, 0).rgb, w.x), w.y);
-    c *= bloom.strength;
-    if (bloom.threshold < 0) return float4(c, 0);
-    // never more than MOST, or a shot in a bright room would blind
-    c /= 1 + max(c.r, max(c.g, c.b)) / MOST;
-    // the scene has 256 steps of brightness: uneven, so that a wide glow
-    // doesn't show them as rings, but nothing where there is no glow
-    float noise = frac(52.9829189 * frac(dot(pos.xy, float2(0.06711056, 0.00583715)))) - 0.5;
-    c = max(c + noise / 255 * saturate(c * 255), 0);
-    return float4(c, 0); // the alpha stays
+    return float4(c * bloom.strength, 0);
 }
