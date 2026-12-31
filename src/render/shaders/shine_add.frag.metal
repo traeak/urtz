@@ -14,6 +14,8 @@ struct OcclusionUniforms_0
     float2 along_0;
     int each_0;
     int smallest_0;
+    float2 cells_0;
+    float2 unused_0;
 };
 
 struct KernelContext_0

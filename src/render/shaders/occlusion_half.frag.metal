@@ -14,6 +14,8 @@ struct OcclusionUniforms_0
     float2 along_0;
     int each_0;
     int smallest_0;
+    float2 cells_0;
+    float2 unused_0;
 };
 
 struct KernelContext_0
@@ -39,8 +41,32 @@ struct pixelOutput_0
     (&kernelContext_1)->u_0 = u_1;
     (&kernelContext_1)->depths_texture_0 = depths_texture_1;
     (&kernelContext_1)->depths_sampler_0 = depths_sampler_1;
-    float _S1 = depthAt_0((floor(pos_0.xy) * float2(float(u_1->each_0))  + float2(0.5f) ) * u_1->depthTexel_0, &kernelContext_1);
-    pixelOutput_0 _S2 = { float4(_S1, 0.0f, 0.0f, 1.0f) };
-    return _S2;
+    float2 uv_1 = (floor(pos_0.xy) * float2(float(u_1->each_0))  + float2(0.5f) ) * u_1->depthTexel_0;
+    if(any((float2(1.0f) ) < uv_1))
+    {
+        pixelOutput_0 _S1 = { float4(int4(int(1)) ) };
+        return _S1;
+    }
+    float _S2 = depthAt_0(uv_1, &kernelContext_1);
+    bool _S3;
+    if(int(1) < (u_1->each_0))
+    {
+        _S3 = _S2 <= 0.30000001192092896f;
+    }
+    else
+    {
+        _S3 = false;
+    }
+    float _S4;
+    if(_S3)
+    {
+        _S4 = 1.0f;
+    }
+    else
+    {
+        _S4 = _S2;
+    }
+    pixelOutput_0 _S5 = { float4(_S4, 0.0f, 0.0f, 1.0f) };
+    return _S5;
 }
 

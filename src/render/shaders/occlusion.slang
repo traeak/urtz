@@ -12,6 +12,8 @@ struct OcclusionUniforms {
     float2 along;       // the blur's direction; 1 / the occlusion's size when it is added
     int each;           // of how many pixels of the depths, each way, one is taken
     int smallest;       // of the half as large depths, the last level
+    float2 cells;       // the occlusion's size; 1 / that of the half as large depths when it is added
+    float2 unused;
 };
 [[vk::binding(0, 3)]] ConstantBuffer<OcclusionUniforms> u : register(b0, space3);
 [[vk::binding(0, 2)]] Sampler2D depths : register(t0, space2) : register(s0, space2); // nearest, clamped
@@ -39,6 +41,16 @@ float2 slope(float2 uv, float z) {
 // Whether what is `off` units of depth off a surface is still on it
 float same(float off, float dist) {
     return saturate(1 - abs(off) * unitsPerDepth(dist) / (0.1 * u.radius + 0.01 * dist));
+}
+
+// The light that is left and the depth it is at, in one texel, as the blur needs
+// both of many.  The depth has 24 bits; it is 0 for what doesn't count.
+float4 pack(float light, float z) {
+    uint d = uint(z * 16777215.0 + 0.5);
+    return float4(float3(d >> 16, d >> 8 & 255, d & 255) / 255.0, light);
+}
+float depthIn(float4 packed) {
+    return dot(packed.rgb, float3(255.0 * 65536.0, 255.0 * 256.0, 255.0) / 16777215.0);
 }
 
 // The middle of the pixel of the full picture of depths that a pixel of the

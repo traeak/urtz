@@ -2767,6 +2767,47 @@ and Beijing took 0 to 2% longer.
 * `image.zig` still has an older way, for cards without gamma ramps: `r_gamma`
   in the textures themselves (`lightScale`). Not measured.
 
+### Occlusion and player shadows on a slow card
+
+On an Intel HD Graphics 5500 (i7-5500U, Mesa, 1920x1080, one sample, everything
+else off, 50 s of rest before each run), ms a frame:
+
+| | Turnpike before | now | Oaks before | now |
+|---|---|---|---|---|
+| neither | 5.7 | 5.7 | 7.5 | 7.5 |
+| player shadows | 16.0 | 11.1 | 18.8 | 14.0 |
+| occlusion | 22.5 | 17.2 | 24.3 | 19.3 |
+| both | 29.9 | 21.8 | 32.2 | 24.5 |
+
+`INTEL_MEASURE` (Mesa) says how long each pass takes there. On Turnpike, in ms:
+the shadow pictures 4.1 before and 0.8 now, looking around for the occlusion 6.0
+and 4.2, its four blurs 4.6 and 3.9, drawing the depths again 3.1 and nothing.
+
+* Clearing two shadow pictures of 2048x2048 took longer than drawing the players
+  in them. Now only the tiles in use are cleared, with a triangle (`Over.clear`).
+* With one sample and Vulkan the scene's depth buffer is read as it is
+  (`depth_read`, `Occlude.direct`). For what needs the map alone, smoke and
+  shadows, `mapDepths` copies it and draws what isn't the map into the copy, as
+  far away as can be; for shadows alone only the part of the screen that they are
+  on. With more samples, with reflections in view, and with Metal and Direct3D
+  the depths are drawn again as before.
+* The occlusion's picture holds the light and the depth it is at in one texel
+  (`pack`), so the blur reads one picture instead of two.
+* `occlusion_make.slang` is as fast as it has few instructions: the loop is
+  unrolled, counts in pixels, turns by a constant instead of `sin` and `cos`, and
+  has no branches. The weapon is as far away as the sky in the smaller depths, so
+  nothing has to be told apart there.
+* Every level of the smaller depths is now half of the last exactly
+  (`Occlusion.padded`). Before, with sizes that don't divide, what was looked at
+  drifted towards the right and bottom edge, and the occlusion was too weak in the
+  last rows (at 1280x720 by up to 5% where it matters, next to the same view in a
+  taller window).
+* The shadows and soft smoke are the same to the pixel. Of the occlusion, up to
+  0.07% of the pixels differ by more than 2 of 255 (3440x1440, 8 samples), most at
+  the right edge, others among leaves. It flickers as much as before.
+* On a Radeon RX 6700 XT at 3440x1440 both effects alone take 1.29 ms instead of
+  1.53, and nearly all effects with 8 samples 3.12 instead of 3.21.
+
 ## Network timing
 
 * `cl_timeSync 1` (client, default 0 = legacy): optional jitter smoother for
