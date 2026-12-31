@@ -669,6 +669,10 @@ void SV_SpawnServer(char *server, qboolean killBots) {
     if (!Cvar_VariableValue("sv_running")) {
         SV_Startup();
     } else {
+        // one that was to end (disconnect, then a map at once) goes on
+        if (sv_killserver->integer) {
+            Cvar_Set("sv_killserver", "0");
+        }
         // check for maxclients change
         if (sv_maxclients->modified) {
             SV_ChangeMaxClients();

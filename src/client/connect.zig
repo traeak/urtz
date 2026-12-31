@@ -245,6 +245,9 @@ export fn CL_Disconnect(showMainMenu: c.qboolean) void {
 export fn CL_Disconnect_f() void {
     c.SCR_StopCinematic();
     c.Cvar_Set("ui_singlePlayerActive", "0");
+    // our own server ends with our game, in its next frame: it may be what is
+    // running this
+    if (c.com_sv_running.*.integer != 0) c.Cvar_Set("sv_killserver", "1");
     if (c.cls.state != c.CA_DISCONNECTED and c.cls.state != c.CA_CINEMATIC) {
         Com_Error(c.ERR_DISCONNECT, "Disconnected from server");
     }

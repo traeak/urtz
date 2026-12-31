@@ -457,8 +457,10 @@ export fn SV_SpawnServer(server: [*:0]u8, kill_bots: c.qboolean) void {
 
     if (c.Cvar_VariableValue("sv_running") == 0) {
         SV_Startup();
-    } else if (c.sv_maxclients.*.modified != 0) {
-        SV_ChangeMaxClients();
+    } else {
+        // one that was to end (disconnect, then a map at once) goes on
+        if (c.sv_killserver.*.integer != 0) c.Cvar_Set("sv_killserver", "0");
+        if (c.sv_maxclients.*.modified != 0) SV_ChangeMaxClients();
     }
     c.FS_ClearPakReferences(0);
 

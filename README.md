@@ -236,6 +236,7 @@ What is left of the C under `code/` is either still part of the engine or what t
 * Added `cvarsearch` command to lookup cvars by partial names
 * The server list falls back to the next master (`cl_master2`, `cl_master3`) when the one asked does not answer within 2 seconds, and takes lists only from the master it asked
 * The server list also fills, and servers show their ping and players, while you host a game yourself; before, it stayed empty until the game was started again
+* Leaving a game you host yourself ends its server; before, it went on behind the menu and took processor time
 
 ## New CVARs
 

@@ -315,6 +315,11 @@ void CL_ForwardToServer_f(void) {
 void CL_Disconnect_f(void) {
     SCR_StopCinematic();
     Cvar_Set("ui_singlePlayerActive", "0");
+    // our own server ends with our game, in its next frame: it may be what is
+    // running this
+    if (com_sv_running->integer) {
+        Cvar_Set("sv_killserver", "1");
+    }
     if (cls.state != CA_DISCONNECTED && cls.state != CA_CINEMATIC) {
         Com_Error(ERR_DISCONNECT, "Disconnected from server");
     }

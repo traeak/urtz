@@ -58,7 +58,7 @@ static const char *marks[] = {
 	"CL_ServerStatusResponse", "CL_ServersResponsePacket", "VM_Call auth", "no ui for auth", "Unknown connectionless", "Runt packet", "without connection",
 	"CL_Netchan_Process 0", "CL_WriteDemoMessage", "timed out", "missing some files", "Need paks", "To play on this server", "does not have a download URL",
 	"CL_HTTP_BeginDownload", "donedl", "loaded in the event loop", "CL_InitCGame", "FS_Restart", "only the map", "not the map", "a list cut short", "userinfo \"",
-	"Com_MD5File 0", "Com_MD5File 1", "cl_guid ", "stay connected", "connect to ourselves", "said yes", "said no", "a yes left over", "closed the download", "a chat's %",
+	"Com_MD5File 0", "Com_MD5File 1", "cl_guid ", "stay connected", "leave our own game", "end our own server", "connect to ourselves", "said yes", "said no", "a yes left over", "closed the download", "a chat's %",
 	"packet of the last connection", "late fragments 0", "late fragments 1",
 };
 #define NMARKS ((int)(sizeof(marks) / sizeof(marks[0])))
@@ -541,6 +541,7 @@ int conn_run(unsigned seed, int nops, int verb, char *why, int whylen) {
 			}
 			if (op == OP_PACKET && !uivm && packet_len >= 11 && !memcmp(packet + 4, "AUTH:CL", 7)) mark("no ui for auth");
 			if (op == OP_MAP && cls.state >= CA_CONNECTED && !strcmp(cls.servername, "localhost")) mark("stay connected");
+			if (op == OP_DISCONNECT_F && cv_sv_running.integer) mark(cls.state >= CA_CONNECTED ? "leave our own game" : "end our own server");
 			if (op == OP_CONNECT && cv_sv_running.integer && !strcmp(line, "connect localhost")) mark("connect to ourselves");
 			if (op == OP_MENU) mark(op_n == 'x' ? "said yes" : "said no");
 			if (yes && op == OP_INITDL) mark("a yes left over");
