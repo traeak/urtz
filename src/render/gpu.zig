@@ -163,6 +163,15 @@ const View = struct {
     viewport: c.SDL_GPUViewport,
     scissor: c.SDL_Rect,
     vs: VsUniforms,
+
+    /// The 2D pictures': nothing gets smaller with distance, and what is drawn
+    /// at 0 is in front of everything (RB_SetGL2D)
+    fn flat(v: *const View) bool {
+        const p = &v.vs.proj;
+        const m = &v.vs.modelview;
+        return p[3] == 0 and p[7] == 0 and p[11] == 0 and p[15] == 1 and p[14] == -1 and
+            m[14] == 0 and m[15] == 1 and v.vs.flags[0] == 0 and v.viewport.min_depth == 0;
+    }
 };
 
 const Cmd = struct {
@@ -611,6 +620,7 @@ var grains: ?*c.SDL_GPUTexture = null;
 var textures: std.AutoHashMapUnmanaged(i32, Tex) = .empty;
 var samplers: std.AutoHashMapUnmanaged(u32, *c.SDL_GPUSampler) = .empty;
 var pipelines: std.AutoHashMapUnmanaged(u32, *c.SDL_GPUGraphicsPipeline) = .empty;
+var flat_pipelines: std.AutoHashMapUnmanaged(u32, *c.SDL_GPUGraphicsPipeline) = .empty;
 
 /// What is recorded in one go, and played in one go
 const Parcel = struct {
@@ -983,6 +993,7 @@ pub fn shutdown() void {
     samplers.clearAndFree(gpa);
     releasePasses();
     pipelines.clearAndFree(gpa);
+    flat_pipelines.clearAndFree(gpa);
     if (present_pipe) |p| c.SDL_ReleaseGPUGraphicsPipeline(dev, p);
     present_pipe = null;
     if (shot_pipe) |p| c.SDL_ReleaseGPUGraphicsPipeline(dev, p);
@@ -1250,9 +1261,11 @@ fn setSceneFormat(format: c.SDL_GPUTextureFormat) void {
 
 /// All that is made on first use and draws into the scene, or is as large
 fn releasePasses() void {
-    var it = pipelines.valueIterator();
-    while (it.next()) |p| c.SDL_ReleaseGPUGraphicsPipeline(device, p.*);
-    pipelines.clearRetainingCapacity();
+    for ([_]*@TypeOf(pipelines){ &pipelines, &flat_pipelines }) |made| {
+        var it = made.valueIterator();
+        while (it.next()) |p| c.SDL_ReleaseGPUGraphicsPipeline(device, p.*);
+        made.clearRetainingCapacity();
+    }
     releaseSmaa();
     releaseBloom();
     releaseShafts();
@@ -1792,6 +1805,21 @@ const Key = packed struct(u32) {
     layers: bool = false,
     _pad: u1 = 0,
 
+    /// Whether it can be drawn without the depths and into one sample, if it is
+    /// flat on the picture, as text and icons are: those pass any depth test
+    fn plainly(key: Key) bool {
+        return !key.clear and !key.depth_equal and !key.alpha_coverage and !key.soft and key.stencil == c.GPU_STENCIL_OFF;
+    }
+
+    /// The same without what has to do with the depths
+    fn noDepths(key: Key) Key {
+        var k = key;
+        k.depth_test = false;
+        k.depth_write = false;
+        k.polygon_offset = false;
+        return k;
+    }
+
     fn shader(key: Key) ?*c.SDL_GPUShader {
         if (key.relief) return if (key.relief_light) sh_q3_relief_light else sh_q3_relief;
         if (key.soft) return sh_q3_soft;
@@ -1837,8 +1865,21 @@ fn pipeline(key: Key) ?*c.SDL_GPUGraphicsPipeline {
     return p;
 }
 
+/// The same for what is flat, into the scene's average and without depths
+fn flatPipeline(any: Key) ?*c.SDL_GPUGraphicsPipeline {
+    const key = any.noDepths();
+    const k: u32 = @bitCast(key);
+    if (flat_pipelines.get(k)) |p| return p;
+    const p = createPipeline(key, .{ .frag = key.shader(), .format = scene_format, .count = c.SDL_GPU_SAMPLECOUNT_1, .depths = false }) orelse {
+        complain("SDL_CreateGPUGraphicsPipeline({x}, flat) failed: {s}\n", .{ k, sdlError() });
+        return null;
+    };
+    flat_pipelines.put(gpa, k, p) catch {};
+    return p;
+}
+
 /// What a surface is drawn with and into
-const Into = struct { frag: ?*c.SDL_GPUShader, format: c.SDL_GPUTextureFormat, count: c.SDL_GPUSampleCount, targets: u32 = 1 };
+const Into = struct { frag: ?*c.SDL_GPUShader, format: c.SDL_GPUTextureFormat, count: c.SDL_GPUSampleCount, targets: u32 = 1, depths: bool = true };
 
 fn createPipeline(key: Key, into: Into) ?*c.SDL_GPUGraphicsPipeline {
     const vb_desc = [_]c.SDL_GPUVertexBufferDescription{.{
@@ -1946,7 +1987,7 @@ fn createPipeline(key: Key, into: Into) ?*c.SDL_GPUGraphicsPipeline {
         .color_target_descriptions = &cts,
         .num_color_targets = into.targets,
         .depth_stencil_format = depth_format,
-        .has_depth_stencil_target = true,
+        .has_depth_stencil_target = into.depths,
     };
     return c.SDL_CreateGPUGraphicsPipeline(device, &info);
 }
@@ -2217,6 +2258,17 @@ fn ontoScene(read: bool) c.SDL_GPUColorTargetInfo {
     return target;
 }
 
+/// Whether what is played can go into the scene's average: an effect has just
+/// changed that, and all that comes is flat.  Else the samples would be given
+/// the picture, for text and icons alone, and be averaged again
+fn onAverage() bool {
+    if (!scene_ahead or scene_behind or scene_fresh or scene_shown) return false;
+    for (play.cmds.items) |*cmd| {
+        if (!@as(Key, @bitCast(cmd.pipe_key)).plainly() or !play.views.items[cmd.view].flat()) return false;
+    }
+    return true;
+}
+
 /// The same, and what is played can be played again
 fn record(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wanted) void {
     if (play.cmds.items.len == 0) return if (probe == null) average(cb);
@@ -2242,7 +2294,8 @@ fn record(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
     const start: pass_start.Start = if (probe != null) .{ .colour = @splat(0), .depth = scene_fresh, .stencil = scene_fresh } else .of(scene_fresh, scene_shown and !in_small, firstClear(), dims.scene);
     color.load_op = loadOp(start.colour != null);
     color.store_op = c.SDL_GPU_STOREOP_STORE;
-    if (samples != c.SDL_GPU_SAMPLECOUNT_1) {
+    const flat = probe == null and wanted == null and onAverage();
+    if (samples != c.SDL_GPU_SAMPLECOUNT_1 and !flat) {
         // drawn with all samples, then their average where it is read; the
         // scene's samples are kept for what is drawn after a readback
         color.resolve_texture = color.texture;
@@ -2264,17 +2317,17 @@ fn record(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
     ds.stencil_store_op = c.SDL_GPU_STOREOP_STORE;
     scene_fresh = false;
     if (probe == null and !in_small) scene_shown = false;
-    const spread = probe == null and scene_ahead and start.colour == null;
+    const spread = probe == null and !flat and scene_ahead and start.colour == null;
     if (spread) {
         color.load_op = c.SDL_GPU_LOADOP_DONT_CARE;
         if (color.resolve_texture != null) color.resolve_texture = smoothed;
     }
-    if (probe == null) {
+    if (probe == null and !flat) {
         scene_ahead = false;
         scene_behind = color.store_op == c.SDL_GPU_STOREOP_STORE and samples != c.SDL_GPU_SAMPLECOUNT_1;
     }
 
-    const pass = c.SDL_BeginGPURenderPass(cb, &color, 1, &ds) orelse return;
+    const pass = c.SDL_BeginGPURenderPass(cb, &color, 1, if (flat) null else &ds) orelse return;
     if (spread) {
         const texel = texelOf(dims.scene);
         c.SDL_PushGPUFragmentUniformData(cb, 0, &[4]f32{ texel[0], texel[1], 0, 0 }, @sizeOf([4]f32));
@@ -2283,7 +2336,7 @@ fn record(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
         c.SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
     }
     var drawer: Drawer = .init(pass);
-    c.SDL_SetGPUStencilReference(pass, 0);
+    if (!flat) c.SDL_SetGPUStencilReference(pass, 0);
 
     // Set only what differs from the draw before: pushed uniforms last for
     // the command buffer, and each push costs a copy and a descriptor bind.
@@ -2296,7 +2349,7 @@ fn record(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
     const grain_sampler = sampler(&.{ .tex = grains.?, .w = grain.size, .h = grain.size, .levels = 1 });
     for (play.cmds.items[@intFromBool(start.skip)..]) |*cmd| {
         if (bound == null or cmd.pipe_key != bound_key) {
-            const p = pipeline(@bitCast(cmd.pipe_key)) orelse continue;
+            const p = (if (flat) flatPipeline(@bitCast(cmd.pipe_key)) else pipeline(@bitCast(cmd.pipe_key))) orelse continue;
             c.SDL_BindGPUGraphicsPipeline(pass, p);
             bound = p;
             bound_key = cmd.pipe_key;
@@ -2673,7 +2726,9 @@ export fn UrtGpu_Prepare(d: *const c.gpuDraw_t) void {
     catchUp();
     const fades = if (0 < d.soft) softMode(d) else .none;
     if (0 < d.soft and fades == .none) return; // drawn as without
-    _ = pipeline(drawKey(d, fades));
+    const key = drawKey(d, fades);
+    _ = pipeline(key);
+    if (samples != c.SDL_GPU_SAMPLECOUNT_1 and key.plainly()) _ = flatPipeline(key);
 }
 
 export fn UrtGpu_PrepareClear(bits: c_int) void {
@@ -2910,20 +2965,23 @@ fn sharpen(a: Area, amount: f32) void {
 
 fn createBloom() bool {
     const usage = c.SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | c.SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    // half as large as the other, and as good for a glow
+    const small = c.SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT;
+    const format: c.SDL_GPUTextureFormat = if (c.SDL_GPUTextureSupportsFormat(device, small, c.SDL_GPU_TEXTURETYPE_2D, usage)) small else bloom_format;
     // the smallest is always about as large a part of the window, and so is
     // the glow, whatever the window's size
     for (&bloom.copies, 0..) |*t, i| {
         const s = Bloom.size(i);
         if (i != 0 and s[1] < 16) break;
-        t.* = createTexture(bloom_format, s[0], s[1], 1, usage) orelse return false;
+        t.* = createTexture(format, s[0], s[1], 1, usage) orelse return false;
         bloom.count = i + 1;
     }
     const down = createShader(shader_bloom_down, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1) orelse return false;
     defer c.SDL_ReleaseGPUShader(device, down);
     const up = createShader(shader_bloom_up, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1) orelse return false;
     defer c.SDL_ReleaseGPUShader(device, up);
-    bloom.down = createFullPipeline(down, bloom_format, c.SDL_GPU_SAMPLECOUNT_1, .replace) orelse return false;
-    bloom.up = createFullPipeline(up, bloom_format, c.SDL_GPU_SAMPLECOUNT_1, .add) orelse return false;
+    bloom.down = createFullPipeline(down, format, c.SDL_GPU_SAMPLECOUNT_1, .replace) orelse return false;
+    bloom.up = createFullPipeline(up, format, c.SDL_GPU_SAMPLECOUNT_1, .add) orelse return false;
     bloom.add = createFullPipeline(up, scene_format, c.SDL_GPU_SAMPLECOUNT_1, .screen) orelse return false;
     return true;
 }

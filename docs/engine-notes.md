@@ -2434,6 +2434,14 @@ all of them, unless something can do without:
   `VK_LAYER_KHRONOS_validation`.
 * The samples aren't averaged if the picture is drawn into again before anything
   reads it (`scene_behind`, `average`).
+* Text and icons after such an effect are drawn on the average itself
+  (`onAverage`, `flatPipeline`), so the samples needn't get the picture back and
+  be averaged once more. Only if all that comes is flat: 2D pictures ask for a
+  depth test, but pass any. An Intel HD 5500 at 1920x1080 with bloom and 4
+  samples: 24.7 ms a frame before, 22.3 after; edges of letters differ a little.
+* The glow of `r_bloom` is kept in 32 bits a pixel (`R11G11B10_UFLOAT`) where the
+  card can, not 64: 3% of a frame with bloom alone on that Intel, and no pixel
+  differs by more than 1.
 * The depths for ambient occlusion and those for soft smoke come from one pass
   with two targets, and what has nothing cut out has a shader that reads no
   texture.
