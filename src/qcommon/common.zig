@@ -31,6 +31,9 @@
 //!    turned off by a cvar it doesn't go by, and the game ended instead.
 //!  - fs_game, which a server sends, went into the name of the key file
 //!    without a limit.
+//!  - While the player hosted a game, all packets went to its server, and
+//!    with them the masters' lists and other servers' answers: the server
+//!    list stayed empty.
 //!  - Milliseconds scaled past an int's range were left to the processor, and
 //!    "freeze nan" never ended.
 //!
@@ -571,6 +574,18 @@ fn nextEvent() c.sysEvent_t {
     return pushed[(pushed_tail -% 1) % pushed.len];
 }
 
+/// Answers to what the client asked of others (a master's list, a server's
+/// info and status) are the client's while it hosts a game, too
+fn clientsAnswer(buf: *const c.msg_t) bool {
+    if (com_dedicated.*.integer != 0 or buf.cursize < 4) return false;
+    const data = buf.data[0..cast(usize, buf.cursize)];
+    if (!std.mem.startsWith(u8, data, "\xff\xff\xff\xff")) return false;
+    for ([_][]const u8{ "getserversResponse", "infoResponse", "statusResponse" }) |word| {
+        if (std.mem.startsWith(u8, data[4..], word)) return true;
+    }
+    return false;
+}
+
 fn serverPacket(from: c.netadr_t, buf: *c.msg_t) void {
     const start = if (com_speeds.*.integer != 0) milliseconds() else 0;
     c.SV_PacketEvent(from, buf);
@@ -614,7 +629,7 @@ export fn Com_EventLoop() c_int {
             },
             c.SE_PACKET => {
                 if (packet(&ev, &from, &buf)) {
-                    if (com_sv_running.*.integer != 0) serverPacket(from, &buf) else c.CL_PacketEvent(from, &buf);
+                    if (com_sv_running.*.integer != 0 and !clientsAnswer(&buf)) serverPacket(from, &buf) else c.CL_PacketEvent(from, &buf);
                 }
                 continue; // packet() freed it
             },

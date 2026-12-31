@@ -2081,6 +2081,30 @@ sysEvent_t	Com_GetEvent( void ) {
 
 /*
 =================
+Com_ClientsAnswer
+
+Answers to what the client asked of others (a master's list, a server's info
+and status) are the client's while it hosts a game, too
+=================
+*/
+static qboolean Com_ClientsAnswer( const msg_t *buf ) {
+	static const char *words[] = { "\xff\xff\xff\xffgetserversResponse", "\xff\xff\xff\xff" "infoResponse", "\xff\xff\xff\xffstatusResponse" };
+	int		i, n;
+
+	if ( com_dedicated->integer ) {
+		return qfalse;
+	}
+	for ( i = 0; i < 3; i++ ) {
+		n = strlen( words[i] );
+		if ( buf->cursize >= n && !memcmp( buf->data, words[i], n ) ) {
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+/*
+=================
 Com_RunAndTimeServerPacket
 =================
 */
@@ -2195,7 +2219,7 @@ int Com_EventLoop( void ) {
 			// before anything that can end in an error, which doesn't come back
 			Z_Free( ev.evPtr );
 			ev.evPtr = NULL;
-			if ( com_sv_running->integer ) {
+			if ( com_sv_running->integer && !Com_ClientsAnswer( &buf ) ) {
 				Com_RunAndTimeServerPacket( &evFrom, &buf );
 			} else {
 				CL_PacketEvent( evFrom, &buf );

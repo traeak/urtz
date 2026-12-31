@@ -55,7 +55,7 @@ static int side, verbose;
 #define A (&apis[side])
 enum { H_OPS, H_FRAMES, H_INITDEAD, H_DEAD, H_QUIT, H_RECURSIVE, H_STORM, H_DROP, H_DISCONNECT, H_NEEDCD, H_NEEDCDCL, H_FATAL, H_LONGERROR, H_REDIRECT, H_REDIRFLUSH,
 	H_LOGOPEN, H_LOGFAIL, H_LOGFLUSH, H_LOGWRITE, H_SAFE, H_MANYLINES, H_STARTCMD, H_CINEMATIC, H_MISSING, H_LONGKEY, H_LONGVALUE, H_MATCH, H_NOMATCH, H_LONGFILTER,
-	H_JWRITE, H_JREAD, H_JFAIL, H_JSHORT, H_JBADLEN, H_PUSHED, H_PUSHOVER, H_KEY, H_CHAR, H_MOUSE, H_JOY, H_CONSOLE, H_CONSOLENULL, H_PACKETSV, H_PACKETCL, H_OVERSIZE, H_NOADR,
+	H_JWRITE, H_JREAD, H_JFAIL, H_JSHORT, H_JBADLEN, H_PUSHED, H_PUSHOVER, H_KEY, H_CHAR, H_MOUSE, H_JOY, H_CONSOLE, H_CONSOLENULL, H_PACKETSV, H_PACKETCL, H_ANSWERSV, H_ANSWERCL, H_OVERSIZE, H_NOADR,
 	H_BADEVENT, H_LOOPCL, H_LOOPSV, H_SPEEDS, H_SPEEDS3, H_TRACE, H_KEYREAD, H_KEYBAD, H_KEYWRITTEN, H_KEYFAIL, H_LONGGAME, H_CONFIG, H_CONFIGFAIL, H_WRITECONFIG, H_WCUSAGE,
 	H_ALTIVEC, H_HITCH, H_DEDTOCL, H_CLTODED, H_VIEWLOG, H_ZALLOC, H_ZFREE, H_ZBAD, H_ZFULL, H_ZTRASH, H_ZTWICE, H_ZNOID, H_ZNULL, H_ZTAGS, H_ZTAG0, H_STATIC, H_COPY, H_HUNK,
 	H_HUNKFULL, H_HUNKBAD, H_TEMP, H_TEMPFULL, H_TEMPORDER, H_TEMPMAGIC, H_SWAPPED, H_MARK, H_HCLEAR, H_MEMINFO, H_MEMBLOCKS, H_HUNKMIN, H_HUNKHUGE, H_WEAK, H_ONE, H_SOME, H_NONE,
@@ -65,7 +65,7 @@ static const char *snames[NH] = { "operations", "frames to their end", "start en
 	"need CD", "need CD with a client", "fatal error", "error past 4095", "redirected print", "redirect flushed", "log opened", "log not opened", "log flushed", "log written",
 	"safe", "more than 32 lines", "startup command", "startup cinematic", "info string without a value", "info key past 511", "info value past 511", "filter matches",
 	"filter doesn't match", "filter too long", "journal written", "journal read", "journal not opened", "journal short", "journal length bad", "event pushed", "pushed events overflow",
-	"key", "char", "mouse", "joystick", "console line", "console without text", "packet for the server", "packet for the client", "packet too long", "packet without an address",
+	"key", "char", "mouse", "joystick", "console line", "console without text", "packet for the server", "packet for the client", "answer for the server", "answer for the client", "packet too long", "packet without an address",
 	"bad event", "loopback for the client", "loopback for the server", "com_speeds", "com_speeds 3", "com_showtrace", "CD key read", "CD key not valid", "CD key written",
 	"CD key not written", "fs_game too long", "config written", "config not written", "writeconfig", "writeconfig usage", "altivec", "hitch", "dedicated to client", "client to dedicated",
 	"viewlog changed", "zone block", "zone free", "zone bad size", "zone full", "zone block written past", "zone freed twice", "zone freed without id", "zone freed null", "zone tags freed",
@@ -289,8 +289,9 @@ static void packet(const char *to, netadr_t *a, msg_t *m) {
 	if (m->maxsize != MAX_MSGLEN + 4) bads("the buffer has another size"); else memset(m->data, 0x77, m->maxsize);
 	maybe();
 }
-void CL_PacketEvent(netadr_t from, msg_t *m) { HIT(H_PACKETCL); packet("client", &from, m); }
-void SV_PacketEvent(netadr_t from, msg_t *m) { HIT(H_PACKETSV); packet("server", &from, m); }
+static qboolean answer(msg_t *m) { return m->cursize > 20 && !memcmp(m->data, "\xff\xff\xff\xff", 4) && (!memcmp(m->data + 4, "getserversResponse", 18) || !memcmp(m->data + 4, "infoResponse", 12) || !memcmp(m->data + 4, "statusResponse", 14)); }
+void CL_PacketEvent(netadr_t from, msg_t *m) { if (answer(m)) HIT(H_ANSWERCL); HIT(H_PACKETCL); packet("client", &from, m); }
+void SV_PacketEvent(netadr_t from, msg_t *m) { if (answer(m)) HIT(H_ANSWERSV); HIT(H_PACKETSV); packet("server", &from, m); }
 qboolean CL_CDKeyValidate(const char *k, const char *c) { notef("valid? %s %d", k, c != 0); HIT(keyvalid[side] ? H_KEYREAD : H_KEYBAD); return keyvalid[side]; }
 qboolean UI_usesUniqueCDKey(void) { return rn(2); }
 void Key_WriteBindings(fileHandle_t f) { notef("bindings to %d", f); maybe(); }
@@ -325,7 +326,12 @@ sysEvent_t Sys_GetEvent(void) {
 	if (e.evType == SE_PACKET && rn(20)) {
 		int n = rn(6) ? rn(1400) : rn(3) ? MAX_MSGLEN - 4 + rn(12) : -rn(8); e.evPtrLength = (int)sizeof(netadr_t) + n; e.evPtr = A->Z_Malloc(e.evPtrLength);
 		if (n < 0) HIT(H_NOADR);
-		else { anadr(e.evPtr); for (i = 0; i < n; i++) ((byte *)e.evPtr)[sizeof(netadr_t) + i] = rnd(); }
+		else { anadr(e.evPtr); for (i = 0; i < n; i++) ((byte *)e.evPtr)[sizeof(netadr_t) + i] = rnd();
+			if (n > 0 && !rn(3)) { /* one without a connection: answers, questions, words that only start like them, and cut short */
+				static const char *w[] = { "getserversResponse\\", "infoResponse\n", "statusResponse\n", "getinfo x", "getstatus", "getserversRespons", "infoRespons\n", "connect", "print\n" };
+				char t[40]; int k; snprintf(t, sizeof(t), "\xff\xff\xff\xff%s", w[rn(9)]); if (!rn(8)) t[rn(4)] = 0x7f; k = strlen(t); memcpy((byte *)e.evPtr + sizeof(netadr_t), t, k < n ? k : n);
+			}
+		}
 	}
 	return e;
 }
@@ -339,7 +345,7 @@ static void fill(byte *p, int n, int k) { int i; for (i = 0; i < n; i++) p[i] = 
 static void check(const byte *p, int n, int k, const char *what) { int i; for (i = 0; i < n; i++) if (p[i] != (byte)(k + i)) { if (verbose) fprintf(stderr, "%s at %lld: byte %d of %d is %02x %02x %02x %02x\n", what, (long long)(p - (const byte *)anchor[side][0]), i, n, p[i], p[i + 1], p[i + 2], p[i + 3]); bads(what); return; } }
 /* what ends the game */
 static void op_zonebad(void) {
-	static double b[2][16]; int i = rn(NL), j, k = rn(9);
+	static double b[2][16]; int i = rn(NL), j, k = rn(10);
 	for (j = 0; j < NL && !live[side][i].p; j++) i = (i + 1) % NL;
 	if (!live[side][i].p && (k == 2 || k == 3)) k = 0;
 	switch (k) {
@@ -349,7 +355,7 @@ static void op_zonebad(void) {
 		struct { int size, tag; void *next, *prev; int id; } h; byte *p = live[side][i].p; memcpy(&h, p - sizeof(h), sizeof(h));
 		p[h.size - (int)sizeof(h) - 4 + rn(4)] ^= 0x11; A->Z_Free(p); bads("a block written past was freed"); break; }
 	case 3: A->Z_Free(live[side][i].p); A->Z_Free(live[side][i].p); break;
-	case 4: A->Z_Free(&b[side][8]); break;
+	case 4: case 9: A->Z_Free(&b[side][8]); break;
 	case 5: case 6: case 7: {	/* a block's size, what it was before, or two free ones in a row */
 		struct head { int size, tag; struct head *next, *prev; int id; } *h;
 		if (!live[side][i].p || live[side][i].tag == TAG_SMALL) { A->Z_TagMalloc(10, 0); break; }
