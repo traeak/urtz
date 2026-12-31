@@ -106,20 +106,12 @@ Fill glConfig, which the game's QVMs read too, for the SDL GPU backend.
 */
 void Glue_GPU_FinishInit( const char *gpuDriver )
 {
-	cvar_t *lastValidRenderer = ri.Cvar_Get( "r_lastValidRenderer", "(uninitialized)", CVAR_ARCHIVE );
-
 	glConfig.driverType = GLDRV_ICD;
 	glConfig.hardwareType = GLHW_GENERIC;
 	Q_strncpyz( glConfig.vendor_string, "SDL", sizeof( glConfig.vendor_string ) );
 	Com_sprintf( glConfig.renderer_string, sizeof( glConfig.renderer_string ), "SDL GPU (%s)", gpuDriver );
 	Q_strncpyz( glConfig.version_string, "SDL3 GPU", sizeof( glConfig.version_string ) );
 	glConfig.extensions_string[0] = 0;
-
-	if ( Q_stricmp( lastValidRenderer->string, glConfig.renderer_string ) ) {
-		ri.Cvar_Set( "r_textureMode", "GL_LINEAR_MIPMAP_NEAREST" );
-		ri.Cvar_Set( "r_picmip", "1" );
-	}
-	ri.Cvar_Set( "r_lastValidRenderer", glConfig.renderer_string );
 
 	// what the shader backend provides
 	glConfig.textureCompression = TC_NONE;
