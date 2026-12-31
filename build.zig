@@ -346,6 +346,10 @@ pub fn build(b: *std.Build) void {
     qvmtables_run.addArg(oracle);
     qvmtables_step.dependOn(&qvmtables_run.step);
 
+    // Formatting: `zig build fmt` rewrites src/ and this file with zig fmt.
+    const fmt_step = b.step("fmt", "Format the Zig sources with zig fmt");
+    fmt_step.dependOn(&b.addFmt(.{ .paths = b.pathList(&.{ "src", "build.zig" }) }).step);
+
     const test_step = b.step("test", "Run Zig-vs-C differential tests");
     // cast.zig's own tests (the conversions every module imports as "cast")
     const cast_test = b.addTest(.{ .root_module = b.createModule(.{
@@ -1346,12 +1350,15 @@ pub fn build(b: *std.Build) void {
 
     // Unpacking (src/inflate.zig) vs. std.compress.flate, checked as a debug
     // build is.  INFLATE_FUZZ=n has n random streams (1,500).
-    const inflate_test_run = b.addRunArtifact(b.addTest(.{ .name = "inflate-test", .root_module = zmod(b, .{
-        .root_source_file = b.path("src/inflate_test.zig"),
-        .target = target,
-        .optimize = .safe, // the checks are what finds a read or write outside
-        .link_libc = true,
-    }) }));
+    const inflate_test_run = b.addRunArtifact(b.addTest(.{
+        .name = "inflate-test",
+        .root_module = zmod(b, .{
+            .root_source_file = b.path("src/inflate_test.zig"),
+            .target = target,
+            .optimize = .safe, // the checks are what finds a read or write outside
+            .link_libc = true,
+        }),
+    }));
     test_step.dependOn(&inflate_test_run.step);
     b.step("inflate-test", "Test the unpacking").dependOn(&inflate_test_run.step);
 

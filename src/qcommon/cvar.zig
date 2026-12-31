@@ -395,7 +395,7 @@ export fn Cvar_List_f() callconv(.c) void {
         if (match != null and c.Com_Filter(match, v.*.name, c.qfalse) == 0) continue;
         if (c.strcmp(v.*.name, "rconRecoveryPassword") == 0) continue;
         const flags = [_]struct { c_int, [*:0]const u8 }{
-            .{ c.CVAR_SERVERINFO, "S" }, .{ c.CVAR_USERINFO, "U" }, .{ c.CVAR_ROM, "R" }, .{ c.CVAR_INIT, "I" },
+            .{ c.CVAR_SERVERINFO, "S" }, .{ c.CVAR_USERINFO, "U" }, .{ c.CVAR_ROM, "R" },   .{ c.CVAR_INIT, "I" },
             .{ c.CVAR_ARCHIVE, "A" },    .{ c.CVAR_LATCH, "L" },    .{ c.CVAR_CHEAT, "C" },
         };
         for (flags) |fl| Com_Printf(if (v.*.flags & fl[0] != 0) fl[1] else " ");

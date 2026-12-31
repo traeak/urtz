@@ -1218,7 +1218,10 @@ pub const Engine = struct {
             // entities and their team strings (gentity_t+612) are visible.
             if (self.team_scan and args[2] == 36449) self.dumpTeamScan(num);
             return 0;
-        } else if (num == trapNum("G_ERROR")) return self.hError(args) else if (num == trapNum("G_MILLISECONDS")) { if (clock_sink) |f| f(self.clock_ms); return @intCast(self.clock_ms); } else if (num == trapNum("G_CVAR_REGISTER")) return self.hCvarRegister(args) else if (num == trapNum("G_CVAR_UPDATE")) return self.hCvarUpdate(args) else if (num == trapNum("G_CVAR_SET")) return self.hCvarSet(args) else if (num == trapNum("G_CVAR_VARIABLE_INTEGER_VALUE")) return self.hCvarIntValue(args) else if (num == trapNum("G_CVAR_VARIABLE_STRING_BUFFER")) return self.hCvarStringBuffer(args) else if (num == trapNum("G_ARGC")) return @intCast(self.argc) else if (num == trapNum("G_ARGV")) {
+        } else if (num == trapNum("G_ERROR")) return self.hError(args) else if (num == trapNum("G_MILLISECONDS")) {
+            if (clock_sink) |f| f(self.clock_ms);
+            return @intCast(self.clock_ms);
+        } else if (num == trapNum("G_CVAR_REGISTER")) return self.hCvarRegister(args) else if (num == trapNum("G_CVAR_UPDATE")) return self.hCvarUpdate(args) else if (num == trapNum("G_CVAR_SET")) return self.hCvarSet(args) else if (num == trapNum("G_CVAR_VARIABLE_INTEGER_VALUE")) return self.hCvarIntValue(args) else if (num == trapNum("G_CVAR_VARIABLE_STRING_BUFFER")) return self.hCvarStringBuffer(args) else if (num == trapNum("G_ARGC")) return @intCast(self.argc) else if (num == trapNum("G_ARGV")) {
             const n: usize = @intCast(@max(args[1], 0));
             const src: []const u8 = if (n < self.argc) std.mem.sliceTo(&self.argv[n], 0) else "";
             self.copyOut(num, args[2], args[3], src);
