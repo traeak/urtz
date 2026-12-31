@@ -113,6 +113,7 @@ clipHandle_t CM_TempBoxModel(const vec3_t a, const vec3_t b, int cap) { tf("CM_T
 void CM_ModelBounds(clipHandle_t h, vec3_t a, vec3_t b) { tf("CM_ModelBounds %d", h); VectorCopy(wmins, a); VectorCopy(wmaxs, b); }
 static int eyes;
 /* sv_antiWallhack is off here: src/server/hide_test.zig tests it */
+void CM_SightBetween( int viewer, int other ) { (void)viewer; (void)other; }
 int CM_SightLineBlocked(const vec3_t a, const vec3_t b) { abort(); }
 int CM_SightBoxHidden(const vec3_t a, const vec3_t b, const vec3_t c, float spacing) { abort(); }
 int CM_PointLeafnum(const vec3_t p) { tv("CM_PointLeafnum", p); if (eyes++) HIT(12); return rn(LEAFS); }

@@ -39,6 +39,7 @@ fn past(from: *const [3]f32, x: f32, y: f32) bool {
     const t = from[0] / (from[0] - x);
     return from[1] + (y - from[1]) * t < wall_end;
 }
+export fn CM_SightBetween(_: c_int, _: c_int) void {}
 export fn CM_SightLineBlocked(from: *const [3]f32, to: *const [3]f32) c_int {
     return @intFromBool(past(from, to[0], to[1]));
 }

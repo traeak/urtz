@@ -25,6 +25,7 @@ export fn SV_GentityNum(n: c_int) *c.sharedEntity_t {
     return &ents[cast(usize, n)];
 }
 var walls = true;
+export fn CM_SightBetween(_: c_int, _: c_int) void {}
 export fn CM_SightLineBlocked(_: *const [3]f32, _: *const [3]f32) c_int {
     return @intFromBool(walls);
 }

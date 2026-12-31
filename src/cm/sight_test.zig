@@ -308,3 +308,89 @@ test "a player far below or above" {
     try testing.expect(!sight.boxHidden(&map.cm, from, .{ -30, -20, -60 }, .{ 30, 20, 0 }, 8));
     try testing.expect(sight.boxHidden(&map.cm, from, .{ -300, -20, -60 }, .{ -240, 20, 0 }, 8));
 }
+
+/// boxHidden() as it was at first, a line at a time
+fn hiddenByLines(map: *const load.ClipMap, from: vec3, mins: vec3, maxs: vec3, spacing: f32) bool {
+    var middle: vec3 = undefined;
+    for (&middle, mins, maxs) |*m, low, high| m.* = low + (high - low) * 0.5;
+    const to = [2]f32{ middle[0] - from[0], middle[1] - from[1] };
+    const away = @sqrt(to[0] * to[0] + to[1] * to[1]);
+    const ahead: [2]f32 = if (1 < away) .{ to[0] / away, to[1] / away } else .{ 1, 0 };
+    const side = [2]f32{ -ahead[1], ahead[0] };
+    const half = [2]f32{ (maxs[0] - mins[0]) / 2, (maxs[1] - mins[1]) / 2 };
+    const wide = @abs(side[0]) * half[0] + @abs(side[1]) * half[1];
+    const deep = @abs(ahead[0]) * half[0] + @abs(ahead[1]) * half[1];
+    const columns = steps(2 * wide, spacing);
+    const rows = steps(maxs[2] - mins[2], spacing);
+    if (!sight.lineBlocked(map, from, middle)) return false;
+    for (0..columns + 1) |column| for (0..rows + 1) |row| {
+        const s = wide * (2 * share(column, columns) - 1);
+        if (!sight.lineBlocked(map, from, .{ middle[0] + side[0] * s, middle[1] + side[1] * s, mins[2] + (maxs[2] - mins[2]) * share(row, rows) })) return false;
+    };
+    if (0.3 * away < @abs(middle[2] - from[2])) {
+        const lengths = steps(2 * deep, spacing);
+        for (0..columns + 1) |column| for (0..lengths + 1) |along| {
+            const s = wide * (2 * share(column, columns) - 1);
+            const l = deep * (2 * share(along, lengths) - 1);
+            if (!sight.lineBlocked(map, from, .{ middle[0] + side[0] * s + ahead[0] * l, middle[1] + side[1] * s + ahead[1] * l, if (middle[2] < from[2]) maxs[2] else mins[2] })) return false;
+        };
+    }
+    return true;
+}
+
+fn steps(length: f32, spacing: f32) usize {
+    return cast(usize, @ceil(std.math.clamp(length / spacing, 1, 64)));
+}
+
+fn share(i: usize, n: usize) f32 {
+    return cast(f32, i) / cast(f32, n);
+}
+
+test "a wall against many lines at once says what a line at a time does" {
+    var prng: std.Random.DefaultPrng = .init(20261231);
+    const r = prng.random();
+    var hid: usize = 0;
+    var seen: usize = 0;
+    for (0..60) |_| {
+        var boxes: [40]Box = undefined;
+        for (&boxes) |*box| {
+            const middle = place(r, 500);
+            const flat = r.uintLessThan(usize, 3);
+            for (0..3) |axis| {
+                const half = if (axis == flat) 8 + 16 * r.float(f32) else 60 + 240 * r.float(f32);
+                box.low[axis] = middle[axis] - half;
+                box.high[axis] = middle[axis] + half;
+            }
+            box.* = .{ .low = box.low, .high = box.high };
+            if (r.uintLessThan(u32, 4) == 0) box.flags[r.uintLessThan(usize, 6)] = nodraw;
+        }
+        var map: Map = undefined;
+        try map.init(&boxes, r);
+        defer map.deinit();
+        for (0..400) |_| {
+            const from = place(r, 900);
+            const at = place(r, 900);
+            var mins = at;
+            var maxs = at;
+            for (&mins, &maxs) |*low, *high| {
+                low.* -= 5 + 40 * r.float(f32);
+                high.* += 5 + 40 * r.float(f32);
+            }
+            const spacing: f32 = if (r.boolean()) 8 else 16;
+            const answer = sight.boxHidden(&map.cm, from, mins, maxs, spacing);
+            if (hiddenByLines(&map.cm, from, mins, maxs, spacing) != answer) {
+                // (one wall may cover all of the box, but not all of the
+                // lines, which go a little past its corners)
+                try testing.expect(answer);
+                try testing.expect(for (0..boxes.len) |i| {
+                    var one: Map = undefined;
+                    try one.init(boxes[i..][0..1], null);
+                    defer one.deinit();
+                    if (sight.boxHidden(&one.cm, from, mins, maxs, spacing)) break true;
+                } else false);
+            }
+            if (answer) hid += 1 else seen += 1;
+        }
+    }
+    try testing.expect(1000 < hid and 1000 < seen);
+}

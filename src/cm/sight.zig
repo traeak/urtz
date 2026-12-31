@@ -121,10 +121,16 @@ var hiding: []bool = &.{};
 /// the map `hiding` is about
 var known: struct { name: [64]u8 = @splat(0), brushes: ?*const anyopaque = null } = .{};
 /// what blocked lately, the last first: one of these blocks the next line too,
-/// more often than not
-var lately: [6]usize = @splat(0);
+/// more often than not.  Between two players it is mostly still the same wall
+/// as in the last snapshot, so each viewer has their own for each other.
+var lately: *Lately = &anyone;
+const Lately = [6]u32;
+var anyone: Lately = @splat(0);
+var pairs: [players][players]Lately = @splat(@splat(@splat(0)));
+const players = 64;
 
-fn remember(brush: usize) void {
+fn remember(wall: usize) void {
+    const brush = cast(u32, wall);
     var i: usize = 0;
     while (i < lately.len - 1 and lately[i] != brush) i += 1;
     while (0 < i) : (i -= 1) lately[i] = lately[i - 1];
@@ -158,6 +164,48 @@ fn scanScripts(map: *const load.ClipMap, through: []bool) void {
     }
 }
 
+/// A side of a wall that hides, with its plane at hand
+const Side = struct { normal: vec3, dist: f32, drawn: bool };
+var all_sides: []Side = &.{};
+
+const Wall = struct {
+    first: u32 = 0,
+    count: u32 = 0,
+
+    fn sides(wall: Wall) []const Side {
+        return all_sides[wall.first..][0..wall.count];
+    }
+};
+/// for each brush; one that doesn't hide has no sides here
+var walls: []Wall = &.{};
+
+/// Puts the sides of the walls that hide next to each other
+fn pack(map: *const load.ClipMap) bool {
+    gpa.free(walls);
+    walls = &.{};
+    gpa.free(all_sides);
+    all_sides = &.{};
+    var count: usize = 0;
+    const brushes = map.brushes.?[0..hiding.len];
+    for (brushes, hiding) |*brush, h| {
+        if (h) count += cast(usize, brush.numsides);
+    }
+    all_sides = gpa.alloc(Side, count) catch return false;
+    walls = gpa.alloc(Wall, hiding.len) catch return false;
+    var at: usize = 0;
+    for (walls, brushes, hiding) |*wall, *brush, h| {
+        wall.* = .{};
+        if (!h) continue;
+        wall.* = .{ .first = cast(u32, at), .count = cast(u32, brush.numsides) };
+        for (brush.sides.?[0..wall.count]) |side| {
+            const plane = side.plane.?;
+            all_sides[at] = .{ .normal = plane.normal, .dist = plane.dist, .drawn = side.surfaceFlags & surf_nodraw == 0 };
+            at += 1;
+        }
+    }
+    return true;
+}
+
 /// Finds the walls of a new map that hide.  False: there is no telling.
 fn ready(map: *const load.ClipMap) bool {
     if (map.numBrushes <= 0 or map.numNodes <= 0 or map.numShaders <= 0) return false;
@@ -172,29 +220,34 @@ fn ready(map: *const load.ClipMap) bool {
     scanScripts(map, through);
     hiding = gpa.alloc(bool, count) catch return false;
     for (hiding, map.brushes.?[0..count]) |*h, *brush| h.* = hides(brush, through);
+    if (!pack(map)) {
+        gpa.free(hiding);
+        hiding = &.{};
+        return false;
+    }
     known = .{ .name = map.name, .brushes = map.brushes };
-    lately = @splat(0);
+    anyone = @splat(0);
+    pairs = @splat(@splat(@splat(0)));
     return true;
 }
 
 // ---- lines -------------------------------------------------------------------
 
-/// Whether the line goes into the brush by a side that is drawn, from outside.
-fn blocks(brush: *const load.Brush, from: vec3, to: vec3) bool {
+/// Whether the line goes into the wall by a side that is drawn, from outside.
+fn blocks(wall: Wall, from: vec3, to: vec3) bool {
     var enter: f32 = 0;
     var leave: f32 = 1;
     var drawn = false;
-    for (brush.sides.?[0..cast(usize, brush.numsides)]) |side| {
-        const plane = side.plane.?;
-        const d1 = dot(from, plane.normal) - plane.dist;
-        const d2 = dot(to, plane.normal) - plane.dist;
+    for (wall.sides()) |side| {
+        const d1 = dot(from, side.normal) - side.dist;
+        const d2 = dot(to, side.normal) - side.dist;
         if (0 < d1 and 0 <= d2) return false;
         if (d1 <= 0 and d2 <= 0) continue;
         const f = d1 / (d1 - d2);
         if (d2 < d1) {
             if (enter < f) {
                 enter = f;
-                drawn = side.surfaceFlags & surf_nodraw == 0;
+                drawn = side.drawn;
             }
         } else leave = @min(leave, f);
     }
@@ -240,7 +293,7 @@ const Line = struct {
         for (map.leafbrushes.?[cast(usize, leaf.firstLeafBrush)..][0..cast(usize, leaf.numLeafBrushes)]) |n| {
             const i = cast(usize, n);
             if (hiding.len <= i or !hiding[i]) continue;
-            if (blocks(&map.brushes.?[i], line.from, line.to)) {
+            if (blocks(walls[i], line.from, line.to)) {
                 remember(i);
                 return true;
             }
@@ -251,7 +304,7 @@ const Line = struct {
 
 fn blocked(map: *const load.ClipMap, from: vec3, to: vec3) bool {
     for (lately, 0..) |i, n| {
-        if (hiding.len <= i or !hiding[i] or !blocks(&map.brushes.?[i], from, to)) continue;
+        if (hiding.len <= i or !hiding[i] or !blocks(walls[i], from, to)) continue;
         if (n != 0) remember(i);
         return true;
     }
@@ -262,21 +315,102 @@ fn blocked(map: *const load.ClipMap, from: vec3, to: vec3) bool {
 /// Whether this one wall hides all of the box: what is behind something convex
 /// is convex too, so the box's corners say it.  All sides that face the eye
 /// have to be drawn, as a line between those to the corners may use any.
-fn covers(brush: *const load.Brush, eye: vec3, mins: vec3, maxs: vec3) bool {
-    for (brush.sides.?[0..cast(usize, brush.numsides)]) |side| {
-        const plane = side.plane.?;
-        if (side.surfaceFlags & surf_nodraw != 0 and 0 < dot(eye, plane.normal) - plane.dist) return false;
+fn covers(wall: Wall, eye: vec3, mins: vec3, maxs: vec3) bool {
+    for (wall.sides()) |side| {
+        if (!side.drawn and 0 < dot(eye, side.normal) - side.dist) return false;
     }
-    for ([_]f32{ mins[0], maxs[0] }) |x| for ([_]f32{ mins[1], maxs[1] }) |y| for ([_]f32{ mins[2], maxs[2] }) |z| {
-        if (!blocks(brush, eye, .{ x, y, z })) return false;
-    };
-    return true;
+    const a = mins;
+    const b = maxs;
+    return @reduce(.And, Places.blocksEach(wall, eye, .{
+        .{ a[0], a[0], a[0], a[0], b[0], b[0], b[0], b[0] },
+        .{ a[1], a[1], b[1], b[1], a[1], a[1], b[1], b[1] },
+        .{ a[2], b[2], a[2], b[2], a[2], b[2], a[2], b[2] },
+    }));
 }
 
 /// Whether a wall that hides is between two places
 pub fn lineBlocked(map: *const load.ClipMap, from: vec3, to: vec3) bool {
     return ready(map) and blocked(map, from, to);
 }
+
+/// Places that lines from one eye go to.  A wall that blocks one of the lines
+/// blocks many of them, and is tried against all at once.
+const Places = struct {
+    at: [3][most]f32 = undefined,
+    count: usize = 0,
+
+    const N = 8;
+    const V = @Vector(N, f32);
+    const most = (steps_max + 1) * (steps_max + 1) + N;
+
+    var all: Places = .{};
+
+    fn add(places: *Places, p: vec3) void {
+        for (&places.at, p) |*list, x| list[places.count] = x;
+        places.count += 1;
+    }
+
+    /// Leaves out those whose lines this wall blocks, as blocks() has it.
+    fn without(places: *Places, wall: Wall, eye: vec3) void {
+        const count = places.count;
+        if (count == 0) return;
+        // (whole vectors: the last place again)
+        for (&places.at) |*list| @memset(list[count..][0..N], list[count - 1]);
+        var kept: usize = 0;
+        var i: usize = 0;
+        while (i < count) : (i += N) {
+            const to = [3]V{ places.at[0][i..][0..N].*, places.at[1][i..][0..N].*, places.at[2][i..][0..N].* };
+            const stopped: [N]bool = blocksEach(wall, eye, to);
+            for (0..@min(N, count - i)) |n| {
+                if (stopped[n]) continue;
+                for (&places.at) |*list| list[kept] = list[i + n];
+                kept += 1;
+            }
+        }
+        places.count = kept;
+    }
+
+    fn blocksEach(wall: Wall, from: vec3, to: [3]V) @Vector(N, bool) {
+        const none: V = @splat(0);
+        var enter: V = @splat(0);
+        var leave: V = @splat(1);
+        var drawn: @Vector(N, bool) = @splat(false);
+        var past: @Vector(N, bool) = @splat(false);
+        for (wall.sides()) |side| {
+            const d1 = dot(from, side.normal) - side.dist;
+            const n0: V = @splat(side.normal[0]);
+            const n1: V = @splat(side.normal[1]);
+            const n2: V = @splat(side.normal[2]);
+            const d2 = to[0] * n0 + to[1] * n1 + to[2] * n2 - @as(V, @splat(side.dist));
+            const d: V = @splat(d1);
+            const f = d / (d - d2);
+            if (0 < d1) {
+                past = past | (none <= d2);
+                if (@reduce(.And, past)) return @splat(false);
+                const later = enter < f;
+                enter = @select(f32, later, f, enter);
+                drawn = @select(bool, later, @as(@Vector(N, bool), @splat(side.drawn)), drawn);
+            } else {
+                leave = @select(f32, none < d2, @min(leave, f), leave);
+            }
+        }
+        return ~past & drawn & (enter + @as(V, @splat(0.00001)) < leave);
+    }
+
+    /// Whether the lines to all of them are blocked.  Forgets them.
+    fn hidden(places: *Places, map: *const load.ClipMap, eye: vec3) bool {
+        defer places.count = 0;
+        // the wall that blocked the last line, before anything is looked for
+        places.without(walls[lately[0]], eye);
+        while (0 < places.count) {
+            if (!blocked(map, eye, .{ places.at[0][0], places.at[1][0], places.at[2][0] })) return false;
+            places.count -= 1;
+            for (&places.at) |*list| list[0] = list[places.count];
+            places.without(walls[lately[0]], eye);
+        }
+        return true;
+    }
+};
 
 /// Whether nothing in the box can be seen from `eye`: lines to places all
 /// over it, as it looks from there, are all blocked.  They are at most
@@ -285,7 +419,7 @@ pub fn boxHidden(map: *const load.ClipMap, eye: vec3, mins: vec3, maxs: vec3, sp
     if (!ready(map)) return false;
     const middle = between(mins, maxs, 0.5);
     if (!blocked(map, eye, middle)) return false;
-    if (covers(&map.brushes.?[lately[0]], eye, mins, maxs)) return true; // far quicker than what follows
+    if (covers(walls[lately[0]], eye, mins, maxs)) return true; // far quicker than what follows
 
     const to = [2]f32{ middle[0] - eye[0], middle[1] - eye[1] };
     const away = @sqrt(to[0] * to[0] + to[1] * to[1]);
@@ -297,17 +431,20 @@ pub fn boxHidden(map: *const load.ClipMap, eye: vec3, mins: vec3, maxs: vec3, sp
     const deep = @abs(ahead[0]) * half[0] + @abs(ahead[1]) * half[1];
     const high = maxs[2] - mins[2];
 
+    const places = &Places.all;
     const columns = steps(2 * wide, spacing);
     const rows = steps(high, spacing);
     // the outermost first: a player comes into view by an edge
     for ([_]usize{ 0, columns }) |column| for (0..rows + 1) |row| {
         const s = across(column, columns, wide);
-        if (!blocked(map, eye, .{ middle[0] + side[0] * s, middle[1] + side[1] * s, mins[2] + high * part(row, rows) })) return false;
+        places.add(.{ middle[0] + side[0] * s, middle[1] + side[1] * s, mins[2] + high * part(row, rows) });
     };
+    if (!places.hidden(map, eye)) return false;
     for (1..columns) |column| for (0..rows + 1) |row| {
         const s = across(column, columns, wide);
-        if (!blocked(map, eye, .{ middle[0] + side[0] * s, middle[1] + side[1] * s, mins[2] + high * part(row, rows) })) return false;
+        places.add(.{ middle[0] + side[0] * s, middle[1] + side[1] * s, mins[2] + high * part(row, rows) });
     };
+    if (!places.hidden(map, eye)) return false;
     // from high above or far below, its top or bottom too
     if (0.3 * away < @abs(middle[2] - eye[2])) {
         const z = if (middle[2] < eye[2]) maxs[2] else mins[2];
@@ -315,14 +452,17 @@ pub fn boxHidden(map: *const load.ClipMap, eye: vec3, mins: vec3, maxs: vec3, sp
         for (0..columns + 1) |column| for (0..lengths + 1) |along| {
             const s = across(column, columns, wide);
             const l = across(along, lengths, deep);
-            if (!blocked(map, eye, .{ middle[0] + side[0] * s + ahead[0] * l, middle[1] + side[1] * s + ahead[1] * l, z })) return false;
+            places.add(.{ middle[0] + side[0] * s + ahead[0] * l, middle[1] + side[1] * s + ahead[1] * l, z });
         };
+        if (!places.hidden(map, eye)) return false;
     }
     return true;
 }
 
+const steps_max = 64;
+
 fn steps(length: f32, spacing: f32) usize {
-    return cast(usize, @ceil(std.math.clamp(length / spacing, 1, 64)));
+    return cast(usize, @ceil(std.math.clamp(length / spacing, 1, steps_max)));
 }
 
 fn part(i: usize, n: usize) f32 {
@@ -334,6 +474,13 @@ fn across(i: usize, n: usize, half: f32) f32 {
 }
 
 // ---- for the server ----------------------------------------------------------
+
+/// Whose sight of whom is asked about from here on.  It changes no answers,
+/// but how soon they are found.
+export fn CM_SightBetween(viewer: c_int, other: c_int) void {
+    const there = 0 <= viewer and viewer < players and 0 <= other and other < players;
+    lately = if (there) &pairs[cast(usize, viewer)][cast(usize, other)] else &anyone;
+}
 
 export fn CM_SightLineBlocked(from: *const vec3, to: *const vec3) c_int {
     return @intFromBool(lineBlocked(&load.cm, from.*, to.*));

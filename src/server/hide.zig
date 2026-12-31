@@ -16,6 +16,7 @@ const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("server_c");
 
+extern fn CM_SightBetween(viewer: c_int, other: c_int) void;
 extern fn CM_SightLineBlocked(from: *const [3]f32, to: *const [3]f32) c_int;
 extern fn CM_SightBoxHidden(eye: *const [3]f32, mins: *const [3]f32, maxs: *const [3]f32, spacing: f32) c_int;
 
@@ -135,6 +136,7 @@ pub fn why(client: *const c.client_t, eye: *const [3]f32, ent: *const c.sharedEn
     const team = me.persistant[c.PERS_TEAM];
     if (team == c.TEAM_SPECTATOR or (team != c.TEAM_FREE and team == them.persistant[c.PERS_TEAM])) return .always;
 
+    CM_SightBetween(cast(c_int, viewer), num);
     if (within(seen[viewer][other], keep)) {
         // looked at again before that is over, so that nobody comes and goes
         const again = !within(seen[viewer][other], keep / 2);
@@ -203,11 +205,30 @@ fn inSight(client: *const c.client_t, me: *const c.playerState_t, them: *const c
         .{ eye[0] - side[0], eye[1] - side[1], eye[2] },
         .{ eye[0], eye[1], eye[2] + peek },
     };
-    for (&eyes) |*from| {
-        if (CM_SightLineBlocked(eye, from) != 0) continue;
+    for (&eyes, 0..) |*from, i| {
+        if (outOfReach(eye, from, i)) continue;
         if (CM_SightBoxHidden(from, &mins, &maxs, 16) == 0) return .soon; // (just a guess, so not as close)
     }
     return null;
+}
+
+/// Whether a wall is between the eye and one of the places in inSight().
+/// Where the viewer will be and the place above are the same for all the
+/// others, one after another.
+fn outOfReach(eye: *const [3]f32, from: *const [3]f32, i: usize) bool {
+    const Last = struct {
+        eye: [3]f32,
+        from: [3]f32,
+        time: c_int,
+        blocked: bool,
+        var each: [4]?@This() = @splat(null);
+    };
+    if (Last.each[i]) |last| {
+        if (last.time == c.sv.time and std.mem.eql(f32, &last.eye, eye) and std.mem.eql(f32, &last.from, from)) return last.blocked;
+    }
+    const blocked = CM_SightLineBlocked(eye, from) != 0;
+    Last.each[i] = .{ .eye = eye.*, .from = from.*, .time = c.sv.time, .blocked = blocked };
+    return blocked;
 }
 
 /// Whether the viewer has sight of where they are now
