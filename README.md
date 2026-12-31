@@ -174,8 +174,9 @@ named `Quake3-UrT.<arch>` / `Quake3-UrT-Ded.<arch>` (`x86_64`, `arm64`;
   path to `~/.q3a`.
 * **Windows:** `zig build -Dtarget=x86_64-windows-gnu -Ddeps=PREFIX`
   (cross-compiled; building on Windows itself is untested), where `PREFIX` holds SDL3's headers in
-  `include/` and MinGW import libraries in `lib/` (`SDL3.lib` or
-  `libSDL3.dll.a`, likewise vorbis/ogg unless `-Dvorbis=false`); ship
+  `include/` and MinGW import libraries in `lib/` (`SDL3.lib`: a
+  copy of SDL's `libSDL3.dll.a` under that name will do; likewise vorbis/ogg, or their static
+  `lib*.a`, unless `-Dvorbis=false`); ship
   `SDL3.dll` (and the vorbis/ogg DLLs) next to the exe. The
   dedicated server needs no DLLs. System layer: `src/sys/windows*.zig`
   (the old `win32/` window/input/sound code is not used; SDL3 does that).

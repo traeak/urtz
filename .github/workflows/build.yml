@@ -1,0 +1,200 @@
+# The client and the dedicated server for macOS (arm64), Linux (x86_64) and
+# Windows (x86_64).
+# Only by hand: Actions > Build > Run workflow.  The files are at the bottom of
+# the run's page.
+name: Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ZIG: "0.17.1"
+
+jobs:
+  linux:
+    name: Linux x86_64
+    runs-on: ubuntu-latest
+    # an old one, so that the programs run with an older glibc too
+    container: ubuntu:22.04
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 40
+    env:
+      ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+      # not in Ubuntu 22.04
+      SDL: "3.4.22"
+      SDL_SHA256: 60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427
+    steps:
+      - uses: actions/checkout@v7
+      - name: Packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            curl ca-certificates xz-utils build-essential cmake ninja-build patchelf pkg-config libvorbis-dev libogg-dev \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libdbus-1-dev libudev-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
+            libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols \
+            libdecor-0-dev libdrm-dev libgbm-dev libegl1-mesa-dev libgl1-mesa-dev
+      - name: Zig
+        run: |
+          curl -fsSLo zig.tar.xz "https://ziglang.org/download/$ZIG/zig-x86_64-linux-$ZIG.tar.xz"
+          echo "$ZIG_SHA256  zig.tar.xz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/zig"
+          tar xf zig.tar.xz -C "$RUNNER_TEMP/zig" --strip-components=1
+          rm zig.tar.xz
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      - name: SDL
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLo sdl.tar.gz "https://github.com/libsdl-org/SDL/releases/download/release-$SDL/SDL3-$SDL.tar.gz"
+          echo "$SDL_SHA256  sdl.tar.gz" | sha256sum -c
+          tar xf sdl.tar.gz
+          cmake -S "SDL3-$SDL" -B sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/deps" -DCMAKE_INSTALL_LIBDIR=lib \
+            -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_STATIC=OFF
+          cmake --build sdl-build
+          cmake --install sdl-build
+      # baseline: for any x86_64 processor, not only those like the runner's
+      - name: Build
+        run: zig build -Doptimize=fast -Dcpu=baseline -Ddeps="$RUNNER_TEMP/deps"
+      - name: Pack
+        run: |
+          out="urt-linux-x86_64"
+          mkdir "$out"
+          cp zig-out/bin/Quake3-UrT.x86_64 zig-out/bin/Quake3-UrT-Ded.x86_64 zig-out/bin/liburt-vulkan.so README.md LICENSE "$out/"
+          cp -L "$RUNNER_TEMP/deps/lib/libSDL3.so.0" "$out/"
+          for lib in libvorbisfile.so.3 libvorbis.so.0 libogg.so.0; do cp -L "/usr/lib/x86_64-linux-gnu/$lib" "$out/"; done
+          # they are looked for next to the program first
+          patchelf --set-rpath '$ORIGIN' "$out/Quake3-UrT.x86_64" "$out"/libvorbis*.so.*
+          ldd "$out/Quake3-UrT.x86_64" "$out/Quake3-UrT-Ded.x86_64"
+          if ldd "$out"/* 2>&1 | grep "not found"; then exit 1; fi
+          # (an archive in the archive: the artifact's zip forgets what is executable)
+          tar czf "$out.tar.gz" "$out"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: urt-linux-x86_64
+          path: urt-linux-x86_64.tar.gz
+          if-no-files-found: error
+
+  macos:
+    name: macOS arm64
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      ZIG_SHA256: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
+    steps:
+      - uses: actions/checkout@v7
+      - name: Packages
+        run: brew install sdl3 libvorbis
+      - name: Zig
+        run: |
+          curl -fsSLo zig.tar.xz "https://ziglang.org/download/$ZIG/zig-aarch64-macos-$ZIG.tar.xz"
+          echo "$ZIG_SHA256  zig.tar.xz" | shasum -a 256 -c
+          mkdir "$RUNNER_TEMP/zig"
+          tar xf zig.tar.xz -C "$RUNNER_TEMP/zig" --strip-components=1
+          rm zig.tar.xz
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      # baseline: for the M1 too.  (With -Dcpu Homebrew's prefix isn't found by itself)
+      - name: Build
+        run: zig build -Doptimize=fast -Dcpu=baseline -Ddeps="$(brew --prefix)"
+      - name: Pack
+        run: |
+          out="urt-macos-arm64"
+          mkdir "$out"
+          cp zig-out/bin/Quake3-UrT.arm64 zig-out/bin/Quake3-UrT-Ded.arm64 README.md LICENSE "$out/"
+          # Homebrew's libraries go along, and are looked for next to the program
+          bundle() {
+            local lib name
+            for lib in $(otool -L "$1" | awk 'NR > 1 { print $1 }' | grep -E '^(@rpath|/opt/homebrew)/' || true); do
+              name="$(basename "$lib")"
+              if [ ! -e "$out/$name" ]; then
+                cp -L "$(brew --prefix)/lib/$name" "$out/$name"
+                chmod u+w "$out/$name"
+                install_name_tool -id "@executable_path/$name" "$out/$name"
+                bundle "$out/$name"
+              fi
+              install_name_tool -change "$lib" "@executable_path/$name" "$1"
+            done
+          }
+          bundle "$out/Quake3-UrT.arm64"
+          codesign --sign - --force "$out"/*.dylib "$out"/Quake3-UrT*.arm64
+          otool -L "$out"/*.dylib "$out"/Quake3-UrT*.arm64
+          if otool -L "$out"/*.dylib "$out"/Quake3-UrT*.arm64 | grep -E '^[[:space:]]+(@rpath|/opt/homebrew)/'; then exit 1; fi
+          tar czf "$out.tar.gz" "$out"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: urt-macos-arm64
+          path: urt-macos-arm64.tar.gz
+          if-no-files-found: error
+
+  # made on Linux: that is how the Windows build has been made and tried so far
+  windows:
+    name: Windows x86_64
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 40
+    env:
+      ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+      SDL: "3.4.22"
+      SDL_SHA256: ae41d22d9ce52214e9d691415caaa1205d9e3eedd0a903a87b0202dba73975c0
+      OGG: "1.3.6"
+      OGG_SHA256: 83e6704730683d004d20e21b8f7f55dcb3383cdf84c0daedf30bde175f774638
+      VORBIS: "1.3.7"
+      VORBIS_SHA256: 0e982409a9c3fc82ee06e08205b1355e5c6aa4c36bca58146ef399621b0ce5ab
+    steps:
+      - uses: actions/checkout@v7
+      - name: Packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            curl ca-certificates xz-utils make cmake ninja-build gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+      - name: Zig
+        run: |
+          curl -fsSLo zig.tar.xz "https://ziglang.org/download/$ZIG/zig-x86_64-linux-$ZIG.tar.xz"
+          echo "$ZIG_SHA256  zig.tar.xz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/zig"
+          tar xf zig.tar.xz -C "$RUNNER_TEMP/zig" --strip-components=1
+          rm zig.tar.xz
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      - name: SDL, Ogg and Vorbis
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLo sdl.tar.gz "https://github.com/libsdl-org/SDL/releases/download/release-$SDL/SDL3-devel-$SDL-mingw.tar.gz"
+          curl -fsSLo ogg.tar.gz "https://github.com/xiph/ogg/releases/download/v$OGG/libogg-$OGG.tar.gz"
+          curl -fsSLo vorbis.tar.gz "https://github.com/xiph/vorbis/releases/download/v$VORBIS/libvorbis-$VORBIS.tar.gz"
+          printf '%s  %s\n' "$SDL_SHA256" sdl.tar.gz "$OGG_SHA256" ogg.tar.gz "$VORBIS_SHA256" vorbis.tar.gz | sha256sum -c
+          for f in sdl ogg vorbis; do tar xf $f.tar.gz; done
+          mkdir deps
+          cp -r "SDL3-$SDL/x86_64-w64-mingw32/." deps/
+          # the name that Zig looks for
+          cp deps/lib/libSDL3.dll.a deps/lib/SDL3.lib
+          # Ogg and Vorbis go into the program
+          for lib in "libogg-$OGG" "libvorbis-$VORBIS"; do
+            cmake -S "$lib" -B "$lib-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc \
+              -DCMAKE_INSTALL_PREFIX="$PWD/deps" -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_PREFIX_PATH="$PWD/deps" \
+              -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF -DINSTALL_DOCS=OFF
+            cmake --build "$lib-build"
+            cmake --install "$lib-build"
+          done
+      - name: Build
+        run: zig build -Dtarget=x86_64-windows-gnu -Doptimize=fast -Dcpu=baseline -Ddeps="$RUNNER_TEMP/deps"
+      - name: Pack
+        run: |
+          out="urt-windows-x86_64"
+          mkdir "$out"
+          ls -la zig-out/bin
+          cp zig-out/bin/Quake3-UrT.x86_64.exe zig-out/bin/Quake3-UrT-Ded.x86_64.exe "$RUNNER_TEMP/deps/bin/SDL3.dll" README.md LICENSE "$out/"
+          x86_64-w64-mingw32-objdump -p "$out/Quake3-UrT.x86_64.exe" | grep "DLL Name"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: urt-windows-x86_64
+          path: urt-windows-x86_64
+          if-no-files-found: error
