@@ -481,6 +481,8 @@ pub fn modelLight() c.gpuModelLight_t {
         .directed = .{ b[0], b[1], b[2], 0 },
         .dir = .{ dir[0], dir[1], dir[2], 0 },
         .dark = .{ byteFloat(dark[0]), byteFloat(dark[1]), byteFloat(dark[2]), byteFloat(dark[3]) },
+        .eye = @splat(0),
+        .moved = @splat(0),
     };
 }
 
@@ -614,11 +616,16 @@ pub fn scale(by: [2]f32, st: [][2]f32) void {
     for (st) |*to| to.* = .{ to[0] * by[0], to[1] * by[1] };
 }
 
-pub fn scroll(speed: [2]f32, st: [][2]f32) void {
+/// How far that is now
+pub fn scrolled(speed: [2]f32) [2]f32 {
     const s = speed[0] * tess.shaderTime;
     const t = speed[1] * tess.shaderTime;
     // without the whole turns, so the coordinates don't grow for ever
-    const by: [2]f32 = .{ s - @floor(s), t - @floor(t) };
+    return .{ s - @floor(s), t - @floor(t) };
+}
+
+pub fn scroll(speed: [2]f32, st: [][2]f32) void {
+    const by = scrolled(speed);
     for (st) |*to| to.* = .{ to[0] + by[0], to[1] + by[1] };
 }
 

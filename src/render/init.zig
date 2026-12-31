@@ -86,6 +86,7 @@ pub const cvars = [_]Cvar{
     .{ .name = "r_dlightBacks", .default = "1", .flags = archive },
     .{ .name = "r_dlightMode", .default = "1", .flags = archive },
     .{ .name = "r_modelLight", .default = "1", .flags = archive },
+    .{ .name = "r_mergeLayers", .default = "1", .flags = archive },
     .{ .name = "r_mapOnCard", .default = "1", .flags = archive | latch },
     .{ .name = "r_dlightBrightness", .default = "2", .flags = archive },
     .{ .name = "r_edgeAA", .default = "0", .flags = archive },

@@ -286,7 +286,7 @@ pub fn build(b: *std.Build) void {
         const shafts = std.mem.startsWith(u8, name, "shafts");
         const occlusion = std.mem.startsWith(u8, name, "occlusion") or std.mem.startsWith(u8, name, "shine");
         const shadow = std.mem.startsWith(u8, name, "shadow");
-        for ([_][3][]const u8{ .{ "vsMain", "vertex", "vert" }, .{ "fsMain", "fragment", "frag" }, .{ "fsSoft", "fragment", "soft" }, .{ "fsSolid", "fragment", "solid" }, .{ "fsPlain", "fragment", "plain" }, .{ "fsGamma", "fragment", "gamma" }, .{ "fsPlainGamma", "fragment", "plain_gamma" }, .{ "fsRelief", "fragment", "relief" }, .{ "fsReliefLight", "fragment", "relief_light" }, .{ "fsBoth", "fragment", "both" }, .{ "fsBothSolid", "fragment", "both_solid" } }) |st| {
+        for ([_][3][]const u8{ .{ "vsMain", "vertex", "vert" }, .{ "fsMain", "fragment", "frag" }, .{ "fsSoft", "fragment", "soft" }, .{ "fsSolid", "fragment", "solid" }, .{ "fsPlain", "fragment", "plain" }, .{ "fsLayers", "fragment", "layers" }, .{ "fsGamma", "fragment", "gamma" }, .{ "fsPlainGamma", "fragment", "plain_gamma" }, .{ "fsRelief", "fragment", "relief" }, .{ "fsReliefLight", "fragment", "relief_light" }, .{ "fsBoth", "fragment", "both" }, .{ "fsBothSolid", "fragment", "both_solid" } }) |st| {
             const variant = !std.mem.eql(u8, st[2], "vert") and !std.mem.eql(u8, st[2], "frag");
             const both = std.mem.startsWith(u8, st[2], "both");
             const depths = std.mem.eql(u8, name, "occlusion_z") and (both or std.mem.eql(u8, st[2], "solid"));

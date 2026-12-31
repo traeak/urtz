@@ -39,6 +39,7 @@
 #define r_dlightMode ref_r_dlightMode
 #define r_dlightBrightness ref_r_dlightBrightness
 #define r_modelLight ref_r_modelLight
+#define r_mergeLayers ref_r_mergeLayers
 #define r_mapOnCard ref_r_mapOnCard
 #define r_edgeAA ref_r_edgeAA
 #define r_sharpen ref_r_sharpen

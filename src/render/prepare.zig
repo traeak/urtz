@@ -7,6 +7,7 @@
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
+const layers = @import("layers.zig");
 const relief = @import("relief.zig");
 const states = @import("states.zig");
 const still = @import("still.zig");
@@ -93,14 +94,24 @@ fn stages(shader: *const c.shader_t, flat: bool, fades: bool, swapped: bool) voi
     const lightmapped = shader.optimalStageIteratorFunc == &c.RB_StageIteratorLightmappedMultitexture;
     const generic = !lightmapped and shader.optimalStageIteratorFunc != &c.RB_StageIteratorVertexLitTexture;
     if (generic) d.polygonOffset = shader.polygonOffset;
+    // (what fades is not; nor are doors, but those have no such shaders)
+    const merged = generic and !fades and c.r_mergeLayers.*.integer != 0 and layers.are(&shader.stages);
     const rises = 0 < c.r_relief.*.value and relief.of(shader) != null;
     if (lightmapped) {
         d.stateBits = c.GLS_DEFAULT;
         d.texEnv1 = c.GL_MODULATE;
         make(&d);
         if (rises) risen(&d);
-    } else for (shader.stages) |stage| {
+    } else for (&shader.stages, 0..) |stage, i| {
         if (stage == null) break;
+        if (merged and i < layers.count) {
+            if (0 < i) continue;
+            d.stateBits = stage.*.stateBits;
+            d.image[1] = shader.stages[1].*.bundle[0].image[0];
+            d.texEnv1 = c.RHI_ENV_LAYERS;
+            c.rhi.Prepare.?(&d);
+            continue;
+        }
         d.stateBits = stage.*.stateBits;
         // (a second texture that isn't multiplied has another shader)
         d.image[1] = if (generic) stage.*.bundle[1].image[0] else null;

@@ -35,12 +35,17 @@ struct KernelContext_0
     sampler rises_sampler_0;
 };
 
+float4 layered_0(float4 c_0, float4 shine_0)
+{
+    return mix(saturate(c_0 + shine_0), c_0, float4(c_0.w) );
+}
+
 float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_0)
 {
     float2 _S1 = i_0->st0_0;
     ;
     float4 _S2 = i_0->color_0;
-    thread float4 c_0 = ((kernelContext_0->tex0_texture_0).sample((kernelContext_0->tex0_sampler_0), (_S1))) * i_0->color_0;
+    thread float4 c_1 = ((kernelContext_0->tex0_texture_0).sample((kernelContext_0->tex0_sampler_0), (_S1))) * i_0->color_0;
     if((kernelContext_0->fs_0->mode_0.w) != int(0))
     {
         float3 to_0 = kernelContext_0->fs_0->light_0.xyz - i_0->local_0;
@@ -84,28 +89,35 @@ float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_
         float4 _S5 = ((kernelContext_0->tex1_texture_0).sample((kernelContext_0->tex1_sampler_0), (_S4)));
         if(env_0 == int(1))
         {
-            c_0 = c_0 * _S5;
+            c_1 = c_1 * _S5;
         }
         else
         {
             if(env_0 == int(2))
             {
-                c_0 = float4(c_0.xyz + _S5.xyz, c_0.w * _S5.w);
+                c_1 = float4(c_1.xyz + _S5.xyz, c_1.w * _S5.w);
             }
             else
             {
                 if(env_0 == int(3))
                 {
-                    c_0 = _S5;
+                    c_1 = _S5;
                 }
                 else
                 {
-                    c_0.xyz = mix(c_0.xyz, _S5.xyz, float3(_S5.w) );
+                    if(env_0 == int(5))
+                    {
+                        c_1 = layered_0(c_1, _S5 * _S2);
+                    }
+                    else
+                    {
+                        c_1.xyz = mix(c_1.xyz, _S5.xyz, float3(_S5.w) );
+                    }
                 }
             }
         }
     }
-    return c_0;
+    return c_1;
 }
 
 struct Relief_0
@@ -176,9 +188,9 @@ float leaning_0(float3 normal_2, float3 flat_1, float3 to_1)
     return clamp(1.0f + (dot(normal_2, to_1) - level_0) / max(level_0, 0.34999999403953552f), 0.0f, 2.0f);
 }
 
-float4 withGamma_0(float4 c_1, KernelContext_0 thread* kernelContext_2)
+float4 withGamma_0(float4 c_2, KernelContext_0 thread* kernelContext_2)
 {
-    thread float4 _S10 = saturate(c_1);
+    thread float4 _S10 = saturate(c_2);
     float e_0 = kernelContext_2->fs_0->soft_0.x;
     switch(int(kernelContext_2->fs_0->soft_0.y))
     {
@@ -258,24 +270,24 @@ struct pixelInput_0
     (&_S14)->clip_0 = _S13.clip_1;
     (&_S14)->local_0 = _S13.local_1;
     float4 _S15 = shade_0(&_S14, &kernelContext_3);
-    thread float4 c_2 = _S15;
+    thread float4 c_3 = _S15;
     float3 flat_2 = _S13.color_1.xyz * float3(2.0f)  - float3(1.0f) ;
     float length2_1 = dot(flat_2, flat_2);
     if(length2_1 >= 0.25f)
     {
         float3 flat_3 = flat_2 / float3(sqrt(length2_1)) ;
         Relief_0 _S16 = reliefOf_0(_S13.local_1, _S13.st0_1, flat_3, abs((&kernelContext_3)->fs_0->relief_0.w), &kernelContext_3);
-        c_2.xyz = c_2.xyz * float3(leaning_0(_S16.normal_1, flat_3, normalize((&kernelContext_3)->fs_0->light_0.xyz - _S13.local_1 + float3(9.99999968265522539e-21f) ))) ;
+        c_3.xyz = c_3.xyz * float3(leaning_0(_S16.normal_1, flat_3, normalize((&kernelContext_3)->fs_0->light_0.xyz - _S13.local_1 + float3(9.99999968265522539e-21f) ))) ;
     }
     float4 _S17;
     if(((&kernelContext_3)->fs_0->soft_0.x) > 0.0f)
     {
-        float4 _S18 = withGamma_0(c_2, &kernelContext_3);
+        float4 _S18 = withGamma_0(c_3, &kernelContext_3);
         _S17 = _S18;
     }
     else
     {
-        _S17 = c_2;
+        _S17 = c_3;
     }
     pixelOutput_0 _S19 = { _S17 };
     return _S19;

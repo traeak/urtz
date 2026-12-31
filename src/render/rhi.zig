@@ -51,6 +51,7 @@ fn texEnv(env: c_int) u8 {
         c.GL_ADD => c.GPU_ENV_ADD,
         c.GL_REPLACE => c.GPU_ENV_REPLACE,
         c.GL_DECAL => c.GPU_ENV_DECAL,
+        c.RHI_ENV_LAYERS => c.GPU_ENV_LAYERS,
         else => {
             c.ri.Error.?(c.ERR_DROP, "GPUR_TexEnv: invalid env '%d'\n", env);
             unreachable; // Error doesn't return

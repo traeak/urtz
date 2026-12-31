@@ -35,6 +35,11 @@ struct KernelContext_0
     sampler tex1_sampler_0;
 };
 
+float4 layered_0(float4 c_0, float4 shine_0)
+{
+    return mix(saturate(c_0 + shine_0), c_0, float4(c_0.w) );
+}
+
 float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_0)
 {
     if((i_0->clip_0) < 0.0f)
@@ -44,7 +49,7 @@ float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_
     float2 _S1 = i_0->st0_0;
     ;
     float4 _S2 = i_0->color_0;
-    thread float4 c_0 = ((kernelContext_0->tex0_texture_0).sample((kernelContext_0->tex0_sampler_0), (_S1))) * i_0->color_0;
+    thread float4 c_1 = ((kernelContext_0->tex0_texture_0).sample((kernelContext_0->tex0_sampler_0), (_S1))) * i_0->color_0;
     float facing_0;
     if((kernelContext_0->fs_0->mode_0.w) != int(0))
     {
@@ -88,23 +93,30 @@ float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_
         float4 _S5 = ((kernelContext_0->tex1_texture_0).sample((kernelContext_0->tex1_sampler_0), (_S4)));
         if(env_0 == int(1))
         {
-            c_0 = c_0 * _S5;
+            c_1 = c_1 * _S5;
         }
         else
         {
             if(env_0 == int(2))
             {
-                c_0 = float4(c_0.xyz + _S5.xyz, c_0.w * _S5.w);
+                c_1 = float4(c_1.xyz + _S5.xyz, c_1.w * _S5.w);
             }
             else
             {
                 if(env_0 == int(3))
                 {
-                    c_0 = _S5;
+                    c_1 = _S5;
                 }
                 else
                 {
-                    c_0.xyz = mix(c_0.xyz, _S5.xyz, float3(_S5.w) );
+                    if(env_0 == int(5))
+                    {
+                        c_1 = layered_0(c_1, _S5 * _S2);
+                    }
+                    else
+                    {
+                        c_1.xyz = mix(c_1.xyz, _S5.xyz, float3(_S5.w) );
+                    }
                 }
             }
         }
@@ -128,7 +140,7 @@ float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_
     }
     if(_S6)
     {
-        float a_0 = (c_0.w - 0.5f) / max((fwidth((c_0.w))), 9.9999997473787516e-05f) + 0.5f;
+        float a_0 = (c_1.w - 0.5f) / max((fwidth((c_1.w))), 9.9999997473787516e-05f) + 0.5f;
         if(at_0 == int(3))
         {
             facing_0 = a_0;
@@ -137,16 +149,16 @@ float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_
         {
             facing_0 = 1.0f - a_0;
         }
-        c_0.w = saturate(facing_0);
-        if((c_0.w) <= 0.0f)
+        c_1.w = saturate(facing_0);
+        if((c_1.w) <= 0.0f)
         {
             discard_fragment();
         }
-        return c_0;
+        return c_1;
     }
     if(at_0 == int(1))
     {
-        _S6 = (c_0.w) <= 0.0f;
+        _S6 = (c_1.w) <= 0.0f;
     }
     else
     {
@@ -160,7 +172,7 @@ float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_
     {
         if(at_0 == int(2))
         {
-            _S6 = (c_0.w) >= 0.5f;
+            _S6 = (c_1.w) >= 0.5f;
         }
         else
         {
@@ -175,7 +187,7 @@ float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_
     {
         if(at_0 == int(3))
         {
-            _S6 = (c_0.w) < 0.5f;
+            _S6 = (c_1.w) < 0.5f;
         }
         else
         {
@@ -186,7 +198,7 @@ float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_
     {
         discard_fragment();
     }
-    return c_0;
+    return c_1;
 }
 
 float distanceOf_0(float z_0, KernelContext_0 thread* kernelContext_1)
@@ -226,7 +238,7 @@ struct pixelInput_0
     (&_S8)->clip_0 = _S7.clip_1;
     (&_S8)->local_0 = _S7.local_1;
     float4 _S9 = shade_0(&_S8, &kernelContext_2);
-    thread float4 c_1 = _S9;
+    thread float4 c_2 = _S9;
     float z_1 = (((&kernelContext_2)->third_texture_0).sample(((&kernelContext_2)->third_sampler_0), (pos_1.xy * (&kernelContext_2)->fs_0->texel_0), level((0.0f)))).x;
     float _S10 = distanceOf_0(z_1, &kernelContext_2);
     float _S11 = distanceOf_0(pos_1.z, &kernelContext_2);
@@ -243,20 +255,20 @@ struct pixelInput_0
     float near_2 = near_1 * near_1 * (3.0f - 2.0f * near_1);
     if(((&kernelContext_2)->fs_0->soft_0.w) == 1.0f)
     {
-        c_1.w = c_1.w * near_2;
+        c_2.w = c_2.w * near_2;
     }
     else
     {
         if(((&kernelContext_2)->fs_0->soft_0.w) == 2.0f)
         {
-            c_1 = c_1 * float4(near_2) ;
+            c_2 = c_2 * float4(near_2) ;
         }
         else
         {
-            c_1 = mix(float4(1.0f) , c_1, float4(near_2) );
+            c_2 = mix(float4(1.0f) , c_2, float4(near_2) );
         }
     }
-    pixelOutput_0 _S13 = { c_1 };
+    pixelOutput_0 _S13 = { c_2 };
     return _S13;
 }
 

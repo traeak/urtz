@@ -8,6 +8,7 @@ const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
 const calc = @import("shade_calc.zig");
+const layers = @import("layers.zig");
 const relief = @import("relief.zig");
 const soft = @import("soft.zig");
 const still = @import("still.zig");
@@ -289,9 +290,42 @@ fn drawStored() void {
     }
 }
 
+/// r_mergeLayers: the first three stages in one draw, if they are what
+/// layers.zig looks for and nothing else is in the way
+fn drawLayers() bool {
+    if (c.r_mergeLayers.*.integer == 0 or !layers.are(tess.xstages[0..c.MAX_SHADER_STAGES])) return false;
+    if (base.map != 0 or base.soft != 0 or c.r_lightmap.*.integer != 0) return false;
+    const under: *const c.shaderStage_t = tess.xstages[0];
+    const shine: *const c.shaderStage_t = tess.xstages[1];
+    if (tess.fogNum != 0) for (tess.xstages[0..layers.count]) |s| if (s.*.adjustColorsForFog != c.ACFF_NONE) return false;
+
+    var d = base;
+    d.stateBits = under.stateBits;
+    d.source = c.RHI_SRC_MULTITEX;
+    d.texEnv1 = c.RHI_ENV_LAYERS;
+    setTexture(&d, 0, animatedImage(&under.bundle[0]), &tess.texCoords[0][0], @sizeOf([2][2]f32));
+    var light: c.gpuModelLight_t = undefined;
+    const by = if (litOnGpu(under)) layers.moved(shine) else null;
+    if (by) |speed| {
+        light = calc.modelLight();
+        light.eye = c.backEnd.@"or".viewOrigin ++ [1]f32{1};
+        light.moved[0..2].* = calc.scrolled(speed);
+        setModelLight(&d, &light);
+        d.image[1] = animatedImage(&shine.bundle[0]);
+    } else {
+        computeColors(under);
+        d.colors = &tess.svars.colors[0];
+        const coords = computeTexCoords(shine)[0];
+        setTexture(&d, 1, animatedImage(&shine.bundle[0]), coords.st, coords.stride);
+    }
+    draw(&d);
+    return true;
+}
+
 fn drawStages() void {
-    var no_colors = false; // of the stage before: the GPU has made them
-    for (tess.xstages[0..c.MAX_SHADER_STAGES]) |p| {
+    const done: usize = if (drawLayers()) layers.count else 0;
+    var no_colors = done != 0; // of the stage before: the GPU has made them
+    for (tess.xstages[done..c.MAX_SHADER_STAGES]) |p| {
         if (p == null) break;
         const stage: *const c.shaderStage_t = p;
         const on_gpu = litOnGpu(stage);

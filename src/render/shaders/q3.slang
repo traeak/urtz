@@ -41,19 +41,31 @@ struct VSUniforms {
     float4 directed;
     float4 lightDir;
     float4 dark;
+    float4 eye;                 // in that space, too; w: the second texture is
+    float4 moved;               // a reflection, and how far that is moved
 };
 [[vk::binding(0, 1)]] ConstantBuffer<VSUniforms> vs : register(b0, space1);
 
 // The colour of a vertex by its normal, whole steps of 1 / 255 as from
 // shade_calc.zig's diffuseColor.  vertex.zig puts the normal's x and y into
 // the second texture's coordinates, and its z into the colour's red and green
-float3 modelLight(VSIn i) {
+float3 normalOf(VSIn i) {
     float2 bytes = round(i.color.rg * 255.0);
-    float3 normal = float3(i.st1, (bytes.x + bytes.y * 256.0 - 32768.0) / 16383.0);
+    return float3(i.st1, (bytes.x + bytes.y * 256.0 - 32768.0) / 16383.0);
+}
+
+float3 modelLight(float3 normal) {
     float incoming = dot(normal, vs.lightDir.xyz);
     if (incoming <= 0.0)
         return vs.dark.rgb / 255.0;
     return floor(clamp(vs.ambient.rgb + incoming * vs.directed.rgb, 0.0, 255.0)) / 255.0;
+}
+
+// Where a reflection has its colour from: shade_calc.zig's environmentTexCoords
+float2 reflection(float3 pos, float3 normal) {
+    float3 to = normalize(vs.eye.xyz - pos);
+    float2 mirrored = normal.yz * (2.0 * dot(normal, to)) - to.yz;
+    return 0.5 + float2(0.5, -0.5) * mirrored + vs.moved.xy;
 }
 
 [shader("vertex")]
@@ -65,9 +77,10 @@ VSOut vsMain(VSIn i) {
     VSOut o;
     o.pos = p;
     bool lit = vs.flags.y > 0.5;
-    o.color = lit ? float4(modelLight(i), i.color.a) : i.color;
+    float3 normal = normalOf(i);
+    o.color = lit ? float4(modelLight(normal), i.color.a) : i.color;
     o.st0 = i.st0;
-    o.st1 = lit ? float2(0.0) : i.st1;
+    o.st1 = !lit ? i.st1 : vs.eye.w > 0.5 ? reflection(i.pos, normal) : float2(0.0);
     o.local = i.pos;
     o.clip = vs.flags.x > 0.5 ? dot(vs.clipPlane, eye) : 1.0;
     return o;
@@ -86,7 +99,8 @@ VSOut vsMain(VSIn i) {
 [[vk::binding(4, 2)]] Sampler2D from : register(t4, space2) : register(s4, space2);
 
 struct FSUniforms {
-    int4 mode;  // x: texenv (0 none 1 modulate 2 add 3 replace 4 decal)
+    int4 mode;  // x: texenv (0 none 1 modulate 2 add 3 replace 4 decal
+                // 5 layers)
                 // y: alpha test (0 none 1 GT0 2 LT80 3 GE80)
                 // z: 1 = alpha to coverage instead of the test at 0.5
                 // w: a dynamic light's light (1; 2: on both sides)
@@ -150,6 +164,11 @@ float grainOf(float3 place, float2 st) {
     return sum;
 }
 
+// What layers.zig's three stages make: a reflection added to the texture, and
+// the texture over both, as dull as its alpha says.  What is on the screen
+// can't be brighter than 1 between them
+float4 layered(float4 c, float4 shine) { return lerp(saturate(c + shine), c, c.a); }
+
 // `cuts` is 1 for what can have parts cut out: a mirror's plane, the alpha test;
 // `grains` for what can have grain
 float4 shade<let cuts : int, let grains : int>(VSOut i) {
@@ -193,6 +212,8 @@ float4 shade<let cuts : int, let grains : int>(VSOut i) {
             c = float4(c.rgb + t.rgb, c.a * t.a);
         else if (env == 3)
             c = t;
+        else if (env == 5)
+            c = layered(c, t * i.color);
         else
             c.rgb = lerp(c.rgb, t.rgb, t.a);
     }
@@ -280,6 +301,14 @@ float4 fsSolid(VSOut i) : SV_Target { return shade<0, 1>(i); }
 // above, which only finds out pixel by pixel that it has nothing to do
 [shader("fragment")]
 float4 fsPlain(VSOut i) : SV_Target { return tex0.Sample(i.st0) * i.color * tex1.Sample(i.st1); }
+
+// Weapons and the like: nothing but these.  (With r_fastGamma, as below)
+[shader("fragment")]
+float4 fsLayers(VSOut i) : SV_Target {
+    float4 c = layered(tex0.Sample(i.st0) * i.color, tex1.Sample(i.st1) * i.color);
+    if (fs.soft.x > 0.0) c.rgb = pow(saturate(c.rgb), fs.soft.x);
+    return c;
+}
 
 // r_fastGamma: what is drawn has r_gamma in it, instead of the finished picture.
 // A power of a product is the product of the powers: so this is exact for what

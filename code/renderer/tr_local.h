@@ -1008,6 +1008,7 @@ extern cvar_t	*r_dynamiclight;		// dynamic lights enabled/disabled
 extern cvar_t	*r_dlightBacks;			// dlight non-facing surfaces for continuity
 extern cvar_t	*r_dlightMode;			// 0: dynamic lights for each vertex, 1: for each pixel
 extern cvar_t	*r_modelLight;			// the light on models is worked out by 0: the processor, 1: the GPU
+extern cvar_t	*r_mergeLayers;			// weapons are drawn once, not three times (src/render/layers.zig)
 extern cvar_t	*r_mapOnCard;			// what never changes of the map stays on the graphics card
 extern cvar_t	*r_dlightBrightness;	// of r_dlightMode 1; 1 is about as bright as 0's
 extern cvar_t	*r_edgeAA;				// smooths the edges in the finished view: 1 FXAA, 2 SMAA

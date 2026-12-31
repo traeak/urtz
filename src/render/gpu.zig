@@ -70,6 +70,7 @@ const shader_q3_frag = ShaderCode.of("q3.frag", "fsMain");
 const shader_q3_soft = ShaderCode.of("q3_soft.frag", "fsSoft");
 const shader_q3_solid = ShaderCode.of("q3_solid.frag", "fsSolid");
 const shader_q3_plain = ShaderCode.of("q3_plain.frag", "fsPlain");
+const shader_q3_layers = ShaderCode.of("q3_layers.frag", "fsLayers");
 /// q3.frag's and q3_plain.frag's with r_gamma in them (r_fastGamma)
 const shader_q3_gamma = ShaderCode.of("q3_gamma.frag", "fsGamma");
 const shader_q3_plain_gamma = ShaderCode.of("q3_plain_gamma.frag", "fsPlainGamma");
@@ -582,6 +583,7 @@ var sh_q3_frag: ?*c.SDL_GPUShader = null;
 var sh_q3_soft: ?*c.SDL_GPUShader = null;
 var sh_q3_solid: ?*c.SDL_GPUShader = null;
 var sh_q3_plain: ?*c.SDL_GPUShader = null;
+var sh_q3_layers: ?*c.SDL_GPUShader = null;
 var sh_q3_gamma: ?*c.SDL_GPUShader = null;
 var sh_q3_plain_gamma: ?*c.SDL_GPUShader = null;
 var sh_q3_relief: ?*c.SDL_GPUShader = null;
@@ -717,6 +719,8 @@ var pile: Pile = .{};
 var last_work: u64 = 0;
 /// how long the main thread had nothing to do since the last frame was shown
 var idle: u64 = 0;
+/// When the last frame got the window's image
+var last_image: u64 = 0;
 /// for r_rhiStats: frames the helper had, changes to and fro, and the time that
 /// jobs took and that was waited, without it and with it
 var tally: struct { changes: u32 = 0, frames: [2]u64 = @splat(0), work: [2]u64 = @splat(0), waited: [2]u64 = @splat(0) } = .{};
@@ -902,6 +906,7 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
     sh_q3_soft = createShader(shader_q3_soft, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
     sh_q3_solid = createShader(shader_q3_solid, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
     sh_q3_plain = createShader(shader_q3_plain, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
+    sh_q3_layers = createShader(shader_q3_layers, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
     sh_q3_gamma = createShader(shader_q3_gamma, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
     sh_q3_plain_gamma = createShader(shader_q3_plain_gamma, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
     sh_q3_relief = createShader(shader_q3_relief, c.SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 1);
@@ -917,7 +922,7 @@ pub fn init(win: *c.SDL_Window, debug: bool, swap_interval: i32, multisample: i3
 
     white = createTexture(image_format, 1, 1, 1, c.SDL_GPU_TEXTUREUSAGE_SAMPLER);
     grains = createGrains();
-    if (!have_targets or white == null or grains == null or sh_q3_vert == null or sh_q3_frag == null or sh_q3_soft == null or sh_q3_solid == null or sh_q3_plain == null or
+    if (!have_targets or white == null or grains == null or sh_q3_vert == null or sh_q3_frag == null or sh_q3_soft == null or sh_q3_solid == null or sh_q3_plain == null or sh_q3_layers == null or
         sh_q3_gamma == null or sh_q3_plain_gamma == null or sh_q3_relief == null or sh_q3_relief_light == null or
         sh_clear_vert == null or sh_clear_frag == null or ramp == null or flat_ramp == null or present_pipe == null or
         present_sampler == null or ramp_sampler == null)
@@ -983,7 +988,7 @@ pub fn shutdown() void {
         if (sp.*) |x| c.SDL_ReleaseGPUSampler(dev, x);
         sp.* = null;
     }
-    for ([_]*?*c.SDL_GPUShader{ &sh_q3_vert, &sh_q3_frag, &sh_q3_soft, &sh_q3_solid, &sh_q3_plain, &sh_q3_gamma, &sh_q3_plain_gamma, &sh_q3_relief, &sh_q3_relief_light, &sh_clear_vert, &sh_clear_frag, &sh_present_vert, &sh_present_frag }) |s| {
+    for ([_]*?*c.SDL_GPUShader{ &sh_q3_vert, &sh_q3_frag, &sh_q3_soft, &sh_q3_solid, &sh_q3_plain, &sh_q3_layers, &sh_q3_gamma, &sh_q3_plain_gamma, &sh_q3_relief, &sh_q3_relief_light, &sh_clear_vert, &sh_clear_frag, &sh_present_vert, &sh_present_frag }) |s| {
         if (s.*) |x| c.SDL_ReleaseGPUShader(dev, x);
         s.* = null;
     }
@@ -1448,7 +1453,9 @@ fn windowImage(cb: *c.SDL_GPUCommandBuffer) WindowImage {
     tally.frames[@intFromBool(on)] += 1;
     tally.work[@intFromBool(on)] += last_work;
     tally.waited[@intFromBool(on)] += waited;
-    overlap.saw(last_work, waited, idle, couldGoStraight());
+    const now = start + waited;
+    overlap.saw(.{ .work = last_work, .waited = waited, .idle = idle, .whole = now -| last_image, .straight = couldGoStraight() });
+    last_image = now;
     idle = 0;
     tally.changes += @intFromBool(on != (helper.running() and overlap.on));
     return if (got) image else .{};
@@ -1778,18 +1785,21 @@ const Key = packed struct(u32) {
     /// with relief, and that for a dynamic light
     relief: bool = false,
     relief_light: bool = false,
-    _pad: u2 = 0,
+    /// layers.zig's: two textures, as three stages have them
+    layers: bool = false,
+    _pad: u1 = 0,
 
     fn shader(key: Key) ?*c.SDL_GPUShader {
         if (key.relief) return if (key.relief_light) sh_q3_relief_light else sh_q3_relief;
         if (key.soft) return sh_q3_soft;
+        if (key.layers) return sh_q3_layers;
         if (key.gamma) return if (key.plain) sh_q3_plain_gamma else sh_q3_gamma;
         return if (key.plain) sh_q3_plain else if (key.solid) sh_q3_solid else sh_q3_frag;
     }
 
     /// How many textures it has
     fn textures(key: Key) u32 {
-        return if (key.relief) 5 else if (key.plain) 2 else 3;
+        return if (key.relief) 5 else if (key.plain or key.layers) 2 else 3;
     }
 };
 
@@ -2477,6 +2487,8 @@ fn drawKey(d: *const c.gpuDraw_t, fades: SoftMode) Key {
     const plain = solid and !rises and d.detail == 0 and d.light[3] == 0 and
         (d.texEnv == c.GPU_ENV_NONE or d.texEnv == c.GPU_ENV_MODULATE) and
         (by_surface == 1 or blendedOf(d) == .other);
+    const in_layers = solid and !rises and d.detail == 0 and d.light[3] == 0 and d.texEnv == c.GPU_ENV_LAYERS and
+        (by_surface == 1 or blendedOf(d) == .other);
     return .{
         .src = @intCast(d.srcBlend),
         .dst = @intCast(d.dstBlend),
@@ -2494,11 +2506,12 @@ fn drawKey(d: *const c.gpuDraw_t, fades: SoftMode) Key {
             (d.alphaTest == c.GPU_ATEST_LT_80 or d.alphaTest == c.GPU_ATEST_GE_80),
         .soft = fades != .none,
         // (with one sample a pixel it gains little, and changing shaders costs)
-        .solid = samples != c.SDL_GPU_SAMPLECOUNT_1 and solid and !plain and !rises,
+        .solid = samples != c.SDL_GPU_SAMPLECOUNT_1 and solid and !plain and !rises and !in_layers,
         .plain = plain,
         .gamma = by_surface != 1 and fades == .none,
         .relief = rises,
         .relief_light = rises and d.light[3] != 0,
+        .layers = in_layers,
     };
 }
 

@@ -95,101 +95,180 @@ pub const Helper = struct {
 /// player does is seen a frame later for nothing.
 pub const Overlap = struct {
     on: bool = false,
+    /// whether that is only tried out: how long a frame took before is `before`
+    trying: bool = false,
+    before: u64 = 0,
+    /// how long the last frames took
+    times: [trial]u64 = @splat(0),
     /// how long the work takes without the helper, on average; 0: not known yet.
     /// The helper's own time says less: it also waits for the card in the middle
     alone: u64 = 0,
     /// so many frames, one odd one in a few aside, spoke for a change
     streak: u32 = 0,
-    /// so many times longer than usual before the helper is tried again
+    /// so many times longer than usual before the other way is tried again
     caution: u32 = 1,
     /// frames since the last change
     since: u32 = 0,
 
     const patience = 20;
     const most_caution = 64;
+    /// How many frames something is tried for, but for the first, in which those
+    /// before still come to an end
+    const trial = 24;
+    const settling = 4;
 
-    /// A frame's work took so long, and then the card or the screen was waited
-    /// for so long.  `idle`: how long the main thread had nothing to do before
-    /// that, as it waited for the helper or for the next frame's time.
-    /// `straight`: without the helper the card has less to do for a frame, as
-    /// that can go straight into the window
-    pub fn saw(o: *Overlap, work: u64, waited: u64, idle: u64, straight: bool) void {
+    pub const Frame = struct {
+        /// how long its work took, and then the card or the screen was waited for
+        work: u64,
+        waited: u64,
+        /// how long the main thread had nothing to do before that, as it waited
+        /// for the helper or for the next frame's time
+        idle: u64,
+        /// from the frame before to this one
+        whole: u64,
+        /// without the helper the card has less to do for a frame, as that can
+        /// go straight into the window
+        straight: bool,
+    };
+
+    pub fn saw(o: *Overlap, f: Frame) void {
         o.since +|= 1;
-        if (!o.on) o.alone = if (o.alone == 0) work else (o.alone * 15 + work) / 16;
-        // Without the helper, its work would fit into the wait, and leave some
-        // of it; that some is what keeps it from going to and fro.  If the card
-        // gains by it too, fitting is enough, and into all that the main thread
-        // waits.  Going to and fro is then up to `caution`: how much more the
-        // card has to do with the helper shows only once it is tried, so what
-        // didn't last is tried again ever later.
-        const unused = if (straight) waited + idle else waited;
-        // (three quarters: on small computers the two threads and the card share
-        // more than this knows of)
-        const change = if (!o.on)
-            unused < if (straight) work / 4 else work / 8
-        else if (straight and o.alone != 0) o.alone / 4 * 3 <= unused else work + work / 4 <= unused;
-        o.streak = if (change) o.streak + 1 else o.streak -| 2;
-        if (o.streak < if (o.on or !straight) patience else patience * o.caution) return;
-        const lasted = patience * 50 <= o.since;
-        const caution = if (!o.on) o.caution else if (lasted) 1 else @min(o.caution * 2, most_caution);
+        o.times[o.since % trial] = f.whole;
+        if (!o.on) o.alone = if (o.alone == 0) f.work else (o.alone * 15 + f.work) / 16;
+        if (o.since < settling + trial) return;
+
+        // How much there is to wait doesn't say enough: getting the window's
+        // image takes its time even if the card has nothing to do, and how much
+        // more that has to do with the helper shows only with it.  So what
+        // counts is which way there are more frames, by enough to matter
+        if (o.trying) {
+            const now = o.usual();
+            const with, const without = if (o.on) .{ now, o.before } else .{ o.before, now };
+            const best = with < without / 20 * 19;
+            o.trying = false;
+            // (what was right is looked at again ever later)
+            if (best == o.on) o.caution = 1 else o.change(best, false, @min(o.caution * 2, most_caution));
+            return;
+        }
+        if (!o.on) {
+            // its work wouldn't fit into the time that there is nothing to do
+            const speaks = f.waited + f.idle < f.work;
+            o.streak = if (speaks) o.streak + 1 else o.streak -| 2;
+            if (patience * o.caution <= o.streak) o.change(true, true, o.caution);
+            return;
+        }
+        // It would, and leave some of that; if the card gains by it, too, nearly
+        // fitting is enough
+        const enough = if (f.straight and o.alone != 0) o.alone / 4 * 3 else f.work + f.work / 4;
+        o.streak = if (enough <= f.waited + f.idle) o.streak + 1 else o.streak -| 2;
+        if (patience <= o.streak) {
+            o.change(false, false, if (patience * 50 <= o.since) 1 else @min(o.caution * 2, most_caution));
+        } else if (patience * 10 * o.caution <= o.since) o.change(false, true, o.caution);
+    }
+
+    /// How long a frame took lately: without the longest quarter, the odd ones
+    fn usual(o: *const Overlap) u64 {
+        var sorted = o.times;
+        std.mem.sort(u64, &sorted, {}, std.sort.asc(u64));
+        var sum: u64 = 0;
+        for (sorted[0 .. trial / 4 * 3]) |t| sum += t;
+        return sum / (trial / 4 * 3);
+    }
+
+    fn change(o: *Overlap, on: bool, trying: bool, caution: u32) void {
         // (first worked out: what is assigned here is written field by field)
-        const on = !o.on;
-        o.* = .{ .on = on, .alone = o.alone, .caution = caution };
+        const before = o.usual();
+        o.* = .{ .on = on, .trying = trying, .before = before, .alone = if (on) o.alone else 0, .caution = caution };
     }
 };
 
 test "frames overlap only if the processor is the limit" {
-    // main thread, helper's work, graphics card; what must come of it, if anything
-    const cases = [_]struct { [3]u64, ?bool }{
-        .{ .{ 500, 600, 100 }, true },
-        .{ .{ 500, 600, 1099 }, true }, // more frames with it
-        .{ .{ 500, 600, 1400 }, false },
-        .{ .{ 500, 600, 4000 }, false },
-        .{ .{ 2000, 100, 1500 }, true },
-        .{ .{ 500, 600, 1200 }, null }, // either will do
+    // main thread, helper's work, graphics card, what getting the window's image
+    // takes anyway; what must come of it, if anything
+    const cases = [_]struct { [4]u64, ?bool }{
+        .{ .{ 500, 600, 100, 0 }, true },
+        .{ .{ 500, 600, 1000, 0 }, true }, // more frames with it
+        .{ .{ 500, 600, 1400, 0 }, false },
+        .{ .{ 500, 600, 4000, 0 }, false },
+        .{ .{ 2000, 300, 1500, 0 }, true },
+        .{ .{ 2000, 50, 1500, 0 }, null }, // either will do
+        .{ .{ 300, 200, 100, 90 }, true }, // Austria on an RX 6500 XT
     };
     for (cases) |case| for ([_]bool{ true, false }) |first| {
-        const own, const work, const card = case[0];
-        var o: Overlap = .{ .on = first };
-        var changes: u32 = 0;
-        for (0..1000) |i| {
-            const before = o.on;
+        const own, const work, const card, const least = case[0];
+        var o: Overlap = .{ .on = first, .since = 9999 };
+        var helped: u32 = 0;
+        const frames = 20000;
+        for (0..frames) |i| {
             // now and then a frame that is unlike the others
             const slow: u64 = if (i % 15 == 0) 3000 else 0;
             const busy = if (o.on) @max(own, work) else own + work;
-            o.saw(work, (card + slow) -| busy, 0, false);
-            changes += @intFromBool(before != o.on);
+            const waited = @max((card + slow) -| busy, least);
+            helped += @intFromBool(o.on);
+            o.saw(.{ .work = work, .waited = waited, .idle = if (o.on) work -| own else 0, .whole = busy + waited, .straight = false });
         }
-        try std.testing.expect(changes <= 1);
-        if (case[1]) |want| try std.testing.expectEqual(want, o.on);
+        if (case[1]) |want| try std.testing.expect(if (want) frames * 9 / 10 < helped else helped < frames / 20);
     };
 }
 
 test "frames that can go straight into the window seldom get the helper for nothing" {
     // main thread, helper's work, graphics card without and with the copy, how
-    // long the helper waits for the card; whether the helper is better
-    const cases = [_]struct { [5]u64, bool }{
-        .{ .{ 5000, 3000, 8300, 9100, 0 }, false }, // the card is the limit
-        .{ .{ 5000, 3300, 8250, 9100, 0 }, false }, // both are
-        .{ .{ 5000, 1800, 8300, 9100, 2400 }, false }, // Oaks on an Intel HD 5500
-        .{ .{ 5000, 3000, 2000, 2700, 0 }, true }, // the processor is
-        .{ .{ 5000, 3000, 6000, 6700, 0 }, true },
+    // long the helper waits for the card, what getting the window's image takes
+    // anyway; whether the helper is better
+    const cases = [_]struct { [6]u64, bool }{
+        .{ .{ 5000, 3000, 8300, 9100, 0, 0 }, false }, // the card is the limit
+        .{ .{ 5000, 3300, 8250, 9100, 0, 0 }, false }, // both are
+        .{ .{ 5000, 1800, 8300, 9100, 2400, 0 }, false }, // Oaks on an Intel HD 5500
+        .{ .{ 5000, 3000, 2000, 2700, 0, 0 }, true }, // the processor is
+        .{ .{ 5000, 3000, 6000, 6700, 0, 0 }, true },
+        .{ .{ 3000, 2000, 2500, 3300, 0, 900 }, true }, // Austria on an RX 6500 XT
+        .{ .{ 3000, 2000, 8300, 11200, 0, 900 }, false }, // and at 3840x2160
+        .{ .{ 1700, 330, 2700, 3000, 400, 100 }, false }, // Austria on that Intel at 1280x720
+        .{ .{ 1100, 240, 800, 900, 100, 80 }, true }, // and at 320x180
     };
     for (cases) |case| for ([_]bool{ true, false }) |first| {
-        const own, const work, const card, const more, const stuck = case[0];
-        var o: Overlap = .{ .on = first, .alone = if (first) work else 0 };
+        const own, const work, const card, const more, const stuck, const least = case[0];
+        var o: Overlap = .{ .on = first, .alone = if (first) work else 0, .since = 9999 };
         var helped: u32 = 0;
         const frames = 20000;
         for (0..frames) |i| {
             const slow: u64 = if (i % 15 == 0) 3000 else 0;
-            const took = if (o.on) work + stuck else work;
+            // (after loading a map the first frames take long, on all sides)
+            const heavy: u64 = if (i < 200) 90000 / (i + 1) else 0;
+            const took = (if (o.on) work + stuck else work) + heavy;
             helped += @intFromBool(o.on);
-            if (o.on) {
-                const helper = took -| own;
-                o.saw(took, (more + slow) -| @max(own, took), helper, true);
-            } else o.saw(took, (card + slow) -| (own + work), 0, true);
+            const busy = if (o.on) @max(own, took) else own + work;
+            const waited = @max((if (o.on) more + slow else card + slow) -| busy, least);
+            o.saw(.{ .work = took, .waited = waited, .idle = if (o.on) took -| own else 0, .whole = busy + waited, .straight = true });
         }
-        if (case[1]) try std.testing.expect(frames * 9 / 10 < helped) else try std.testing.expect(helped < frames / 10);
+        if (case[1]) try std.testing.expect(frames * 9 / 10 < helped) else try std.testing.expect(helped < frames / 20);
+    };
+}
+
+test "the helper goes if frames take longer with it for whatever reason" {
+    // two threads that share a core's speed or the memory's, say
+    for ([_]bool{ true, false }) |straight| {
+        var o: Overlap = .{ .on = true, .alone = 3000, .since = 9999 };
+        var helped: u32 = 0;
+        for (0..20000) |_| {
+            helped += @intFromBool(o.on);
+            o.saw(.{ .work = 3000, .waited = 100, .idle = 0, .whole = if (o.on) 9000 else 8000, .straight = straight });
+        }
+        try std.testing.expect(helped < 1000);
+    }
+}
+
+test "with a frame rate that is kept, the helper is of no use" {
+    for ([_]bool{ true, false }) |straight| for ([_]bool{ true, false }) |first| {
+        var o: Overlap = .{ .on = first, .alone = if (first) 2000 else 0, .since = 9999 };
+        var helped: u32 = 0;
+        for (0..20000) |_| {
+            helped += @intFromBool(o.on);
+            const busy: u64 = if (o.on) 3000 else 5000;
+            // (the time until the next frame is spent before it, mostly)
+            o.saw(.{ .work = 2000, .waited = 100, .idle = 10000 - 100 - busy, .whole = 10000, .straight = straight });
+        }
+        try std.testing.expect(helped < 1000);
     };
 }
 

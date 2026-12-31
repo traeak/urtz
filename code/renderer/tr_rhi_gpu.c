@@ -51,6 +51,7 @@ static int GPUR_TexEnv( int env ) {
 	case GL_ADD:		return GPU_ENV_ADD;
 	case GL_REPLACE:	return GPU_ENV_REPLACE;
 	case GL_DECAL:		return GPU_ENV_DECAL;
+	case RHI_ENV_LAYERS:	return GPU_ENV_LAYERS;
 	default:
 		ri.Error( ERR_DROP, "GPUR_TexEnv: invalid env '%d'\n", env );
 		return GPU_ENV_MODULATE;

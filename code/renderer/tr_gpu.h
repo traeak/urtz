@@ -20,7 +20,8 @@ enum {
 
 /* texture combine for the second texture (first is always modulated by the
    vertex colour, as GL_MODULATE on unit 0) */
-enum { GPU_ENV_NONE, GPU_ENV_MODULATE, GPU_ENV_ADD, GPU_ENV_REPLACE, GPU_ENV_DECAL };
+enum { GPU_ENV_NONE, GPU_ENV_MODULATE, GPU_ENV_ADD, GPU_ENV_REPLACE, GPU_ENV_DECAL,
+	GPU_ENV_LAYERS	/* RHI_ENV_LAYERS */ };
 
 /* alpha test */
 enum { GPU_ATEST_NONE, GPU_ATEST_GT_0, GPU_ATEST_LT_80, GPU_ATEST_GE_80 };
@@ -40,6 +41,9 @@ typedef struct {
 	float	directed[4];	/* from where it is strongest */
 	float	dir[4];			/* where that is, in the model's space */
 	float	dark[4];		/* the colour of what faces away from it */
+	/* eye[3] != 0: the second texture is a reflection (TCGEN_ENVIRONMENT_MAPPED) */
+	float	eye[4];			/* where that is seen from, in the model's space */
+	float	moved[4];		/* and how far its coordinates are moved */
 } gpuModelLight_t;
 
 typedef struct {

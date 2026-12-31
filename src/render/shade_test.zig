@@ -570,7 +570,10 @@ const Prepared = struct {
         effects = which;
     }
     fn run() void {
-        c.rhi.Prepare = &prepareDraw;
+        runWith(&prepareDraw);
+    }
+    fn runWith(draw_one: *const fn ([*c]const c.rhiDraw_t) callconv(.c) void) void {
+        c.rhi.Prepare = draw_one;
         c.rhi.PrepareClear = &prepareClear;
         c.rhi.PrepareEffects = &prepareEffects;
         const old_plane = c.rhi.SetClipPlane;
@@ -1233,6 +1236,260 @@ test "the GPU gets what the light on a model is made of, and only where nothing 
     }
     try testing.expect(1000 < by_gpu and 500 < by_cpu and 10 < after);
 }
+
+// ---- three stages in one draw (r_mergeLayers), which the C doesn't have ----
+
+const Merged = struct {
+    const Drawn = struct {
+        colors: [V][4]u8,
+        st: [2][V][2]f32,
+        images: [2]?*c.image_t,
+        env: c_int,
+        bits: c_ulong,
+        cull: c_int,
+        source: c_uint,
+        on_gpu: bool,
+        light: c.gpuModelLight_t,
+    };
+    var drawn: [2][40]Drawn = undefined;
+    var count: [2]usize = .{ 0, 0 };
+    var on: usize = 0;
+
+    /// What the vertex shader makes of it, too
+    fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
+        const to = &drawn[on][count[on]];
+        count[on] += 1;
+        const n = cast(usize, d.*.numVertexes);
+        to.images = .{ d.*.image[0], d.*.image[1] };
+        to.env = if (d.*.image[1] != null) d.*.texEnv1 else 0;
+        to.bits = d.*.stateBits;
+        to.cull = d.*.cullType;
+        to.source = d.*.source;
+        to.on_gpu = d.*.normals != null;
+        for (0..2) |unit| {
+            if (d.*.image[unit] == null or d.*.st[unit] == null) continue;
+            const from: [*]const u8 = @ptrCast(d.*.st[unit]);
+            for (to.st[unit][0..n], 0..) |*st, i| st.* = @as(*align(1) const [2]f32, @ptrCast(from + i * cast(usize, d.*.stStride[unit]))).*;
+        }
+        if (!to.on_gpu) {
+            @memcpy(std.mem.sliceAsBytes(to.colors[0..n]), d.*.colors[0 .. n * 4]);
+            return;
+        }
+        const light = d.*.modelLight.*;
+        to.light = light;
+        for (0..n) |i| {
+            const normal = d.*.normals[i * 4 ..][0..4].*;
+            to.colors[i] = ModelLight.color(&light, normal);
+            if (light.eye[3] == 0) continue;
+            // as q3.slang's reflection
+            const at = @as(*align(1) const [3]f32, @ptrCast(@as([*]const u8, @ptrCast(d.*.xyz)) + i * cast(usize, d.*.xyzStride))).*;
+            var v: [3]f32 = .{ light.eye[0] - at[0], light.eye[1] - at[1], light.eye[2] - at[2] };
+            const long = @sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            for (&v) |*x| x.* /= long;
+            const facing = 2 * (normal[0] * v[0] + normal[1] * v[1] + normal[2] * v[2]);
+            to.st[1][i] = .{
+                0.5 + 0.5 * (normal[1] * facing - v[1]) + light.moved[0],
+                0.5 - 0.5 * (normal[2] * facing - v[2]) + light.moved[1],
+            };
+        }
+    }
+
+    /// A weapon's three stages, as Urban Terror's shaders have them
+    fn weapon() void {
+        const bits = [3]c_uint{ c.GLS_DEPTHMASK_TRUE, c.GLS_SRCBLEND_ONE | c.GLS_DSTBLEND_ONE, c.GLS_SRCBLEND_SRC_ALPHA | c.GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA };
+        for (stages[0..3], bits, 0..) |*s, b, i| {
+            s.stateBits = b;
+            s.rgbGen = c.CGEN_LIGHTING_DIFFUSE;
+            s.alphaGen = c.AGEN_SKIP;
+            s.adjustColorsForFog = c.ACFF_NONE;
+            s.bundle[1].image[0] = null;
+            const bundle = &s.bundle[0];
+            bundle.image[0] = &images[if (i == 1) 7 else 6];
+            bundle.numImageAnimations = 1;
+            bundle.isVideoMap = 0;
+            bundle.isLightmap = 0;
+            bundle.vertexLightmap = 0;
+            bundle.numTexMods = @intFromBool(i == 1);
+            bundle.tcGen = if (i == 1) c.TCGEN_ENVIRONMENT_MAPPED else c.TCGEN_TEXTURE;
+        }
+        mods[1][0][0].type = c.TMOD_ENTITY_TRANSLATE;
+    }
+};
+
+test "a weapon's three stages are one draw with the same in it, and nothing else is" {
+    const M = Merged;
+    const model_light = 10; // in r_shade_ref.c
+    const merge = 15;
+    var prng: std.Random.DefaultPrng = .init(23);
+    const r = prng.random();
+    const old = c.rhi.Draw;
+    defer c.rhi.Draw = old;
+    defer s_cvar(model_light, 0);
+    defer s_cvar(merge, 0);
+    defer s_cvar(@backingInt(Cvar.lightmap), 0);
+    defer c.tr.numShaders = 0;
+    var merged = [2]usize{ 0, 0 };
+    var left: [19]usize = @splat(0);
+    for (0..9000) |i| {
+        setup(r);
+        const num_stages = 3 + pick(r, 3);
+        newShader(r, num_stages, 0);
+        for (0..8) |k| s_cvar(cast(c_int, k), 0);
+        for (stages[0..num_stages]) |*s| {
+            // (without what stops it in the middle)
+            if (s.rgbGen == c.CGEN_WAVEFORM) s.rgbGen = c.CGEN_VERTEX;
+            if (s.alphaGen == c.AGEN_WAVEFORM) s.alphaGen = c.AGEN_VERTEX;
+            for (&s.bundle) |*bundle| {
+                bundle.numTexMods = 0;
+                if (bundle.tcGen == c.TCGEN_BAD) bundle.tcGen = c.TCGEN_TEXTURE;
+            }
+        }
+        M.weapon();
+        const ent = &entity;
+        c.backEnd.currentEntity = ent;
+        c.backEnd.projection2D = 0;
+        ent.e.reType = c.RT_MODEL;
+        ent.e.hModel = 0; // not one of the map's
+        ent.e.renderfx = 0;
+        s_soft(0);
+        const a = ent.ambientLight;
+        ent.ambientLightInt = @bitCast([4]u8{ @intFromFloat(a[0]), @intFromFloat(a[1]), @intFromFloat(a[2]), 255 });
+        var b = fill(r, false);
+        b.fog = cast(c_int, pick(r, 4));
+
+        // one thing that is in the way, for most
+        const what = i % (2 * left.len);
+        const changed = &stages[pick(r, 3)];
+        const texture = &stages[2 * pick(r, 2)];
+        var fits = left.len <= what;
+        if (!fits) {
+            left[what] += 1;
+            switch (what) {
+                0 => stages[0].stateBits |= c.GLS_ATEST_GE_80,
+                1 => stages[1].stateBits |= c.GLS_DEPTHMASK_TRUE,
+                2 => stages[2].stateBits = c.GLS_SRCBLEND_DST_COLOR | c.GLS_DSTBLEND_ZERO,
+                3 => changed.rgbGen = c.CGEN_VERTEX,
+                4 => changed.alphaGen = c.AGEN_VERTEX,
+                5 => texture.bundle[0].image[0] = &images[8],
+                6 => changed.bundle[0].numImageAnimations = 2,
+                7 => changed.bundle[0].isVideoMap = 1,
+                8 => {
+                    texture.bundle[0].numTexMods = 1;
+                    for (&mods) |*m| m[0][0].type = c.TMOD_SCROLL;
+                },
+                9 => texture.bundle[0].tcGen = c.TCGEN_LIGHTMAP,
+                10 => stages[1].bundle[0].tcGen = c.TCGEN_TEXTURE,
+                11 => {
+                    changed.bundle[1].image[0] = &images[9];
+                    changed.bundle[1].tcGen = c.TCGEN_TEXTURE;
+                },
+                12 => {
+                    changed.adjustColorsForFog = c.ACFF_MODULATE_RGB;
+                    b.fog = 1 + cast(c_int, pick(r, 3));
+                },
+                13 => ent.e.hModel = 1, // a door
+                14 => {
+                    s_soft(1);
+                    ent.e.reType = c.RT_SPRITE;
+                    ent.e.radius = 100;
+                    shader.cullType = c.CT_TWO_SIDED;
+                    shader.polygonOffset = 0;
+                },
+                15 => s_cvar(@backingInt(Cvar.lightmap), 1),
+                16 => shader.stages[2] = null,
+                17 => c.backEnd.currentEntity = &c.tr.worldEntity,
+                18 => {
+                    // (nothing in the way: a reflection that the processor has to place)
+                    fits = true;
+                    const m = &mods[1][0][0];
+                    m.type = c.TMOD_SCALE;
+                    m.scale = .{ 0.5, 2 };
+                },
+                else => unreachable,
+            }
+        }
+        const gpu = i % 3 != 0;
+        s_cvar(model_light, @intFromBool(gpu));
+        const backend_before = c.backEnd;
+        tess_before = tess.*;
+        c.rhi.Draw = &M.draw;
+        for (0..2) |on| {
+            tess.* = tess_before;
+            c.backEnd = backend_before;
+            s_cvar(merge, cast(c_int, on));
+            M.on = on;
+            M.count[on] = 0;
+            _ = one(0, b);
+        }
+        const n = cast(usize, b.verts);
+        const three = M.drawn[0][0..M.count[0]];
+        var rest = M.drawn[1][0..M.count[1]];
+        if (fits) {
+            try testing.expectEqual(three.len, rest.len + 2);
+            const d = &rest[0];
+            try testing.expectEqual(c.RHI_ENV_LAYERS, d.env);
+            try testing.expectEqual(c.RHI_SRC_MULTITEX, cast(c_int, d.source));
+            try testing.expectEqual(three[0].bits, d.bits);
+            try testing.expectEqual(three[0].cull, d.cull);
+            try testing.expectEqual([2]?*c.image_t{ three[0].images[0], three[1].images[0] }, d.images);
+            try testing.expectEqual(gpu and what != 18, d.on_gpu);
+            for (three[0..3]) |*stage| {
+                for (stage.colors[0..n], d.colors[0..n]) |want, got| for (want, got) |x, y| try testing.expect(@max(x, y) - @min(x, y) <= 1);
+            }
+            for ([_]*const [V][2]f32{ &three[0].st[0], &three[2].st[0] }) |want| try testing.expectEqualSlices([2]f32, want[0..n], d.st[0][0..n]);
+            for (three[1].st[0][0..n], d.st[1][0..n]) |want, got| for (want, got) |x, y| {
+                // (the processor's root is an estimate)
+                if (!(@abs(x - y) <= 0.002 * @max(1, @abs(x)))) {
+                    std.debug.print("{any}, not {any}: {any}\n", .{ got, want, d.light });
+                    return error.Different;
+                }
+            };
+            merged[@intFromBool(d.on_gpu)] += 1;
+            // and what comes after them is as it was
+            rest = rest[1..];
+        }
+        const others = if (fits) three[3..] else three;
+        try testing.expectEqual(others.len, rest.len);
+        for (others, rest) |*want, *got| {
+            try testing.expect(got.env != c.RHI_ENV_LAYERS);
+            try testing.expectEqual(want.bits, got.bits);
+            try testing.expectEqual(want.images, got.images);
+            try testing.expectEqual(want.env, got.env);
+            try testing.expectEqual(want.on_gpu, got.on_gpu);
+            try testing.expectEqualSlices([4]u8, want.colors[0..n], got.colors[0..n]);
+            if (want.images[0] != null) try testing.expectEqualSlices([2]f32, want.st[0][0..n], got.st[0][0..n]);
+        }
+
+        // and that is what a map's loading prepares
+        // (it isn't known then what a shader will be on, or in which fog)
+        if (what < 12 or 17 < what or what == 16) {
+            s_cvar(merge, 1);
+            shader.lightmapIndex = c.LIGHTMAP_NONE;
+            shader.optimalStageIteratorFunc = &c.RB_StageIteratorGeneric;
+            c.tr.shaders[0] = &shader;
+            c.tr.numShaders = 1;
+            LayersPrepared.count = .{ 0, 0 };
+            Prepared.runWith(&LayersPrepared.draw);
+            const mirror = shader.sort == c.SS_PORTAL;
+            if (!mirror) try testing.expectEqual(@intFromBool(fits), LayersPrepared.count[1]);
+            if (fits) try testing.expect(LayersPrepared.bits == c.GLS_DEPTHMASK_TRUE);
+        }
+        s_cvar(merge, 0);
+    }
+    std.debug.print("weapons in one draw: {d}, {d} of them by the processor\n", .{ merged[0] + merged[1], merged[0] });
+    try testing.expect(1000 < merged[0] and 1000 < merged[1]);
+}
+
+const LayersPrepared = struct {
+    /// others, those in one draw
+    var count: [2]usize = .{ 0, 0 };
+    var bits: c_ulong = 0;
+    fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
+        const is = d.*.image[1] != null and d.*.texEnv1 == c.RHI_ENV_LAYERS;
+        count[@intFromBool(is)] += 1;
+        if (is) bits = d.*.stateBits;
+    }
+};
 
 // ---- lights for each pixel (r_dlightMode 1), which the C doesn't have -------
 

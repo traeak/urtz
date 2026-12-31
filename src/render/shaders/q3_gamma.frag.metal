@@ -100,6 +100,11 @@ float grainOf_0(float3 place_0, float2 st_0, KernelContext_0 thread* kernelConte
     return sum_0;
 }
 
+float4 layered_0(float4 c_0, float4 shine_0)
+{
+    return mix(saturate(c_0 + shine_0), c_0, float4(c_0.w) );
+}
+
 float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_2)
 {
     if((i_0->clip_0) < 0.0f)
@@ -109,13 +114,13 @@ float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_
     float2 _S20 = i_0->st0_0;
     ;
     float4 _S21 = i_0->color_0;
-    thread float4 c_0 = ((kernelContext_2->tex0_texture_0).sample((kernelContext_2->tex0_sampler_0), (_S20))) * i_0->color_0;
+    thread float4 c_1 = ((kernelContext_2->tex0_texture_0).sample((kernelContext_2->tex0_sampler_0), (_S20))) * i_0->color_0;
     if((kernelContext_2->fs_0->detail_0) > 0.0f)
     {
-        float3 _S22 = c_0.xyz;
+        float3 _S22 = c_1.xyz;
         float _S23 = kernelContext_2->fs_0->detail_0;
         float _S24 = grainOf_0(i_0->local_0, _S20, kernelContext_2);
-        c_0.xyz = _S22 * float3(max(1.0f + _S23 * _S24, 0.0f)) ;
+        c_1.xyz = _S22 * float3(max(1.0f + _S23 * _S24, 0.0f)) ;
     }
     float facing_0;
     if((kernelContext_2->fs_0->mode_0.w) != int(0))
@@ -167,23 +172,30 @@ float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_
         }
         if(env_0 == int(1))
         {
-            c_0 = c_0 * t_0;
+            c_1 = c_1 * t_0;
         }
         else
         {
             if(env_0 == int(2))
             {
-                c_0 = float4(c_0.xyz + t_0.xyz, c_0.w * t_0.w);
+                c_1 = float4(c_1.xyz + t_0.xyz, c_1.w * t_0.w);
             }
             else
             {
                 if(env_0 == int(3))
                 {
-                    c_0 = t_0;
+                    c_1 = t_0;
                 }
                 else
                 {
-                    c_0.xyz = mix(c_0.xyz, t_0.xyz, float3(t_0.w) );
+                    if(env_0 == int(5))
+                    {
+                        c_1 = layered_0(c_1, t_0 * _S21);
+                    }
+                    else
+                    {
+                        c_1.xyz = mix(c_1.xyz, t_0.xyz, float3(t_0.w) );
+                    }
                 }
             }
         }
@@ -207,7 +219,7 @@ float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_
     }
     if(_S30)
     {
-        float a_0 = (c_0.w - 0.5f) / max((fwidth((c_0.w))), 9.9999997473787516e-05f) + 0.5f;
+        float a_0 = (c_1.w - 0.5f) / max((fwidth((c_1.w))), 9.9999997473787516e-05f) + 0.5f;
         if(at_1 == int(3))
         {
             facing_0 = a_0;
@@ -216,16 +228,16 @@ float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_
         {
             facing_0 = 1.0f - a_0;
         }
-        c_0.w = saturate(facing_0);
-        if((c_0.w) <= 0.0f)
+        c_1.w = saturate(facing_0);
+        if((c_1.w) <= 0.0f)
         {
             discard_fragment();
         }
-        return c_0;
+        return c_1;
     }
     if(at_1 == int(1))
     {
-        _S30 = (c_0.w) <= 0.0f;
+        _S30 = (c_1.w) <= 0.0f;
     }
     else
     {
@@ -239,7 +251,7 @@ float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_
     {
         if(at_1 == int(2))
         {
-            _S30 = (c_0.w) >= 0.5f;
+            _S30 = (c_1.w) >= 0.5f;
         }
         else
         {
@@ -254,7 +266,7 @@ float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_
     {
         if(at_1 == int(3))
         {
-            _S30 = (c_0.w) < 0.5f;
+            _S30 = (c_1.w) < 0.5f;
         }
         else
         {
@@ -265,12 +277,12 @@ float4 shade_0(const VSOut_0 thread* i_0, KernelContext_0 thread* kernelContext_
     {
         discard_fragment();
     }
-    return c_0;
+    return c_1;
 }
 
-float4 withGamma_0(float4 c_1, KernelContext_0 thread* kernelContext_3)
+float4 withGamma_0(float4 c_2, KernelContext_0 thread* kernelContext_3)
 {
-    thread float4 _S31 = saturate(c_1);
+    thread float4 _S31 = saturate(c_2);
     float e_0 = kernelContext_3->fs_0->soft_0.x;
     switch(int(kernelContext_3->fs_0->soft_0.y))
     {

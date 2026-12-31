@@ -2290,30 +2290,51 @@ as before with one. At 3440x1440, where the graphics card is the limit, nothing
 changes.
 
 There the helper would even do harm: frames only queue up for the card, and what
-the player does was seen 17 ms later instead of 13. So `Overlap` compares how
-long the jobs took with how long the card or the screen was waited for, and has
-the main thread do the jobs while the wait is the longer one. Then the delay is
-the same as without the helper. Where the processor is the limit it can be a
-little longer (at 640x360 with all effects 2.9 ms instead of 1.7).
+the player does was seen 17 ms later instead of 13. Where the processor is the
+limit the delay can be a little longer with it (at 640x360 with all effects 2.9
+ms instead of 1.7). And a frame that the helper has can't go straight into the
+window, as SDL gives the window's image only to the window's thread; it needs a
+copy, which on a slow card costs more than the helper saves.
 
-A frame that the helper has can't go straight into the window, as SDL gives the
-window's image only to the window's thread; it needs a copy, which on a slow card
-costs more than the helper saves. So where frames could go straight, the main
-thread takes the jobs back as soon as they fit into all the time that it has
-nothing to do, also that spent waiting for the helper; and each time the helper
-didn't last, it is tried again only after twice as long. On an Intel HD 5500,
-with `r_gamma 1` and no effects or anti-aliasing, ms a frame of timed demos,
-means of three or four runs:
+`Overlap` decides, in two steps. How long the card, the screen or the next
+frame's time is waited for says whether the helper can be of use: not if its work
+would fit into that. But it isn't enough to say that it is. The rule used to ask
+for next to no waiting, and at 2000 frames a second getting the window's image
+takes 60 to 90 µs with a card that has nothing to do; so on a Radeon RX 6500 XT
+at 1920x1080 the helper mostly stayed off, though frames are a quarter faster
+with it (and at 3840x2160 a quarter slower). So now it is tried for 24 frames, and
+stays if they were 5% faster than those before. What was right is looked at
+again, each time after twice as long, up to 1280 frames, for the helper to come,
+and ten times as many, for it to go. The longest quarter of the frames doesn't
+count: the first version, with a plain average, took the slow frames after
+loading a map for the usual ones and kept the helper where it did harm.
 
-| | helper's rule before | now | `r_gpuThread 0` |
+Frames a second of a timed demo (Austria, `r_gamma 1`, no effects or
+anti-aliasing), means of four runs, together with the next section:
+
+| | before | now | Quake3e |
 |---|---|---|---|
-| Oaks, 1920x1080 | 8.99 | 8.42 | 8.34 |
-| Turnpike, 1920x1080 | 6.31 | 6.24 | 6.13 |
-| Oaks, 640x360 | 4.50 | 4.52 | |
-| Turnpike, 640x360 | 2.96 | 2.99 | |
+| RX 6500 XT, 1920x1080 | 1963 | 2286 | 2079 |
+| the same with two processor cores | 1825 | 2210 | 1916 |
+| 2560x1440 | 1836 | 1986 | 2074 |
+| 3840x2160 | 1198 | 1218 | 1313 |
+| Intel HD 5500, 320x180 | 710 | 781 | 775 |
+| 1280x720 | 342 | 346 | 369 |
+| 1920x1080 | 190 | 191 | 195 |
 
-Runs of the same differ by up to 0.3. `r_rhiStats 1` says at the end how many
-frames the helper had.
+Runs of the same on the Intel differ by up to 4%. Two longer demos there, with the
+slowest frames too (two or three runs each):
+
+| | before | now | slowest 1% | longest frame |
+|---|---|---|---|---|
+| Oaks, 1920x1080 | 134 | 141 | 77, now 82 | 36 ms, now 16 |
+| Turnpike, 1920x1080 | 167 | 180 | 88, now 107 | 35 ms, now 15 |
+| Oaks, 640x360 | 285 | 312 | 158, now 169 | 9 ms, now 8 |
+| Turnpike, 640x360 | 412 | 449 | 180, now 213 | 12 ms, now 10 |
+
+`r_rhiStats 1` says at the end how many frames the helper had. In a game it seldom
+has any on a fast computer: there the frames wait for `com_maxfps`, which Urban
+Terror keeps between 30 and 125.
 
 (A trap for such comparisons: with a new profile `Glue_GPU_FinishInit` sets
 `r_picmip 1` and a cheaper texture filter, unless `r_lastValidRenderer` is
@@ -2337,6 +2358,32 @@ already "SDL GPU (vulkan)".)
   menus do need it.
 * The helper mustn't print or read settings: `complain` keeps what it has to say
   for the main thread.
+
+### Weapons in one draw instead of three
+
+Most of the game's weapons, and shiny parts of its players, have three stages: the
+texture with the light on the model, a reflection added to it, and the texture
+again over both by its alpha, which says how dull it is. Drawn by the graphics
+card that is `lerp(saturate(c + e), c, c.a)` (`layered` in `q3.slang`).
+`layers.zig` recognises them, and `drawLayers` in `shade.zig` draws them once; the
+shader itself keeps its stages, so in any case that isn't quite this one (fog in
+the colours, an alpha test, `r_lightmap`, something else on the way) all three are
+drawn as before. `r_mergeLayers 0` always does.
+
+* On Austria that is 14340 fewer draws in 1841 frames. An Intel HD 5500 gains 3%
+  at 1280x720, a Radeon RX 6500 XT 6% with one processor core and 2% at 3840x2160.
+  With all effects and 8 samples a pixel at 3440x1440 an RX 6700 XT gains 1% there
+  and 2.6% on Turnpike.
+* Where the light is worked out by the graphics card, so are the reflection's
+  coordinates (`reflection`): the vertex has no room for them next to the normal.
+  They need the eye and how far the texture is moved, which are in the light
+  (`gpuModelLight_t`).
+* The picture is the same but for rounding: at 3440x1440 some dozens to a thousand
+  pixels differ, by 1. Sharpening and the smoothing of edges make more of it at a
+  few: with all effects 3 to 16 pixels differ by more than 8.
+* What the card did in the way of leaves and fences through `fsMain` got a small
+  shader of its own for a trial. It gained nothing on the Intel (0.6%, less than
+  runs differ), so it isn't there.
 
 ### What eight samples a pixel cost
 

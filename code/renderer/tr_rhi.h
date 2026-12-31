@@ -57,6 +57,10 @@ typedef enum {
 	RHI_STENCIL_NONZERO     /* draw only where the count isn't 0 */
 } rhiStencil_t;
 
+/* texEnv1: the lit first image, the second lit the same way added to it, and the first again over
+   both by its alpha (src/render/layers.zig) */
+#define RHI_ENV_LAYERS	0x10000
+
 typedef struct {
 	rhiSource_t		source;
 	rhiPrimitive_t	primitive;
@@ -77,8 +81,10 @@ typedef struct {
 	const byte		*colors;		/* 4 bytes per vertex, or NULL for 'color' */
 	float			color[4];
 
+
 	/* != NULL: 4 floats per vertex, and instead of 'colors' the light on a model, worked out from
-	   them on the GPU (r_modelLight).  Not with a second image or 'light' */
+	   them on the GPU (r_modelLight).  Not with 'light', and with a second image
+	   only as RHI_ENV_LAYERS, whose coordinates the GPU works out too, by 'eye' and 'moved' */
 	const float		*normals;
 	const gpuModelLight_t	*modelLight;
 
@@ -86,7 +92,7 @@ typedef struct {
 	struct image_s	*image[2];
 	const float		*st[2];			/* 2 floats per vertex */
 	int				stStride[2];	/* bytes */
-	int				texEnv1;		/* GL_MODULATE / GL_ADD / GL_REPLACE / GL_DECAL */
+	int				texEnv1;		/* GL_MODULATE / GL_ADD / GL_REPLACE / GL_DECAL / RHI_ENV_LAYERS */
 
 	/* light[3] != 0: the light of a dynamic light, for each pixel
 	   (r_dlightMode).  Its place in the space of xyz, and 1 / how far it
