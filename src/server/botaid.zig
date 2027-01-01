@@ -42,7 +42,12 @@ pub const Fix = struct {
     const op_const = 8;
 
     pub fn apply(fix: Fix, code: []u8) bool {
-        if (code.len < fix.at + 5 or std.hash.Crc32.hash(code) != fix.crc) return false;
+        return fix.put(code, std.hash.Crc32.hash(code));
+    }
+
+    /// The same, for more than one: crc is the code's before any
+    pub fn put(fix: Fix, code: []u8, crc: u32) bool {
+        if (code.len < fix.at + 5 or crc != fix.crc) return false;
         const number = code[fix.at + 1 ..][0..4];
         if (code[fix.at] != op_const or std.mem.readInt(u32, number, .little) != fix.was) return false;
         std.mem.writeInt(u32, number, fix.is, .little);

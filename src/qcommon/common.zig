@@ -459,14 +459,24 @@ export fn Com_HashKey(string: [*]const u8, maxlen: c_int) c_int {
 export fn Com_RealTime(qtime: ?*align(1) c.qtime_t) c_int {
     const t = c.time(null);
     if (qtime) |q| {
-        const tms = c.localtime(&t);
-        if (tms != null) {
-            inline for (.{ "tm_sec", "tm_min", "tm_hour", "tm_mday", "tm_mon", "tm_year", "tm_wday", "tm_yday", "tm_isdst" }) |f| {
-                @field(q, f) = @field(tms.*, f);
-            }
-        }
+        // (the game asks in every player's move, and it took 8 us there)
+        if (real_time == null or real_time.?.at != t) real_time = inSeconds(t);
+        if (real_time) |last| q.* = last.is;
     }
     return @truncate(t);
+}
+/// the last second someone asked about
+var real_time: ?Second = null;
+const Second = struct { at: c.time_t, is: c.qtime_t };
+
+fn inSeconds(t: c.time_t) ?Second {
+    const tms = c.localtime(&t);
+    if (tms == null) return null;
+    var q: c.qtime_t = undefined;
+    inline for (.{ "tm_sec", "tm_min", "tm_hour", "tm_mday", "tm_mon", "tm_year", "tm_wday", "tm_yday", "tm_isdst" }) |f| {
+        @field(q, f) = @field(tms.*, f);
+    }
+    return .{ .at = t, .is = q };
 }
 
 extern fn acos(x: f64) f64;

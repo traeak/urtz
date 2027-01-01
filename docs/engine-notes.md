@@ -2959,9 +2959,33 @@ Tried and left out: a list of numbers for `SV_AreaEntities` instead of the
 entities' own links (0.25 ms at best). Copies of their boxes would be quicker
 to search but wrong: the game changes some without linking them again.
 
-What bots don't show is the players' own moves: one real player at 125 fps
-took about 0.06 ms a move, which would be some 12 ms a frame for 32. That is
-the game's code and its traces, and likely the largest part of a full server.
+### The players' moves, and the ban list
+
+What bots don't show is the players' own moves. Measured with 32 stand-ins
+made inside the server: clients like any other to the game, that run, turn,
+jump and shoot with 125 moves a second each. Same computer, free for all,
+milliseconds a frame:
+
+| | Turnpike | Abbey |
+|---|---|---|
+| all | 23.3 -> 12.9 | 23.6 -> 12.0 |
+| the 224 moves | 18.3 -> 7.9 | 19.0 -> 7.5 |
+
+Half of a move was Urban Terror 4.3.4's list of banned addresses. In each one
+the game goes through all 4096 places of it, banned or not, to take off bans
+that are over (`func252067`, called only from `func150692`), and asks for the
+time of day to do so. Their ends are in minutes. So the server puts a system
+call of its own in the place of that one call when it loads the game
+(`src/server/bans.zig`, as with the slip with the flags above: in memory, only if
+the code's CRC is that version's; always, whatever `bot_smarter` is), and does
+the same once a server frame. A ban may so last a frame longer. Compared with
+the game's own function on the list after each of 119,000 moves, with made-up
+bans: no difference.
+
+`Com_RealTime` keeps its answer for the second: `localtime` took 8 us.
+
+Of the 36 us that a move still takes, 14 are its six traces, 3 to 7 its two
+`SV_PointContents`, about 1 each linking the player and looking what is near.
 
 The game's side of such a match (a recorded one, 31 bots on Turnpike, same
 computer, basic settings) takes about 4.0 ms a frame at 640x360 where the

@@ -24,6 +24,7 @@
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("server_c");
+const bans = @import("bans.zig");
 const botaid = @import("botaid.zig");
 const botroutes = @import("botroutes.zig");
 const lagcap = @import("lagcap.zig");
@@ -335,6 +336,15 @@ const milliseconds = if (@import("builtin").os.tag == .windows) struct {
 
 // ---- the system calls ---------------------------------------------------------
 
+/// In place of the game's own function (bans.zig)
+fn expireBans(a: Args) void {
+    if (!bans.due(c.sv.time)) return;
+    var now = std.mem.zeroes(c.qtime_t);
+    _ = c.Com_RealTime(&now);
+    const list: [*]align(1) bans.Ban = @ptrCast(c.VM_ArgArray(a[0], bans.at, bans.count, @sizeOf(bans.Ban)) orelse return);
+    bans.expire(list[0..bans.count], bans.minute(&now));
+}
+
 /// SV_GameSystemCalls: the game module is making a system call
 export fn SV_GameSystemCalls(a: Args) callconv(.c) isize {
     lagcap.restore();
@@ -449,6 +459,10 @@ export fn SV_GameSystemCalls(a: Args) callconv(.c) isize {
                 },
                 else => {},
             };
+            if (bans.is(a[0])) {
+                expireBans(a);
+                return 0;
+            }
             return botlibCall(a);
         },
     }
@@ -640,6 +654,7 @@ export fn SV_RestartGameProgs() void {
     _ = c.VM_Call(c.gvm, c.GAME_SHUTDOWN, @as(c_int, c.qtrue));
     lagcap.reset();
     fairmode.reset();
+    bans.restart();
     c.gvm = c.VM_Restart(c.gvm);
     if (c.gvm == null) Com_Error(c.ERR_FATAL, "VM_Restart on game failed");
     initGameVM(true);
@@ -655,7 +670,10 @@ fn toUint(f: f32) c_uint {
 
 extern var vm_codeFix: ?*const fn ([*]u8, c_int) callconv(.c) void; // src/vm/vm.zig
 fn fixGame(code: [*]u8, len: c_int) callconv(.c) void {
-    if (botaid.fixGame(code[0..cast(usize, len)])) c.Com_Printf("bot_smarter: the bots of the red team will know when they have the flag\n");
+    const all = code[0..cast(usize, len)];
+    const crc = std.hash.Crc32.hash(all);
+    if (botaid.fixGame(all)) c.Com_Printf("bot_smarter: the bots of the red team will know when they have the flag\n");
+    bans.fixGame(all, crc);
 }
 
 /// SV_InitGameProgs: on a map change, not on a map_restart
@@ -672,6 +690,7 @@ export fn SV_InitGameProgs() void {
     lagcap.reset();
     fairmode.reset();
     botaid.flags_known = false;
+    bans.forget();
     if (!@import("builtin").is_test) vm_codeFix = fixGame;
     c.gvm = c.VM_Create("qagame", SV_GameSystemCalls, toUint(c.Cvar_VariableValue("vm_game")));
     if (!@import("builtin").is_test) vm_codeFix = null;

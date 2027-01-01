@@ -1448,6 +1448,17 @@ pub fn build(b: *std.Build) void {
     const botaid_run = b.addRunArtifact(b.addTest(.{ .root_module = botaid_mod }));
     b.step("test-botaid", "Test bot_smarter").dependOn(&botaid_run.step);
     test_step.dependOn(&botaid_run.step);
+    // Who takes off bans that are over (src/server/bans.zig).
+    const bans_mod = zmod(b, .{
+        .root_source_file = b.path("src/server/bans_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = &.{.{ .name = "server_c", .module = server_c.createModule() }},
+    });
+    const bans_run = b.addRunArtifact(b.addTest(.{ .root_module = bans_mod }));
+    b.step("test-bans", "Test the end of bans").dependOn(&bans_run.step);
+    test_step.dependOn(&bans_run.step);
     // Who is held back to a least ping (src/server/pingfloor.zig), and the
     // packets that wait (src/net/netsim.zig).
     const floor_mod = zmod(b, .{
