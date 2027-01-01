@@ -17,6 +17,8 @@ var sounds: c.cvar_t = undefined;
 export var sv_antiWallhackSounds: [*c]c.cvar_t = &sounds;
 var hiding: c.cvar_t = undefined;
 export var sv_antiWallhack: [*c]c.cvar_t = &hiding;
+var logging: c.cvar_t = undefined;
+export var sv_antiWallhackLog: [*c]c.cvar_t = &logging;
 export fn Com_Printf(_: [*:0]const u8, ...) void {}
 
 var clients: [4]c.client_t = undefined;
@@ -61,6 +63,7 @@ fn start() void {
     fps.integer = 20;
     lead.value = 50;
     sounds.value = 0;
+    logging.integer = 0;
     // long after anything a test before this left behind
     time += 100000;
     sv.time = time;
@@ -213,6 +216,29 @@ test "how far away each sound is heard" {
     ents[1].s.event = 39;
     hide.listen();
     try testing.expect(sent());
+}
+
+test "nobody looks for whom they hear" {
+    start();
+    wall_end = -10000; // in view
+    ents[1].s.event = 31;
+    hide.listen();
+    looks = 0;
+    try testing.expect(sent());
+    try testing.expectEqual(0, looks);
+    // but for the log, which wants to know who was seen
+    logging.integer = 1;
+    try testing.expect(sent());
+    try testing.expect(0 < looks);
+    // and when it is quiet again
+    logging.integer = 0;
+    sv.time += 5000;
+    looks = 0;
+    try testing.expect(sent());
+    try testing.expect(0 < looks);
+    sv.time += 5000;
+    wall_end = 10000;
+    try testing.expect(!sent());
 }
 
 test "sv_antiWallhackSounds: only footsteps are heard further away" {

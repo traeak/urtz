@@ -213,6 +213,42 @@ fn inPvs(ent: *const c.svEntity_t, pvs: [*c]const u8) bool {
     return ent.lastCluster != 0;
 }
 
+/// The entities that anyone may be sent.  Nothing moves while the snapshots of
+/// a frame are made, so those are looked for once and not for each client:
+/// the game has them a kilobyte apart.
+const Linked = struct {
+    num: u16,
+    area: c_int,
+    area2: c_int,
+    flags: c_int,
+    misnumbered: bool,
+
+    var all: [c.MAX_GENTITIES]Linked = undefined;
+    var len: usize = 0;
+    var made = false;
+
+    fn list() []const Linked {
+        if (!made) make();
+        return all[0..len];
+    }
+
+    fn make() void {
+        len = 0;
+        var e: c_int = 0;
+        while (e < c.sv.num_entities) : (e += 1) {
+            const ent: *c.sharedEntity_t = c.SV_GentityNum(e);
+            if (ent.r.linked == 0) continue; // never send entities that aren't linked in
+            const misnumbered = ent.s.number != e;
+            if (ent.r.svFlags & c.SVF_NOCLIENT != 0 and !misnumbered) continue;
+            const sv_ent = &c.sv.svEntities[cast(usize, e)];
+            all[len] = .{ .num = cast(u16, e), .area = sv_ent.areanum, .area2 = sv_ent.areanum2, .flags = ent.r.svFlags, .misnumbered = misnumbered };
+            len += 1;
+        }
+        made = true;
+    }
+};
+const for_some = c.SVF_NOCLIENT | c.SVF_SINGLECLIENT | c.SVF_NOTSINGLECLIENT | c.SVF_CLIENTMASK;
+
 /// SV_AddEntitiesVisibleFromPoint.  `watcher`: who isn't sent players that
 /// are behind walls (sv_antiWallhack), if anyone, or whose sight is only looked
 /// at (sv_antiWallhackLog); what a portal's camera sees is always sent
@@ -227,26 +263,39 @@ fn addVisibleFrom(origin: [*c]const f32, frame: *c.clientSnapshot_t, seen: *Seen
     frame.areabytes = c.CM_WriteAreaBits(&frame.areabits, area);
     const pvs = c.CM_ClusterPVS(cluster);
 
-    var e: c_int = 0;
-    while (e < c.sv.num_entities) : (e += 1) {
+    // most are in the viewer's area, and the others in few
+    var last_area: c_int = -2;
+    var last_open = false;
+    const open = struct {
+        fn open(from: c_int, to: c_int, last: *c_int, was: *bool) bool {
+            if (last.* != to) {
+                was.* = c.CM_AreasConnected(from, to) != 0;
+                last.* = to;
+            }
+            return was.*;
+        }
+    }.open;
+
+    for (Linked.list()) |*one| {
+        const e: c_int = one.num;
+        const sv_ent = &c.sv.svEntities[one.num];
         const ent: *c.sharedEntity_t = c.SV_GentityNum(e);
-        if (ent.r.linked == 0) continue; // never send entities that aren't linked in
-        if (ent.s.number != e) {
+        if (one.misnumbered and ent.s.number != e) {
             Com_DPrintf("FIXING ENT->S.NUMBER!!!\n");
             ent.s.number = e;
         }
-        if (hidden(ent, frame.ps.clientNum)) continue;
+        if (one.flags & for_some != 0 and hidden(ent, frame.ps.clientNum)) continue;
 
-        const sv_ent: *c.svEntity_t = c.SV_SvEntityForGentity(ent);
-        if (sv_ent.snapshotCounter == c.sv.snapshotCounter) continue; // through a portal, already
-        if (ent.r.svFlags & c.SVF_BROADCAST != 0) {
+        if (one.flags & c.SVF_BROADCAST != 0) {
+            if (sv_ent.snapshotCounter == c.sv.snapshotCounter) continue; // through a portal, already
             if (watcher != null) view.note(e, .always);
             seen.add(sv_ent, ent);
             continue;
         }
         // blocked by a door?  (doors can straddle two areas)
-        if (c.CM_AreasConnected(area, sv_ent.areanum) == 0 and c.CM_AreasConnected(area, sv_ent.areanum2) == 0) continue;
+        if (!open(area, one.area, &last_area, &last_open) and c.CM_AreasConnected(area, one.area2) == 0) continue;
         if (!inPvs(sv_ent, pvs)) continue;
+        if (sv_ent.snapshotCounter == c.sv.snapshotCounter) continue; // through a portal, already
         if (watcher) |client| {
             const why = hide.why(client, origin[0..3], ent);
             view.note(e, why);
@@ -255,7 +304,7 @@ fn addVisibleFrom(origin: [*c]const f32, frame: *c.clientSnapshot_t, seen: *Seen
         seen.add(sv_ent, ent);
 
         // a portal shows what its camera sees
-        if (ent.r.svFlags & c.SVF_PORTAL != 0) {
+        if (one.flags & c.SVF_PORTAL != 0) {
             if (ent.s.generic1 != 0) {
                 const reach: f32 = cast(f32, ent.s.generic1);
                 var distance: f32 = 0;
@@ -375,6 +424,11 @@ export fn SV_SendMessageToClient(msg: *c.msg_t, client: *c.client_t) void {
 
 /// SV_SendClientSnapshot: also by SV_FinalMessage
 export fn SV_SendClientSnapshot(client: *c.client_t) void {
+    Linked.made = false;
+    send(client);
+}
+
+fn send(client: *c.client_t) void {
     buildSnapshot(client);
     // bots ask for theirs themselves
     if (client.gentity != null and client.gentity.*.r.svFlags & c.SVF_BOT != 0) return;
@@ -405,6 +459,7 @@ export fn SV_SendClientSnapshot(client: *c.client_t) void {
 export fn SV_SendClientMessages() void {
     view.check();
     if (c.sv_antiWallhack.*.integer != 0 or view.on()) hide.listen();
+    Linked.made = false; // (the game has run)
     for (slots.all()) |*client| {
         if (client.state == c.CS_FREE) continue;
         if (client.downloadName[0] != 0) continue; // downloading: no snapshots
@@ -422,7 +477,7 @@ export fn SV_SendClientMessages() void {
             }
             continue;
         }
-        SV_SendClientSnapshot(client);
+        send(client);
     }
 }
 

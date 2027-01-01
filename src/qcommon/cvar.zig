@@ -441,12 +441,59 @@ pub export fn Cvar_Restart_f() callconv(.c) void {
 
 var info: [c.MAX_INFO_STRING]u8 = undefined;
 
+/// What the last info string was made of.  The game asks for the server's a
+/// few times a frame, and putting a pair into a string means looking through
+/// those it has: 0.3 ms with an i7-5500U.
+const Made = struct {
+    const Of = struct { cvar: *const Cvar, count: c_int };
+    bit: c_int = 0,
+    of: [128]Of = undefined,
+    len: usize = 0,
+    text: [c.MAX_INFO_STRING]u8 = undefined,
+
+    /// Whether the same cvars are as they were.  (An index isn't used twice,
+    /// and a cvar's modificationCount only grows.)
+    fn same(m: *const Made, bit: c_int) bool {
+        if (bit == 0 or m.bit != bit) return false;
+        var n: usize = 0;
+        var v = cvar_vars;
+        while (v != null) : (v = v.*.next) {
+            if (v.*.flags & bit == 0) continue;
+            if (m.len <= n or m.of[n].cvar != @as(*const Cvar, v) or m.of[n].count != v.*.modificationCount) return false;
+            n += 1;
+        }
+        return n == m.len;
+    }
+};
+var made: Made = .{};
+
 /// The cvars with the flag, as an info string
 export fn Cvar_InfoString(bit: c_int) [*c]u8 {
+    // (a copy each time: what is given out may be written to)
+    if (made.same(bit)) {
+        const len = std.mem.len(@as([*:0]const u8, @ptrCast(&made.text)));
+        @memcpy(info[0 .. len + 1], made.text[0 .. len + 1]);
+        return &info;
+    }
+    made.bit = 0;
     info[0] = 0;
+    var n: usize = 0;
+    var keep = true;
     var v = cvar_vars;
     while (v != null) : (v = v.*.next) {
-        if (v.*.flags & bit != 0) _ = c.Info_SetValueForKey(&info, v.*.name, v.*.string);
+        if (v.*.flags & bit == 0) continue;
+        // (what doesn't fit is said each time)
+        if (c.Info_SetValueForKey(&info, v.*.name, v.*.string) != 0 or made.of.len <= n) {
+            keep = false;
+        } else {
+            made.of[n] = .{ .cvar = v, .count = v.*.modificationCount };
+            n += 1;
+        }
+    }
+    if (keep) {
+        made.len = n;
+        made.text = info;
+        made.bit = bit;
     }
     return &info;
 }
@@ -523,6 +570,7 @@ fn testReset() callconv(.c) void {
     cvar_modifiedFlags = 0;
     cvar_indexes = std.mem.zeroes(@TypeOf(cvar_indexes));
     cvar_numIndexes = 0;
+    made.bit = 0;
     hash_table = @splat(null);
 }
 

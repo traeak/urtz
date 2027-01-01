@@ -13,6 +13,8 @@ export var sv_fps: [*c]c.cvar_t = &fps;
 var zero: c.cvar_t = undefined;
 export var sv_antiWallhackLead: [*c]c.cvar_t = &zero;
 export var sv_antiWallhackSounds: [*c]c.cvar_t = &zero;
+var logging: c.cvar_t = undefined;
+export var sv_antiWallhackLog: [*c]c.cvar_t = &logging;
 
 var clients: [3]c.client_t = undefined;
 var states: [3]c.playerState_t = undefined;
@@ -50,6 +52,7 @@ fn start() void {
     states = @splat(std.mem.zeroes(c.playerState_t));
     ents = @splat(std.mem.zeroes(c.sharedEntity_t));
     zero = std.mem.zeroes(c.cvar_t);
+    logging.integer = 1;
     fps.integer = 20;
     svs.clients = &clients;
     svs.numClients = 3;

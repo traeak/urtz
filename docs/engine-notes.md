@@ -2928,6 +2928,49 @@ and 4.2, its four blurs 4.6 and 3.9, drawing the depths again 3.1 and nothing.
   up for delayed packets instead of releasing them up to a tick late.
   `com_dropsim` simulates loss.
 
+## A server with 32 players
+
+Measured on a Chromebox (i7-5500U), one server on a core, 32 bots that were
+sent everything players are (bots normally aren't sent anything), a frame
+every 50 ms. Milliseconds a frame, before and after:
+
+| | Turnpike FFA | Abbey CTF |
+|---|---|---|
+| all | 19.1 -> 16.4 | 23.2 -> 18.9 |
+| the server's settings for the game | 1.4 -> 0.1 | 4.4 -> 0.2 |
+| who is behind a wall (`sv_antiWallhack`) | 2.9 -> 1.8 | 0.3 -> 0.2 (varies) |
+| what else each player can see | 1.7 -> 1.2 | 0.8 -> 0.6 |
+| writing and sending it | 3.2 -> 3.2 | 2.3 -> 2.3 |
+| the bots' thinking (players don't need it) | 5.4 -> 5.3 | 9.9 -> 10.0 |
+
+What changed:
+
+* The game asks for the server's settings (`G_GET_SERVERINFO`) several times
+  a frame, and each time they were put together anew. `Cvar_InfoString`
+  keeps the last one until one of its cvars changes.
+* Who is heard is sent, seen or not, so `hide.why` listens before it looks;
+  looking is what takes time. With `sv_antiWallhackLog` or
+  `sv_antiWallhackView` it still looks first, as those tell why. Someone who
+  was both heard and seen doesn't get the half second of "just seen" once the
+  sound is over, unless seen again.
+* The entities that may be sent are gathered once a frame instead of for each
+  player (`Linked` in `snapshot.zig`).
+Tried and left out: a list of numbers for `SV_AreaEntities` instead of the
+entities' own links (0.25 ms at best). Copies of their boxes would be quicker
+to search but wrong: the game changes some without linking them again.
+
+What bots don't show is the players' own moves: one real player at 125 fps
+took about 0.06 ms a move, which would be some 12 ms a frame for 32. That is
+the game's code and its traces, and likely the largest part of a full server.
+
+The game's side of such a match (a recorded one, 31 bots on Turnpike, same
+computer, basic settings) takes about 4.0 ms a frame at 640x360 where the
+usual demo takes 2.3, and 7.6 instead of 5.3 at 1920x1080. The two don't look
+at the same things, and the busy one is only 448 frames long. Of the 1.7 ms
+more, about 0.65 go to handing draws to the graphics card (`UrtGpu_Draw`, SDL
+and the driver: 0.74 -> 1.39) and 0.2 to preparing surfaces; the rest is
+spread thin.
+
 ## SDL3 platform layer (client)
 
 The client talks to SDL3 only through `src/platform/`; `code/unix/plat_glue.c`

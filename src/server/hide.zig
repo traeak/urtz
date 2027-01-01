@@ -136,6 +136,12 @@ pub fn why(client: *const c.client_t, eye: *const [3]f32, ent: *const c.sharedEn
     const team = me.persistant[c.PERS_TEAM];
     if (team == c.TEAM_SPECTATOR or (team != c.TEAM_FREE and team == them.persistant[c.PERS_TEAM])) return .always;
 
+    // whoever is heard is sent, seen or not: no need to look, unless someone
+    // wants to know (sv_antiWallhackLog, sv_antiWallhackView)
+    if (!exact and c.sv_antiWallhackLog.*.integer == 0) {
+        if (canHear(eye, ent)) |sound| return sound;
+    }
+
     CM_SightBetween(cast(c_int, viewer), num);
     if (within(seen[viewer][other], keep)) {
         // looked at again before that is over, so that nobody comes and goes
