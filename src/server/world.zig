@@ -202,23 +202,28 @@ const Area = struct {
     maxs: [*c]const f32,
     list: [*c]c_int,
     count: c_int = 0,
+    /// the game's, one every `size` bytes (SV_GentityNum)
+    entities: usize,
+    size: usize,
     maxcount: c_int,
 
     /// SV_AreaEntities_r
     fn search(area: *Area, sector: *const Sector) void {
         var check = sector.entities;
         while (check != null) : (check = check.*.nextEntityInWorldSector) {
-            const r = &c.SV_GEntityForSvEntity(check).*.r;
-            for (0..3) |i| {
-                if (area.maxs[i] < r.absmin[i] or r.absmax[i] < area.mins[i]) break;
-            } else {
-                if (area.maxcount <= area.count) {
-                    Com_Printf("SV_AreaEntities: MAXCOUNT\n");
-                    return;
-                }
-                area.list[cast(usize, area.count)] = cast(c_int, check - @as([*c]c.svEntity_t, &c.sv.svEntities));
-                area.count += 1;
+            const num = cast(usize, check - @as([*c]c.svEntity_t, &c.sv.svEntities));
+            const ent: *align(4) const c.sharedEntity_t = @ptrFromInt(area.entities + num * area.size);
+            const r = &ent.r;
+            // (all at once: which of them is apart can't be foretold)
+            var apart = false;
+            for (0..3) |i| apart = apart or area.maxs[i] < r.absmin[i] or r.absmax[i] < area.mins[i];
+            if (apart) continue;
+            if (area.maxcount <= area.count) {
+                Com_Printf("SV_AreaEntities: MAXCOUNT\n");
+                return;
             }
+            area.list[cast(usize, area.count)] = cast(c_int, num);
+            area.count += 1;
         }
         const axis = sector.axis orelse return;
         if (sector.dist < area.maxs[axis]) area.search(sector.children[0]);
@@ -229,7 +234,7 @@ const Area = struct {
 /// SV_AreaEntities: the entities whose boxes touch this one (a map model
 /// itself may not)
 export fn SV_AreaEntities(mins: [*c]const f32, maxs: [*c]const f32, list: [*c]c_int, maxcount: c_int) c_int {
-    var area: Area = .{ .mins = mins, .maxs = maxs, .list = list, .maxcount = maxcount };
+    var area: Area = .{ .mins = mins, .maxs = maxs, .list = list, .maxcount = maxcount, .entities = @intFromPtr(c.sv.gentities), .size = cast(usize, c.sv.gentitySize) };
     area.search(&sectors[0]);
     return area.count;
 }

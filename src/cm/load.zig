@@ -20,6 +20,7 @@
 //! than in blocks of their own reached by index arithmetic across the hunk.
 const std = @import("std");
 const cast = @import("cast").cast;
+const near = @import("near.zig");
 const bsp = @import("bsp");
 
 // ---- code/qcommon/cm_local.h ------------------------------------------------
@@ -552,6 +553,7 @@ pub export fn CM_LoadMap(name: ?[*:0]const u8, clientload: c_int, checksum: *c_i
     }
 
     // Free old stuff.
+    near.clear();
     cm = std.mem.zeroes(ClipMap);
     CM_ClearLevelPatches();
 
@@ -589,6 +591,7 @@ pub export fn CM_LoadMap(name: ?[*:0]const u8, clientload: c_int, checksum: *c_i
 
     CM_InitBoxHull();
     CM_FloodAreaConnections();
+    near.make();
 
     // Cached if the server loaded it.
     if (clientload == 0) {
@@ -599,6 +602,7 @@ pub export fn CM_LoadMap(name: ?[*:0]const u8, clientload: c_int, checksum: *c_i
 }
 
 export fn CM_ClearMap() void {
+    near.clear();
     cm = std.mem.zeroes(ClipMap);
     CM_ClearLevelPatches();
 }

@@ -17,6 +17,7 @@ const std = @import("std");
 const cast = @import("cast").cast;
 const load = @import("load.zig");
 const query = @import("query.zig");
+const near = @import("near.zig");
 
 const vec3 = [3]f32;
 const Plane = load.Plane;
@@ -596,6 +597,184 @@ fn traceCapsuleThroughCapsule(tw: *TraceWork, model: c_int) void {
     traceThroughSphere(tw, bottom, radius, starttop, endtop);
 }
 
+/// traceThroughBrush for a box, with the brush's planes as near.zig has them
+pub fn traceThroughFours(tw: *TraceWork, from: *const load.Brush, fours: []const near.Four) void {
+    if (fours.len == 0) return;
+    load.c_brush_traces +%= 1;
+
+    const V4 = near.V4;
+    const none: V4 = @splat(0);
+    var enterFrac: f32 = -1;
+    var leaveFrac: f32 = 1;
+    var lead: usize = 0;
+    var getout = false;
+    var startout = false;
+    for (fours, 0..) |*four, group| {
+        // The plane distances adjusted for mins/maxs: tw.offsets' corner.
+        var corner: [3]V4 = undefined;
+        for (&corner, 0..) |*x, i| {
+            x.* = @select(f32, four.normal[i] < none, @as(V4, @splat(tw.size[1][i])), @as(V4, @splat(tw.size[0][i])));
+        }
+        const dist = four.dist - (corner[0] * four.normal[0] + corner[1] * four.normal[1] + corner[2] * four.normal[2]);
+        const d1 = near.dot4(tw.start, &four.normal) - dist;
+        const d2 = near.dot4(tw.end, &four.normal) - dist;
+        const out1 = four.there & (none < d1);
+        const out2 = four.there & (none < d2);
+        // Completely in front of one of them (an epsilon is a float too).
+        if (@reduce(.Or, out1 & ((@as(V4, @splat(SURFACE_CLIP_EPSILON)) <= d2) | (d1 <= d2)))) return;
+        getout = getout or @reduce(.Or, out2);
+        startout = startout or @reduce(.Or, out1);
+
+        var crossed: u4 = @bitCast(four.there & ~((d1 <= none) & (d2 <= none)));
+        while (crossed != 0) : (crossed &= crossed - 1) {
+            const k = @ctz(crossed);
+            const a: [4]f32 = d1;
+            const z: [4]f32 = d2;
+            if (z[k] < a[k]) { // enter
+                var f: f32 = cast(f32, (@as(f64, a[k]) - SURFACE_CLIP_EPSILON) / @as(f64, a[k] - z[k]));
+                if (f < 0) f = 0;
+                if (enterFrac < f) {
+                    enterFrac = f;
+                    lead = group * 4 + k;
+                }
+            } else { // leave
+                var f: f32 = cast(f32, (@as(f64, a[k]) + SURFACE_CLIP_EPSILON) / @as(f64, a[k] - z[k]));
+                if (1 < f) f = 1;
+                if (f < leaveFrac) leaveFrac = f;
+            }
+        }
+    }
+    if (!startout) {
+        tw.trace.startsolid = 1;
+        if (!getout) {
+            tw.trace.allsolid = 1;
+            tw.trace.fraction = 0;
+            tw.trace.contents = from.contents;
+        }
+        return;
+    }
+    if (enterFrac < leaveFrac and -1 < enterFrac and enterFrac < tw.trace.fraction) {
+        if (enterFrac < 0) enterFrac = 0;
+        const side = &from.sides.?[lead];
+        tw.trace.fraction = enterFrac;
+        tw.trace.plane = side.plane.?.*;
+        tw.trace.surfaceFlags = side.surfaceFlags;
+        tw.trace.contents = from.contents;
+    }
+}
+
+/// The same as the functions above and below, through the map as near.zig has
+/// it.
+const Walk = struct {
+    tw: *TraceWork,
+    n: *const near.Near,
+    limits: near.Limits,
+
+    fn init(tw: *TraceWork, n: *const near.Near) Walk {
+        return .{ .tw = tw, .n = n, .limits = .of(tw.bounds[0], tw.bounds[1]) };
+    }
+
+    /// traceThroughLeaf's brushes; whether the trace is over
+    fn brushes(w: *const Walk, list: []const near.Entry) bool {
+        for (list) |*e| {
+            if (w.limits.apart(e) or e.contents & w.tw.contents == 0) continue;
+            const b = &w.n.brushes[e.brush];
+            if (b.seen == cm.checkcount) continue; // already checked this brush in another leaf
+            b.seen = cm.checkcount;
+            const from = &cm.brushes.?[e.brush];
+            if (w.tw.sphere.use != 0) traceThroughBrush(w.tw, from) else traceThroughFours(w.tw, from, w.n.foursOf(b));
+            if (w.tw.trace.fraction == 0) return true;
+        }
+        return false;
+    }
+
+    /// traceThroughLeaf, for the world's
+    fn leaf(w: *const Walk, num: usize) void {
+        const tw = w.tw;
+        if (w.brushes(w.n.listOf(&cm.leafs.?[num]).?)) return;
+        const curves = w.n.curves[num];
+        if (curves.count == 0 or noCurves()) return;
+        for (w.n.patches[curves.first..][0..curves.count]) |patch| {
+            if (patch.checkcount == cm.checkcount) continue;
+            patch.checkcount = cm.checkcount;
+            if (patch.contents & tw.contents == 0) continue;
+            traceThroughPatch(tw, patch);
+            if (tw.trace.fraction == 0) return;
+        }
+    }
+
+    /// traceThroughTree
+    fn tree(w: *const Walk, start: c_int, p1f_in: f32, p2f: f32, p1_in: vec3, p2: vec3) void {
+        const tw = w.tw;
+        var num = start;
+        var p1f = p1f_in;
+        var p1 = p1_in;
+        while (true) {
+            if (tw.trace.fraction <= p1f) return; // already hit something nearer
+            if (num < 0) return w.leaf(idx(-1 - num));
+            const node = &w.n.nodes[idx(num)];
+            var t1: f32 = undefined;
+            var t2: f32 = undefined;
+            var offset: f32 = undefined;
+            if (node.type < 3) {
+                t1 = p1[node.type] - node.dist;
+                t2 = p2[node.type] - node.dist;
+                offset = tw.extents[node.type];
+            } else {
+                t1 = dot(node.normal, p1) - node.dist;
+                t2 = dot(node.normal, p2) - node.dist;
+                offset = if (tw.isPoint != 0) 0 else 2048;
+            }
+            if (offset + 1 <= t1 and offset + 1 <= t2) {
+                num = node.children[0];
+                continue;
+            }
+            if (t1 < -offset - 1 and t2 < -offset - 1) {
+                num = node.children[1];
+                continue;
+            }
+            const cross: Cross = .of(t1, t2, offset);
+            // Up to the node, and past it.
+            w.tree(node.children[cross.side], p1f, p1f + (p2f - p1f) * cross.frac, p1, between(p1, p2, cross.frac));
+            p1 = between(p1, p2, cross.frac2);
+            p1f = p1f + (p2f - p1f) * cross.frac2;
+            num = node.children[cross.side ^ 1];
+        }
+    }
+};
+
+/// Where a trace crosses a node's plane, SURFACE_CLIP_EPSILON on the near side
+const Cross = struct {
+    side: usize,
+    frac: f32,
+    frac2: f32,
+
+    fn of(t1: f32, t2: f32, offset: f32) Cross {
+        var x: Cross = .{ .side = 0, .frac = 1, .frac2 = 0 };
+        if (t1 < t2) {
+            const idist: f32 = cast(f32, 1.0 / @as(f64, t1 - t2));
+            x.side = 1;
+            x.frac2 = cast(f32, (@as(f64, t1 + offset) + SURFACE_CLIP_EPSILON) * idist);
+            x.frac = cast(f32, (@as(f64, t1 - offset) + SURFACE_CLIP_EPSILON) * idist);
+        } else if (t2 < t1) {
+            const idist: f32 = cast(f32, 1.0 / @as(f64, t1 - t2));
+            x.frac2 = cast(f32, (@as(f64, t1 - offset) - SURFACE_CLIP_EPSILON) * idist);
+            x.frac = cast(f32, (@as(f64, t1 + offset) + SURFACE_CLIP_EPSILON) * idist);
+        }
+        if (x.frac < 0) x.frac = 0;
+        if (1 < x.frac) x.frac = 1;
+        if (x.frac2 < 0) x.frac2 = 0;
+        if (1 < x.frac2) x.frac2 = 1;
+        return x;
+    }
+};
+
+fn between(a: vec3, b: vec3, t: f32) vec3 {
+    var p: vec3 = undefined;
+    for (&p, a, b) |*x, from, to| x.* = from + t * (to - from);
+    return p;
+}
+
 /// Visits the leaves from start to end.  For a point they come in order;
 /// a larger volume can hit something in a later leaf at a smaller fraction.
 fn traceThroughTree(tw: *TraceWork, num: c_int, p1f: f32, p2f: f32, p1: vec3, p2: vec3) void {
@@ -631,35 +810,10 @@ fn traceThroughTree(tw: *TraceWork, num: c_int, p1f: f32, p2f: f32, p1: vec3, p2
         return;
     }
 
-    // The cross point, SURFACE_CLIP_EPSILON on the near side.
-    var side: usize = 0;
-    var frac: f32 = 1;
-    var frac2: f32 = 0;
-    if (t1 < t2) {
-        const idist: f32 = cast(f32, 1.0 / @as(f64, t1 - t2));
-        side = 1;
-        frac2 = cast(f32, (@as(f64, t1 + offset) + SURFACE_CLIP_EPSILON) * idist);
-        frac = cast(f32, (@as(f64, t1 - offset) + SURFACE_CLIP_EPSILON) * idist);
-    } else if (t2 < t1) {
-        const idist: f32 = cast(f32, 1.0 / @as(f64, t1 - t2));
-        frac2 = cast(f32, (@as(f64, t1 - offset) - SURFACE_CLIP_EPSILON) * idist);
-        frac = cast(f32, (@as(f64, t1 + offset) + SURFACE_CLIP_EPSILON) * idist);
-    }
-
-    // Up to the node.
-    if (frac < 0) frac = 0;
-    if (1 < frac) frac = 1;
-    var midf = p1f + (p2f - p1f) * frac;
-    var mid: vec3 = undefined;
-    for (0..3) |i| mid[i] = p1[i] + frac * (p2[i] - p1[i]);
-    traceThroughTree(tw, node.children[side], p1f, midf, p1, mid);
-
-    // Past the node.
-    if (frac2 < 0) frac2 = 0;
-    if (1 < frac2) frac2 = 1;
-    midf = p1f + (p2f - p1f) * frac2;
-    for (0..3) |i| mid[i] = p1[i] + frac2 * (p2[i] - p1[i]);
-    traceThroughTree(tw, node.children[side ^ 1], midf, p2f, mid, p2);
+    const cross: Cross = .of(t1, t2, offset);
+    // Up to the node, and past it.
+    traceThroughTree(tw, node.children[cross.side], p1f, p1f + (p2f - p1f) * cross.frac, p1, between(p1, p2, cross.frac));
+    traceThroughTree(tw, node.children[cross.side ^ 1], p1f + (p2f - p1f) * cross.frac2, p2f, between(p1, p2, cross.frac2), p2);
 }
 
 fn trace(results: *Trace, start: *const vec3, end: *const vec3, mins_in: ?*const vec3, maxs_in: ?*const vec3, model: c_int, origin: *const vec3, brushmask: c_int, capsule: c_int, sphere: ?*const Sphere) void {
@@ -743,7 +897,10 @@ fn trace(results: *Trace, start: *const vec3, end: *const vec3, mins_in: ?*const
         }
         // Sweeping through the world, or a model.
         if (model == 0) {
-            traceThroughTree(&tw, 0, 0, 1, tw.start, tw.end);
+            if (near.get()) |n| {
+                const w: Walk = .init(&tw, n);
+                w.tree(0, 0, 1, tw.start, tw.end);
+            } else traceThroughTree(&tw, 0, 0, 1, tw.start, tw.end);
         } else if (model == CAPSULE_MODEL_HANDLE) {
             if (tw.sphere.use != 0) {
                 traceCapsuleThroughCapsule(&tw, model);

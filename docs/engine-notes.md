@@ -2984,8 +2984,37 @@ bans: no difference.
 
 `Com_RealTime` keeps its answer for the second: `localtime` took 8 us.
 
-Of the 36 us that a move still takes, 14 are its six traces, 3 to 7 its two
-`SV_PointContents`, about 1 each linking the player and looking what is near.
+Of the 36 us that a move still took, 14 were its six traces: see below.
+
+### The map side by side
+
+In `cm` each node, and each side of a brush, points to a plane somewhere else,
+and a leaf's brushes are numbers in a list, so a trace mostly waited for
+memory. `src/cm/near.zig` makes a second copy of the map for the traces and the
+point tests when it has been loaded (about 1.6 MB for Turnpike): nodes with their
+planes, each leaf's list with the brushes' boxes, and the brushes' planes four at a
+time, which also lets four be tested at once. The sums are the same and in the same
+order, so the answers are too, bit for bit; the tests against the C are as before,
+run with and without the copy, and go through both at the edges. Models that
+move and the box that stands for a player go the old way. So does everything if
+there is no copy: no memory, `cm` put together by hand
+(`src/game/worldtrace.zig`), or a damaged map that has a brush with fewer than
+no sides.
+
+`SV_AreaEntities` works out where the game's entities are itself now, instead
+of a call for each.
+
+The 32 stand-ins on the Chromebox, before and after both, side by side on two
+cores (its clock follows load and heat, so only such pairs compare; not these with
+the tables above). `SV_AreaEntities` is about 0.2 ms of the frame's gain.
+
+| | Turnpike | Abbey |
+|---|---|---|
+| a trace, entities and all | 2.42 -> 1.77 us | 3.00 -> 2.06 us |
+| a move | 37 -> 32 us | 40 -> 33 us |
+| a frame | 14.3 -> 12.8 ms | 14.4 -> 12.7 ms |
+
+`zig build test-cm` runs only the collision tests.
 
 The game's side of such a match (a recorded one, 31 bots on Turnpike, same
 computer, basic settings) takes about 4.0 ms a frame at 640x360 where the

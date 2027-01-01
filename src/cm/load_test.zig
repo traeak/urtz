@@ -21,6 +21,7 @@ const bsp = @import("bsp");
 const load = @import("load.zig");
 const query = @import("query.zig");
 const boxtrace = @import("boxtrace.zig");
+const near = @import("near.zig");
 const patchcollide = @import("patchcollide.zig");
 
 comptime {
@@ -154,6 +155,11 @@ test "bounds tests round as cm_test.c's, in double" {
         try testing.expectEqual(ref_CM_BoundsIntersectPoint(&mins, &maxs, &p), a);
         const b = query.CM_BoundsIntersect(&mins, &maxs, &mins2, &maxs2);
         try testing.expectEqual(ref_CM_BoundsIntersect(&mins, &maxs, &mins2, &maxs2), b);
+        // near.zig's, which does without doubles.
+        const at: near.Entry = .{ .mins = mins, .maxs = maxs, .contents = -1, .brush = 0 };
+        try testing.expectEqual(a == 0, near.Limits.of(p, p).apart(&at));
+        const other: near.Entry = .{ .mins = mins2, .maxs = maxs2, .contents = -1, .brush = 0 };
+        try testing.expectEqual(b == 0, near.Limits.of(mins, maxs).apart(&other));
         // How often f32 arithmetic would have answered otherwise.
         for (0..3) |i| {
             const f = maxs[i] < p[i] - 0.125 or p[i] + 0.125 < mins[i];
@@ -283,8 +289,12 @@ test "brush, sphere and cylinder tests match cm_trace.c at their edges" {
         for (0..3) |j| tw.start[j] = lo[j] - 8 + r.float(f32) * (hi[j] - lo[j] + 16);
         const axis = r.uintLessThan(usize, 3);
         tw.start[axis] = nudge(r, if (r.boolean()) hi[axis] - tw.size[0][axis] else lo[axis] - tw.size[1][axis]);
-        switch (r.uintLessThan(u8, 3)) {
+        switch (r.uintLessThan(u8, 4)) {
             0 => tw.end = tw.start,
+            // Along the face, which is neither nearer nor farther at the end.
+            3 => for (0..3) |j| {
+                tw.end[j] = if (j == axis) tw.start[j] else lo[j] - 64 + r.float(f32) * (hi[j] - lo[j] + 128);
+            },
             1 => for (0..3) |j| {
                 tw.end[j] = tw.start[j] + nudge(r, (r.float(f32) * 2 - 1) * 4);
             },
@@ -298,6 +308,14 @@ test "brush, sphere and cylinder tests match cm_trace.c at their edges" {
         boxtrace.traceThroughBrush(&a, &brush);
         ref_CM_TraceThroughBrush(&b, &brush);
         try expectSameWork(&a, &b, "brush trace");
+        if (tw.sphere.use == 0) {
+            var fours: [3]near.Four = undefined;
+            const some = fours[0 .. (n + 3) / 4];
+            near.pack(some, sides[0..n]);
+            a = tw;
+            boxtrace.traceThroughFours(&a, &brush, some);
+            try expectSameWork(&a, &b, "brush trace, four planes at a time");
+        }
         a = tw;
         b = tw;
         boxtrace.testBoxInBrush(&a, &brush);
@@ -645,7 +663,12 @@ test "generated maps load as cm_load.c loads them, and answer the same" {
         defer gpa.free(map);
         errdefer std.debug.print("map {d}\n", .{i});
         try testing.expectEqual(Outcome.loaded, try compareLoad(map, "maps/test.bsp"));
+        try testing.expect(near.get() != null);
         try queries(i, 400);
+        // And without near.zig's copy of the map.
+        near.clear();
+        try queries(i + 1000, 400);
+        near.make();
         // Area portals opening and closing, then the queries again.
         const areas = cm.numAreas;
         if (1 < areas) {

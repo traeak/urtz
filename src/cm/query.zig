@@ -15,6 +15,7 @@
 //! One change: with no cm_noAreas cvar yet (no map was ever loaded) the
 //! area queries read it as 0 rather than dereferencing NULL.
 const load = @import("load.zig");
+const near = @import("near.zig");
 const cast = @import("cast").cast;
 
 const vec3 = [3]f32;
@@ -81,7 +82,13 @@ fn idx(i: c_int) usize {
 
 pub export fn CM_PointLeafnum_r(p: *const vec3, start: c_int) c_int {
     var num = start;
-    while (0 <= num) {
+    if (near.get()) |n| {
+        while (0 <= num) {
+            const node = &n.nodes[idx(num)];
+            const d = if (node.type < 3) p[node.type] - node.dist else dot(node.normal, p.*) - node.dist;
+            num = node.children[@intFromBool(d < 0)];
+        }
+    } else while (0 <= num) {
         const node = &cm.nodes.?[idx(num)];
         const plane = node.plane.?;
         const d = if (plane.type < 3) p[plane.type] - plane.dist else dot(plane.normal, p.*) - plane.dist;
@@ -138,6 +145,21 @@ pub export fn CM_BoxLeafnums_r(ll: *LeafList, start: c_int) void {
             ll.storeLeafs(ll, nodenum);
             return;
         }
+        if (near.get()) |n| {
+            // (BoxOnPlaneSide's answer for most of them)
+            const node = &n.nodes[idx(nodenum)];
+            if (node.type < 3) {
+                if (node.dist <= ll.bounds[0][node.type]) {
+                    nodenum = node.children[0];
+                } else if (ll.bounds[1][node.type] <= node.dist) {
+                    nodenum = node.children[1];
+                } else {
+                    CM_BoxLeafnums_r(ll, node.children[0]);
+                    nodenum = node.children[1];
+                }
+                continue;
+            }
+        }
         const node = &cm.nodes.?[idx(nodenum)];
         switch (BoxOnPlaneSide(&ll.bounds[0], &ll.bounds[1], node.plane.?)) {
             1 => nodenum = node.children[0],
@@ -186,6 +208,13 @@ pub export fn CM_PointContents(p: *const vec3, model: c_int) c_int {
         &cm.leafs.?[idx(CM_PointLeafnum_r(p, 0))];
 
     var contents: c_int = 0;
+    if (near.get()) |n| if (n.listOf(leaf)) |list| {
+        const limits: near.Limits = .of(p.*, p.*);
+        for (list) |*e| {
+            if (!limits.apart(e) and n.inside(&n.brushes[e.brush], p.*)) contents |= e.contents;
+        }
+        return contents;
+    };
     var k: c_int = 0;
     while (k < leaf.numLeafBrushes) : (k += 1) {
         const b = &cm.brushes.?[idx(cm.leafbrushes.?[idx(leaf.firstLeafBrush + k)])];

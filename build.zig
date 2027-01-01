@@ -1524,6 +1524,7 @@ pub fn build(b: *std.Build) void {
         cm_test_run.has_side_effects = true;
     };
     test_step.dependOn(&cm_test_run.step);
+    b.step("test-cm", "Run only the collision tests").dependOn(&cm_test_run.step);
 
     const curve_ref_flags = [_][]const u8{
         "-ffp-contract=off",
