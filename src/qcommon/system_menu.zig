@@ -321,6 +321,7 @@ const added = [_]Added{
     } },
     .{ .after = last_meter, .group = "meters", .rows = &.{
         .{ "Graphs:", "cl_graph", "\"Off\" 0 \"Frame Times\" 1 \"Connection\" 2 \"Both\" 3" },
+        .{ "Speed Graph:", "cl_graphSpeed", "\"Off\" 0 \"On\" 1" },
         .{ "Graphs Position:", "cl_graphCorner", "\"Top Left\" 0 \"Right\" 1 \"Bottom Left\" 2 \"Bottom Right\" 3" },
         .{ "Graphs Size:", "cl_graphSize", "\"Small\" 1 \"Medium\" 2 \"Large\" 3" },
     } },
@@ -570,8 +571,9 @@ test "the meters have the graphs, last" {
     defer testing.allocator.free(got);
     try testing.expect(std.mem.find(u8, got, "group meters\n    type ITEM_TYPE_MULTI") != null);
     try testing.expect(std.mem.find(u8, got, "cvar \"cl_graph\"\n    cvarfloatlist { \"Off\" 0 \"Frame Times\" 1 \"Connection\" 2 \"Both\" 3 }\n    rect 185 175 250 20") != null);
-    try testing.expect(std.mem.find(u8, got, "cvar \"cl_graphCorner\"\n    cvarfloatlist { \"Top Left\" 0 \"Right\" 1 \"Bottom Left\" 2 \"Bottom Right\" 3 }\n    rect 185 195 250 20") != null);
-    try testing.expect(std.mem.find(u8, got, "cvar \"cl_graphSize\"\n    cvarfloatlist { \"Small\" 1 \"Medium\" 2 \"Large\" 3 }\n    rect 185 215 250 20") != null);
+    try testing.expect(std.mem.find(u8, got, "cvar \"cl_graphSpeed\"\n    cvarfloatlist { \"Off\" 0 \"On\" 1 }\n    rect 185 195 250 20") != null);
+    try testing.expect(std.mem.find(u8, got, "cvar \"cl_graphCorner\"\n    cvarfloatlist { \"Top Left\" 0 \"Right\" 1 \"Bottom Left\" 2 \"Bottom Right\" 3 }\n    rect 185 215 250 20") != null);
+    try testing.expect(std.mem.find(u8, got, "cvar \"cl_graphSize\"\n    cvarfloatlist { \"Small\" 1 \"Medium\" 2 \"Large\" 3 }\n    rect 185 235 250 20") != null);
     try testing.expect(std.mem.find(u8, got, "cl_damageHint") == null);
     try testing.expectEqual(std.mem.countScalar(u8, got, '{'), std.mem.countScalar(u8, got, '}'));
 }

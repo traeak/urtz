@@ -1,5 +1,6 @@
 //! cl_graph: how long the last frames took (1), how the server's updates come in (2), or both (3), in a
-//! corner of the game's view (cl_graphCorner), as large as cl_graphSize says.
+//! corner of the game's view (cl_graphCorner), as large as cl_graphSize says.  Below them how fast the
+//! player is (cl_graphSpeed).
 //!
 //! A bar of the upper one is a frame, from the end of the one before to its own end, as fpslog.zig has
 //! it, and is made of four parts that add up to it, all of the main thread's time:
@@ -15,6 +16,10 @@
 //! those shown, going by the server's time in it.  An update waits until the game looks for packets, which
 //! a slow frame keeps it from; so it only counts as late from when they were last looked for and it
 //! wasn't there.  The ping has that waiting in it, as the game's own has.
+//!
+//! The speed is that of the player in each of those updates, which may be someone who is watched, and as
+//! the game's own cg_speedo has it: along the ground, without what is up or down.  What the game
+//! predicts in between isn't known here.
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("client_c");
@@ -170,6 +175,63 @@ const Connection = struct {
     }
 };
 
+// ---- how fast the player is ------------------------------------------------------
+
+const Speed = struct {
+    /// the update never came
+    lost: bool = false,
+    /// in units a second
+    value: f64 = 0,
+    in_air: bool = false,
+};
+
+const Speeds = struct {
+    updates: Ring(Speed, shown_updates) = .{},
+    number: c_int = 0,
+    time: c_int = 0,
+    who: c_int = 0,
+
+    fn came(x: *Speeds, number: c_int, time: c_int, who: c_int, velocity: [3]f32, in_air: bool) void {
+        const gap = number -% x.number;
+        if (x.updates.len == 0 or time < x.time or who != x.who or gap <= 0 or shown_updates < gap) {
+            x.updates = .{};
+        } else {
+            for (1..cast(usize, gap)) |_| x.updates.add(.{ .lost = true });
+        }
+        x.number = number;
+        x.time = time;
+        x.who = who;
+        x.updates.add(.{ .value = std.math.hypot(@as(f64, velocity[0]), @as(f64, velocity[1])), .in_air = in_air });
+    }
+
+    /// (the newest is never a lost one)
+    fn now(x: *const Speeds) f64 {
+        return if (x.updates.len == 0) 0 else x.updates.ago(0).value;
+    }
+
+    fn highest(x: *const Speeds) f64 {
+        var most: f64 = 0;
+        for (0..x.updates.len) |i| most = @max(most, x.updates.ago(i).value);
+        return most;
+    }
+};
+
+/// What the bars go up to: in steps, so that it doesn't change all the time
+fn topSpeed(highest: f64) f64 {
+    return @max(500, 250 * @ceil(highest / 250));
+}
+
+/// What cg_speedo says it in, with the game's own numbers
+const Unit = struct { name: []const u8, each: f64, digits: u8 };
+
+fn unitOf(speedo: c_int) Unit {
+    return switch (speedo) {
+        2 => .{ .name = "kph", .each = 0.0914077, .digits = 1 },
+        3 => .{ .name = "mph", .each = 0.0568182, .digits = 1 },
+        else => .{ .name = "ups", .each = 1, .digits = 0 },
+    };
+}
+
 // ---- bars ------------------------------------------------------------------------
 
 /// How high `v` is in a row of `height` pixels for `top`, at most all of it
@@ -214,9 +276,11 @@ extern var net_when_empty: ?*const fn () callconv(.c) void;
 var cl_graph: [*c]c.cvar_t = null;
 var cl_graphCorner: [*c]c.cvar_t = null;
 var cl_graphSize: [*c]c.cvar_t = null;
+var cl_graphSpeed: [*c]c.cvar_t = null;
 
 var frames: Frames = .{};
 var connection: Connection = .{};
+var speeds: Speeds = .{};
 /// of the frame that goes on; `last` 0: the one before doesn't count
 var marks: Marks = std.mem.zeroes(Marks);
 /// what UrtGpu_Waited said when the last one ended, and when this one was due
@@ -229,11 +293,16 @@ pub fn init() void {
     cl_graph = c.Cvar_Get("cl_graph", "0", c.CVAR_ARCHIVE);
     cl_graphCorner = c.Cvar_Get("cl_graphCorner", "1", c.CVAR_ARCHIVE);
     cl_graphSize = c.Cvar_Get("cl_graphSize", "1", c.CVAR_ARCHIVE);
+    cl_graphSpeed = c.Cvar_Get("cl_graphSpeed", "0", c.CVAR_ARCHIVE);
     net_when_empty = noPackets;
 }
 
 fn shows(which: c_int) bool {
     return cl_graph != null and cl_graph.*.integer & which != 0;
+}
+
+fn showsSpeed() bool {
+    return cl_graphSpeed != null and cl_graphSpeed.*.integer != 0;
 }
 
 const graph_frames = 1;
@@ -266,6 +335,7 @@ pub fn drawingEnds(d: Drawing) void {
 pub fn frame() void {
     const played = c.cls.state == c.CA_ACTIVE and c.cl_paused.*.integer == 0;
     if (!played or !shows(graph_connection)) connection = .{};
+    if (!played or !showsSpeed()) speeds = .{};
     if (!shows(graph_frames)) {
         frames = .{};
         marks.last = 0;
@@ -299,6 +369,8 @@ fn noPackets() callconv(.c) void {
 
 /// A new snapshot, as it is read
 pub fn update(snap: *const c.clSnapshot_t) void {
+    if (showsSpeed())
+        speeds.came(snap.messageNum, snap.serverTime, snap.ps.clientNum, snap.ps.velocity, snap.ps.groundEntityNum == c.ENTITYNUM_NONE);
     if (!shows(graph_connection) or c.clc.demoplaying != 0) return;
     // (someone else's state has their ping, near enough to mislead)
     const own = snap.ps.clientNum == c.clc.clientNum and snap.ping < 999;
@@ -315,6 +387,8 @@ const colours: std.EnumArray(Part, [4]f32) = .init(.{
 const colour_ping = rgb(0x338ced);
 const colour_late = rgb(0x9887ef);
 const colour_lost = rgb(0xeb6263);
+const colour_ground = rgb(0x338ced);
+const colour_air = rgb(0xe76624);
 const colour_line = [4]f32{ 0.9, 0.9, 0.9, 0.6 };
 const colour_cut = [4]f32{ 1, 1, 1, 1 };
 const colour_text = [4]f32{ 0.94, 0.94, 0.94, 1 };
@@ -349,6 +423,11 @@ fn print(unit: c_int, x: c_int, y: c_int, comptime fmt: []const u8, args: anytyp
     text(unit, x, y, std.fmt.bufPrint(&buf, fmt, args) catch return);
 }
 
+/// Where a text begins that ends where the bars do
+fn endsRight(s: []const u8) c_int {
+    return wide - letter_wide * cast(c_int, s.len);
+}
+
 // in units, which are whole pixels
 const edge = 4;
 const wide = shown_frames;
@@ -357,6 +436,8 @@ const row_ping = 24;
 const row_late = 16;
 const tall_frames = 2 * letter_high + row_frames + 2 * edge;
 const tall_connection = 2 * letter_high + row_ping + row_late + 2 * edge;
+const row_speed = 40;
+const tall_speed = 2 * letter_high + row_speed + 2 * edge;
 /// what the connection's rows go up to, in ms
 const top_ping = 200;
 const top_late = 50;
@@ -399,12 +480,15 @@ pub fn draw() void {
     defer netgraph.drawn = null;
     const with_frames = shows(graph_frames);
     const with_connection = shows(graph_connection) and c.clc.demoplaying == 0;
-    if (!with_frames and !with_connection) return;
+    const with_speed = showsSpeed();
+    if (!with_frames and !with_connection and !with_speed) return;
     if (c.Cvar_VariableValue("cg_draw2D") == 0) return;
     const g = &c.cls.glconfig;
     const u = unitFor(g.vidHeight, cl_graphSize.*.value);
     const w = (wide + 2 * edge) * u;
-    const h = ((if (with_frames) @as(c_int, tall_frames) else 0) + (if (with_connection) @as(c_int, tall_connection) else 0)) * u;
+    const above_connection: c_int = if (with_frames) tall_frames else 0;
+    const above_speed = above_connection + (if (with_connection) @as(c_int, tall_connection) else 0);
+    const h = (above_speed + (if (with_speed) @as(c_int, tall_speed) else 0)) * u;
     const corner = cl_graphCorner.*.integer;
     const spot: [2]c_int = if (corner == 1) atRight(g.vidWidth, g.vidHeight, w, h, 2 * u, netgraph.drawn) else .{
         if (corner & 1 != 0) g.vidWidth - w else 0,
@@ -412,7 +496,8 @@ pub fn draw() void {
     };
     const left, const top = spot;
     const x = left + edge * u;
-    const lower = if (with_frames) top + tall_frames * u else top;
+    const lower = top + above_connection * u;
+    const lowest = top + (above_speed + edge) * u;
 
     // all the boxes first, and then the letters: that is two draws
     colour(&panel);
@@ -420,6 +505,8 @@ pub fn draw() void {
     if (with_frames) drawFrames(u, x, top + edge * u);
     const n = connection.counts();
     if (with_connection) drawUpdates(u, x, lower + edge * u, n.quickest);
+    const highest = speeds.highest();
+    if (with_speed) drawSpeeds(u, x, lowest, topSpeed(highest));
 
     colour(&colour_text);
     if (with_frames) {
@@ -438,6 +525,14 @@ pub fn draw() void {
         const y = lower + edge * u;
         if (n.ping < 0) print(u, x, y, "ping -   lost {d:.1}%", .{n.lost}) else print(u, x, y, "ping {d}   lost {d:.1}%", .{ cast(u32, n.ping), n.lost });
         print(u, x, y + (letter_high + row_ping) * u, "late up to {d:.0} ms{s}", .{ n.latest, if (n.held) "   rate low" else "" });
+    }
+    if (with_speed) {
+        const unit = unitOf(c.Cvar_VariableIntegerValue("cg_speedo"));
+        print(u, x, lowest, "{d:.[3]} {s}  most {d:.[3]}", .{ speeds.now() * unit.each, unit.name, highest * unit.each, unit.digits });
+        var buf: [32]u8 = undefined;
+        if (std.fmt.bufPrint(&buf, "top {d:.0}", .{topSpeed(highest) * unit.each})) |s| text(u, x + endsRight(s) * u, lowest, s) else |_| {}
+        text(u, x + 9 * u, lowest + (letter_high + row_speed) * u, "on the ground");
+        text(u, x + (air_legend + 9) * u, lowest + (letter_high + row_speed) * u, "in the air");
     }
     c.re.SetColor.?(null);
 }
@@ -508,6 +603,26 @@ fn drawUpdates(u: c_int, x: c_int, y: c_int, quickest: i64) void {
         const at = x + cast(c_int, shown_updates - 1 - i) * width;
         if (top_ping < one.ping) box(at, ping_bottom - row_ping * u, width, 2 * u);
         if (top_late < one.late(quickest)) box(at, late_bottom - row_late * u, width, 2 * u);
+    }
+}
+
+const air_legend = 130;
+
+fn drawSpeeds(u: c_int, x: c_int, y: c_int, most: f64) void {
+    const width = @divExact(wide, shown_updates) * u;
+    const height = row_speed * u;
+    const bottom = y + letter_high * u + height;
+    const updates = &speeds.updates;
+    for ([_]bool{ false, true }) |in_air| {
+        colour(if (in_air) &colour_air else &colour_ground);
+        box(x + (if (in_air) @as(c_int, air_legend) else 0) * u, bottom + 5 * u, 6 * u, 6 * u);
+        var bars: Bars = .{ .left = x, .bottom = bottom, .width = width };
+        for (0..updates.len) |i| {
+            const one = updates.ago(updates.len - 1 - i);
+            const to = if (one.lost or one.in_air != in_air) 0 else high(one.value, most, height);
+            bars.put(cast(c_int, shown_updates - updates.len + i), .{ .to = to }, box);
+        }
+        bars.finish(shown_updates, box);
     }
 }
 
@@ -604,6 +719,32 @@ test "updates that are lost, late and held back" {
     x.came(508 + shown_updates, 50, 7_450_000, 7_450_000, 40, false);
     try testing.expectEqual(1, x.updates.len);
     try testing.expectEqual(0, x.counts().lost);
+}
+
+test "how fast, on the ground and in the air" {
+    var x: Speeds = .{};
+    try testing.expectEqual(0, x.now());
+    try testing.expectEqual(0, x.highest());
+    x.came(70, 1000, 3, .{ 300, -400, -900 }, true); // falling isn't in it
+    x.came(71, 1050, 3, .{ 30, 40, 0 }, false);
+    try testing.expectEqual(50, x.now());
+    try testing.expectEqual(500, x.highest());
+    try testing.expect(x.updates.ago(1).in_air and !x.updates.ago(0).in_air);
+    x.came(74, 1200, 3, .{ 0, 120, 0 }, false); // two are missing
+    try testing.expectEqual(5, x.updates.len);
+    try testing.expect(x.updates.ago(1).lost and x.updates.ago(2).lost and !x.updates.ago(3).lost);
+    // someone else is watched, and another map
+    x.came(75, 1250, 4, .{ 10, 0, 0 }, false);
+    try testing.expectEqual(1, x.updates.len);
+    x.came(76, 50, 4, .{ 20, 0, 0 }, false);
+    try testing.expectEqual(1, x.updates.len);
+    try testing.expectEqual(20, x.highest());
+}
+
+test "the speed's scale goes in steps" {
+    try testing.expectEqual(184, endsRight("top 500"));
+    try testing.expectEqual(176, endsRight("top 1250"));
+    for ([_][2]f64{ .{ 0, 500 }, .{ 500, 500 }, .{ 501, 750 }, .{ 750, 750 }, .{ 1204, 1250 } }) |one| try testing.expectEqual(one[1], topSpeed(one[0]));
 }
 
 test "bars that are alike are one" {

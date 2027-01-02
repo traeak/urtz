@@ -2850,6 +2850,9 @@ arithmetic has its tests there (`zig build hints-test`).
   came less the server's time in it, compared to the quickest shown. A slow
   frame keeps packets from being read, which isn't the connection's doing: so it
   counts from when the socket was last found empty (`net_when_empty`).
+* The speed (`cl_graphSpeed`) is that of each snapshot's player state, not what the
+  game predicts. `cg_speedo` takes the length of the velocity's x and y too (from
+  the disassembled cgame), and 0.0914077 and 0.0568182 for its kph and mph.
 * While someone else is watched their state has their times in it, so there is no
   ping then.
 
