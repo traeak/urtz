@@ -737,6 +737,9 @@ var pile: Pile = .{};
 var last_work: u64 = 0;
 /// how long the main thread had nothing to do since the last frame was shown
 var idle: u64 = 0;
+/// how long it has waited for the card, the screen or the helper in all, but for
+/// while it waits for com_maxfps anyway
+var waited_all: u64 = 0;
 /// When the last frame got the window's image
 var last_image: u64 = 0;
 /// for r_rhiStats: frames the helper had, changes to and fro, and the time that
@@ -1365,6 +1368,7 @@ fn presentLast() void {
     const start = c.SDL_GetTicksNS();
     helper.wait();
     idle += c.SDL_GetTicksNS() - start;
+    waited_all += c.SDL_GetTicksNS() - start;
     sayTrouble();
     present(c.SDL_AcquireGPUCommandBuffer(device) orelse return);
 }
@@ -1464,6 +1468,12 @@ export fn UrtGpu_CardTime(wanted: c_int) u64 {
     return card.taken;
 }
 
+/// A clock for src/client/graph.zig that runs while the main thread waits for what
+/// draws, in nanoseconds
+export fn UrtGpu_Waited() u64 {
+    return waited_all;
+}
+
 const WindowImage = struct { tex: ?*c.SDL_GPUTexture = null, size: [2]u32 = .{ 0, 0 } };
 
 /// Where the window's next picture goes, once the card has caught up; none if
@@ -1473,6 +1483,7 @@ fn windowImage(cb: *c.SDL_GPUCommandBuffer) WindowImage {
     const start = c.SDL_GetTicksNS();
     const got = c.SDL_WaitAndAcquireGPUSwapchainTexture(cb, window, &image.tex, &image.size[0], &image.size[1]);
     const waited = c.SDL_GetTicksNS() - start;
+    waited_all += waited;
     const on = helper.running() and overlap.on;
     tally.frames[@intFromBool(on)] += 1;
     tally.work[@intFromBool(on)] += last_work;

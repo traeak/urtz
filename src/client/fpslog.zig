@@ -244,6 +244,7 @@ fn on() bool {
 /// Com_Frame has waited for com_maxfps
 fn CL_FrameDue() callconv(.c) void {
     if (on()) due_at = SDL_GetTicksNS();
+    @import("graph.zig").due();
 }
 
 comptime {

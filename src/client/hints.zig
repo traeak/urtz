@@ -273,6 +273,7 @@ const testing = std.testing;
 
 test {
     _ = @import("fpslog.zig"); // (its tests run with these)
+    _ = @import("graph.zig");
 }
 
 fn degrees(v: [2]f32) f32 {

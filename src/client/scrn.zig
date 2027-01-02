@@ -24,6 +24,7 @@ const c = @import("client_c");
 const hints = @import("hints.zig");
 const hideview = @import("hideview.zig");
 const fpslog = @import("fpslog.zig");
+const graph = @import("graph.zig");
 /// (not in the tests against the C, which has no hints)
 const with_hints = !@import("builtin").is_test;
 
@@ -326,6 +327,7 @@ export fn SCR_Init() void {
     cl_drawSpree = c.Cvar_Get("cl_drawSpree", "1", c.CVAR_ARCHIVE);
     if (with_hints) hints.init();
     if (with_hints) fpslog.init();
+    if (with_hints) graph.init();
     scr_initialized = c.qtrue;
 }
 
@@ -372,6 +374,7 @@ export fn SCR_DrawScreenField(stereoFrame: c.stereoFrame_t) void {
                 SCR_DrawSpree();
                 if (with_hints) hideview.draw();
                 if (with_hints) hints.draw();
+                if (with_hints) graph.draw();
             },
             else => Com_Error(c.ERR_FATAL, "SCR_DrawScreenField: bad cls.state"),
         }
@@ -398,10 +401,12 @@ export fn SCR_UpdateScreen() void {
     } else {
         SCR_DrawScreenField(c.STEREO_CENTER);
     }
+    const drawing = if (with_hints) graph.drawingStarts() else {};
     if (c.com_speeds.*.integer != 0) {
         c.re.EndFrame.?(&time_frontend, &time_backend);
     } else {
         c.re.EndFrame.?(null, null);
     }
+    if (with_hints) graph.drawingEnds(drawing);
     recursive = 0;
 }

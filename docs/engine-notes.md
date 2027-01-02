@@ -2811,6 +2811,25 @@ A line ends with the cgame, so `vid_restart` begins a new one, as the settings
 may have changed. Nothing is written while the map is played. With the log on,
 timedemo's result was the same within 1%, and so were the slowest frames.
 
+### Graphs of the frames and the connection
+
+`cl_graph` (`src/client/graph.zig`) draws them over the game's view; the
+arithmetic has its tests there (`zig build hints-test`).
+
+* A frame's four parts are all of the main thread's time and add up to it. What
+  the second thread does (`last_work` in `src/render/gpu.zig`) isn't one of them,
+  since it overlaps. `UrtGpu_Waited` is a clock that runs while the main thread
+  waits for the helper, the card or the screen; what of it falls into the waiting
+  for `com_maxfps` is the card's, not the limit's.
+* "Picture" is `RenderScene` and `EndFrame` without that waiting, "game" the rest.
+  A screenshot is a spike in "picture".
+* A lost update is a gap in the snapshots' numbers. How late one is is when it
+  came less the server's time in it, compared to the quickest shown. A slow
+  frame keeps packets from being read, which isn't the connection's doing: so it
+  counts from when the socket was last found empty (`net_when_empty`).
+* While someone else is watched their state has their times in it, so there is no
+  ping then.
+
 ### What a slow graphics card has to do for each pixel
 
 Measured at 7680x4320 with all effects and anti-aliasing off, where the graphics

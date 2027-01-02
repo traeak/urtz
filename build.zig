@@ -2416,7 +2416,8 @@ pub fn build(b: *std.Build) void {
     const keys_test_run = b.addRunArtifact(b.addTest(.{ .root_module = keys_test_mod }));
     test_step.dependOn(&keys_test_run.step);
 
-    // The hints over the game's view (their arithmetic)
+    // The hints and graphs over the game's view, and the log of the frame rate
+    // (their arithmetic)
     const hints_test_mod = zmod(b, .{
         .root_source_file = b.path("src/client/hints.zig"),
         .target = target,
@@ -2424,7 +2425,9 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{.{ .name = "client_c", .module = client_c.createModule() }},
     });
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = hints_test_mod })).step);
+    const hints_test_run = b.addRunArtifact(b.addTest(.{ .root_module = hints_test_mod }));
+    test_step.dependOn(&hints_test_run.step);
+    b.step("hints-test", "Test the hints, the graphs and the log of the frame rate").dependOn(&hints_test_run.step);
 
     // Which enemies the server sends, drawn (its arithmetic)
     const hideview_test_mod = zmod(b, .{

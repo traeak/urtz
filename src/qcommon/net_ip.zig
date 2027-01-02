@@ -256,6 +256,9 @@ fn findInterfaces() void {
 
 // ---- packets ---------------------------------------------------------------
 
+/// Told each time that there is none left (src/client/graph.zig)
+export var net_when_empty: ?*const fn () callconv(.c) void = null;
+
 /// The next packet, if there is one
 export fn Sys_GetPacket(from: *c.netadr_t, msg: *c.msg_t) c.qboolean {
     if (ip_socket == no_socket) return c.qfalse;
@@ -264,6 +267,7 @@ export fn Sys_GetPacket(from: *c.netadr_t, msg: *c.msg_t) c.qboolean {
     const ret = recvfrom(ip_socket, msg.data, @intCast(msg.maxsize), 0, &adr, &adr_len);
     if (ret == -1) {
         const err = lastError();
+        if (net_when_empty) |tell| tell();
         // the last one sent may have reset it
         if (err != code(.AGAIN, 10035) and err != code(.CONNRESET, 10054)) Com_Printf("NET_GetPacket: %s\n", errorString());
         return c.qfalse;

@@ -372,6 +372,7 @@ export fn CL_Frame(frame_msec: c_int) void {
     c.Con_RunConsole();
     cls.framecount +%= 1;
     if (!@import("builtin").is_test) @import("fpslog.zig").frame();
+    if (!@import("builtin").is_test) @import("graph.zig").frame();
 }
 
 /// CL_ShutdownRef

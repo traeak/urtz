@@ -424,7 +424,14 @@ export fn CL_CgameSystemCalls(args: Args) callconv(.c) isize {
         c.CG_R_RENDERSCENE => {
             const fd = typed(c.refdef_t, a, 1);
             if (!@import("builtin").is_test) @import("hideview.zig").scene(fd);
-            re.RenderScene.?(fd);
+            if (@import("builtin").is_test) {
+                re.RenderScene.?(fd);
+            } else {
+                const graph = @import("graph.zig");
+                const drawing = graph.drawingStarts();
+                re.RenderScene.?(fd);
+                graph.drawingEnds(drawing);
+            }
         },
         c.CG_R_SETCOLOR => re.SetColor.?(ptr(f32, block(a, 1, @sizeOf([4]f32)))),
         c.CG_R_DRAWSTRETCHPIC => re.DrawStretchPic.?(flt(a, 1), flt(a, 2), flt(a, 3), flt(a, 4), flt(a, 5), flt(a, 6), flt(a, 7), flt(a, 8), int(a, 9)),

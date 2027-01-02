@@ -243,6 +243,7 @@ fn parseSnapshot(msg: *c.msg_t) void {
     if (shownet() == 3) Com_Printf("   snapshot:%i  delta:%i  ping:%i\n", c.cl.snap.messageNum, c.cl.snap.deltaNum, c.cl.snap.ping);
 
     c.cl.newSnapshots = 1;
+    if (!@import("builtin").is_test) @import("graph.zig").update(&c.cl.snap);
 }
 
 // ---------------------------------------------------------------------------
