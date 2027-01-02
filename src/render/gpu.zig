@@ -1613,6 +1613,12 @@ fn createFullPipeline(frag: ?*c.SDL_GPUShader, format: c.SDL_GPUTextureFormat, c
     return c.SDL_CreateGPUGraphicsPipeline(device, &info);
 }
 
+/// The graphics card, as its driver calls it
+pub fn cardName() [*:0]const u8 {
+    const dev = device orelse return "";
+    return c.SDL_GetStringProperty(c.SDL_GetGPUDeviceProperties(dev), c.SDL_PROP_GPU_DEVICE_NAME_STRING, "") orelse "";
+}
+
 pub fn driverName() [*:0]const u8 {
     const dev = device orelse return "none";
     return eng.cstr(c.SDL_GetGPUDeviceDriver(dev), "?");

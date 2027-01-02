@@ -2617,6 +2617,16 @@ pub fn build(b: *std.Build) void {
     b.step("render-helper-test", "Test the thread that hands frames to the graphics card").dependOn(&helper_test_run.step);
 
     const client_step = b.step("client", "Build the client");
+    // r_fasterResponse's hold on the graphics card's clock
+    const card_clock_test = b.addRunArtifact(b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("src/platform/card_clock.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) }));
+    test_step.dependOn(&card_clock_test.step);
+    b.step("card-clock-test", "Test the hold on the graphics card's clock").dependOn(&card_clock_test.step);
+
     // The library between SDL and Vulkan (src/platform/vulkan_helper.zig), which
     // the client loads from its folder.  Not on macOS, where SDL uses Metal.
     if (platform.os == .linux or platform.os == .windows) {

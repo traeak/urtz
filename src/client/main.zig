@@ -304,6 +304,7 @@ fn aviFrame(msec: c_int) c_int {
 }
 
 /// CL_Frame: everything the client does each frame
+extern fn Plat_Playing(playing: c_int) void;
 export fn CL_Frame(frame_msec: c_int) void {
     var msec = frame_msec;
     if (c.com_cl_running.*.integer == 0) return;
@@ -371,6 +372,7 @@ export fn CL_Frame(frame_msec: c_int) void {
     c.SCR_RunCinematic(); // local effects for the next frame
     c.Con_RunConsole();
     cls.framecount +%= 1;
+    if (!@import("builtin").is_test) Plat_Playing(@intFromBool(cls.state == c.CA_ACTIVE and clc.demoplaying == 0 and c.cl_paused.*.integer == 0));
     if (!@import("builtin").is_test) @import("fpslog.zig").frame();
     if (!@import("builtin").is_test) @import("graph.zig").frame();
 }

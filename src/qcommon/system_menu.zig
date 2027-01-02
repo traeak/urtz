@@ -45,7 +45,10 @@ pub const quality = [_]Setting{
     .{ .label = "Contrast:", .cvar = "r_contrast", .list = "\"Low\" 0.75 \"Normal\" 1 \"High\" 1.25 \"Highest\" 1.5", .low = "1" },
     .{ .label = "Colors:", .cvar = "r_saturation", .list = "\"Pale\" 0.75 \"Normal\" 1 \"Rich\" 1.25 \"Vivid\" 1.5", .low = "1" },
     .{ .label = "Fast Brightness:", .cvar = "r_fastGamma", .list = "\"Off\" 0 \"On\" 1", .low = "1" },
-};
+} ++ if (@import("builtin").os.tag == .linux) [_]Setting{
+    // (src/platform/card_clock.zig)
+    .{ .label = "Faster Response:", .cvar = "r_fasterResponse", .list = "\"Off\" 0 \"On\" 1" },
+} else [_]Setting{};
 
 /// The page "Effects"
 pub const effects = [_]Setting{

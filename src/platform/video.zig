@@ -15,6 +15,7 @@ const c = @import("c");
 const eng = @import("engine.zig");
 const input = @import("input.zig");
 const gpu = @import("../render/gpu.zig");
+const card_clock = @import("card_clock.zig");
 const preset = @import("../qcommon/preset.zig");
 
 pub var window: ?*c.SDL_Window = null;
@@ -56,6 +57,22 @@ export fn Plat_FrameSleep() void {
 /// Whether it did so for the last frame (src/client/fpslog.zig)
 export var plat_idle: c_int = 0;
 
+var faster: ?*eng.Cvar = null;
+
+/// The end of each of the client's frames: whether a match is played (r_fasterResponse)
+export fn Plat_Playing(playing: c_int) void {
+    if (!card_clock.can) return;
+    if (faster == null) faster = eng.Cvar_Get("r_fasterResponse", "0", eng.CVAR_ARCHIVE);
+    const on = eng.cvarInt(faster) != 0;
+    const seen = if (window) |w| c.SDL_GetWindowFlags(w) & c.SDL_WINDOW_INPUT_FOCUS != 0 else false;
+    switch (card_clock.frame(on, playing != 0 and seen, gpu.cardName())) {
+        .same => {},
+        .held => eng.print("Faster Response: the graphics card keeps its clock up\n", .{}),
+        .let_go => eng.print("Faster Response: the graphics card chooses its clock again\n", .{}),
+        .failed => eng.print("Faster Response: not with this graphics card, or another program has its clock\n", .{}),
+    }
+}
+
 /// Sleeps, but for what the graphics have to do in between.  (SDL sees to it
 /// that Windows does so by the millisecond.)
 export fn Plat_Wait(msec: c_int) void {
@@ -67,6 +84,7 @@ export fn Plat_Wait(msec: c_int) void {
 const ModeResult = enum { ok, invalid_mode };
 
 fn destroyWindow() void {
+    card_clock.release();
     gpu.shutdown();
     if (window) |w| c.SDL_DestroyWindow(w);
     window = null;

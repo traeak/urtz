@@ -2815,6 +2815,25 @@ A line ends with the cgame, so `vid_restart` begins a new one, as the settings
 may have changed. Nothing is written while the map is played. With the log on,
 timedemo's result was the same within 1%, and so were the slowest frames.
 
+### From the mouse to the picture
+
+Measured with a made-up mouse (1000 movements a second) followed to the fence of the
+frame that has it, Radeon RX 6700 XT, 3440x1440, 8 samples and effects, 100 frames a
+second, 12 bots on Turnpike (2027-01-01):
+
+| | ms |
+|---|---|
+| until the next frame begins | 5.0 |
+| the processor, to the last submission | 1.1 |
+| the card | 6.4 |
+
+Each frame has the newest movement: the mouse is read until the frame begins, and none
+waits for the one before. What is left is the card, which is at 450 MHz on average of
+its 2700. `r_fasterResponse` (`src/platform/card_clock.zig`, off by default) holds
+amdgpu's `profile_standard`, 1800 MHz: the card takes 3.1 ms, at 70 W instead of 40. The
+highest, `profile_peak`, takes 2.3 ms at 138 W, and isn't offered. The driver lets
+go when the file is closed, which was tried with `kill -9`.
+
 ### Graphs of the frames and the connection
 
 `cl_graph` (`src/client/graph.zig`) draws them over the game's view; the
