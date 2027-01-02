@@ -2853,6 +2853,9 @@ arithmetic has its tests there (`zig build hints-test`).
 * The speed (`cl_graphSpeed`) is that of each snapshot's player state, not what the
   game predicts. `cg_speedo` takes the length of the velocity's x and y too (from
   the disassembled cgame), and 0.0914077 and 0.0568182 for its kph and mph.
+  It is drawn above that meter, whose place isn't in any file: a box at 560, 428 of 70
+  by 20, the text ending 79 left of its right side and written on its lower one, 11
+  lower if `cg_accelero` is at most 1 and 14 more if `cg_hudWeaponInfo` is 0.
 * While someone else is watched their state has their times in it, so there is no
   ping then.
 

@@ -1,6 +1,6 @@
 //! cl_graph: how long the last frames took (1), how the server's updates come in (2), or both (3), in a
-//! corner of the game's view (cl_graphCorner), as large as cl_graphSize says.  Below them how fast the
-//! player is (cl_graphSpeed).
+//! corner of the game's view (cl_graphCorner), as large as cl_graphSize says.  Above the game's
+//! own speed meter how fast the player is (cl_graphSpeed).
 //!
 //! A bar of the upper one is a frame, from the end of the one before to its own end, as fpslog.zig has
 //! it, and is made of four parts that add up to it, all of the main thread's time:
@@ -469,6 +469,14 @@ fn atRight(width: c_int, height: c_int, w: c_int, h: c_int, gap: c_int, other: ?
     return .{ std.math.clamp(right - w, 0, @max(0, width - w)), std.math.clamp(top, 0, @max(0, height - h)) };
 }
 
+/// Above the game's own speed meter, which the game writes up to 551 of 640 across, on a line
+/// 448 of 480 down, or lower without its bar for the acceleration or its weapon info
+fn aboveMeter(width: c_int, height: c_int, w: c_int, h: c_int, accelero: c_int, weapon_info: c_int) [2]c_int {
+    const line = @as(c_int, 448) + (if (accelero <= 1) @as(c_int, 11) else 0) + (if (weapon_info == 0) @as(c_int, 14) else 0);
+    const letters = 12; // with some room
+    return .{ @max(0, @divTrunc(width * 551, 640) - w), @max(0, @divTrunc(height * (line - letters), 480) - h) };
+}
+
 /// How many pixels a unit is: one for each 1440 of the screen's height, times the size asked for
 fn unitFor(height: c_int, size: f32) c_int {
     const wanted = @round(std.math.clamp(size, 0, 8) * cast(f32, height) / 1440);
@@ -487,8 +495,7 @@ pub fn draw() void {
     const u = unitFor(g.vidHeight, cl_graphSize.*.value);
     const w = (wide + 2 * edge) * u;
     const above_connection: c_int = if (with_frames) tall_frames else 0;
-    const above_speed = above_connection + (if (with_connection) @as(c_int, tall_connection) else 0);
-    const h = (above_speed + (if (with_speed) @as(c_int, tall_speed) else 0)) * u;
+    const h = (above_connection + (if (with_connection) @as(c_int, tall_connection) else 0)) * u;
     const corner = cl_graphCorner.*.integer;
     const spot: [2]c_int = if (corner == 1) atRight(g.vidWidth, g.vidHeight, w, h, 2 * u, netgraph.drawn) else .{
         if (corner & 1 != 0) g.vidWidth - w else 0,
@@ -497,16 +504,19 @@ pub fn draw() void {
     const left, const top = spot;
     const x = left + edge * u;
     const lower = top + above_connection * u;
-    const lowest = top + (above_speed + edge) * u;
+    const speed_left, const speed_top = aboveMeter(g.vidWidth, g.vidHeight, w, tall_speed * u, c.Cvar_VariableIntegerValue("cg_accelero"), c.Cvar_VariableIntegerValue("cg_hudWeaponInfo"));
+    const speed_x = speed_left + edge * u;
+    const speed_y = speed_top + edge * u;
 
     // all the boxes first, and then the letters: that is two draws
     colour(&panel);
-    box(left, top, w, h);
+    if (h != 0) box(left, top, w, h);
+    if (with_speed) box(speed_left, speed_top, w, tall_speed * u);
     if (with_frames) drawFrames(u, x, top + edge * u);
     const n = connection.counts();
     if (with_connection) drawUpdates(u, x, lower + edge * u, n.quickest);
     const highest = speeds.highest();
-    if (with_speed) drawSpeeds(u, x, lowest, topSpeed(highest));
+    if (with_speed) drawSpeeds(u, speed_x, speed_y, topSpeed(highest));
 
     colour(&colour_text);
     if (with_frames) {
@@ -528,11 +538,11 @@ pub fn draw() void {
     }
     if (with_speed) {
         const unit = unitOf(c.Cvar_VariableIntegerValue("cg_speedo"));
-        print(u, x, lowest, "{d:.[3]} {s}  most {d:.[3]}", .{ speeds.now() * unit.each, unit.name, highest * unit.each, unit.digits });
+        print(u, speed_x, speed_y, "{d:.[3]} {s}  most {d:.[3]}", .{ speeds.now() * unit.each, unit.name, highest * unit.each, unit.digits });
         var buf: [32]u8 = undefined;
-        if (std.fmt.bufPrint(&buf, "top {d:.0}", .{topSpeed(highest) * unit.each})) |s| text(u, x + endsRight(s) * u, lowest, s) else |_| {}
-        text(u, x + 9 * u, lowest + (letter_high + row_speed) * u, "on the ground");
-        text(u, x + (air_legend + 9) * u, lowest + (letter_high + row_speed) * u, "in the air");
+        if (std.fmt.bufPrint(&buf, "top {d:.0}", .{topSpeed(highest) * unit.each})) |s| text(u, speed_x + endsRight(s) * u, speed_y, s) else |_| {}
+        text(u, speed_x + 9 * u, speed_y + (letter_high + row_speed) * u, "on the ground");
+        text(u, speed_x + (air_legend + 9) * u, speed_y + (letter_high + row_speed) * u, "in the air");
     }
     c.re.SetColor.?(null);
 }
@@ -681,6 +691,12 @@ test "below the netgraph, wherever it is" {
     // at the left, and at the bottom
     try testing.expectEqual([2]c_int{ 0, 148 }, atRight(3440, 1440, 248, 160, 2, .{ .x = 0, .y = 2, .w = 200, .h = 144 }));
     try testing.expectEqual([2]c_int{ 3192, 1140 - 162 }, atRight(3440, 1440, 248, 160, 2, .{ .x = 3200, .y = 1140, .w = 240, .h = 300 }));
+}
+
+test "above the game's speed meter" {
+    try testing.expectEqual([2]c_int{ 2961 - 248, 1308 - 80 }, aboveMeter(3440, 1440, 248, 80, 2, 2));
+    try testing.expectEqual([2]c_int{ 2961 - 248, 1383 - 80 }, aboveMeter(3440, 1440, 248, 80, 0, 0));
+    try testing.expectEqual([2]c_int{ 0, 0 }, aboveMeter(320, 240, 744, 240, 0, 1));
 }
 
 test "slow frames still fit" {
