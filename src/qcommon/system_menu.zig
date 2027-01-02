@@ -17,7 +17,8 @@
 //! be clicked too, not just what is right of them.
 //! The gun's page of the options menus (ui/options.menu and
 //! ui/ingame_options.menu) gets this renderer's "Gun Size:", below the game's
-//! "Smaller Gun:".
+//! "Smaller Gun:". Their general settings get the hints (src/client/hints.zig), and
+//! the meters the graphs (src/client/graph.zig).
 
 const std = @import("std");
 const cast = @import("cast").cast;
@@ -287,10 +288,11 @@ fn addGunSize(a: Allocator, text: []const u8) !?[]u8 {
 }
 
 const last_general = "cvar \"cl_autodownload\"";
-const hint_row =
+const last_meter = "cvar \"cg_drawfps\"";
+const added_row =
     \\itemDef {{
-    \\    name damagehint
-    \\    group general
+    \\    name {s}
+    \\    group {s}
     \\    type ITEM_TYPE_MULTI
     \\    action {{ play "sound/misc/kcaction.wav" }}
     \\    text "{s}"
@@ -307,17 +309,30 @@ const hint_row =
     \\
 ;
 
-/// "Damage Direction:" and "Sound Direction:" below the last of the general settings (as it is if
-/// that isn't there)
-fn addHints(a: Allocator, text: []u8) ![]u8 {
+/// Rows that a page of the options menus gets below the one with `after`
+const Added = struct { after: []const u8, group: []const u8, rows: []const [3][]const u8 };
+const added = [_]Added{
+    .{ .after = last_general, .group = "general", .rows = &.{
+        .{ "Damage Direction:", "cl_damageHint", "\"Off\" 0 \"Arc\" 1 \"Wide Arc\" 4 \"Edge Flash\" 2 \"Edge Arrow\" 3" },
+        .{ "Sound Direction:", "cl_soundHint", "\"Off\" 0 \"Enemies\" 1 \"Everyone\" 2" },
+    } },
+    .{ .after = last_meter, .group = "meters", .rows = &.{
+        .{ "Graphs:", "cl_graph", "\"Off\" 0 \"Frame Times\" 1 \"Connection\" 2 \"Both\" 3" },
+        .{ "Graphs Position:", "cl_graphCorner", "\"Top Left\" 0 \"Right\" 1 \"Bottom Left\" 2 \"Bottom Right\" 3" },
+        .{ "Graphs Size:", "cl_graphSize", "\"Small\" 1 \"Medium\" 2 \"Large\" 3" },
+    } },
+};
+
+/// Those of one page (the text as it is if that row isn't there)
+fn addRows(a: Allocator, text: []u8, page: Added) ![]u8 {
     errdefer a.free(text);
-    const item = Item.next(text, 0, last_general) orelse return text;
+    const item = Item.next(text, 0, page.after) orelse return text;
     var out: List = .empty;
     defer out.deinit(a);
     try out.appendSlice(a, text[0..item.to]);
     try out.append(a, '\n');
-    for ([_][3][]const u8{ .{ "Damage Direction:", "cl_damageHint", "\"Off\" 0 \"Arc\" 1 \"Wide Arc\" 4 \"Edge Flash\" 2 \"Edge Arrow\" 3" }, .{ "Sound Direction:", "cl_soundHint", "\"Off\" 0 \"Enemies\" 1 \"Everyone\" 2" } }, 1..) |row, i|
-        try out.print(a, hint_row, .{ row[0], row[1], row[2], item.x, item.y + cast(u32, i) * row_height });
+    for (page.rows, 1..) |row, i|
+        try out.print(a, added_row, .{ row[1], page.group, row[0], row[1], row[2], item.x, item.y + cast(u32, i) * row_height });
     try out.appendSlice(a, text[item.to..]);
     const changed = try out.toOwnedSlice(a);
     a.free(text);
@@ -330,7 +345,9 @@ pub fn change(a: Allocator, text: []const u8) ?[]u8 {
     if (std.mem.count(u8, text, old_slider) == 1) return changeControls(a, text) catch null;
     if (std.mem.count(u8, text, small_gun) == 1) {
         const with_size = (addGunSize(a, text) catch null) orelse return null;
-        return addHints(a, with_size) catch null;
+        var changed = with_size;
+        for (added) |page| changed = addRows(a, changed, page) catch return null;
+        return changed;
     }
     const menu = for (&menus) |*m| {
         if (std.mem.find(u8, text, m.name) != null) break m;
@@ -541,6 +558,19 @@ test "the gun's page has the size" {
     defer testing.allocator.free(new);
     try testing.expectEqualStrings(want, new);
     try testing.expect(change(testing.allocator, small_gun) == null);
+}
+
+test "the meters have the graphs, last" {
+    const gun = "itemDef {\n group gun\n " ++ small_gun ++ "\n rect 185 55 250 20\n}\n";
+    const text = "{ itemDef {\n group meters\n " ++ last_meter ++ "\n rect 185 155 250 20\n}\n" ++ gun ++ "}\n";
+    const got = change(testing.allocator, text).?;
+    defer testing.allocator.free(got);
+    try testing.expect(std.mem.find(u8, got, "group meters\n    type ITEM_TYPE_MULTI") != null);
+    try testing.expect(std.mem.find(u8, got, "cvar \"cl_graph\"\n    cvarfloatlist { \"Off\" 0 \"Frame Times\" 1 \"Connection\" 2 \"Both\" 3 }\n    rect 185 175 250 20") != null);
+    try testing.expect(std.mem.find(u8, got, "cvar \"cl_graphCorner\"\n    cvarfloatlist { \"Top Left\" 0 \"Right\" 1 \"Bottom Left\" 2 \"Bottom Right\" 3 }\n    rect 185 195 250 20") != null);
+    try testing.expect(std.mem.find(u8, got, "cvar \"cl_graphSize\"\n    cvarfloatlist { \"Small\" 1 \"Medium\" 2 \"Large\" 3 }\n    rect 185 215 250 20") != null);
+    try testing.expect(std.mem.find(u8, got, "cl_damageHint") == null);
+    try testing.expectEqual(std.mem.countScalar(u8, got, '{'), std.mem.countScalar(u8, got, '}'));
 }
 
 test "the general settings have the hints, last" {

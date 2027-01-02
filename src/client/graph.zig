@@ -1,5 +1,5 @@
 //! cl_graph: how long the last frames took (1), how the server's updates come in (2), or both (3), in a
-//! corner of the game's view (cl_graphCorner).
+//! corner of the game's view (cl_graphCorner), as large as cl_graphSize says.
 //!
 //! A bar of the upper one is a frame, from the end of the one before to its own end, as fpslog.zig has
 //! it, and is made of four parts that add up to it, all of the main thread's time:
@@ -213,6 +213,7 @@ extern var net_when_empty: ?*const fn () callconv(.c) void;
 
 var cl_graph: [*c]c.cvar_t = null;
 var cl_graphCorner: [*c]c.cvar_t = null;
+var cl_graphSize: [*c]c.cvar_t = null;
 
 var frames: Frames = .{};
 var connection: Connection = .{};
@@ -227,6 +228,7 @@ var said_at: u64 = 0;
 pub fn init() void {
     cl_graph = c.Cvar_Get("cl_graph", "0", c.CVAR_ARCHIVE);
     cl_graphCorner = c.Cvar_Get("cl_graphCorner", "1", c.CVAR_ARCHIVE);
+    cl_graphSize = c.Cvar_Get("cl_graphSize", "1", c.CVAR_ARCHIVE);
     net_when_empty = noPackets;
 }
 
@@ -359,6 +361,17 @@ const tall_connection = 2 * letter_high + row_ping + row_late + 2 * edge;
 const top_ping = 200;
 const top_late = 50;
 
+/// Where the game has its "Netgraph", of 640x480
+const netgraph_top = 79;
+const netgraph_bottom = 127;
+const netgraph_right = 634;
+
+/// How many pixels a unit is: one for each 1440 of the screen's height, times the size asked for
+fn unitFor(height: c_int, size: f32) c_int {
+    const wanted = @round(std.math.clamp(size, 0, 8) * cast(f32, height) / 1440);
+    return @max(1, cast(c_int, wanted));
+}
+
 /// Over the game's view
 pub fn draw() void {
     const with_frames = shows(graph_frames);
@@ -366,13 +379,15 @@ pub fn draw() void {
     if (!with_frames and !with_connection) return;
     if (c.Cvar_VariableValue("cg_draw2D") == 0) return;
     const g = &c.cls.glconfig;
-    const u = @max(1, @divTrunc(g.vidHeight + 360, 720));
+    const u = unitFor(g.vidHeight, cl_graphSize.*.value);
     const w = (wide + 2 * edge) * u;
     const h = ((if (with_frames) @as(c_int, tall_frames) else 0) + (if (with_connection) @as(c_int, tall_connection) else 0)) * u;
     const corner = cl_graphCorner.*.integer;
-    const left = if (corner & 1 != 0) g.vidWidth - w else 0;
-    // (at the top right, below the game's own line with the frame rate and the ping)
-    const top = if (corner & 2 != 0) g.vidHeight - h else if (corner & 1 != 0) @divTrunc(g.vidHeight, 28) else 0;
+    const right = corner == 1;
+    const left = if (right) @divTrunc(g.vidWidth * netgraph_right, 640) - w else if (corner & 1 != 0) g.vidWidth - w else 0;
+    // at the right, below the flags and the game's own graph of the connection
+    const below: c_int = if (c.Cvar_VariableValue("cg_lagometer") != 0) netgraph_bottom else netgraph_top;
+    const top = if (right) @divTrunc(g.vidHeight * below, 480) + 2 * u else if (corner & 2 != 0) g.vidHeight - h else 0;
     const x = left + edge * u;
     const lower = if (with_frames) top + tall_frames * u else top;
 
@@ -515,6 +530,11 @@ test "the last frames, and the worst of them only" {
     try testing.expectEqual(20, summary(&f).worst);
     try testing.expectEqual(20 * ms, total(f.ago(0).*));
     try testing.expectApproxEqAbs(1000.0 * 240.0 / (239.0 * 10 + 20), summary(&f).fps, 0.001);
+}
+
+test "the size goes with the screen's" {
+    for ([_]struct { c_int, f32, c_int }{ .{ 1440, 1, 1 }, .{ 1440, 2, 2 }, .{ 1440, 3, 3 }, .{ 2160, 1, 2 }, .{ 720, 1, 1 }, .{ 720, 0, 1 }, .{ 1440, -5, 1 }, .{ 1440, 1000, 8 } }) |one|
+        try testing.expectEqual(one[2], unitFor(one[0], one[1]));
 }
 
 test "slow frames still fit" {
