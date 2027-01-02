@@ -408,8 +408,12 @@ export fn CL_CgameSystemCalls(args: Args) callconv(.c) isize {
         c.CG_R_LOADWORLDMAP => re.LoadWorld.?(str(a, 1)),
         c.CG_R_REGISTERMODEL => return re.RegisterModel.?(str(a, 1)),
         c.CG_R_REGISTERSKIN => return re.RegisterSkin.?(str(a, 1)),
-        c.CG_R_REGISTERSHADER => return re.RegisterShader.?(str(a, 1)),
-        c.CG_R_REGISTERSHADERNOMIP => return re.RegisterShaderNoMip.?(str(a, 1)),
+        c.CG_R_REGISTERSHADER, c.CG_R_REGISTERSHADERNOMIP => |call| {
+            const name = str(a, 1);
+            const shader = if (call == c.CG_R_REGISTERSHADER) re.RegisterShader.?(name) else re.RegisterShaderNoMip.?(name);
+            if (!@import("builtin").is_test) @import("graph.zig").loaded(name, shader);
+            return shader;
+        },
         c.CG_R_REGISTERFONT => re.RegisterFont.?(str(a, 1), int(a, 2), typed(c.fontInfo_t, a, 3)),
         c.CG_R_CLEARSCENE => re.ClearScene.?(),
         c.CG_R_ADDREFENTITYTOSCENE => re.AddRefEntityToScene.?(typed(c.refEntity_t, a, 1)),
@@ -434,7 +438,10 @@ export fn CL_CgameSystemCalls(args: Args) callconv(.c) isize {
             }
         },
         c.CG_R_SETCOLOR => re.SetColor.?(ptr(f32, block(a, 1, @sizeOf([4]f32)))),
-        c.CG_R_DRAWSTRETCHPIC => re.DrawStretchPic.?(flt(a, 1), flt(a, 2), flt(a, 3), flt(a, 4), flt(a, 5), flt(a, 6), flt(a, 7), flt(a, 8), int(a, 9)),
+        c.CG_R_DRAWSTRETCHPIC => {
+            re.DrawStretchPic.?(flt(a, 1), flt(a, 2), flt(a, 3), flt(a, 4), flt(a, 5), flt(a, 6), flt(a, 7), flt(a, 8), int(a, 9));
+            if (!@import("builtin").is_test) @import("graph.zig").drawn(flt(a, 1), flt(a, 2), flt(a, 3), flt(a, 4), int(a, 9));
+        },
         c.CG_R_MODELBOUNDS => re.ModelBounds.?(int(a, 1), vec(a, 2), vec(a, 3)),
         c.CG_R_LERPTAG => return re.LerpTag.?(typed(c.orientation_t, a, 1), int(a, 2), int(a, 3), int(a, 4), flt(a, 5), str(a, 6)),
         c.CG_GETGLCONFIG => mine(c.glconfig_t, a, 1).* = c.cls.glconfig,

@@ -361,10 +361,32 @@ const tall_connection = 2 * letter_high + row_ping + row_late + 2 * edge;
 const top_ping = 200;
 const top_late = 50;
 
-/// Where the game has its "Netgraph", of 640x480
-const netgraph_top = 79;
-const netgraph_bottom = 127;
-const netgraph_right = 634;
+const Rect = struct { x: f32, y: f32, w: f32, h: f32 };
+
+/// The game's own "Netgraph", which isn't always in the same place: its picture, and where
+/// that was drawn in this frame
+var netgraph: struct { shader: c.qhandle_t = 0, drawn: ?Rect = null } = .{};
+
+/// The game has loaded a picture
+pub fn loaded(name: [*:0]const u8, shader: c.qhandle_t) void {
+    if (std.ascii.eqlIgnoreCase(std.mem.span(name), "lagometer")) netgraph.shader = shader;
+}
+
+/// The game draws one, in pixels
+pub fn drawn(x: f32, y: f32, w: f32, h: f32, shader: c.qhandle_t) void {
+    if (shader == netgraph.shader and shader != 0) netgraph.drawn = .{ .x = x, .y = y, .w = w, .h = h };
+}
+
+/// At the right of the screen: below the netgraph (above it if there is no room), or without
+/// one below where the flags' state is, for a panel of w * h
+fn atRight(width: c_int, height: c_int, w: c_int, h: c_int, gap: c_int, other: ?Rect) [2]c_int {
+    const o = other orelse return .{ @divTrunc(width * 634, 640) - w, @divTrunc(height * 79, 480) + gap };
+    const over = cast(c_int, @floor(std.math.clamp(o.y, 0, 32768)));
+    const under = cast(c_int, @ceil(std.math.clamp(o.y + o.h, 0, 32768)));
+    const right = cast(c_int, @round(std.math.clamp(o.x + o.w, 0, 32768)));
+    const top = if (under + gap + h <= height) under + gap else over - gap - h;
+    return .{ std.math.clamp(right - w, 0, @max(0, width - w)), std.math.clamp(top, 0, @max(0, height - h)) };
+}
 
 /// How many pixels a unit is: one for each 1440 of the screen's height, times the size asked for
 fn unitFor(height: c_int, size: f32) c_int {
@@ -374,6 +396,7 @@ fn unitFor(height: c_int, size: f32) c_int {
 
 /// Over the game's view
 pub fn draw() void {
+    defer netgraph.drawn = null;
     const with_frames = shows(graph_frames);
     const with_connection = shows(graph_connection) and c.clc.demoplaying == 0;
     if (!with_frames and !with_connection) return;
@@ -383,11 +406,11 @@ pub fn draw() void {
     const w = (wide + 2 * edge) * u;
     const h = ((if (with_frames) @as(c_int, tall_frames) else 0) + (if (with_connection) @as(c_int, tall_connection) else 0)) * u;
     const corner = cl_graphCorner.*.integer;
-    const right = corner == 1;
-    const left = if (right) @divTrunc(g.vidWidth * netgraph_right, 640) - w else if (corner & 1 != 0) g.vidWidth - w else 0;
-    // at the right, below the flags and the game's own graph of the connection
-    const below: c_int = if (c.Cvar_VariableValue("cg_lagometer") != 0) netgraph_bottom else netgraph_top;
-    const top = if (right) @divTrunc(g.vidHeight * below, 480) + 2 * u else if (corner & 2 != 0) g.vidHeight - h else 0;
+    const spot: [2]c_int = if (corner == 1) atRight(g.vidWidth, g.vidHeight, w, h, 2 * u, netgraph.drawn) else .{
+        if (corner & 1 != 0) g.vidWidth - w else 0,
+        if (corner & 2 != 0) g.vidHeight - h else 0,
+    };
+    const left, const top = spot;
     const x = left + edge * u;
     const lower = if (with_frames) top + tall_frames * u else top;
 
@@ -535,6 +558,14 @@ test "the last frames, and the worst of them only" {
 test "the size goes with the screen's" {
     for ([_]struct { c_int, f32, c_int }{ .{ 1440, 1, 1 }, .{ 1440, 2, 2 }, .{ 1440, 3, 3 }, .{ 2160, 1, 2 }, .{ 720, 1, 1 }, .{ 720, 0, 1 }, .{ 1440, -5, 1 }, .{ 1440, 1000, 8 } }) |one|
         try testing.expectEqual(one[2], unitFor(one[0], one[1]));
+}
+
+test "below the netgraph, wherever it is" {
+    try testing.expectEqual([2]c_int{ 3407 - 248, 239 }, atRight(3440, 1440, 248, 160, 2, null));
+    try testing.expectEqual([2]c_int{ 3408 - 248, 383 }, atRight(3440, 1440, 248, 160, 2, .{ .x = 3150, .y = 237, .w = 258, .h = 144 }));
+    // at the left, and at the bottom
+    try testing.expectEqual([2]c_int{ 0, 148 }, atRight(3440, 1440, 248, 160, 2, .{ .x = 0, .y = 2, .w = 200, .h = 144 }));
+    try testing.expectEqual([2]c_int{ 3192, 1140 - 162 }, atRight(3440, 1440, 248, 160, 2, .{ .x = 3200, .y = 1140, .w = 240, .h = 300 }));
 }
 
 test "slow frames still fit" {
