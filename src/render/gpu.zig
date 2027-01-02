@@ -175,6 +175,10 @@ const View = struct {
     }
 };
 
+/// Where vertexes are: in the frame's, or in what stays on the card
+/// (RHI_STORED_*)
+const From = enum(u8) { frame = 0, map = c.RHI_STORED_MAP, models = c.RHI_STORED_MODELS };
+
 const Cmd = struct {
     clear: bool,
     pipe_key: u32,
@@ -182,8 +186,8 @@ const Cmd = struct {
     first_index: u32,
     num_indices: u32,
     vertex_offset: i32,
-    /// its vertexes are the map's (map_vbuf), not the frame's
-    stored: bool = false,
+    /// whose its vertexes are
+    from: From = .frame,
     /// the map or its doors
     map: bool,
     /// how strongly it reflects, and how blurred (r_shine)
@@ -567,7 +571,7 @@ var shadow_list: [c.GPU_SHADOWS_MAX]c.gpuShadow_t = undefined;
 var shadow_count: usize = 0;
 /// What was drawn of a player, for ShadowOf: `indexes` of its model
 const Drawn = struct { entity: c_int, indexes: c_int, from: ShadowCmd };
-const ShadowCmd = struct { shadow: u32, view: u32, first_index: u32, num_indices: u32, vertex_offset: i32, stored: bool };
+const ShadowCmd = struct { shadow: u32, view: u32, first_index: u32, num_indices: u32, vertex_offset: i32, from: From };
 /// (of the Occlude that is played)
 var cast_now: []const c.gpuShadow_t = &.{};
 
@@ -610,8 +614,8 @@ var ramp_sampler: ?*c.SDL_GPUSampler = null;
 var ramp: ?*c.SDL_GPUTexture = null;
 
 var vbuf: ?*c.SDL_GPUBuffer = null;
-/// what never changes of the map (UrtGpu_StoreMap)
-var map_vbuf: ?*c.SDL_GPUBuffer = null;
+/// what never changes (UrtGpu_StoreMap, UrtGpu_StoreModels)
+var stored_vbufs: std.EnumArray(From, ?*c.SDL_GPUBuffer) = .initFill(null);
 var vbuf_cap: u32 = 0;
 var ibuf: ?*c.SDL_GPUBuffer = null;
 var ibuf_cap: u32 = 0;
@@ -978,6 +982,7 @@ pub fn shutdown() void {
             get(&n);
             eng.print("GPU renderer: {d} uploads were drawn from where they were written, {d} astray\n", .{ n[0], n[1] });
         }
+        eng.print("GPU renderer: {d} draws were joined to the one before\n", .{draws_joined});
         eng.print("GPU renderer: the helper had {d}, after {d} changes\n", .{ tally.frames[1], tally.changes });
         for (tally.frames, tally.work, tally.waited, [_][]const u8{ "without", "with" }) |n, work, waited, name| if (n != 0)
             eng.print("GPU renderer: {s} it {d} us of work, {d} us of waiting a frame\n", .{ name, work / n / 1000, waited / n / 1000 });
@@ -1013,7 +1018,7 @@ pub fn shutdown() void {
         if (t.*) |x| c.SDL_ReleaseGPUTexture(dev, x);
         t.* = null;
     }
-    releaseMap();
+    for ([_]From{ .map, .models }) |what| releaseStored(what);
     if (vbuf) |b| c.SDL_ReleaseGPUBuffer(dev, b);
     if (ibuf) |b| c.SDL_ReleaseGPUBuffer(dev, b);
     vbuf = null;
@@ -2183,7 +2188,7 @@ fn ensureBuffer(buf: *?*c.SDL_GPUBuffer, cap: *u32, need: u32, usage: c.SDL_GPUB
 /// vertexes
 const Drawer = struct {
     pass: *c.SDL_GPURenderPass,
-    stored: ?bool = null,
+    from: ?From = null,
 
     fn init(pass: *c.SDL_GPURenderPass) Drawer {
         c.SDL_BindGPUIndexBuffer(pass, &.{ .buffer = ibuf, .offset = 0 }, c.SDL_GPU_INDEXELEMENTSIZE_32BIT);
@@ -2192,20 +2197,20 @@ const Drawer = struct {
 
     /// `cmd`: a Cmd or a ShadowCmd
     fn draw(d: *Drawer, cmd: anytype) void {
-        if (d.stored != cmd.stored) {
-            const buffer = if (cmd.stored) map_vbuf else vbuf;
+        if (d.from != cmd.from) {
+            const buffer = if (cmd.from == .frame) vbuf else stored_vbufs.get(cmd.from);
             if (buffer == null) return;
             c.SDL_BindGPUVertexBuffers(d.pass, 0, &.{ .buffer = buffer, .offset = 0 }, 1);
-            d.stored = cmd.stored;
+            d.from = cmd.from;
         }
         c.SDL_DrawGPUIndexedPrimitives(d.pass, cmd.num_indices, 1, cmd.first_index, cmd.vertex_offset, 0);
     }
 };
 
-fn releaseMap() void {
+fn releaseStored(what: From) void {
     straight.forget(); // which may be drawn from it
-    if (map_vbuf) |b| c.SDL_ReleaseGPUBuffer(device, b);
-    map_vbuf = null;
+    if (stored_vbufs.get(what)) |b| c.SDL_ReleaseGPUBuffer(device, b);
+    stored_vbufs.set(what, null);
 }
 
 /// Memory the GPU copies from, for UploadList
@@ -2390,7 +2395,7 @@ fn record(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
     // the command buffer, and each push costs a copy and a descriptor bind.
     var bound: ?*c.SDL_GPUGraphicsPipeline = null;
     var bound_key: u32 = 0;
-    var view: ?u32 = null;
+    var part: ?*const View = null;
     var vs_view: ?u32 = null;
     var fs: ?FsUniforms = null;
     var tex: ?[4]i32 = null;
@@ -2405,11 +2410,10 @@ fn record(cb: *c.SDL_GPUCommandBuffer, probe: ?*c.SDL_GPUTexture, wanted: ?Wante
             if (probe == null and !cmd.clear) scene_level = @as(Key, @bitCast(cmd.pipe_key)).gamma;
         }
         const v = &play.views.items[cmd.view];
-        if (view != cmd.view) {
-            c.SDL_SetGPUViewport(pass, &v.viewport);
-            c.SDL_SetGPUScissor(pass, &v.scissor);
-            view = cmd.view;
-        }
+        // (an entity has a view of its own, but seldom another part of the screen)
+        if (part == null or !std.meta.eql(part.?.viewport, v.viewport)) c.SDL_SetGPUViewport(pass, &v.viewport);
+        if (part == null or !std.meta.eql(part.?.scissor, v.scissor)) c.SDL_SetGPUScissor(pass, &v.scissor);
+        part = v;
         if (cmd.clear) {
             c.SDL_PushGPUFragmentUniformData(cb, 0, &cmd.clear_color, @sizeOf([4]f32));
             fs = null; // the same slot
@@ -2478,25 +2482,29 @@ export fn UrtGpu_MaxTextureSize() c_int {
     return 8192;
 }
 
-export fn UrtGpu_SetViewport(x: c_int, y: c_int, w: c_int, h: c_int) void {
-    vp = .{ x, y, w, h };
+/// Part of the view state.  Set to what it is already, as for each sprite, the
+/// view stays the same
+fn changeView(part: anytype, new: @TypeOf(part.*)) void {
+    if (std.mem.eql(u8, std.mem.asBytes(part), std.mem.asBytes(&new))) return;
+    part.* = new;
     cur_view = null;
 }
 
+export fn UrtGpu_SetViewport(x: c_int, y: c_int, w: c_int, h: c_int) void {
+    changeView(&vp, .{ x, y, w, h });
+}
+
 export fn UrtGpu_SetProjection(m: [*]const f32) void {
-    @memcpy(&proj, m[0..16]);
-    cur_view = null;
+    changeView(&proj, m[0..16].*);
 }
 
 export fn UrtGpu_SetModelView(m: [*]const f32) void {
     presentIfDone(); // (often enough in a frame)
-    @memcpy(&modelview, m[0..16]);
-    cur_view = null;
+    changeView(&modelview, m[0..16].*);
 }
 
 export fn UrtGpu_SetDepthRange(near: f32, far: f32) void {
-    depth_range = .{ near, far };
-    cur_view = null;
+    changeView(&depth_range, .{ near, far });
 }
 
 /// GL semantics: the plane is given in the space of the current modelview
@@ -2543,7 +2551,7 @@ export fn UrtGpu_Clear(bits: c_int, color: ?[*]const f32) void {
     rec.views.append(gpa, .{ .viewport = view.v, .scissor = view.s, .vs = undefined }) catch return;
     var cmd: Cmd = undefined;
     cmd.clear = true;
-    cmd.stored = false;
+    cmd.from = .frame;
     cmd.pipe_key = @bitCast(key);
     cmd.view = view_index;
     cmd.first_index = first;
@@ -2655,7 +2663,8 @@ fn viewIndex() ?u32 {
 
 export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
     if (device == null or d.numIndexes <= 0) return;
-    const stored = d.stored != 0;
+    const from: From = @fromBackingInt(d.stored);
+    const stored = from != .frame;
     const base: i32 = if (stored) d.storedFirst else cast(i32, rec.vertices.len);
     if (!stored) {
         if (d.numVertexes <= 0) return;
@@ -2670,15 +2679,33 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
             .st_stride = .{ cast(usize, d.stStride[0]), cast(usize, d.stStride[1]) },
         });
     }
+    setLight(if (d.normals != null) d.modelLight else null);
     // the stages of a shader have the same triangles
     const is_new = d.sameIndexes == 0 or d.sameIndexes != rec.known_indexes.number;
+    const fades = if (soft.ready and 0 < d.soft) softMode(d) else .none;
+    const key = drawKey(d, fades);
+    var cmd: Cmd = undefined;
+    if (d.shadow == 0) {
+        cmd = commandOf(d, key, fades, viewIndex() orelse return);
+        cmd.vertex_offset = base;
+        cmd.from = from;
+        if (is_new and d.entity == 0) if (joined(&cmd)) |before| {
+            const indexes = d.indexes[0..cast(usize, d.numIndexes)];
+            const more: u32 = cast(u32, base - before.vertex_offset);
+            const room = rec.indices.add(cast(u32, indexes.len)) orelse return;
+            for (room, indexes) |*to, index| to.* = index + more;
+            before.num_indices += cast(u32, indexes.len);
+            draws_joined +%= 1;
+            rec.known_indexes = .{}; // (not as they were given)
+            return;
+        };
+    }
     if (is_new) {
         const at = rec.indices.len;
         if (!rec.indices.append(d.indexes[0..cast(usize, d.numIndexes)])) return;
         rec.known_indexes = .{ .number = d.sameIndexes, .first = at };
     }
     const first = rec.known_indexes.first;
-    setLight(if (d.normals != null) d.modelLight else null);
     if (d.shadow != 0) {
         rec.shadow_cmds.append(gpa, .{
             .shadow = cast(u32, d.shadow),
@@ -2686,31 +2713,47 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
             .first_index = first,
             .num_indices = cast(u32, d.numIndexes),
             .vertex_offset = base,
-            .stored = stored,
+            .from = from,
         }) catch return;
         return;
     }
 
-    const fades = if (soft.ready and 0 < d.soft) softMode(d) else .none;
-    const key = drawKey(d, fades);
-    const view_index = viewIndex() orelse return;
     // (without memory it is drawn again)
     if (is_new and d.entity != 0) rec.drawn.append(gpa, .{ .entity = d.entity, .indexes = d.entityIndexes, .from = .{
         .shadow = 0,
-        .view = view_index,
+        .view = cmd.view,
         .first_index = first,
         .num_indices = cast(u32, d.numIndexes),
         .vertex_offset = base,
-        .stored = stored,
+        .from = from,
     } }) catch {};
+    cmd.first_index = first;
+    cmd.num_indices = cast(u32, d.numIndexes);
+    rec.cmds.append(gpa, cmd) catch return;
+}
+
+/// how many were, for r_rhiStats
+var draws_joined: u64 = 0;
+
+/// The last command, if this one only has more triangles for it: pieces of
+/// smoke, tracers and the letters of a text come one by one, and a draw costs
+/// far more than they do
+fn joined(cmd: *const Cmd) ?*Cmd {
+    if (rec.cmds.items.len == 0 or cmd.from != .frame) return null;
+    const before = &rec.cmds.items[rec.cmds.items.len - 1];
+    if (before.clear or before.from != .frame or before.first_index + before.num_indices != rec.indices.len) return null;
+    if (before.pipe_key != cmd.pipe_key or before.view != cmd.view or before.map != cmd.map) return null;
+    if (!std.mem.eql(i32, &before.tex, &cmd.tex) or !std.meta.eql(before.shine, cmd.shine)) return null;
+    if (!std.mem.eql(u8, std.mem.asBytes(&before.fs), std.mem.asBytes(&cmd.fs))) return null;
+    return before;
+}
+
+/// All but its triangles
+fn commandOf(d: *const c.gpuDraw_t, key: Key, fades: SoftMode, view: u32) Cmd {
     var cmd: Cmd = undefined;
     cmd.clear = false;
     cmd.pipe_key = @bitCast(key);
-    cmd.view = view_index;
-    cmd.first_index = first;
-    cmd.num_indices = cast(u32, d.numIndexes);
-    cmd.vertex_offset = base;
-    cmd.stored = stored;
+    cmd.view = view;
     cmd.map = d.map != 0;
     cmd.shine = d.shine;
     // (none: white)
@@ -2734,37 +2777,47 @@ export fn UrtGpu_Draw(d: *const c.gpuDraw_t) void {
         cmd.fs.soft = .{ d.soft, proj[10], proj[14], @floatFromInt(@backingInt(fades)) };
         cmd.fs.texel = texelOf(rec_dims.scene);
     }
-    rec.cmds.append(gpa, cmd) catch return;
+    return cmd;
 }
 
 /// Puts vertexes on the card that stay there, in place of what there was; 0
 /// without memory for them
 export fn UrtGpu_StoreMap(count: c_int, vertexes: ?*const anyopaque) c_int {
-    const dev = device orelse return 0;
+    return @intFromBool(store(.map, count, vertexes));
+}
+
+/// The same for models, whose vertexes have normals
+export fn UrtGpu_StoreModels(count: c_int, vertexes: ?*const anyopaque) c_int {
+    return @intFromBool(store(.models, count, vertexes));
+}
+
+fn store(what: From, count: c_int, vertexes: ?*const anyopaque) bool {
+    const dev = device orelse return false;
     settle(); // which may still draw from what there was
-    releaseMap();
-    if (count <= 0) return 1;
+    releaseStored(what);
+    if (count <= 0) return true;
     const size: u32 = cast(u32, count) * @sizeOf(Vertex);
 
-    const from = Transfer.create(size) orelse return 0;
+    const from = Transfer.create(size) orelse return false;
     defer Transfer.release(from);
-    const map = Transfer.map(from) orelse return 0;
+    const map = Transfer.map(from) orelse return false;
     @memcpy(map[0..size], @as([*]const u8, @ptrCast(vertexes.?))[0..size]);
     Transfer.unmap(from);
 
     var info = std.mem.zeroes(c.SDL_GPUBufferCreateInfo);
     info.usage = c.SDL_GPU_BUFFERUSAGE_VERTEX;
     info.size = size;
-    map_vbuf = c.SDL_CreateGPUBuffer(dev, &info) orelse return 0;
+    const buffer = c.SDL_CreateGPUBuffer(dev, &info) orelse return false;
+    stored_vbufs.set(what, buffer);
     const cb = c.SDL_AcquireGPUCommandBuffer(dev) orelse {
-        releaseMap();
-        return 0;
+        releaseStored(what);
+        return false;
     };
     const copy = c.SDL_BeginGPUCopyPass(cb);
-    c.SDL_UploadToGPUBuffer(copy, &.{ .transfer_buffer = from, .offset = 0 }, &.{ .buffer = map_vbuf, .offset = 0, .size = size }, false);
+    c.SDL_UploadToGPUBuffer(copy, &.{ .transfer_buffer = from, .offset = 0 }, &.{ .buffer = buffer, .offset = 0, .size = size }, false);
     c.SDL_EndGPUCopyPass(copy);
     submitUpload(cb, size);
-    return 1;
+    return true;
 }
 
 // ---- made before it is used ---------------------------------------------------
@@ -4336,5 +4389,5 @@ export fn UrtGpu_DeleteAllImages() void {
     packed_images = .{};
     settle();
     releaseImages();
-    releaseMap();
+    for ([_]From{ .map, .models }) |what| releaseStored(what);
 }

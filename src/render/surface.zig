@@ -15,6 +15,8 @@ const c = @import("renderer_c");
 const still = @import("still.zig");
 const sway = @import("sway.zig");
 const smooth = @import("smooth.zig");
+const kept = @import("models_kept.zig");
+const vertex = @import("vertex.zig");
 
 const tess = &c.tess;
 const Vec3 = [3]f32;
@@ -254,28 +256,40 @@ fn mesh(surface: *align(1) const c.md3Surface_t) void {
     // (once it's all there: it can be more than a batch)
     defer still.model_indexes +%= surface.numTriangles *% 3;
     if (smoothMesh(surface)) return;
+    const place = kept.placeOf(@intFromPtr(surface));
+    if (still.takesModel(place, surface.numVerts, surface.numTriangles *% 3)) return addIndexesFrom(place.?, trianglesOf(surface));
     RB_CheckOverflow(surface.numVerts, surface.numTriangles *% 3);
 
     const n = many(surface.numVerts);
     const first = at(tess.numVertexes);
-    const bytes: [*]const u8 = @ptrCast(surface);
     blend(surface, tess.xyz[first..][0..n], tess.normal[first..][0..n]);
 
-    const indexes: [*]align(1) const c_int = @ptrCast(bytes + at(surface.ofsTriangles));
-    addIndexes(indexes[0 .. many(surface.numTriangles) * 3]);
-    const st: [*]align(1) const [2]f32 = @ptrCast(bytes + at(surface.ofsSt));
-    for (tess.texCoords[first..][0..n], st[0..n]) |*to, from| to[0] = from;
+    addIndexes(trianglesOf(surface));
+    for (tess.texCoords[first..][0..n], coordsOf(surface)) |*to, from| to[0] = from;
     tess.numVertexes += surface.numVerts;
 }
 
-/// The vertexes of an MD3's surface, between two frames
+fn trianglesOf(surface: *align(1) const c.md3Surface_t) []align(1) const c_int {
+    const indexes: [*]align(1) const c_int = @ptrCast(@as([*]const u8, @ptrCast(surface)) + at(surface.ofsTriangles));
+    return indexes[0 .. many(surface.numTriangles) * 3];
+}
+
+fn coordsOf(surface: *align(1) const c.md3Surface_t) []align(1) const [2]f32 {
+    const st: [*]align(1) const [2]f32 = @ptrCast(@as([*]const u8, @ptrCast(surface)) + at(surface.ofsSt));
+    return st[0..many(surface.numVerts)];
+}
+
+/// The vertexes of an MD3's surface, between two frames of its entity
 inline fn blend(surface: *align(1) const c.md3Surface_t, out_xyz: [][4]f32, out_normal: [][4]f32) void {
     const e = &c.backEnd.currentEntity.*.e;
-    const backlerp: f32 = if (e.oldframe == e.frame) 0 else e.backlerp;
+    blendFrames(surface, e.frame, e.oldframe, if (e.oldframe == e.frame) 0 else e.backlerp, out_xyz, out_normal);
+}
+
+inline fn blendFrames(surface: *align(1) const c.md3Surface_t, frame: c_int, oldframe: c_int, backlerp: f32, out_xyz: [][4]f32, out_normal: [][4]f32) void {
     const n = out_xyz.len;
     const bytes: [*]const u8 = @ptrCast(surface);
     const frames: [*]align(1) const MeshVertex = @ptrCast(bytes + at(surface.ofsXyzNormals));
-    const new = frames[at(e.frame) * n ..][0..n];
+    const new = frames[at(frame) * n ..][0..n];
 
     const unit = 1.0 / 64.0; // MD3_XYZ_SCALE
     const new_normal_scale: f32 = cast(f32, 1.0 - @as(f64, backlerp));
@@ -286,7 +300,7 @@ inline fn blend(surface: *align(1) const c.md3Surface_t, out_xyz: [][4]f32, out_
             normal[0..3].* = meshNormal(v);
         }
     } else {
-        const old = frames[at(e.oldframe) * n ..][0..n];
+        const old = frames[at(oldframe) * n ..][0..n];
         const old_scale = unit * backlerp;
         for (new, old, out_xyz, out_normal) |v, o, *xyz, *normal| {
             xyz[0..3].* = first3(meshXyz(o, old_scale) + meshXyz(v, new_scale));
@@ -318,22 +332,79 @@ fn rounder(surface: *align(1) const c.md3Surface_t) ?*const smooth.Mesh {
     return smooth.get(@intFromPtr(surface), st[0..n], frames[0 .. n * many(surface.numFrames)], threes[0..many(surface.numTriangles)], c.SHADER_MAX_VERTEXES, c.SHADER_MAX_INDEXES);
 }
 
-/// While a map loads: a player's takes some milliseconds, which would be seen
-/// when they first come near
-export fn R_PrepareModels() void {
-    if (!(0 < c.r_smoothModels.*.value)) return;
-    for (c.tr.models[0..many(c.tr.numModels)]) |model| {
-        if (model == null or model.*.type != c.MOD_MESH) continue;
-        for (model.*.md3) |md3| {
-            if (md3 == null) continue;
-            var next = @as([*]const u8, @ptrCast(md3)) + at(md3.*.ofsSurfaces);
-            for (0..many(md3.*.numSurfaces)) |_| {
-                const surface: *align(1) const c.md3Surface_t = @ptrCast(next);
-                _ = rounder(surface);
-                next += at(surface.ofsEnd);
+/// The surfaces of all models that are loaded
+const Surfaces = struct {
+    model: usize = 0,
+    level: usize = 0,
+    num: usize = 0,
+    /// the next one's offset
+    offset: usize = 0,
+
+    fn next(s: *Surfaces) ?*align(1) const c.md3Surface_t {
+        while (s.model < many(c.tr.numModels)) {
+            const model = c.tr.models[s.model];
+            if (model == null or model.*.type != c.MOD_MESH or model.*.md3.len <= s.level) {
+                s.* = .{ .model = s.model + 1 };
+                continue;
             }
+            const md3 = model.*.md3[s.level];
+            // (a level that there is no file for is the one before it)
+            const again = 0 < s.level and md3 == model.*.md3[s.level - 1];
+            if (md3 == null or again or many(md3.*.numSurfaces) <= s.num) {
+                s.* = .{ .model = s.model, .level = s.level + 1 };
+                continue;
+            }
+            if (s.num == 0) s.offset = at(md3.*.ofsSurfaces);
+            const surface: *align(1) const c.md3Surface_t = @ptrCast(@as([*]const u8, @ptrCast(md3)) + s.offset);
+            s.num += 1;
+            s.offset += at(surface.ofsEnd);
+            return surface;
         }
+        return null;
     }
+};
+
+/// Those of one pose, for models_kept.zig
+const OnePose = struct {
+    all: Surfaces = .{},
+    last: *align(1) const c.md3Surface_t = undefined,
+
+    pub fn next(s: *OnePose) ?struct { address: usize, verts: usize } {
+        while (s.all.next()) |surface| {
+            if (surface.numFrames != 1 or c.SHADER_MAX_VERTEXES <= surface.numVerts) continue;
+            s.last = surface;
+            return .{ .address = @intFromPtr(surface), .verts = many(surface.numVerts) };
+        }
+        return null;
+    }
+
+    pub fn write(s: *OnePose, out: []vertex.Vertex) void {
+        const S = struct {
+            var xyz: [c.SHADER_MAX_VERTEXES][4]f32 = undefined;
+            var normal: [c.SHADER_MAX_VERTEXES][4]f32 = undefined;
+        };
+        blendFrames(s.last, 0, 0, 0, S.xyz[0..out.len], S.normal[0..out.len]);
+        vertex.fill(out, .{
+            .xyz = @ptrCast(&S.xyz),
+            .xyz_stride = @sizeOf([4]f32),
+            .colors = null,
+            .color = @splat(255),
+            .normals = &S.normal,
+            .st = .{ @ptrCast(coordsOf(s.last).ptr), null },
+            .st_stride = .{ @sizeOf([2]f32), 0 },
+        });
+    }
+};
+
+/// While a map loads
+export fn R_PrepareModels() void {
+    var one_pose: OnePose = .{};
+    kept.store(&one_pose);
+    if (!(0 < c.r_smoothModels.*.value)) return;
+    // a player's takes some milliseconds, which would be seen when they first
+    // come near
+    var all: Surfaces = .{};
+    while (all.next()) |surface| _ = rounder(surface);
 }
 
 /// The surface with four triangles for one; false if it is to be drawn as it is

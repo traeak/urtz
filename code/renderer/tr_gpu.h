@@ -23,6 +23,10 @@ enum {
 enum { GPU_ENV_NONE, GPU_ENV_MODULATE, GPU_ENV_ADD, GPU_ENV_REPLACE, GPU_ENV_DECAL,
 	GPU_ENV_LAYERS	/* RHI_ENV_LAYERS */ };
 
+/* rhiDraw_t's stored */
+#define RHI_STORED_MAP		1
+#define RHI_STORED_MODELS	2
+
 /* alpha test */
 enum { GPU_ATEST_NONE, GPU_ATEST_GT_0, GPU_ATEST_LT_80, GPU_ATEST_GE_80 };
 
@@ -138,6 +142,7 @@ void	UrtGpu_Clear( int bits, const float *color );
 void	UrtGpu_ReadPixels( int x, int y, int w, int h, int components, unsigned char *out );
 void	UrtGpu_Draw( const gpuDraw_t *d );
 int		UrtGpu_StoreMap( int count, const void *vertexes );
+int		UrtGpu_StoreModels( int count, const void *vertexes );
 /* what these and the effects need, made before it is used */
 enum {
 	GPU_EFFECT_FXAA = 1, GPU_EFFECT_SMAA = 2, GPU_EFFECT_SHARPEN = 4, GPU_EFFECT_BLOOM = 8, GPU_EFFECT_SHAFTS = 16,

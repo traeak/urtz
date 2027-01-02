@@ -12,6 +12,7 @@ const layers = @import("layers.zig");
 const relief = @import("relief.zig");
 const soft = @import("soft.zig");
 const still = @import("still.zig");
+const litOnGpu = @import("models_kept.zig").litOnGpu;
 const states = @import("states.zig");
 
 /// The batch, the C's too
@@ -42,6 +43,7 @@ fn initDraw(polygon_offset: c.qboolean) void {
     base.xyz = &tess.xyz[0];
     base.xyzStride = @sizeOf([4]f32);
     base.color = @splat(1);
+    if (still.models) base.stored = c.RHI_STORED_MODELS;
 
     const ent = c.backEnd.currentEntity;
     if (c.backEnd.projection2D != 0) return;
@@ -252,15 +254,6 @@ fn computeTexCoords(stage: *const c.shaderStage_t) [2]Coords {
         }
     }
     return where;
-}
-
-/// Whether the GPU can work out this stage's colours: the light on the entity
-/// and nothing else, and the place of a second texture free for the normals
-fn litOnGpu(stage: *const c.shaderStage_t) bool {
-    return c.r_modelLight.*.integer != 0 and stage.rgbGen == c.CGEN_LIGHTING_DIFFUSE and
-        (stage.alphaGen == c.AGEN_IDENTITY or stage.alphaGen == c.AGEN_SKIP) and
-        stage.bundle[1].image[0] == null and
-        (tess.fogNum == 0 or stage.adjustColorsForFog == c.ACFF_NONE);
 }
 
 fn setModelLight(d: *c.rhiDraw_t, light: *const c.gpuModelLight_t) void {
@@ -543,7 +536,8 @@ fn drawLightsAndFog(not_lit: c_int) void {
 export fn RB_StageIteratorGeneric() void {
     calc.deform();
     initDraw(tess.shader.*.polygonOffset);
-    if (still.on) return drawStored();
+    // (a model's are drawn as ever: no stage looks at them)
+    if (still.on and !still.models) return drawStored();
     drawStages();
     drawLightsAndFog(states.generic_not_lit);
 }

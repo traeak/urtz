@@ -64,6 +64,7 @@ cvar_t	*r_dlightMode;		// only src/render/shade.zig has the lights for each pixe
 cvar_t	*r_modelLight;
 cvar_t	*r_mergeLayers;
 cvar_t	*r_mapOnCard;
+cvar_t	*r_modelsOnCard;
 cvar_t	*r_compressTextures;
 cvar_t	*r_dlightBrightness;
 cvar_t	*r_edgeAA;
@@ -830,6 +831,7 @@ void R_Register( void )
 	r_modelLight = ri.Cvar_Get( "r_modelLight", "1", CVAR_ARCHIVE );
 	r_mergeLayers = ri.Cvar_Get( "r_mergeLayers", "1", CVAR_ARCHIVE );
 	r_mapOnCard = ri.Cvar_Get( "r_mapOnCard", "1", CVAR_ARCHIVE | CVAR_LATCH );
+	r_modelsOnCard = ri.Cvar_Get( "r_modelsOnCard", "1", CVAR_ARCHIVE | CVAR_LATCH );
 	r_compressTextures = ri.Cvar_Get( "r_compressTextures", "1", CVAR_ARCHIVE | CVAR_LATCH );
 	r_dlightBrightness = ri.Cvar_Get( "r_dlightBrightness", "2", CVAR_ARCHIVE );
 	r_edgeAA = ri.Cvar_Get( "r_edgeAA", "0", CVAR_ARCHIVE );

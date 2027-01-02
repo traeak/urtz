@@ -16,6 +16,7 @@ const cast = @import("cast").cast;
 const c = @import("renderer_c");
 const calc = @import("shade_calc.zig");
 const sway = @import("sway.zig");
+const kept = @import("models_kept.zig");
 
 const tess = &c.tess;
 const Vertex = @import("vertex.zig").Vertex;
@@ -28,6 +29,10 @@ const allocator = std.heap.c_allocator;
 pub var on = false;
 /// Whether it may be
 var allowed = false;
+/// Whether those are a model's (models_kept.zig); and whether they may be, once
+/// that was asked for
+pub var models = false;
+var models_allowed: ?bool = null;
 /// the vertexes there were in such batches, for r_speeds
 var in_batch: c_int = 0;
 
@@ -38,6 +43,8 @@ pub var model_indexes: c_int = 0;
 /// For RB_BeginSurface, once the shader and fog are in `tess`
 pub fn begin() void {
     on = false;
+    models = false;
+    models_allowed = null;
     in_batch = 0;
     model_indexes = 0;
     const shader = tess.shader;
@@ -48,6 +55,7 @@ pub fn begin() void {
 /// The batch's vertexes are looked at by who began it
 pub fn never() void {
     allowed = false;
+    models_allowed = false;
 }
 
 /// Whether a surface of the map, with so many vertexes and indexes, is drawn
@@ -71,6 +79,31 @@ pub fn takes(still: c_int, lights: c_int, verts: c_int, indexes: c_int) bool {
     return true;
 }
 
+/// The same for a model's surface, whose vertexes are at `place` if they are on
+/// the card
+pub fn takesModel(place: ?u32, verts: c_int, indexes: c_int) bool {
+    const can = place != null and indexes < c.SHADER_MAX_INDEXES and modelsAllowed();
+    if (can != on and tess.numIndexes != 0) {
+        c.RB_EndSurface();
+        c.RB_BeginSurface(tess.shader, tess.fogNum);
+    }
+    if (!can) {
+        on = false;
+        models = false;
+        return false;
+    }
+    c.RB_CheckOverflow(0, indexes); // (what it ends is still `on`)
+    on = true;
+    models = true;
+    in_batch +%= verts;
+    return true;
+}
+
+fn modelsAllowed() bool {
+    if (models_allowed == null) models_allowed = kept.allowed();
+    return models_allowed.?;
+}
+
 pub inline fn first(still: c_int) c_uint {
     return cast(c_uint, still - 1);
 }
@@ -82,7 +115,7 @@ pub fn count() c_int {
 
 /// For a draw of the batch, of the shader's stage number `stage`
 pub fn from(d: *c.rhiDraw_t, stage: usize) void {
-    d.stored = c.qtrue;
+    d.stored = c.RHI_STORED_MAP;
     d.storedFirst = tess.shader.*.stillCopy[stage] * tess.shader.*.stillVerts;
 }
 

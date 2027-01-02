@@ -41,6 +41,7 @@
 #define r_modelLight ref_r_modelLight
 #define r_mergeLayers ref_r_mergeLayers
 #define r_mapOnCard ref_r_mapOnCard
+#define r_modelsOnCard ref_r_modelsOnCard
 #define r_compressTextures ref_r_compressTextures
 #define r_edgeAA ref_r_edgeAA
 #define r_sharpen ref_r_sharpen

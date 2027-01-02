@@ -120,8 +120,9 @@ typedef struct {
 	int				entity;
 	int				entityIndexes;	/* how many indexes that is of its model (r_smoothModels draws more) */
 
-	/* the vertexes are StoreMap's, from storedFirst on, and not the arrays above */
-	qboolean		stored;
+	/* the vertexes are StoreMap's or StoreModels' (RHI_STORED_*), from storedFirst on, and not the
+	   arrays above; those of StoreModels have normals, so `normals` must not be NULL then */
+	int				stored;
 	int				storedFirst;
 } rhiDraw_t;
 
@@ -154,6 +155,8 @@ typedef struct {
 	/* the vertexes of the map that never change (r_mapOnCard): kept until the next, or until
 	   DeleteAllImages; count 0: only drops what there is.  qfalse without memory */
 	qboolean	(*StoreMap)( int count, const void *vertexes );	/* vertex.zig's Vertex */
+	/* the same for the models of one pose (r_modelsOnCard) */
+	qboolean	(*StoreModels)( int count, const void *vertexes );
 	/* while a map loads: makes what will be needed to draw like this, of which only the state
 	   counts (stateBits, cullType, polygonOffset, primitive, stencil, and soft: whether it
 	   fades), to Clear, and for the effects that are on (GPU_EFFECT_*).  What wasn't prepared is

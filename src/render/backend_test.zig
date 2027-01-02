@@ -491,15 +491,23 @@ test "the map's vertexes are passed on, and draws from them" {
     d.stateBits = 0;
     rhi.rhi.Draw.?(&d);
     try testing.expect(std.mem.find(u8, logged(), " stored") == null);
-    d.stored = c.qtrue;
+    d.stored = c.RHI_STORED_MAP;
     d.storedFirst = 1234;
     rhi.rhi.Draw.?(&d);
-    try testing.expect(std.mem.find(u8, logged(), " stored from 1234\n") != null);
+    try testing.expect(std.mem.find(u8, logged(), " stored from 1234 (1)\n") != null);
     const vertexes: [4 * 32]u8 = @splat(9);
     try testing.expect(rhi.rhi.StoreMap.?(4, &vertexes) != 0);
     try testing.expect(rhi.rhi.StoreMap.?(3, &vertexes) == 0);
     try testing.expect(rhi.rhi.StoreMap.?(0, null) != 0);
     try testing.expect(std.mem.find(u8, logged(), "store 4 ") != null);
+    // and the same with models'
+    try testing.expect(std.mem.find(u8, logged(), "stored from 1234 (2)") == null);
+    d.stored = c.RHI_STORED_MODELS;
+    rhi.rhi.Draw.?(&d);
+    try testing.expect(std.mem.find(u8, logged(), "stored from 1234 (2)") != null);
+    try testing.expect(rhi.rhi.StoreModels.?(4, &vertexes) != 0);
+    try testing.expect(rhi.rhi.StoreModels.?(3, &vertexes) == 0);
+    try testing.expect(std.mem.find(u8, logged(), "store models 4 ") != null);
 }
 
 test "what is prepared is what is drawn and cleared with" {

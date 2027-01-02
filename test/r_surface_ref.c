@@ -39,10 +39,15 @@ refimport_t		ri;
 rhiApi_t		rhi;
 shaderCommands_t tess;
 
-static cvar_t cvars[8];
+static cvar_t cvars[14];
 cvar_t *r_railWidth = &cvars[0], *r_railCoreWidth = &cvars[1], *r_railSegmentLength = &cvars[2], *r_lodCurveError = &cvars[3],
 	*r_flares = &cvars[4], *r_curveDetail = &cvars[5], *r_plantSway = &cvars[6], /* 0 here: src/render/sway_test.zig tests it */
-	*r_smoothModels = &cvars[7];
+	*r_smoothModels = &cvars[7],
+	/* 0: src/render/still_test.zig tests models on the card */
+	*r_modelsOnCard = &cvars[8], *r_modelLight = &cvars[9], *r_mergeLayers = &cvars[10], *r_showtris = &cvars[11],
+	*r_shownormals = &cvars[12], *r_lightmap = &cvars[13];
+void RB_StageIteratorGeneric( void ) {}
+void RB_StageIteratorVertexLitTexture( void ) {}
 void u_cvar( int i, float value, int integer ) { cvars[i].value = value; cvars[i].integer = integer; }
 
 /* ---- the log --------------------------------------------------------------- */

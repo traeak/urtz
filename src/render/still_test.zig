@@ -2,7 +2,9 @@
 //! surfaces, drawn both ways, give the same triangles with the same vertexes
 //! to the last bit, in the same order and the same state.
 //!
-//! STILL_FUZZ=n does n random maps (400).
+//! The same for models of one pose (models_kept.zig).
+//!
+//! STILL_FUZZ=n does n random maps and n times random models (400).
 const std = @import("std");
 const cast = @import("cast").cast;
 const c = @import("renderer_c");
@@ -29,6 +31,8 @@ const State = extern struct {
     images: [2]c_int,
     env: c_int,
     numbers: [12]f32,
+    /// its light, if the card works that out
+    light: u64,
 };
 const Triangle = [3]Vertex;
 
@@ -58,6 +62,19 @@ fn storeMap(n: c_int, vertexes: ?*const anyopaque) callconv(.c) c.qboolean {
     return c.qtrue;
 }
 
+var models_on_card: []Vertex = &.{};
+
+fn storeModels(n: c_int, vertexes: ?*const anyopaque) callconv(.c) c.qboolean {
+    gpa.free(models_on_card);
+    models_on_card = &.{};
+    if (n == 0) return c.qtrue;
+    given += 1;
+    if (refuse) return c.qfalse;
+    const from: [*]const Vertex = @ptrCast(@alignCast(vertexes.?));
+    models_on_card = gpa.dupe(Vertex, from[0..cast(usize, n)]) catch @panic("memory");
+    return c.qtrue;
+}
+
 fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
     drawn(d) catch @panic("memory");
 }
@@ -84,11 +101,17 @@ fn drawn(d: *const c.rhiDraw_t) !void {
             .xyz_stride = cast(usize, d.xyzStride),
             .colors = @ptrCast(d.colors),
             .color = @splat(255),
+            .normals = @ptrCast(d.normals),
             .st = .{ @ptrCast(d.st[0]), @ptrCast(d.st[1]) },
             .st_stride = .{ cast(usize, d.stStride[0]), cast(usize, d.stStride[1]) },
         });
     }
-    const from = if (d.stored == 0) own else on_card[cast(usize, d.storedFirst)..];
+    const from = switch (d.stored) {
+        0 => own,
+        c.RHI_STORED_MAP => on_card[cast(usize, d.storedFirst)..],
+        else => models_on_card[cast(usize, d.storedFirst)..],
+    };
+    if (d.normals != null) state.light = std.hash.Wyhash.hash(2, std.mem.asBytes(@as(*const c.gpuModelLight_t, d.modelLight)));
 
     const got = try into.of.getOrPut(gpa, std.hash.Wyhash.hash(1, std.mem.asBytes(&state)));
     if (!got.found_existing) got.value_ptr.* = .empty;
@@ -99,7 +122,7 @@ fn drawn(d: *const c.rhiDraw_t) !void {
         var tri: Triangle = undefined;
         for (&tri, d.indexes[i..][0..3]) |*v, index| {
             v.* = from[index];
-            if (d.image[1] == null) v.st1 = .{ 0, 0 }; // not looked at
+            if (d.image[1] == null and d.normals == null) v.st1 = .{ 0, 0 }; // not looked at
         }
         try got.value_ptr.append(gpa, tri);
     }
@@ -352,6 +375,7 @@ fn setup() void {
     @memset(std.mem.asBytes(&c.tess.constantColor255), 255); // as R_Init
     c.rhi.Draw = &draw;
     c.rhi.StoreMap = &storeMap;
+    c.rhi.StoreModels = &storeModels;
     const static = struct {
         var world: c.world_t = undefined;
         var fogs: [2]c.fog_t = undefined;
@@ -449,6 +473,218 @@ test "without memory on the card all is as before" {
     map.drawAll(3);
     try testing.expectEqual(0, all.stored);
     try testing.expect(0 < all.triangles);
+}
+
+// ---- random models -----------------------------------------------------------
+
+const Models = struct {
+    map: Map,
+    shaders: [12]c.shader_t = undefined,
+    models: [6]c.model_t = undefined,
+    entities: [8]c.trRefEntity_t = undefined,
+
+    /// A stage of the kind that models have: mostly lit, and nothing else
+    fn stageOf(m: *Models) c.shaderStage_t {
+        const map = &m.map;
+        var stage = std.mem.zeroes(c.shaderStage_t);
+        stage.active = c.qtrue;
+        stage.stateBits = c.GLS_DEPTHMASK_TRUE;
+        stage.rgbGen = c.CGEN_LIGHTING_DIFFUSE;
+        stage.alphaGen = map.pick(2, .{ c.AGEN_IDENTITY, c.AGEN_SKIP });
+        if (map.one(10)) stage.rgbGen = map.pick(3, .{ c.CGEN_ENTITY, c.CGEN_IDENTITY, c.CGEN_WAVEFORM });
+        if (map.one(14)) stage.alphaGen = map.pick(3, .{ c.AGEN_ENTITY, c.AGEN_LIGHTING_SPECULAR, c.AGEN_CONST });
+        // (their alpha would be what the batch before left)
+        if (stage.rgbGen != c.CGEN_LIGHTING_DIFFUSE and stage.alphaGen == c.AGEN_SKIP) stage.alphaGen = c.AGEN_IDENTITY;
+        stage.rgbWave = .{ .func = c.GF_SIN, .base = 0.5, .amplitude = 0.5, .phase = 0.1, .frequency = 1 };
+        stage.bundle[0] = map.bundle(c.TCGEN_TEXTURE);
+        if (map.one(25)) stage.bundle[1] = map.bundle(c.TCGEN_TEXTURE);
+        return stage;
+    }
+
+    fn shaderOf(m: *Models, shader: *c.shader_t, index: usize) !void {
+        const map = &m.map;
+        shader.* = std.mem.zeroes(c.shader_t);
+        shader.index = cast(c_int, index);
+        shader.sort = 3;
+        shader.multitextureEnv = c.GL_MODULATE;
+        shader.cullType = map.pick(3, .{ c.CT_FRONT_SIDED, c.CT_BACK_SIDED, c.CT_TWO_SIDED });
+        shader.needsNormal = c.qtrue;
+        shader.entityMergable = @intFromBool(map.one(12));
+        shader.fogPass = if (map.one(2)) c.FP_EQUAL else c.FP_NONE;
+        const plain = map.one(4);
+        const layered = !plain and map.one(2);
+        shader.optimalStageIteratorFunc = if (plain) &c.RB_StageIteratorVertexLitTexture else &c.RB_StageIteratorGeneric;
+        const count: usize = if (plain) 1 else if (layered) 3 + map.r.uintLessThan(usize, 2) else 1 + map.r.uintLessThan(usize, 3);
+        const list = try map.arena.allocator().alloc(c.shaderStage_t, count);
+        for (list, 0..) |*stage, i| {
+            stage.* = m.stageOf();
+            shader.stages[i] = stage;
+        }
+        if (layered) {
+            for (list[0..3], [_]c_uint{ c.GLS_DEPTHMASK_TRUE, c.GLS_SRCBLEND_ONE | c.GLS_DSTBLEND_ONE, c.GLS_SRCBLEND_SRC_ALPHA | c.GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA }) |*stage, bits| {
+                stage.rgbGen = c.CGEN_LIGHTING_DIFFUSE;
+                stage.alphaGen = c.AGEN_IDENTITY;
+                stage.stateBits = bits;
+                stage.bundle[1].image[0] = null;
+            }
+            list[2].bundle[0] = list[0].bundle[0];
+            list[1].bundle[0].tcGen = c.TCGEN_ENVIRONMENT_MAPPED;
+            if (list[1].bundle[0].numTexMods != 0 and map.one(2)) list[1].bundle[0].texMods[0].type = c.TMOD_ENTITY_TRANSLATE;
+        }
+        shader.numUnfoggedPasses = cast(c_int, count);
+        if (map.one(12)) {
+            shader.numDeforms = 1;
+            shader.deforms[0].deformation = c.DEFORM_MOVE;
+            shader.deforms[0].moveVector = .{ 3, 2, 1 };
+            shader.deforms[0].deformationWave = .{ .func = c.GF_SIN, .base = 1, .amplitude = 2, .phase = 0, .frequency = 1 };
+        }
+    }
+
+    /// A file as it is in memory, its surfaces at odd places
+    fn modelOf(m: *Models, frames: usize) !*c.md3Header_t {
+        const r = m.map.r;
+        var bytes: std.ArrayList(u8) = .empty;
+        const alloc = m.map.arena.allocator();
+        const head = @sizeOf(c.md3Header_t) + 4 * r.uintLessThan(usize, 3);
+        try bytes.appendNTimes(alloc, 0, head);
+        const num = 1 + r.uintLessThan(usize, 4);
+        for (0..num) |_| {
+            const verts = 3 + r.uintLessThan(usize, if (m.map.one(10)) c.SHADER_MAX_VERTEXES - 4 else 200);
+            const tris = 1 + r.uintLessThan(usize, if (m.map.one(10)) c.SHADER_MAX_INDEXES / 3 - 1 else 200);
+            var s = std.mem.zeroes(c.md3Surface_t);
+            s.ident = c.SF_MD3;
+            s.numFrames = cast(c_int, frames);
+            s.numVerts = cast(c_int, verts);
+            s.numTriangles = cast(c_int, tris);
+            s.ofsTriangles = @sizeOf(c.md3Surface_t);
+            s.ofsSt = s.ofsTriangles + cast(c_int, tris * 12);
+            s.ofsXyzNormals = s.ofsSt + cast(c_int, verts * 8);
+            s.ofsEnd = s.ofsXyzNormals + cast(c_int, verts * frames * 8);
+            try bytes.appendSlice(alloc, std.mem.asBytes(&s));
+            for (0..tris * 3) |_| try bytes.appendSlice(alloc, std.mem.asBytes(&r.uintLessThan(u32, cast(u32, verts))));
+            for (0..verts * 2) |_| try bytes.appendSlice(alloc, std.mem.asBytes(&m.map.number()));
+            const at = bytes.items.len;
+            try bytes.appendNTimes(alloc, 0, verts * frames * 8);
+            r.bytes(bytes.items[at..]);
+        }
+        const all = try alloc.alignedAlloc(u8, .of(c.md3Header_t), bytes.items.len);
+        @memcpy(all, bytes.items);
+        const header: *c.md3Header_t = @ptrCast(all.ptr);
+        header.numFrames = cast(c_int, frames);
+        header.numSurfaces = cast(c_int, num);
+        header.ofsSurfaces = cast(c_int, head);
+        return header;
+    }
+
+    fn init(m: *Models, r: std.Random) !void {
+        m.map = .{ .arena = .init(gpa), .r = r };
+        for (&m.map.images, 0..) |*image, i| {
+            image.* = std.mem.zeroes(c.image_t);
+            image.texnum = cast(c_uint, i + 1);
+        }
+        for (&m.shaders, 0..) |*shader, i| {
+            m.map.used = i * 6;
+            try m.shaderOf(shader, i);
+        }
+        for (&m.models, 0..) |*model, i| {
+            model.* = std.mem.zeroes(c.model_t);
+            model.type = c.MOD_MESH;
+            const frames: usize = if (m.map.one(4)) 3 else 1;
+            // (its levels of detail: another file, or the same one again)
+            for (model.md3[0..2]) |*level| level.* = try m.modelOf(frames);
+            model.md3[2] = model.md3[1];
+            c.tr.models[i] = model;
+        }
+        c.tr.numModels = m.models.len;
+        for (&m.entities) |*ent| {
+            ent.* = std.mem.zeroes(c.trRefEntity_t);
+            ent.e.reType = c.RT_MODEL;
+            ent.e.hModel = 1; // (not one of the map)
+            r.bytes(&ent.e.shaderRGBA);
+            ent.e.shaderTexCoord = .{ m.map.number(), m.map.number() };
+            ent.e.axis = .{ .{ 1, 0, 0 }, .{ 0, 1, 0 }, .{ 0, 0, 1 } };
+            for (&ent.ambientLight, &ent.directedLight) |*a, *b| {
+                a.* = r.float(f32) * 99;
+                b.* = r.float(f32) * 200;
+            }
+            ent.lightDir = .{ 0, 0.6, 0.8 };
+        }
+    }
+
+    /// As the back end does it: a batch for each shader and entity
+    fn drawAll(m: *Models, seed: u64) void {
+        var random = std.Random.DefaultPrng.init(seed);
+        const r = random.random();
+        defer c.backEnd.currentEntity = &c.tr.worldEntity;
+        for (0..40) |_| {
+            const ent = &m.entities[r.uintLessThan(usize, m.entities.len)];
+            c.backEnd.currentEntity = ent;
+            c.RB_BeginSurface(&m.shaders[r.uintLessThan(usize, m.shaders.len)], @intFromBool(r.uintLessThan(u32, 10) == 0));
+            if (r.uintLessThan(u32, 15) == 0) still.never();
+            for (0..1 + r.uintLessThan(usize, 3)) |_| {
+                const model = &m.models[r.uintLessThan(usize, m.models.len)];
+                const md3 = model.md3[r.uintLessThan(usize, 3)];
+                ent.e.frame = if (md3.*.numFrames == 1) 0 else r.uintLessThan(u31, cast(u31, md3.*.numFrames));
+                ent.e.oldframe = if (md3.*.numFrames == 1) 0 else r.uintLessThan(u31, cast(u31, md3.*.numFrames));
+                ent.e.backlerp = r.float(f32);
+                var next = @as([*]const u8, @ptrCast(md3)) + cast(usize, md3.*.ofsSurfaces);
+                for (0..cast(usize, md3.*.numSurfaces)) |_| {
+                    const s: *align(1) const c.md3Surface_t = @ptrCast(next);
+                    c.rb_surfaceTable[c.SF_MD3].?(@ptrCast(@alignCast(@constCast(next))));
+                    next += cast(usize, s.ofsEnd);
+                }
+                if (r.uintLessThan(u32, 15) == 0) poly();
+            }
+            c.RB_EndSurface();
+        }
+    }
+};
+
+test "models from the card are the models" {
+    setup();
+    defer _ = storeModels(0, null);
+    defer c.tr.numModels = 0;
+    const rounds = if (std.c.getenv("STILL_FUZZ")) |n| try std.fmt.parseInt(usize, std.mem.span(n), 10) else 400;
+    defer for ([_]*c.cvar_t{ c.r_modelLight, c.r_mergeLayers, c.r_modelsOnCard }) |v| {
+        v.integer = 0;
+    };
+    var triangles: usize = 0;
+    var stored: usize = 0;
+    for (0..rounds) |round| {
+        var random = std.Random.DefaultPrng.init(round);
+        c.tr.identityLight = 1;
+        c.tr.identityLightByte = 255;
+        c.r_modelLight.*.integer = @intFromBool(round % 8 != 0);
+        c.r_mergeLayers.*.integer = @intFromBool(round % 5 != 0);
+        var m: Models = undefined;
+        try m.init(random.random());
+        defer m.map.arena.deinit();
+
+        refuse = round % 50 == 49;
+        defer refuse = false;
+        var results: [2]Drawn = .{ .{}, .{} };
+        defer for (&results) |*d| d.deinit();
+        for (&results, 0..) |*d, on| {
+            c.r_modelsOnCard.*.integer = cast(c_int, on);
+            c.R_PrepareModels();
+            into = d;
+            m.drawAll(round);
+        }
+        try testing.expectEqual(0, results[0].stored);
+        try testing.expectEqual(results[0].triangles, results[1].triangles);
+        try testing.expectEqual(results[0].of.count(), results[1].of.count());
+        for (results[0].of.keys(), results[0].of.values()) |key, list| {
+            const other = results[1].of.get(key) orelse return error.StateMissing;
+            try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(list.items), std.mem.sliceAsBytes(other.items));
+        }
+        if (refuse or c.r_modelLight.*.integer == 0) try testing.expectEqual(0, results[1].stored);
+        triangles += results[1].triangles;
+        stored += results[1].stored;
+    }
+    if (stored * 6 <= triangles) {
+        std.debug.print("only {d} of {d} triangles were the card's\n", .{ stored, triangles });
+        return error.TooFew;
+    }
 }
 
 comptime {

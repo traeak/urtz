@@ -12,14 +12,14 @@ glconfig_t		glConfig;
 refimport_t		ri;
 rhiApi_t		rhi;
 
-static cvar_t cvars[24];
+static cvar_t cvars[25];
 cvar_t *r_lightmap = &cvars[0], *r_vertexLight = &cvars[1], *r_uiFullScreen = &cvars[2], *r_dlightBacks = &cvars[3],
 	*r_showtris = &cvars[4], *r_shownormals = &cvars[5], *r_debugSort = &cvars[6], *r_dlightMode = &cvars[7],
 	*r_dlightBrightness = &cvars[8], *r_softSmoke = &cvars[9], *r_modelLight = &cvars[10], *r_plantSway = &cvars[11],
 	*r_mapOnCard = &cvars[12], *r_lodCurveError = &cvars[13], *r_railWidth = &cvars[14], *r_railCoreWidth = &cvars[15],
 	*r_railSegmentLength = &cvars[16], *r_flares = &cvars[17], *r_curveDetail = &cvars[18],
 	*r_textureDetail = &cvars[19], *r_relief = &cvars[22], *r_smoothModels = &cvars[20],
-	*r_playerShadows = &cvars[21], *r_mergeLayers = &cvars[23];
+	*r_playerShadows = &cvars[21], *r_mergeLayers = &cvars[23], *r_modelsOnCard = &cvars[24];
 
 static void fail( const char *fmt, va_list ap ) {
 	vfprintf( stderr, fmt, ap );
@@ -32,7 +32,7 @@ static void QDECL stub_Printf( int level, const char *fmt, ... ) { (void)level; 
 void QDECL Com_Printf( const char *fmt, ... ) { (void)fmt; }
 
 static model_t model;
-model_t *R_GetModelByHandle( qhandle_t h ) { (void)h; model.type = MOD_BRUSH; return &model; }
+model_t *R_GetModelByHandle( qhandle_t h ) { model.type = h ? MOD_MESH : MOD_BRUSH; return &model; }
 float R_FogFactor( float s, float t ) { float f = s * 8 * t; return f > 0 ? ( f < 1 ? f : 1 ) : 0; }
 void RB_ShadowTessEnd( void ) {}
 void RB_ProjectionShadowDeform( void ) {}

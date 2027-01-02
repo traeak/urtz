@@ -195,7 +195,7 @@ fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
     g.shadow = d.*.shadow;
     g.entity = d.*.entity;
     g.entityIndexes = d.*.entityIndexes;
-    g.stored = @intFromBool(d.*.stored != 0);
+    g.stored = @intCast(d.*.stored);
     g.storedFirst = d.*.storedFirst;
 
     g.tex[0] = texture(d.*.image[0]);
@@ -211,6 +211,10 @@ fn draw(d: [*c]const c.rhiDraw_t) callconv(.c) void {
 
 fn storeMap(num: c_int, vertexes: ?*const anyopaque) callconv(.c) c.qboolean {
     return @intFromBool(c.UrtGpu_StoreMap(num, vertexes) != 0);
+}
+
+fn storeModels(num: c_int, vertexes: ?*const anyopaque) callconv(.c) c.qboolean {
+    return @intFromBool(c.UrtGpu_StoreModels(num, vertexes) != 0);
 }
 
 fn prepare(d: [*c]const c.rhiDraw_t) callconv(.c) void {
@@ -331,6 +335,7 @@ pub export fn RHI_InitGPU() void {
         .ReadPixels = &readPixels,
         .Draw = &draw,
         .StoreMap = &storeMap,
+        .StoreModels = &storeModels,
         .Prepare = &prepare,
         .PrepareClear = &prepareClear,
         .PrepareEffects = &prepareEffects,

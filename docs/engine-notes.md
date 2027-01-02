@@ -2249,6 +2249,46 @@ Where the graphics card is the limit it hardly shows: half a percent at
 * The test (`render-still-test`) draws random maps both ways and compares the
   triangles.
 
+### Models of one pose stay there too
+
+In a match of 32 nine tenths of the vertexes copied for a frame were models',
+80,000 of them, and most of those weapons', which have one pose. With
+`r_modelsOnCard` 1 (the default; read when a map is loaded)
+`src/render/models_kept.zig` keeps the surfaces of all such models on the card:
+114,000 vertexes, 3.5 MB.
+
+* They are there as `vertex.zig` gives them with normals, whatever the shader: a
+  model's shader depends on its skin. So a batch is drawn from them only if the
+  card works out the light of all its stages and no stage moves the texture, but
+  for the reflection that `r_mergeLayers` draws (`allowed`). Else, and in fog,
+  the batch has its vertexes in `tess` as ever, as do models that
+  `r_smoothModels` rounds.
+* Players have many poses and are between two of them most of the time. (In a
+  timed demo they seem to stand still: each of its frames is a snapshot.)
+* `render-still-test` draws random models both ways and compares them, too.
+
+### Draws that are like the one before
+
+Smoke, tracers, sparks and the letters of a text come as draws of their own, of
+two triangles each. `UrtGpu_Draw` adds such a draw's triangles to the command
+before if nothing else differs (`joined`): every vertex has its colour by then, so
+it doesn't matter whose it is. That is 60 of 611 draws a frame in the busy match.
+For it a view state that is set again to what it is stays the same view
+(`changeView`), and the viewport is only set for the card when it changes, not for
+each entity.
+
+Both together, on the Chromebox's HD 5500 at 640x360 with basic settings (means of
+four runs each, in turns):
+
+| a frame of a timed demo | before | now |
+| --- | --- | --- |
+| 32 players, first demo | 4.32 ms | 3.90 |
+| 32 players, second demo | 4.06 ms | 3.70 |
+| Turnpike, the usual demo | 2.17 ms | 2.05 |
+
+Pictures of the same frames are the same in every pixel but the clock's, without
+effects and with all of them.
+
 ### One copy of a shader without a lightmap
 
 A shader is looked for by its name and lightmap. One that is asked for with a
