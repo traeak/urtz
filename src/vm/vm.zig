@@ -5,6 +5,10 @@
 //! (code/qcommon/vm_call.c) and call VM_CallArgs here; Zig's support for
 //! defining C-variadic functions does not cover every target we build.
 //!
+//! Not as in the C: a restart refuses a .qvm that isn't the one that was loaded.
+//! It keeps the code and the memory of that one, so the C wrote past them if the
+//! new one was larger, and ran the old code with the new data if it wasn't.
+//!
 //! URT_VMTRACE=<file> logs every VM entry and system call (first arguments
 //! and result) to compare VM implementations call by call.
 const std = @import("std");
@@ -96,6 +100,13 @@ fn fatal(comptime fmt: []const u8, args: anytype) noreturn {
     var buf: [1024]u8 = undefined;
     const s = std.fmt.bufPrintSentinel(&buf, fmt, args, 0) catch "VM error";
     t.Com_Error(t.ERR_FATAL, "%s", s.ptr);
+}
+
+/// The same, but only the match ends
+fn drop(comptime fmt: []const u8, args: anytype) noreturn {
+    var buf: [1024]u8 = undefined;
+    const s = std.fmt.bufPrintSentinel(&buf, fmt, args, 0) catch "VM error";
+    t.Com_Error(t.ERR_DROP, "%s", s.ptr);
 }
 
 // ---- API ----------------------------------------------------------------------
@@ -223,18 +234,35 @@ fn loadSymbols(vm: *Vm) void {
     FS_FreeFile(mapfile);
 }
 
+/// Which file each was made of: a restart keeps its code and its memory, which
+/// only fit that one
+const Made = struct { len: c_int = -1, hash: u64 = 0 };
+var made: [MAX_VM]Made = @splat(.{});
+
+fn indexOf(vm: *const Vm) usize {
+    return (@intFromPtr(vm) - @intFromPtr(&vmTable)) / @sizeOf(Vm);
+}
+
 /// Load vm/<name>.qvm and (re)initialise the data segment.
 fn loadQvm(vm: *Vm, alloc: bool) ?*t.Header {
     var path_buf: [t.MAX_QPATH]u8 = undefined;
     const path = std.fmt.bufPrintSentinel(&path_buf, "vm/{s}.qvm", .{vm.nameSlice()}, 0) catch "vm/?.qvm";
     print("Loading vm file {s}...\n", .{path});
     var file: ?*anyopaque = null;
-    _ = FS_ReadFile(path, &file);
+    const len = FS_ReadFile(path, &file);
     const header: *t.Header = @ptrCast(@alignCast(file orelse {
         print("Failed.\n", .{});
         VM_Free(vm);
         return null;
     }));
+    const now: Made = .{ .len = len, .hash = std.hash.Wyhash.hash(0, @as([*]const u8, @ptrCast(header))[0..cast(usize, len)]) };
+    if (alloc) {
+        made[indexOf(vm)] = now;
+    } else if (!std.meta.eql(now, made[indexOf(vm)])) {
+        FS_FreeFile(header);
+        VM_Free(vm);
+        drop("{s} has changed since the map was loaded. Load the map again to use it.\n", .{path});
+    }
     const words: [*]c_int = @ptrCast(header);
 
     const magic = std.mem.littleToNative(c_int, header.vmMagic);
@@ -309,7 +337,7 @@ export fn VM_Restart(vm: *Vm) ?*Vm {
     if (vm.dllHandle != null) {
         var name: [t.MAX_QPATH]u8 = vm.name;
         var syscalls = vm.systemCall.?;
-        if (syscalls == traceSyscall) syscalls = trace_syscalls[(@intFromPtr(vm) - @intFromPtr(&vmTable)) / @sizeOf(Vm)].?;
+        if (syscalls == traceSyscall) syscalls = trace_syscalls[indexOf(vm)].?;
         VM_Free(vm);
         return VM_Create(@ptrCast(&name), syscalls, VMI_NATIVE);
     }

@@ -607,7 +607,25 @@ pub fn build(b: *std.Build) void {
     if (os == .windows) vm_test_mod.addCMacro("__USE_MINGW_SETJMP_NON_SEH", "1");
     const vm_test_run = b.addRunArtifact(b.addTest(.{ .root_module = vm_test_mod }));
     test_step.dependOn(&vm_test_run.step);
-    b.step("test-vm", "Run only the QVM tests").dependOn(&vm_test_run.step);
+    const test_vm_step = b.step("test-vm", "Run only the QVM tests");
+    test_vm_step.dependOn(&vm_test_run.step);
+
+    // Loading and restarting them (src/vm/vm.zig), with the interpreter
+    const vm_restart_options = b.addOptions();
+    vm_restart_options.addOption(bool, "qvm_jit", false);
+    const vm_restart_mod = zmod(b, .{
+        .root_source_file = b.path("src/vm/restart_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    vm_restart_mod.addOptions("vm_options", vm_restart_options);
+    vm_restart_mod.addIncludePath(b.path("code/qcommon"));
+    vm_restart_mod.addCSourceFiles(.{ .files = &.{"test/vm_restart_stubs.c"}, .flags = &c_flags });
+    if (os == .windows) vm_restart_mod.addCMacro("__USE_MINGW_SETJMP_NON_SEH", "1");
+    const vm_restart_run = b.addRunArtifact(b.addTest(.{ .root_module = vm_restart_mod }));
+    test_step.dependOn(&vm_restart_run.step);
+    test_vm_step.dependOn(&vm_restart_run.step);
 
     // JPEG decoder and encoder (src/image/jpeg.zig) vs. jpeg-6.
     const jpeg_test_mod = zmod(b, .{
