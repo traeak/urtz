@@ -1100,7 +1100,10 @@ void SV_RestartGameProgs(void) {
     VM_Call(gvm, GAME_SHUTDOWN, qtrue);
 
     // do a restart instead of a free
-    gvm = VM_Restart(gvm);
+    // (an error in it ends the server, which must not call the emptied game)
+    vm_t *vm = gvm;
+    gvm = NULL;
+    gvm = VM_Restart(vm);
     if (!gvm) {
         Com_Error(ERR_FATAL, "VM_Restart on game failed");
     }

@@ -16,6 +16,8 @@
 //!    wrote the bot library's inputs with it.  It has to be a client's now.
 //!  - A call to the bot library crashed the server when there was none.  It
 //!    is an error now.
+//!  - A map_restart that couldn't read the game's .qvm again called the emptied
+//!    game to end it, which crashed the server.
 //!
 //! Known and not fixed (the same in both): a game passing 0 for a pointer that
 //! is read or written here or where it is handed on crashes the server, as
@@ -655,7 +657,11 @@ export fn SV_RestartGameProgs() void {
     lagcap.reset();
     fairmode.reset();
     bans.restart();
-    c.gvm = c.VM_Restart(c.gvm);
+    // if it can't be read again that is an error, and ends the server: the game,
+    // which is empty by then, must not be called for that
+    const vm = c.gvm;
+    c.gvm = null;
+    c.gvm = c.VM_Restart(vm);
     if (c.gvm == null) Com_Error(c.ERR_FATAL, "VM_Restart on game failed");
     initGameVM(true);
 }

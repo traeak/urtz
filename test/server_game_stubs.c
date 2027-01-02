@@ -201,9 +201,17 @@ intptr_t QDECL VM_Call(vm_t *vm, int call, ...) {
 	if (call == GAME_INIT) { if (a[2]) HIT(RESTART); else HIT(INIT); if (S_->entityParsePoint != entities[side]) bad("the entities aren't at their start"); for (i = 0; i < SS_->numClients; i++) if (SS_->clients[i].gentity) bad("a client has an entity"); }
 	return rn(2) ? rv() : (intptr_t)rnd() << 32 | rn(2);
 }
-vm_t *VM_Create(const char *name, intptr_t (*f)(intptr_t *), vmInterpret_t how) { TF("VM_Create %s %u", name, (unsigned)how); if (f != (side ? SV_GameSystemCalls : ref_SV_GameSystemCalls)) bad("the other's system calls"); if (rn(8) == 0) { HIT(NOINIT); return NULL; } created++; return (vm_t *)(size_t)(0x1000 * created + side); }
+static vm_t *running[2];	/* the game that was started last */
+vm_t *VM_Create(const char *name, intptr_t (*f)(intptr_t *), vmInterpret_t how) { TF("VM_Create %s %u", name, (unsigned)how); if (f != (side ? SV_GameSystemCalls : ref_SV_GameSystemCalls)) bad("the other's system calls"); if (rn(8) == 0) { HIT(NOINIT); return NULL; } created++; return running[side] = (vm_t *)(size_t)(0x1000 * created + side); }
 void VM_Free(vm_t *vm) { TF("VM_Free"); if (vm != *GVM) bad("freed another game"); freed++; HIT(SHUTDOWN); }
-vm_t *VM_Restart(vm_t *vm) { TF("VM_Restart"); if (vm != *GVM) bad("restarted another game"); if (rn(6) == 0) { HIT(NORESTART); return NULL; } return (vm_t *)((size_t)vm + 0x100000); }
+/* As with VM_Create, a failure is mostly an error, and by then the vm is empty: nobody may call it */
+vm_t *VM_Restart(vm_t *vm) {
+	TF("VM_Restart");
+	if (vm != running[side]) bad("restarted another game");
+	if (*GVM) bad("the game can still be called while it is restarted");
+	if (rn(6) == 0) { HIT(NORESTART); if (rn(3)) Com_Error(ERR_DROP, "VM_Restart failed.\n"); return NULL; }
+	return running[side] = (vm_t *)((size_t)vm + 0x100000);
+}
 
 /* ---- the bot library -------------------------------------------------------- */
 static void bl_AAS_EntityInfo(int entnum, struct aas_entityinfo_s *info) { N("AAS_EntityInfo"); I(entnum); D(info, sizeof(aas_entityinfo_t)); can_fail(); }

@@ -1903,6 +1903,7 @@ pub fn build(b: *std.Build) void {
         }
     }
     test_step.dependOn(&server_game_run.step);
+    b.step("server-game-test", "Test the game's side of the server against sv_game.c").dependOn(&server_game_run.step);
 
     // The bots' side of the server (src/server/bot.zig) vs. sv_bot.c, which
     // stays in the tree as the reference (test/server_bot_ref.c renames it).
