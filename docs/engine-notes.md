@@ -3014,6 +3014,12 @@ What changed:
   sound is over, unless seen again.
 * The entities that may be sent are gathered once a frame instead of for each
   player (`Linked` in `snapshot.zig`).
+
+On a Ryzen 7 5700X `sv_antiWallhack` takes 0.2 to 0.45 ms of each 50 ms, 0.4 to
+0.9% of a core, on Turnpike, Casa and, at 0.1 to 0.3 ms, Abbey; 1.3% in the worst
+ten seconds (2027-01-01: 32 bots as above, as if each had a ping of 60 or 150, two
+runs of 60 s each). The first version took up to about 7%.
+
 Tried and left out: a list of numbers for `SV_AreaEntities` instead of the
 entities' own links (0.25 ms at best). Copies of their boxes would be quicker
 to search but wrong: the game changes some without linking them again.
