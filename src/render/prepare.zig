@@ -44,12 +44,13 @@ export fn R_PrepareDraws() void {
 /// so their shaders aren't there yet
 fn outfits(swapped: bool) void {
     var shader = std.mem.zeroes(c.shader_t);
+    const solid: c_ulong = c.GLS_DEPTHMASK_TRUE; // (32 bits on Windows)
     for ([_]c_uint{ c.CT_FRONT_SIDED, c.CT_TWO_SIDED }) |cull| for ([_]c_uint{ 0, 1 }) |offset| for ([_]c_ulong{ 0, c.GLS_ATEST_GE_80 }) |cut_out| {
         shader.cullType = cull;
         var d = std.mem.zeroes(c.rhiDraw_t);
         d.cullType = states.cull(&shader, false, swapped);
         d.polygonOffset = offset;
-        d.stateBits = c.GLS_DEPTHMASK_TRUE | cut_out;
+        d.stateBits = solid | cut_out;
         c.rhi.Prepare.?(&d);
     };
 }
