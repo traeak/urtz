@@ -23,6 +23,7 @@ export fn R_PrepareDraws() void {
     for ([_]bool{ true, false }) |world| c.rhi.PrepareClear.?(states.viewClears(world));
     c.rhi.SetClipPlane.?(null);
     for (shaders) |shader| prepare(shader, false);
+    outfits(false);
     // behind a mirror or a portal everything is cut off at its plane, which
     // takes others; a mirror also swaps the sides
     if (mirrors(shaders)) {
@@ -30,11 +31,27 @@ export fn R_PrepareDraws() void {
         for ([_]bool{ false, true }) |swapped| for (shaders) |shader| {
             if (!onScreen(shader)) prepare(shader, swapped);
         };
+        for ([_]bool{ false, true }) |swapped| outfits(swapped);
         c.rhi.SetClipPlane.?(null);
     }
     // and what never changes of the map goes there
     const world = c.tr.world;
     if (world.*.surfaces != null) still.store(world.*.surfaces[0..cast(usize, world.*.numsurfaces)]);
+}
+
+/// How hats, beards, glasses and the like are drawn that players wear
+/// (models/players/funstuff): the game loads them when someone joins who does,
+/// so their shaders aren't there yet
+fn outfits(swapped: bool) void {
+    var shader = std.mem.zeroes(c.shader_t);
+    for ([_]c_uint{ c.CT_FRONT_SIDED, c.CT_TWO_SIDED }) |cull| for ([_]c_uint{ 0, 1 }) |offset| for ([_]c_ulong{ 0, c.GLS_ATEST_GE_80 }) |cut_out| {
+        shader.cullType = cull;
+        var d = std.mem.zeroes(c.rhiDraw_t);
+        d.cullType = states.cull(&shader, false, swapped);
+        d.polygonOffset = offset;
+        d.stateBits = c.GLS_DEPTHMASK_TRUE | cut_out;
+        c.rhi.Prepare.?(&d);
+    };
 }
 
 fn mirrors(shaders: []const [*c]c.shader_t) bool {

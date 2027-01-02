@@ -2781,6 +2781,10 @@ loading (`RE_EndRegistration`), and makes them there.
 
 * It is a forecast: what it misses is still made when used, and a few are made
   that a map never needs.
+* Hats, beards and the like that players wear (`models/players/funstuff`) are
+  loaded when someone joins who wears them. `outfits` makes the eight ways almost
+  all of them are drawn on every map. Without it a ninja's mask stopped a demo
+  on Metropolis for 8 to 10 ms.
 * The rules it shares with the drawing are in `src/render/states.zig` (shaders
   and views) and in `stateOf` (`rhi.zig`) and `drawKey` (`gpu.zig`); change
   them there, not in one of the two.

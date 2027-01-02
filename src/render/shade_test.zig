@@ -585,11 +585,37 @@ const Prepared = struct {
         effects = 0;
         c.R_PrepareDraws();
     }
+    /// Takes out what is made on every map, after the map's own shaders and again
+    /// after those behind a mirror: it mustn't hide that one of them is missing
+    fn withoutOutfits() !void {
+        const ways = 8;
+        const behind = for (made[0..made_count], 0..) |m, i| {
+            if (m.cut) break i;
+        } else made_count;
+        if (behind < made_count) {
+            made_count -= 2 * ways;
+            for (made[made_count..][0 .. 2 * ways]) |m| try testing.expect(m.cut and m.bits & ~@as(c_ulong, c.GLS_ATEST_GE_80) == c.GLS_DEPTHMASK_TRUE);
+        }
+        for (made[behind - ways .. behind]) |m| try testing.expect(m.bits & ~@as(c_ulong, c.GLS_ATEST_GE_80) == c.GLS_DEPTHMASK_TRUE);
+        std.mem.copyForwards(State, made[behind - ways ..], made[behind..made_count]);
+        made_count -= ways;
+    }
     fn has(s: State) bool {
         for (made[0..made_count]) |m| if (std.meta.eql(m, s)) return true;
         return false;
     }
 };
+
+test "what players who join may wear was prepared" {
+    _ = prepare;
+    const count = c.tr.numShaders;
+    defer c.tr.numShaders = count;
+    c.tr.numShaders = 0; // the map has nothing like it
+    Prepared.run();
+    for ([_]c_int{ c.CT_FRONT_SIDED, c.CT_TWO_SIDED }) |cull| for ([_]bool{ false, true }) |offset| for ([_]c_ulong{ 0, c.GLS_ATEST_GE_80 }) |cut_out| {
+        try testing.expect(Prepared.has(.{ .bits = c.GLS_DEPTHMASK_TRUE | cut_out, .cull = cull, .offset = offset, .fades = false, .general = false, .rises = false }));
+    };
+}
 
 test "how a shader is drawn was prepared" {
     _ = prepare;
@@ -673,6 +699,7 @@ test "how a shader is drawn was prepared" {
         c.tr.numShaders = 1;
         const mirror = shader.sort == c.SS_PORTAL;
         Prepared.run();
+        try Prepared.withoutOutfits();
         try testing.expect(!Prepared.cut);
         if (!mirror) for (Prepared.made[0..Prepared.made_count]) |m| try testing.expect(!m.cut);
         for (Prepared.drawn[0..Prepared.drawn_count]) |drawn| {
